@@ -37,7 +37,7 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 discord-rich-presence = "=1.1.0"
 # Pinned exact Silvestris revision. See config/pins.toml [silvestris].
-silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0", features = ["std-fs"], optional = true }
+silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "018e4ddc38f9d5dd133332d1f70bb5788c645aa4", features = ["std-fs"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without a backend gpui_linux runs headless and `run` returns at once (gpui_platform
@@ -68,5 +68,5 @@ silvestris-ui = ["dep:silvestris"]
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0", features = ["std-fs", "test-support"] }
+silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "018e4ddc38f9d5dd133332d1f70bb5788c645aa4", features = ["std-fs", "test-support"] }
 sha2 = { workspace = true }

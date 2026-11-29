@@ -377,15 +377,15 @@ fn navigating_deeper_in_columns_keeps_the_active_branch_visible() {
     );
     let (panel, mut cx) = present_with(&mut app, provider);
 
-    for (depth, row) in ["one", "two"].into_iter().enumerate() {
+    for (depth, row) in ["one", "two", "three"].into_iter().enumerate() {
         click(
             &mut cx,
             Box::leak(format!("table-row-{row}").into_boxed_str()),
         );
         cx.update(|_, cx| panel.update(cx, |panel, cx| panel.activate_selection(cx)));
         draw(&mut cx);
-        // Column widths are known only after layout; reveal_last repeats on the
-        // next turn, so let the deferred reveal settle before asserting.
+        // Column widths are known only after layout; the upstream reveal repeats
+        // on the next turn, so let it settle before asserting the branch is in view.
         draw(&mut cx);
         let column = Box::leak(format!("browser-column-{}", depth + 1).into_boxed_str());
         assert!(
@@ -410,12 +410,12 @@ fn navigating_deeper_in_columns_keeps_the_active_branch_visible() {
     }
     assert_eq!(
         cx.read(|cx| panel.read(cx).model().read(cx).location().to_string()),
-        "/one/two"
+        "/one/two/three"
     );
     assert!(cx
         .read(|cx| panel.read(cx).browser().unwrap().read(cx).visible_ids(cx))
         .iter()
-        .any(|id| id == "three"));
+        .any(|id| id == "leaf"));
 }
 
 /// Block on a provider task inside the GPUI test context.

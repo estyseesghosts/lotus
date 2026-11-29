@@ -3,7 +3,7 @@
 Lotus consumes one exact, clean Silvestris revision. There is no private
 patched vendor build: `crates/desktop/Cargo.toml`, `config/pins.toml`,
 `Cargo.lock` and the verification scripts all identify the same SHA. The
-current pin is `7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0`; GPUI stays at
+current pin is `018e4ddc38f9d5dd133332d1f70bb5788c645aa4`; GPUI stays at
 `6b720973027999bae402df23d469026f4cced988` and the toolchain at 1.98.1.
 Release packaging generates its corresponding-source snapshot from that pin;
 it does not edit a vendored tree in place.
@@ -67,8 +67,12 @@ is intentionally a separate path and is not retargeted at the new pin.
   existing `.3dsx` authority in `Supervisor::approve_local_asset`. The
   callback re-resolves `SessionTarget` (id/creation/epoch) and control
   permission before dispatching Load. Cancellation performs no load.
-  Cmd-Shift-G typed-path navigation is still **upstream-deferred** at this
-  pin; Lotus deliberately does not reimplement it.
+  Typed Go to Folder (Cmd-Shift-G on macOS, Ctrl-L elsewhere) is implemented
+  by the pinned framework through provider-owned resolution and completion;
+  Lotus consumes it and deliberately does not reimplement a private copy.
+  Upstream also owns durable last-directory persistence in `PanelState`;
+  Lotus still passes an explicit home start directory, which takes precedence
+  by design, and keeps its own preference adapter for the other panel choices.
 
 ## What Lotus still owns
 

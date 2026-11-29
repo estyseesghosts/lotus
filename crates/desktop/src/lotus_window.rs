@@ -61,11 +61,11 @@ struct LotusOpenPanelStates {
 #[cfg(feature = "silvestris-ui")]
 impl silvestris::file_panel::PanelStateStore for LotusOpenPanelStates {
     fn load(&self, _: &gpui::App) -> silvestris::file_panel::PanelState {
-        *self.state.borrow()
+        self.state.borrow().clone()
     }
 
     fn save(&self, state: silvestris::file_panel::PanelState, cx: &mut gpui::App) {
-        *self.state.borrow_mut() = state;
+        *self.state.borrow_mut() = state.clone();
         let _ = self.owner.update(cx, move |view, cx| {
             view.preferences.values.open_content_panel = state;
             view.preferences.save();
@@ -451,7 +451,7 @@ impl LotusWindow {
         #[allow(unused_mut)]
         let mut preferences = Store::load(preferences::default_path());
         #[cfg(feature = "silvestris-ui")]
-        let open_panel_state = preferences.values.open_content_panel;
+        let open_panel_state = preferences.values.open_content_panel.clone();
         #[cfg(feature = "silvestris-ui")]
         {
             use silvestris::ActiveTheme;

@@ -5403,7 +5403,7 @@ dependencies = [
 [[package]]
 name = "silvestris"
 version = "0.1.0"
-source = "git+https://github.com/estyseesghosts/silvestris?rev=7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0#7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=018e4ddc38f9d5dd133332d1f70bb5788c645aa4#018e4ddc38f9d5dd133332d1f70bb5788c645aa4"
 dependencies = [
  "anyhow",
  "gpui",
@@ -5423,7 +5423,7 @@ dependencies = [
 [[package]]
 name = "silvestris-core"
 version = "0.1.0"
-source = "git+https://github.com/estyseesghosts/silvestris?rev=7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0#7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=018e4ddc38f9d5dd133332d1f70bb5788c645aa4#018e4ddc38f9d5dd133332d1f70bb5788c645aa4"
 dependencies = [
  "serde",
  "serde_json",
@@ -5432,7 +5432,7 @@ dependencies = [
 [[package]]
 name = "silvestris-fonts"
 version = "0.1.0"
-source = "git+https://github.com/estyseesghosts/silvestris?rev=7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0#7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=018e4ddc38f9d5dd133332d1f70bb5788c645aa4#018e4ddc38f9d5dd133332d1f70bb5788c645aa4"
 
 [[package]]
 name = "simd-adler32"

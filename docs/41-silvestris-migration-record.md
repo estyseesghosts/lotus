@@ -9,7 +9,7 @@ executed in order and committed separately.
 
 * Lotus baseline: `bfdf8576f81abf1b035fdd72bb194d7f1d8ade50` (`main`, inspected
   2026-11-28 America/Toronto).
-* Silvestris target: `7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0`.
+* Silvestris target: `018e4ddc38f9d5dd133332d1f70bb5788c645aa4`.
 * GPUI: `6b720973027999bae402df23d469026f4cced988`, unchanged.
 * Rust toolchain: `1.98.1`, unchanged.
 
@@ -95,7 +95,20 @@ handling and Settings bounds policy are unchanged.
   `std-fs` enabled. `PanelStateStore` is adapted over Lotus's existing
   preference file under an `open-content` key. The result callback
   re-resolves `SessionTarget` before dispatching Load and rejects stale
-  targets. Cmd-Shift-G typed-path navigation remains upstream-deferred.
+  targets. The final pin also carries upstream typed Go to Folder and durable
+  last-directory persistence; Lotus consumes both without a private path-entry
+  implementation.
+
+* The pin was advanced to `018e4ddc38f9d5dd133332d1f70bb5788c645aa4`, the
+  newest commit inspected across every remote ref (`devel/sil-cocoa-fixture`,
+  2026-11-29). It is a direct descendant of the earlier migration target and
+  adds typed location entry/completion, responsive file-panel geometry, a
+  minimal-scroll focused-column reveal, icon-view geometry repairs and column
+  multi-selection parity. The bump needed two small Lotus adaptations:
+  `PanelState` is no longer `Copy` (its store adapter clones instead of
+  dereferencing), and the acceptance test now exercises three nested columns
+  because the old off-screen-column workaround is gone. No Lotus-owned
+  duplicate of the new framework features was added.
 
 ## Style reference
 
