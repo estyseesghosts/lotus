@@ -207,6 +207,96 @@ def overlay_sheet():
     return {"size": list(green.size), "variants": diffs}
 
 
+# Status-to-artwork mapping mirrors `StatusArtwork::for_summary` in
+# shared_navigation.rs. Geist uses semantic dots, never Aqua rasters.
+STATUS_STATES = ("offline", "starting", "idle", "paused", "running", "stopped", "crashed")
+STATUS_ART = {
+    "offline": "power-off", "starting": "amber", "idle": "amber", "paused": "amber",
+    "running": "power-on", "stopped": "power-off", "crashed": "red",
+}
+THEMES = {
+    # family, background text, sidebar background, focus ring
+    "aqua-light": ("Aqua", (0x17, 0x17, 0x17), (0xde, 0xe4, 0xea), (0x5e, 0x9d, 0xd8)),
+    "aqua-dark": ("Aqua", (0xed, 0xed, 0xed), (0x2a, 0x30, 0x38), (0x5a, 0x9c, 0xf0)),
+    "geist-light": ("Geist", (0x17, 0x17, 0x17), (0xfa, 0xfa, 0xfa), (0x00, 0x70, 0xf3)),
+    "geist-dark": ("Geist", (0xed, 0xed, 0xed), (0x0a, 0x0a, 0x0a), (0x00, 0x95, 0xff)),
+}
+
+
+def status_art(role, size):
+    if role == "amber":
+        src = ROOT / "crates/desktop/assets/pictograms/power-on-amber.png"
+    elif role == "red":
+        src = ROOT / "crates/desktop/assets/pictograms/power-on-red.png"
+    else:
+        src = AQUA / "crates/silvestris/icons/aqua" / f"{role}.png"
+    return Image.open(src).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+
+
+def status_matrix_sheet():
+    """Six session states plus an offline card in all four themes."""
+    cell_w, cell_h, label_w = 118, 74, 104
+    width = label_w + len(STATUS_STATES) * cell_w
+    height = 60 + len(THEMES) * cell_h + 20
+    sheet = Image.new("RGB", (width, height), "#f6f6f6")
+    draw = ImageDraw.Draw(sheet)
+    small, bold = font(13), font(15)
+    draw.text((10, 8), "Sidebar status rows: all session states in four themes", fill="#111", font=bold)
+    draw.text((10, 30), "Aqua: green/amber/red PowerOn + PowerOff; Geist: semantic dots, never rasters. Text stays authoritative.", fill="#444", font=small)
+    for col, state in enumerate(STATUS_STATES):
+        draw.text((label_w + col * cell_w + 12, 45), state, fill="#222", font=small)
+    for row, (theme, (family, ink, sidebar, _focus)) in enumerate(THEMES.items()):
+        y = 60 + row * cell_h
+        draw.text((10, y + 25), theme, fill="#111", font=bold)
+        for col, state in enumerate(STATUS_STATES):
+            cx = label_w + col * cell_w
+            draw.rectangle((cx + 2, y + 2, cx + cell_w - 2, y + cell_h - 2),
+                           fill=tuple(sidebar), outline="#888")
+            art = status_art(STATUS_ART[state], 20)
+            sheet.paste(art, (cx + 8, y + (cell_h - 20) // 2), art)
+            dot = {"offline": (0x8f, 0x8f, 0x8f), "starting": (0xd9, 0x93, 0x27),
+                   "idle": (0xd9, 0x93, 0x27), "paused": (0xd9, 0x93, 0x27),
+                   "running": (0x27, 0x94, 0x47), "stopped": (0x8f, 0x8f, 0x8f),
+                   "crashed": (0xe3, 0x46, 0x46)}[state]
+            draw.ellipse((cx + 36, y + 26, cx + 48, y + 38), fill=dot)
+            draw.text((cx + 54, y + 24), state, fill=ink, font=small)
+    sheet.save(OUT / "contacts/sidebar-status-matrix.png")
+
+
+def focus_sheet():
+    """Focused/hover/pressed/disabled toolbar controls in all four themes."""
+    cell_w, cell_h, label_w = 118, 70, 104
+    states = ("rest", "hover", "focused", "pressed", "disabled")
+    width = label_w + len(states) * cell_w
+    height = 60 + len(THEMES) * cell_h + 20
+    sheet = Image.new("RGB", (width, height), "#f6f6f6")
+    draw = ImageDraw.Draw(sheet)
+    small, bold = font(13), font(15)
+    draw.text((10, 8), "Toolbar control states across all four themes", fill="#111", font=bold)
+    draw.text((10, 30), "Focus ring and pressed surface use each pinned theme's own tokens, not a global paint change.", fill="#444", font=small)
+    for col, state in enumerate(states):
+        draw.text((label_w + col * cell_w + 12, 45), state, fill="#222", font=small)
+    for row, (theme, (family, ink, sidebar, focus)) in enumerate(THEMES.items()):
+        y = 60 + row * cell_h
+        draw.text((10, y + 24), theme, fill="#111", font=bold)
+        art = status_art("power-on", 24)
+        for col, state in enumerate(states):
+            cx = label_w + col * cell_w
+            box = (cx + 4, y + 6, cx + cell_w - 4, y + cell_h - 6)
+            if state == "focused":
+                draw.rectangle(box, outline=focus, width=2)
+            elif state == "pressed":
+                draw.rectangle(box, fill=(0xd0, 0xd8, 0xe0) if family == "Aqua" else (0x29, 0x29, 0x29))
+            elif state == "hover":
+                draw.rectangle(box, outline=(0xb0, 0xb8, 0xc0))
+            variant = art
+            if state == "disabled":
+                variant = art.copy()
+                variant.putalpha(variant.getchannel("A").point(lambda a: round(a * 0.55)))
+            sheet.paste(variant, (cx + cell_w // 2 - 12, y + (cell_h - 24) // 2), variant)
+    sheet.save(OUT / "contacts/toolbar-focus-states.png")
+
+
 def main():
     global AQUA
     if AQUA is None:
@@ -219,8 +309,12 @@ def main():
     assert not missing, f"missing generated Geist roles: {missing}"
     toolbar_sheet(paths)
     sizes_sheet()
+    status_matrix_sheet()
+    focus_sheet()
     report = overlay_sheet()
     report["geist_roles"] = {r[3]: len(paths[r[3]]) for r in ROWS}
+    report["status_states"] = list(STATUS_STATES)
+    report["themes"] = list(THEMES)
     (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
 
