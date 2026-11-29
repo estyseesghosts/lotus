@@ -923,7 +923,7 @@ impl LotusWindow {
         );
     }
 
-    fn command_menus(&self) -> Vec<MenuModel> {
+    pub(super) fn command_menus(&self) -> Vec<MenuModel> {
         let session = |command| MenuEntry::Command(self.session_command_id(command));
         let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
         vec![
@@ -990,40 +990,6 @@ impl LotusWindow {
                 entries: vec![global(GlobalCommand::Keyboard)],
             },
         ]
-    }
-
-    pub(super) fn open_shared_actions(
-        &mut self,
-        event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.release_input();
-        self.menu = Menu::Closed;
-        self.sync_shared_commands(window, cx);
-        self.clear_popup_commands(cx);
-        let entries = self
-            .command_menus()
-            .into_iter()
-            .map(|menu| MenuEntry::Submenu {
-                label: menu.label,
-                entries: menu.entries,
-            })
-            .collect();
-        let model = MenuModel {
-            label: "Actions".into(),
-            entries,
-        };
-        let metrics = &cx.theme().metrics;
-        let position = gpui::point(
-            event.position().x,
-            px(metrics.titlebar_height + metrics.toolbar_height),
-        );
-        self.shared_commands.anchor = position;
-        self.shared_commands.menu.update(cx, |menu, cx| {
-            menu.set_model(model, window, cx);
-            menu.open(position, window, cx);
-        });
     }
 }
 
@@ -1159,11 +1125,10 @@ mod tests {
             });
             cx.simulate_resize(gpui::size(px(1280.), px(880.)));
             draw(cx);
-            let (registry, menu, stale) = cx.update(|_, cx| {
+            let (registry, stale) = cx.update(|_, cx| {
                 let view = view.read(cx);
                 (
                     view.shared_commands.registry.clone(),
-                    view.shared_commands.menu.clone(),
                     view.session_command_id(SessionCommand::Run),
                 )
             });
@@ -1180,7 +1145,10 @@ mod tests {
             let actions = cx.debug_bounds("shared-actions").unwrap();
             cx.simulate_click(actions.center(), Modifiers::default());
             draw(cx);
-            cx.update(|_, cx| assert!(menu.read(cx).is_open(), "{theme:?}"));
+            assert!(
+                cx.debug_bounds("menu-panel-0").is_some(),
+                "{theme:?}: Actions pop-down must open"
+            );
 
             // A guest reset (new epoch) replaces the target the menu was opened for.
             cx.update(|_, cx| {
@@ -1190,8 +1158,11 @@ mod tests {
                 })
             });
             draw(cx);
+            assert!(
+                cx.debug_bounds("menu-panel-0").is_none(),
+                "{theme:?}: a replaced target must close the Actions pop-down"
+            );
             cx.update(|window, cx| {
-                assert!(!menu.read(cx).is_open(), "{theme:?}");
                 assert_eq!(
                     CommandRegistry::invoke(&registry, &stale, window, cx),
                     Invocation::Missing

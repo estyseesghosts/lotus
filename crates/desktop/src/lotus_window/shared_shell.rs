@@ -1,14 +1,12 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
-use super::shared_commands::{GlobalCommand, SessionCommand};
+use super::shared_commands::GlobalCommand;
 use super::*;
 use gpui::App;
 use silvestris::command::CommandButton;
 use silvestris::controls::{Button, ButtonStyle, ControlSize};
-use silvestris::core::command::CommandId;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
 use silvestris::shell::{Shell, ShellContent};
-use silvestris::ActiveTheme;
 
 pub(super) const TELEMETRY_DETAILS_HEIGHT: f32 = 64.0;
 
@@ -40,83 +38,28 @@ impl LotusWindow {
     // toolbar; shell measurement receives only the remaining content bounds.
     pub(super) fn render_shared_window(
         &self,
-        window: &Window,
+        _window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = self
             .selected_summary()
             .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
             .unwrap_or_else(|| "LOTUS".into());
-        let height = cx.theme().metrics.toolbar_height;
-        silvestris::chrome::WindowFrame::new(title)
-            .role(silvestris::window_role::WindowRole::Document)
-            .toolbar(self.render_shared_toolbar(window, cx), height)
-            .bottom_bar(self.render_shared_status(cx))
-            .child(self.render_shared_shell(cx))
-            .into_any_element()
-    }
-
-    fn render_shared_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        let wide = f32::from(window.viewport_size().width) >= 1060.;
-        // #129: toolbar, Actions menu and shortcuts share registry IDs, so
-        // labels and availability come from one published descriptor.
-        let registry = self.shared_commands.registry.clone();
-        let button = |id: &'static str, command: CommandId| {
-            CommandButton::new(id, command, registry.clone()).size(ControlSize::Small)
-        };
-        let global = |command: GlobalCommand| CommandId::from(command.id());
-        div()
+        let toolbar = shared_toolbar::toolbar(self);
+        let height = toolbar.height(cx);
+        // Keep the application's geometry selector on a transparent wrapper;
+        // height and overflow measurement still come from Silvestris.
+        let toolbar = div()
             .id("lotus-unified-toolbar")
             .debug_selector(|| "lotus-unified-toolbar".into())
             .size_full()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(10.))
-            // Child controls own focus. Do not send a toolbar click to the
-            // root's screen-focus handler (guest input stays released).
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(button("shared-sidebar", global(GlobalCommand::Sidebar)))
-            .child(div().w(px(1.)).h(px(18.)).bg(theme.border).mx(px(2.)))
-            .child(button(
-                "shared-run",
-                self.session_command_id(SessionCommand::Run),
-            ))
-            .child(button(
-                "shared-step",
-                self.session_command_id(SessionCommand::Step),
-            ))
-            .child(button("shared-open", global(GlobalCommand::Open)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px(px(8.))
-                    .text_size(px(11.))
-                    .text_color(theme.text_secondary)
-                    .truncate()
-                    .child(
-                        self.selected_summary()
-                            .map(|s| session_tree::session_label(&s.info))
-                            .unwrap_or_else(|| "No session selected".into()),
-                    ),
-            )
-            .children(self.paired_controller_badge(&self.selected, theme))
-            .when(wide, |bar| {
-                bar.child(button("shared-zoom", global(GlobalCommand::ZoomNext)))
-                    .child(button("shared-screens", global(GlobalCommand::ScreensNext)))
-            })
-            .child(
-                Button::new("shared-actions", "Actions")
-                    .style(ButtonStyle::Textured)
-                    .size(ControlSize::Small)
-                    .on_click(cx.listener(|view, event, window, cx| {
-                        view.open_shared_actions(event, window, cx)
-                    })),
-            )
-            .child(button("shared-inspector", global(GlobalCommand::Inspector)))
-            .child(button("shared-settings", global(GlobalCommand::Settings)))
+            .child(toolbar);
+        silvestris::chrome::WindowFrame::new(title)
+            .role(silvestris::window_role::WindowRole::Document)
+            .toolbar(toolbar, height)
+            .bottom_bar(self.render_shared_status(cx))
+            .child(self.render_shared_shell(cx))
+            .into_any_element()
     }
 
     fn render_shared_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -537,16 +480,31 @@ mod tests {
                 assert_eq!(toolbar.bottom(), workspace.top());
                 assert_eq!(workspace.bottom(), status.top());
                 assert_eq!(status.bottom(), px(880.));
-                for control in [
-                    "shared-sidebar",
-                    "shared-run",
-                    "shared-step",
-                    "shared-open",
-                    "shared-actions",
-                    "shared-inspector",
-                    "shared-settings",
-                ] {
-                    let bounds = cx.debug_bounds(control).unwrap();
+                let direct = if width >= 1280. {
+                    vec![
+                        "shared-sidebar",
+                        "shared-run",
+                        "shared-step",
+                        "shared-open",
+                        "shared-actions",
+                        "shared-inspector",
+                        "shared-settings",
+                    ]
+                } else {
+                    // At the minimum, Silvestris's measured overflow owns the
+                    // lower-priority items; navigation stays directly mounted.
+                    vec![
+                        "shared-sidebar",
+                        "shared-run",
+                        "shared-open",
+                        "shared-actions",
+                        "shared-inspector",
+                    ]
+                };
+                for control in direct {
+                    let bounds = cx.debug_bounds(control).unwrap_or_else(|| {
+                        panic!("{theme:?} at {width}px lost toolbar control {control}")
+                    });
                     assert!(
                         bounds.left() >= px(0.) && bounds.right() <= px(width),
                         "{theme:?} {width} {control}: {bounds:?}"
@@ -920,17 +878,14 @@ mod tests {
             cx.update(|_, cx| view.update(cx, |view, cx| view.set_ui_theme(id, cx)));
             draw(cx);
             let bounds = cx.debug_bounds("shell-workspace").unwrap();
-            let metrics = silvestris::core::theme(id).metrics;
+            let toolbar = cx.debug_bounds("lotus-unified-toolbar").unwrap();
+            let status = cx.debug_bounds("lotus-status").unwrap();
             assert_eq!(
                 (bounds.left(), bounds.size.width),
                 (closed.left(), closed.size.width)
             );
-            assert_eq!(
-                bounds.top(),
-                px(metrics.titlebar_height + metrics.toolbar_height)
-            );
-            let height = cx.update(|window, _| window.viewport_size().height);
-            assert_eq!(bounds.bottom(), height - px(metrics.bottom_bar_height));
+            assert_eq!(bounds.top(), toolbar.bottom());
+            assert_eq!(bounds.bottom(), status.top());
             cx.update(|_, cx| {
                 let view = view.read(cx);
                 assert_eq!(

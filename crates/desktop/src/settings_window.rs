@@ -1497,16 +1497,14 @@ mod tests {
                 );
             });
             let bounds = main_cx.debug_bounds("shell-workspace").unwrap();
-            let metrics = silvestris::core::theme(expected).metrics;
+            let toolbar = main_cx.debug_bounds("lotus-unified-toolbar").unwrap();
+            let status = main_cx.debug_bounds("lotus-status").unwrap();
             assert_eq!(
                 (bounds.left(), bounds.size.width),
                 (workspace.left(), workspace.size.width)
             );
-            assert_eq!(
-                bounds.top(),
-                px(metrics.titlebar_height + metrics.toolbar_height)
-            );
-            assert_eq!(bounds.bottom(), px(880. - metrics.bottom_bar_height));
+            assert_eq!(bounds.top(), toolbar.bottom());
+            assert_eq!(bounds.bottom(), status.top());
             let style = if expected.family == ThemeFamily::Geist {
                 "segment-geist"
             } else {
