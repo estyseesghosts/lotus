@@ -28,7 +28,8 @@ pop-down, closing the Task 17 assistive-name requirement.
 | `cargo check --locked -p lotus-desktop` | pass |
 | `pwsh scripts/verify-pins.ps1` | pass |
 | `pwsh scripts/verify-silvestris.ps1` | pass (at the new exact pin) |
-| Silvestris full suite at `8f9677c…` | all test targets pass |
+| Focused Silvestris tests at `8f9677c…` | pass: `toolbar` 2, `toolbar_artwork` 10, `icons` 9, lib 185 |
+| Silvestris full suite at `8f9677c…` | not run to completion: unrelated `save_panel` tests stall in this Windows session; no failure observed in completed targets |
 | `python tests/test_settings_window.py` / `test_window_visible.py` | unchanged from the prior pin; not rerun for this presentation-only delta |
 
 The rollback `--no-default-features --features wgi` path was not rebuilt in this
