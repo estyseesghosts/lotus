@@ -52,6 +52,26 @@ command glyph and Geist never draws a 32 px raster. The Lotus-owned SVGs are
 small front-facing pictograms in the same teal/blue family, used only where no
 honest built-in artwork exists.
 
+## Four-group layout and overflow contract
+
+The toolbar is four measured groups separated by `ToolbarItem::flexible_space`,
+so the leftover width is shared equally and the groups are evenly spaced:
+
+| Group | Slots | Edge | Overflow |
+| --- | --- | --- | --- |
+| Session | Open, Run/Pause, Stop, Step | far left | never |
+| Display | Screens, Zoom | centre left | may hide (priority 192) |
+| Panels | Sidebar, Inspector | centre right | may hide first (priority 128) |
+| App | Debugger, Actions, Settings | far right | never |
+
+Session and App both hold priority 255, so `fit_toolbar` cannot move either edge
+group into overflow at a supported width. Debugger belongs to App: this keeps
+the user's exact eleven-item order while making the far-right group the three
+commands the user named. Only the two centre groups may hide, as whole groups,
+in Panels-then-Display order; hidden groups stay reachable through the labelled
+overflow submenu with the same registry dispatch. A group never leaves a lone
+child direct, and the overflow control never overlaps a direct item.
+
 ## Status artwork derivation
 
 The two amber/red variants are derived from the pinned green master

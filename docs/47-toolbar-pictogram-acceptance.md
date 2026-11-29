@@ -7,7 +7,7 @@ were run on Windows 11, GNU host, Rust `1.98.1-x86_64-pc-windows-gnu`.
 
 | Item | Revision |
 | --- | --- |
-| Lotus | `b36467b5bf99f67c1149a7c1823733a50d384ad6` implementation on `migration/silvestris-7085bc9a`; reproduction tooling in `aec9ef5` and `d85044b` |
+| Lotus | `31e1bd8` layout on `migration/silvestris-7085bc9a`; artwork implementation `b36467b`, reproduction tooling `aec9ef5`, `d85044b`, `2f29ab6` |
 | Silvestris | `8f9677c6d165ab3c8766f38fe0f9b3716672debd` on `lotus-toolbar-pictograms` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
 | Baseline | `0c370ef9a53426f5e65e92d55d86271a874bb990` |
@@ -80,21 +80,26 @@ the pinned revisions.
 Reviewed observations:
 
 * Aqua at 1000 and 1280: 32 px full-colour pictograms with labels below, no
-  rectangular push-button wall, four visible group gaps, correct order. The
-  Sidebar check shows a selected bevel, not a permanent rest-state button.
+  rectangular push-button wall. The four categories are evenly spaced by three
+  flexible spaces: Session far left (Open/Run/Stop/Step), Display centre left
+  (Screens/Zoom), Panels centre right (Sidebar/Inspector), App far right
+  (Debugger/Actions/Settings). The eleven-item order is unchanged.
 * Geist at 1000 and 1280: 36 px monochrome strip with 16 px symbols and labels
-  beside; no Aqua raster or label-below envelope.
-* At 720 both families show the labelled overflow control; remaining direct
-  items keep their order. The Debugger label is tight against the overflow
-  control in the 720 px Aqua capture; it is not clipped in the mock bounds test
-  and is not hidden. This is recorded as a cosmetic observation, not a pass.
+  beside; the same four evenly spaced groups; no Aqua raster or label-below
+  envelope.
+* At 720 both families keep the two edge groups direct: Session on the left and
+  Debugger/Actions/Settings on the right. The centre groups move to the
+  labelled overflow; the overflow capture shows the hidden "Panels" submenu,
+  and the mock tests prove group-atomic hiding, order preservation and registry
+  dispatch. `runs/toolbar-spacing-after/` holds the post-layout matrix.
 * Live state captures confirm the descriptor and pictogram stay in sync: the
   playing row shows Pause with a green power pictogram, the paused row returns to
   Run with an amber pictogram, the idle row is amber, and the offline card uses
   PowerOff. The sidebar action icons are compact and unframed at rest.
 * The Actions capture opens exactly one real pop-down with the existing Lotus,
   File, View, Session, Debug, Window, Help menu tree. At 720 px the overflow
-  chevron opens the "App" submenu of the trailing group.
+  chevron opens the hidden centre group ("Panels"); both edge groups remain
+  direct.
 * The contact sheet confirms Inspector (document lens) and Debugger (bug) are
   distinct silhouettes, Actions uses the wrench, and the power variants keep one
   identical silhouette. `report.json` records 24,816 recoloured pixels and
