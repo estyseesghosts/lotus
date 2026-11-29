@@ -1,0 +1,98 @@
+# Silvestris migration acceptance
+
+Final gate run on Windows 11, GNU host, 2026-11-29.
+
+## Exact revisions
+
+* Lotus: branch `migration/silvestris-7085bc9a`, based on
+  `bfdf8576f81abf1b035fdd72bb194d7f1d8ade50`.
+* Silvestris: `7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0` (exact git rev, one
+  shared GPUI revision; no vendor path dependency).
+* GPUI: `6b720973027999bae402df23d469026f4cced988`.
+* Rust: `1.98.1-x86_64-pc-windows-gnu`.
+
+## Static and build gates
+
+| Gate | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | pass |
+| `cargo clippy --locked -p lotus-desktop --all-targets -- -D warnings` | pass |
+| `cargo test --locked -p lotus-desktop --lib` | 109 passed, 0 failed, 1 ignored |
+| `cargo build --locked -p lotus-desktop` | pass |
+| `cargo build --locked -p lotus-desktop --no-default-features --features wgi` | pass |
+| `pwsh scripts/verify-pins.ps1` | pass (one GPUI rev, exact Silvestris rev) |
+| `pwsh scripts/verify-silvestris.ps1` | pass (clean pinned checkout, one GPUI rev) |
+| `python tests/test_settings_window.py <exe> <worker> <fresh dir>` | pass (Ctrl+, x3, Esc, origin restore, WM_CLOSE) |
+| `python tests/test_window_visible.py <exe>` | pass (hidden-start window is visible) |
+
+The full desktop suite includes GPUI mock tests for all four themes: toolbar
+reachability and overflow geometry, bottom-bar/chrome boundaries, window
+control persistence, `PreferencesHost` navigation/pane content, Settings
+search and target scope, typed artwork painting, Open-panel target
+revalidation, and guest-key isolation for focused text and controls.
+
+A Linux cross-check was attempted with
+`cargo check --locked -p lotus-desktop --target x86_64-unknown-linux-gnu`;
+it could not run because `x86_64-linux-gnu-gcc` is not installed in this
+environment. Linux AppImage packaging and macOS native caption behaviour
+therefore remain unverified here. The Windows package path is unchanged by
+this migration other than the pinned source snapshot and the `std-fs`
+feature; the source archive is generated from the clean checkout by
+`scripts/archive-source.py` and was verified to contain the pinned fonts and
+notices.
+
+## Presentation and persistence gates
+
+* Window roles: Main and all three secondary windows open as
+  `WindowRole::Document` with explicit legacy default/minimum sizes;
+  Settings uses `WindowRole::Preferences` with origin-only persistence.
+  Render roots use matching `WindowFrame` roles.
+* Toolbar and bottom bar: command-backed items from the shared registry;
+  priorities move Zoom/Screens/Step to measured overflow at 720 px; details
+  toggle remains local to Lotus and telemetry values are unchanged. Geometry
+  tests derive expected boundaries from the framework's measured toolbar and
+  status bar rather than old hardcoded metrics.
+* Settings: one `PreferencesHost` owns navigation and measurement. Aqua
+  overview/pane and Geist sidebar presentation are framework decisions;
+  search and target scope remain a Lotus header. Tests cover search filtering,
+  target switching, field validation, appearance selectors and theme changes
+  with Main and Settings open.
+* Artwork: Settings categories use upstream `PictorialImage` in Aqua and
+  `GeistPictogram` in Geist; only sessions and debugging keep Lotus
+  silhouettes. All ten categories paint in all four themes in a GPUI test.
+* Preferences: missing `window_control_side` defaults to `Right`; unknown
+  fields survive; malformed values disable saving without overwriting the
+  file. Theme family, appearance and control side persist independently.
+* Window controls: the typed preference is applied through Silvestris runtime
+  state at startup and from `WindowControlsSetting`; Aqua ignores the value.
+
+## File Open, input and modal gates
+
+* File > Open runs `OpenPanel::run_modal` over one `StdFsProvider`, with files
+  only, no directories, no multi-select and no new extension allowlist.
+  `PanelStateStore` is adapted over Lotus's `open-content` preference.
+* The result callback re-resolves `SessionTarget` (id, creation time, epoch)
+  and current control permission before dispatching Load; stale targets are
+  rejected and cancellation does nothing.
+* `Ctrl+O` and the File menu dispatch through the same path. The rollback
+  build keeps the native GPUI picker.
+* The confirmation sheet is keyboard-modal: global commands and the root
+  guest key handler yield to it, and Escape closes it and restores focus.
+* Command shortcuts use `LotusCommands` with Silvestris's `!SilvestrisText`
+  isolation, so focused text surfaces keep their editing keys.
+
+## Captures
+
+Before-state captures are under `runs/silvestris-before/` and are comparison
+evidence only. Final GUI captures are under `runs/silvestris-after/`. They are
+inspected for major-surface regressions, not treated as pixel goldens.
+
+## Known upstream/deferred items
+
+* Cmd-Shift-G “Go to Folder” is still deferred at this Silvestris pin. Lotus
+  does not add a private path-entry implementation.
+* The Stop/Reset confirmation remains a Lotus-owned modal boundary until it is
+  routed through a Silvestris modal session.
+* Native live-worker HID timing, mixed DPI, macOS native caption buttons and
+  the Linux package path were not exercised in this environment; they are not
+  claimed as verified by this report.
