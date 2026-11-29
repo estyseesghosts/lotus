@@ -420,10 +420,10 @@ mod tests {
                 assert_eq!(toolbar.bottom(), workspace.top());
                 assert_eq!(workspace.bottom(), status.top());
                 assert_eq!(status.bottom(), px(880.));
-                // At the 720 px minimum the measured planner moves whole
-                // trailing groups to overflow. Only the Session group is
-                // guaranteed direct; every command stays reachable through
-                // the labelled overflow menu at narrower widths.
+                // At the 720 px minimum the measured planner moves the two
+                // centre groups (Display and Panels) to overflow as whole
+                // groups. The edge groups are pinned: Session stays on the
+                // left and App (Debugger/Actions/Settings) stays on the right.
                 let direct: Vec<&str> = if width >= 1280. {
                     vec![
                         "shared-open",
@@ -439,7 +439,15 @@ mod tests {
                         "shared-settings",
                     ]
                 } else {
-                    vec!["shared-open", "shared-run", "shared-stop", "shared-step"]
+                    vec![
+                        "shared-open",
+                        "shared-run",
+                        "shared-stop",
+                        "shared-step",
+                        "shared-debugger",
+                        "shared-actions",
+                        "shared-settings",
+                    ]
                 };
                 if width < 1280. {
                     assert!(

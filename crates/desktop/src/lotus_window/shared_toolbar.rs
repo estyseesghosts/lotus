@@ -24,13 +24,16 @@ enum ToolbarGroup {
 }
 
 impl ToolbarGroup {
-    /// Higher values stay direct longer; `fit_toolbar` hides the lowest first.
+    /// The edge groups are the two the user requires always visible: Session
+    /// anchors the far left and App the far right. They share the maximum
+    /// priority so `fit_toolbar` never moves either to overflow at a supported
+    /// width. The two centre groups hold lower priorities and may hide, in
+    /// Panels-then-Display order, when the window narrows.
     const fn priority(self) -> u8 {
         match self {
-            Self::Session => 255,
+            Self::Session | Self::App => 255,
             Self::Display => 192,
             Self::Panels => 128,
-            Self::App => 96,
         }
     }
 
@@ -109,8 +112,8 @@ impl ToolbarSlot {
         match self {
             Self::Open | Self::Run | Self::Stop | Self::Step => ToolbarGroup::Session,
             Self::Screens | Self::Zoom => ToolbarGroup::Display,
-            Self::Sidebar | Self::Inspector | Self::Debugger => ToolbarGroup::Panels,
-            Self::Actions | Self::Settings => ToolbarGroup::App,
+            Self::Sidebar | Self::Inspector => ToolbarGroup::Panels,
+            Self::Debugger | Self::Actions | Self::Settings => ToolbarGroup::App,
         }
     }
 
@@ -242,13 +245,20 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
         // overflows as a unit instead of splitting its commands.
         groups[index].push(item);
     }
-    let items: Vec<ToolbarItem> = groups
-        .into_iter()
-        .zip(ToolbarGroup::ALL)
-        .map(|(items, spec)| {
-            ToolbarItem::group(spec.id(), spec.label(), items).priority(spec.priority())
-        })
-        .collect();
+    // Four categories are separated by flexible spaces. Each absorbs the same
+    // share of leftover width, so the outer groups sit against the toolbar's
+    // left/right edges and the centre groups are evenly spaced between them.
+    // The spacers are not actionable: they carry no label and never overflow.
+    let mut items: Vec<ToolbarItem> = Vec::new();
+    for (index, (children, spec)) in groups.into_iter().zip(ToolbarGroup::ALL).enumerate() {
+        if index > 0 {
+            items.push(ToolbarItem::flexible_space(format!(
+                "shared-space-{}",
+                spec.id()
+            )));
+        }
+        items.push(ToolbarItem::group(spec.id(), spec.label(), children).priority(spec.priority()));
+    }
     Toolbar::new("lotus-toolbar", "Lotus toolbar", registry, items).customizable(false)
 }
 
@@ -299,12 +309,19 @@ mod tests {
                 ToolbarGroup::Display,
                 ToolbarGroup::Panels,
                 ToolbarGroup::Panels,
-                ToolbarGroup::Panels,
+                ToolbarGroup::App,
                 ToolbarGroup::App,
                 ToolbarGroup::App,
             ]
         );
         assert_eq!(ToolbarGroup::ALL.len(), 4);
+        // The two edge groups are the ones that must survive every width.
+        assert_eq!(
+            ToolbarGroup::Session.priority(),
+            ToolbarGroup::App.priority()
+        );
+        assert!(ToolbarGroup::Display.priority() < ToolbarGroup::Session.priority());
+        assert!(ToolbarGroup::Panels.priority() < ToolbarGroup::App.priority());
     }
 
     /// Icon/theme matrix for the actual Lotus toolbar. The framework owns the
@@ -424,18 +441,9 @@ mod tests {
                 "{theme:?}: overflow control missing"
             );
 
-            // Direct items are a prefix of the required order: groups never
-            // reorder and a partially hidden group never leaves a lone child.
-            let direct: Vec<&str> = ALL
-                .iter()
-                .copied()
-                .filter(|id| cx.debug_bounds(id).is_some())
-                .collect();
-            assert_eq!(
-                direct,
-                &ALL[..direct.len()],
-                "{theme:?}: toolbar order changed"
-            );
+            // Edge groups never hide, centre groups may. Any hidden group moves
+            // whole, so the direct slots are still a subsequence of the exact
+            // eleven-item order and no group leaves a lone child behind.
             let hidden_groups: Vec<ToolbarGroup> = ToolbarGroup::ALL
                 .iter()
                 .copied()
@@ -445,6 +453,42 @@ mod tests {
                         .any(|slot| slot.group() == *group && cx.debug_bounds(slot.id()).is_none())
                 })
                 .collect();
+            for group in ToolbarGroup::ALL {
+                let mounted: Vec<bool> = ToolbarSlot::ALL
+                    .iter()
+                    .filter(|slot| slot.group() == group)
+                    .map(|slot| cx.debug_bounds(slot.id()).is_some())
+                    .collect();
+                assert!(
+                    mounted.iter().all(|v| *v) || mounted.iter().all(|v| !*v),
+                    "{theme:?}: group {group:?} overflowed partially: {mounted:?}"
+                );
+            }
+            assert!(
+                !hidden_groups.contains(&ToolbarGroup::Session),
+                "{theme:?}: Session is an edge group and must stay direct"
+            );
+            assert!(
+                !hidden_groups.contains(&ToolbarGroup::App),
+                "{theme:?}: App is an edge group and must stay direct"
+            );
+            let direct: Vec<&str> = ALL
+                .iter()
+                .copied()
+                .filter(|id| cx.debug_bounds(id).is_some())
+                .collect();
+            let expected: Vec<&str> = ALL
+                .iter()
+                .copied()
+                .filter(|id| {
+                    let slot = ToolbarSlot::ALL
+                        .iter()
+                        .find(|slot| slot.id() == *id)
+                        .expect("known slot");
+                    !hidden_groups.contains(&slot.group())
+                })
+                .collect();
+            assert_eq!(direct, expected, "{theme:?}: toolbar order changed");
             assert!(
                 hidden_groups.contains(&ToolbarGroup::Display),
                 "{theme:?}: Display did not overflow"
