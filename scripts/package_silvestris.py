@@ -1,10 +1,14 @@
-"""Verify and stage the Silvestris resources embedded in the Lotus desktop."""
+"""Verify and stage the Silvestris resources embedded in the Lotus desktop.
+
+The desktop now resolves Silvestris from an exact git revision. Fonts and
+licenses are staged from that resolved checkout, not from an editable vendor
+copy; the revision is recorded in the release manifest.
+"""
 
 import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,13 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def stage(desktop, metadata, licenses):
     pins = tomllib.loads((ROOT / "config/pins.toml").read_text(encoding="utf-8"))["silvestris"]
-    source = (ROOT / pins["path"]).resolve()
-    git = ["git", "-C", str(ROOT)]
-    tree = subprocess.check_output([*git, "rev-parse", f"HEAD:{pins['path']}"], text=True).strip()
-    if tree != pins["tree"]:
-        raise ValueError(f"Silvestris tree {tree} does not match the pin")
-    subprocess.run([*git, "diff", "--exit-code", "HEAD", "--", pins["path"]],
-                   check=True, stdout=subprocess.DEVNULL)
+    expected_source = (
+        f"git+{pins['repository']}?rev={pins['rev']}#{pins['rev']}"
+    )
     desktop_package = next(package for package in metadata["packages"]
                            if package["name"] == "lotus-desktop")
     resolved = {node["id"]: node for node in metadata["resolve"]["nodes"]}
@@ -26,9 +26,14 @@ def stage(desktop, metadata, licenses):
     if "silvestris-ui" not in node["features"]:
         raise ValueError("Portable LOTUS requires a Silvestris desktop build")
     dependency = next(dep for dep in node["deps"] if dep["name"] == "silvestris")
-    framework = next(package for package in metadata["packages"] if package["id"] == dependency["pkg"])
-    if Path(framework["manifest_path"]).resolve() != source / "crates/silvestris/Cargo.toml":
-        raise ValueError("Silvestris build did not use the pinned source snapshot")
+    framework = next(package for package in metadata["packages"]
+                     if package["id"] == dependency["pkg"])
+    if framework["source"] != expected_source:
+        raise ValueError(f"Silvestris build did not use {expected_source}")
+    manifest_path = Path(framework["manifest_path"]).resolve()
+    if manifest_path.name != "Cargo.toml" or manifest_path.parent.name != "silvestris":
+        raise ValueError(f"Unexpected Silvestris manifest path: {manifest_path}")
+    source = manifest_path.parents[2]
 
     fonts = source / "crates/silvestris-fonts/fonts"
     manifest = json.loads((fonts / "manifest.json").read_text(encoding="utf-8"))
@@ -52,4 +57,5 @@ def stage(desktop, metadata, licenses):
         if data not in executable:
             raise ValueError(f"Desktop does not contain the pinned artwork: {path.name}")
         hashes[path.relative_to(assets).as_posix()] = hashlib.sha256(data).hexdigest()
-    return {"revision": pins["rev"], "tree": pins["tree"], "embedded_art_sha256": hashes}
+    return {"revision": pins["rev"], "source": expected_source,
+            "embedded_art_sha256": hashes}

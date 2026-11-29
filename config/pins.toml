@@ -37,7 +37,6 @@ channel = "1.98.1"
 host = "x86_64-pc-windows-gnu"
 
 [silvestris]
-# Base source revision and packaged tree, including Lotus desktop patches.
-path = "vendor/silvestris"
-rev = "d1db8f0c6cbe80e80fb1dfebbb5c78990d2b9265"
-tree = "a1b78ec5d62d9f4472b8d6af7f901d6706555316"
+# Exact clean source revision consumed by Cargo. Do not use a branch name.
+repository = "https://github.com/estyseesghosts/silvestris"
+rev = "7085bc9ad1ac6b891f7fadeabbe98d2b317bdaa0"

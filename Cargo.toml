@@ -1,6 +1,5 @@
 [workspace]
 resolver = "2"
-exclude = ["vendor/silvestris"]
 members = [
     "crates/protocol",
     "crates/session",

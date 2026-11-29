@@ -30,6 +30,20 @@ settings persistence policy remain Lotus-owned.
 The rollback renderer and its assets remain for this migration. The default
 build and the non-`silvestris-ui` build must stay buildable at every step.
 
+## Dependency and offline source strategy
+
+Both desktop dependencies and `Cargo.lock` use the exact `7085bc9a` git
+revision. `vendor/silvestris` is no longer a Cargo path dependency and its
+private patch set is not part of the build. `scripts/verify-silvestris.ps1`
+checks the manifest entries, lockfile source, resolved checkout and shared GPUI
+and Rust pins; `scripts/verify-pins.ps1` checks the lockfile and manifest too.
+
+Release packages stage fonts, notices and revision metadata from the checkout
+Cargo resolved for that revision. `scripts/archive-source.py` adds a clean
+snapshot of the same revision as release material under
+`vendor/silvestris/` in the source ZIP. That snapshot is generated from the
+pin, not edited in place, and is never used as a Cargo path dependency.
+
 ## Style reference
 
 Rust changes follow the

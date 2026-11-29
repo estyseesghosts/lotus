@@ -8,7 +8,8 @@
       1. The vendored Azahar checkout is at the pinned integration commit.
       2. The submodule pointer recorded in the index matches that commit.
       3. Cargo.lock resolves GPUI to the pinned upstream commit.
-      4. The active Rust toolchain is the pinned channel.
+      4. Cargo.lock resolves Silvestris to the pinned clean git revision.
+      5. The active Rust toolchain is the pinned channel.
 
     Exits with 1 when any check fails.
 #>
@@ -86,7 +87,22 @@ if (Test-Path -LiteralPath $lockPath) {
     Test-Pin -Name 'gpui lock entry' -Ok $false -Detail 'Cargo.lock is missing'
 }
 
-# 4. Rust toolchain.
+# 4. Silvestris revision in Cargo.lock.
+$expectedSilvestris = $pins['silvestris']['rev']
+$silvestrisSource = "git+$($pins['silvestris']['repository'])?rev=$expectedSilvestris#$expectedSilvestris"
+Test-Pin -Name 'silvestris lock entry' -Ok ($lock -match [regex]::Escape($silvestrisSource)) `
+    -Detail ("expected rev {0} in Cargo.lock" -f $expectedSilvestris)
+$desktopManifest = Get-Content -LiteralPath (Join-Path $root 'crates\desktop\Cargo.toml') -Raw
+$silvestrisEntries = @([regex]::Matches($desktopManifest, 'silvestris\s*=\s*\{[^}]*\}') |
+    ForEach-Object { $_.Value })
+$cleanEntries = @($silvestrisEntries | Where-Object {
+    $_ -like "*$expectedSilvestris*" -and $_ -notlike '*path =*'
+})
+Test-Pin -Name 'silvestris dependency form' `
+    -Ok ($silvestrisEntries.Count -eq 2 -and $cleanEntries.Count -eq 2) `
+    -Detail 'both desktop dependencies use the exact git revision'
+
+# 5. Rust toolchain.
 $expectedRust = $pins['rust']['channel']
 $rustcVersion = (& rustc --version)
 Test-Pin -Name 'rust toolchain' -Ok ($rustcVersion -like "*$expectedRust*") `

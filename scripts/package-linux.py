@@ -205,7 +205,8 @@ def main():
         f"AZAHAR: https://github.com/estyseesghosts/azahar/tree/{pins['azahar']['integration_commit']}\n\n"
         f"CITnLO: https://github.com/estyseesghosts/azahar/tree/{pins['azahar']['experimental_commit']}\n\n"
         f"GPUI: https://github.com/zed-industries/zed/tree/{pins['gpui']['rev']}\n\n"
-        f"Silvestris {silvestris['revision']}: vendor/silvestris in the LOTUS checkout.\n\n"
+        f"Silvestris {silvestris['revision']}: {pins['silvestris']['repository']}/tree/{silvestris['revision']}.\n\n"
+        "The source archive contains a clean snapshot of that exact revision.\n\n"
         "Rust dependency versions are fixed by Cargo.lock; usr/share/licenses/rust-packages.json\n"
         "records their licenses. Build steps: docs/27-build-and-run.md section 11.\n",
         encoding="utf-8")
