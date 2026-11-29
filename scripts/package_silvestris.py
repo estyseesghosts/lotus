@@ -65,8 +65,16 @@ def stage(desktop, metadata, licenses):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(document, target)
 
+    # The default build draws generic settings categories with Silvestris
+    # artwork. Only the Lotus-owned assets still embedded in it are the window
+    # mark and the two debugger/session silhouettes with no honest framework
+    # role. The remaining prefs/*.svg files belong to the rollback renderer.
     assets = ROOT / "crates/desktop/assets"
-    art = [assets / "lotus.png", *sorted((assets / "prefs").glob("*.svg"))]
+    art = [
+        assets / "lotus.png",
+        assets / "prefs/sessions.svg",
+        assets / "prefs/debugging.svg",
+    ]
     hashes = {}
     for path in art:
         data = path.read_bytes()

@@ -90,11 +90,26 @@ from an older commit). Building those C++ backends requires the full native
 toolchain and clean pinned sources, which is outside this environment. macOS
 native caption behaviour likewise cannot be exercised on this Windows host.
 
-The Rust/package staging path was exercised directly against the pinned
-checkout: `scripts/package_silvestris.py::stage` verified the embedded fonts
-and Lotus artwork, staged the Geist/OFL notices plus Aqua and Geist artwork
-provenance, and reported 44 Aqua raster masters in the pinned dependency. The
-source archive is generated from the clean checkout by
+The Windows package gate was attempted end to end. A release build of
+`lotus-desktop`, `lotus-mcp` and `ctr-cli` succeeded, metadata was generated
+with `cargo metadata --locked --format-version 1`, and
+`python scripts/package-windows.py rust --binary-dir target/release --metadata … --output … --dll-dir <MinGW bin>`
+completed with status 0. Its `rust-build.json` records the exact Silvestris
+revision, 44 Aqua raster masters, the three staged artwork provenance/licence
+documents and only system DLL imports. This gate exposed a real regression
+from the migration: `package_silvestris.py` still required all ten Lotus
+`prefs/*.svg` files inside the executable even though generic settings
+categories now use upstream artwork. The check now requires only the assets
+the portable build still embeds (`lotus.png`, `sessions.svg`, `debugging.svg`)
+and keeps the remaining SVGs for the rollback renderer.
+
+Full portable assembly is blocked by native prerequisites: `assemble` requires
+`ctr-worker` builds whose manifests match the exact Azahar integration
+(`7b45415d…`) and experimental (`64883d29…`) commits. The only prebuilt native
+worker in this checkout is a Windows CITnLO build from `a3994c1d…`, which the
+script correctly rejects; clean builds of both backends are documented as a
+35–45 minute native step and are outside this Rust migration environment.
+The source archive is generated from the clean checkout by
 `scripts/archive-source.py` and was verified to contain the pinned fonts and
 notices.
 
