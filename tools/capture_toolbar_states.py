@@ -131,18 +131,12 @@ def main():
             result["hover-step"] = shot("hover-step")
             shots.post_mouse(desktop.hwnd, shots.WM_MOUSEMOVE, 300, 300, 0)
             time.sleep(0.4)
-            # Real Actions pop-down at x~634 (1280 px), dismissed by clicking
-            # empty workspace so the second click cannot select a menu item.
-            shots.act(desktop.hwnd, scale, ("click", 634, TOOLBAR_Y))
-            result["actions-menu"] = shot("actions-menu")
-            shots.act(desktop.hwnd, scale, ("click", 700, 400))
-            time.sleep(0.4)
+            # Capture overflow first, on a window that has not just dismissed
+            # another menu. The chevron is the last toolbar item at ~x 708,
+            # y 46 when the window is 720 logical px wide.
             shots.resize(desktop.hwnd, 720, 560)
             time.sleep(1.2)
-            # At 720 px the overflow chevron sits near x~623, y~47. The
-            # toolbar is taller in Aqua here, so aim at the chevron itself and
-            # hold the press briefly to let the pop-down mount.
-            x, y = round(623 * scale), round(47 * scale)
+            x, y = round(708 * scale), round(46 * scale)
             shots.post_mouse(desktop.hwnd, shots.WM_MOUSEMOVE, x, y, 0)
             time.sleep(0.3)
             shots.post_mouse(desktop.hwnd, shots.WM_LBUTTONDOWN, x, y, shots.MK_LBUTTON)
@@ -150,6 +144,14 @@ def main():
             shots.post_mouse(desktop.hwnd, shots.WM_LBUTTONUP, x, y, 0)
             time.sleep(1.0)
             result["overflow-menu"] = shot("overflow-menu")
+            # Return to 1280 px, where Actions sits in the far-right App
+            # group. Dismiss by clicking empty workspace so the second click
+            # cannot select a menu item.
+            shots.resize(desktop.hwnd, 1280, 880)
+            time.sleep(1.0)
+            shots.act(desktop.hwnd, scale, ("click", 1180, TOOLBAR_Y))
+            result["actions-menu"] = shot("actions-menu")
+            shots.act(desktop.hwnd, scale, ("click", 700, 400))
             report[theme] = result
             print(theme, list(result), flush=True)
         finally:
