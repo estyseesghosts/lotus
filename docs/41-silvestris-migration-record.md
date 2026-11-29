@@ -72,6 +72,29 @@ handling and Settings bounds policy are unchanged.
   generic role minimum. Settings keeps origin-only persistence and
   content-driven size. Windows `ensure_visible` is unchanged.
 
+## Adopted presentation systems
+
+* Main's toolbar is `silvestris::toolbar::Toolbar` with command-backed items,
+  priorities for measured overflow, a `pop_down` Actions menu over the same
+  `MenuModel`, and `.customizable(false)`. The old 1060 px visibility branch
+  is gone. Session identity moved to the window title; the controller badge
+  is not faked as a command.
+* The status strip is `silvestris::bottom_bar::BottomBar` with stable status
+  IDs and a command-free details bridge. Telemetry computation and the
+  expanded panel are unchanged.
+* Settings uses one `PreferencesHost` entity. Search and target scope are a
+  Lotus-owned header inside the content area because the host has no public
+  slot at this pin. `fit_size`/`fit_pending`/manual navigator ownership were
+  removed; a target switch rebuilds the host and preserves the group.
+* Settings categories are application-owned silhouettes in typed
+  `ConsumerArtwork`; toolbar glyphs use `TemplateImage` roles. No framework
+  raster asset is duplicated in Lotus.
+* File > Open uses `OpenPanel::run_modal` and a single `StdFsProvider` with
+  `std-fs` enabled. `PanelStateStore` is adapted over Lotus's existing
+  preference file under an `open-content` key. The result callback
+  re-resolves `SessionTarget` before dispatching Load and rejects stale
+  targets. Cmd-Shift-G typed-path navigation remains upstream-deferred.
+
 ## Style reference
 
 Rust changes follow the
