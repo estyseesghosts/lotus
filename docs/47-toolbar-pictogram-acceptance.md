@@ -7,7 +7,7 @@ were run on Windows 11, GNU host, Rust `1.98.1-x86_64-pc-windows-gnu`.
 
 | Item | Revision |
 | --- | --- |
-| Lotus | `31e1bd8` layout on `migration/silvestris-7085bc9a`; artwork implementation `b36467b`, reproduction tooling `aec9ef5`, `d85044b`, `2f29ab6`, `b914eb8`, `d0ecc23` |
+| Lotus | `31e1bd8` layout on `migration/silvestris-7085bc9a`; artwork implementation `b36467b`, reproduction tooling `aec9ef5`, `d85044b`, `2f29ab6`, `b914eb8`, `d0ecc23`, `4ed90b7` |
 | Silvestris | `8f9677c6d165ab3c8766f38fe0f9b3716672debd` on `lotus-toolbar-pictograms` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
 | Baseline | `0c370ef9a53426f5e65e92d55d86271a874bb990` |
@@ -77,16 +77,20 @@ the pinned revisions.
    four themes) and `toolbar-focus-states.png` (rest, hover, focused, pressed
    and disabled in all four themes). `report.json` records the exact
    per-variant pixel counts and alpha equality.
-3. `python tools/capture_toolbar_states.py <out-dir>` drives real sessions through
-   the local MCP surface. `runs/toolbar-pictograms-states/` holds seven states
-   (`playing`, `paused`, `idle`, `stopped-card`, `hover-step`, `actions-menu`,
-   `overflow-menu`) in each of the four themes, plus `report.json`.
+3. `python tools/capture_toolbar_states.py <out-dir>` drives real sessions
+   through the local MCP surface. `runs/toolbar-pictograms-states/` holds nine
+   states (`playing`, `paused`, `idle`, `stopped-card`, `hover-step`,
+   `sidebar-idle-baseline`, `sidebar-action-hover`, `actions-menu`,
+   `overflow-menu`) in each of the four themes, plus `report.json`. The two
+   sidebar captures share one static idle session: the baseline parks the
+   pointer over empty workspace and the hover capture moves it onto the idle
+   row's Create Secondary action, so their diff isolates real hover feedback.
  4. `python tools/capture_shortcut_parity.py <out-dir> [exe] [worker]` launches
-    the real desktop with `--mcp-stdio`, verifies the window is foreground, and
-    sends real `keybd_event` chords. `runs/toolbar-shortcut-parity/` holds
-    `ctrl-i-inspector.png`, `ctrl-b-sidebar.png`, `ctrl-comma-settings.png` and
-    `report.json`, with effects confirmed against the authoritative preference
-    file and the real "LOTUS Settings" window title.
+   the real desktop with `--mcp-stdio`, verifies the window is foreground, and
+   sends real `keybd_event` chords. `runs/toolbar-shortcut-parity/` holds
+   `ctrl-i-inspector.png`, `ctrl-b-sidebar.png`, `ctrl-comma-settings.png` and
+   `report.json`, with effects confirmed against the authoritative preference
+   file and the real "LOTUS Settings" window title.
 
 Reviewed observations:
 
@@ -107,6 +111,13 @@ Reviewed observations:
   playing row shows Pause with a green power pictogram, the paused row returns
   to Run with an amber pictogram, the idle row is amber, and the offline card
   uses PowerOff. The sidebar action icons are compact and unframed at rest.
+* `sidebar-action-hover.png` is a live app capture, not a composite: in all four
+  themes the idle row's Create Secondary pictogram shows its hover treatment and
+  a real "Create Secondary from Card" tooltip. `sidebar-idle-baseline.png` holds
+  the same static session with the pointer parked over empty workspace; the
+  sidebar-region diff is local to that action and tooltip, so the hover is
+  measured rather than assumed. Aqua uses its coloured compact pictogram and
+  Geist its monochrome icon, with no gradient button wall in either.
 * The Actions capture opens exactly one real pop-down with the existing Lotus,
   File, View, Session, Debug, Window, Help menu tree. At 720 px the overflow
   chevron opens the hidden centre group ("Panels"); both edge groups remain
@@ -120,12 +131,15 @@ Reviewed observations:
   starting/idle/paused, red for crashed, PowerOff for stopped/offline, and
   Geist semantic dots without Aqua rasters. `toolbar-focus-states.png` renders
   rest, hover, focused, pressed and disabled in every theme with each theme's
-  own focus-ring and pressed tokens. These are deterministic fixtures built
-  from the exact pinned artwork; the mock worker cannot enter starting or
-  crashed states, so they are not live-app screenshots. Live playing, paused,
-  idle and stopped-card rows remain in the state matrix, disabled controls in
-  the four-theme width matrix, and hover feedback in `hover-step.png`. Focus and
-  inactive-window dimming are additionally covered by mock tests.
+  own focus-ring and pressed tokens. Both are PIL-drawn contact-sheet
+  composites assembled from the exact pinned artwork and theme tokens, not
+  rendered application widgets; the mock worker cannot enter starting or
+  crashed states, so no live screenshot is claimed for them and keyboard focus
+  is not claimed as a live capture either. Real live evidence remains the state
+  matrix (playing, paused, idle, stopped-card, toolbar `hover-step`, sidebar
+  `sidebar-action-hover`, Actions menu and overflow), the four-theme width
+  matrix for disabled controls, and mock tests for focus and inactive-window
+  dimming.
 
 ## Live menu and shortcut parity
 
