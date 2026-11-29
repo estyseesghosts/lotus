@@ -1228,6 +1228,86 @@ mod tests {
         });
     }
 
+    /// The new direct Stop and Debugger buttons use the existing registry
+    /// commands: Stop opens the same keyboard-modal confirmation, and
+    /// Debugger opens the existing Debugger Commands panel through
+    /// `show_panel`. Run and Pause share one command id and one label source.
+    #[test]
+    fn toolbar_stop_and_debugger_route_through_existing_commands() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.sessions = Arc::new(vec![session("a", 1)]);
+            view.selected = "a".into();
+            view.inspected = "a".into();
+            view.control = true;
+            view
+        });
+        cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+        draw(cx);
+
+        let (registry, stop, debugger, run) = cx.update(|_, cx| {
+            let state = view.read(cx);
+            (
+                state.shared_commands.registry.clone(),
+                state.session_command_id(SessionCommand::Stop),
+                GlobalCommand::DebuggerCommands.id().into(),
+                state.session_command_id(SessionCommand::Run),
+            )
+        });
+        cx.update(|_, cx| {
+            let descriptors = registry.read(cx);
+            for id in [&stop, &debugger, &run] {
+                assert!(
+                    descriptors.descriptors().get(id).is_some_and(|d| d.enabled),
+                    "toolbar command {id} is not enabled"
+                );
+            }
+        });
+
+        let debugger_button = cx.debug_bounds("shared-debugger").expect("Debugger button");
+        cx.simulate_click(debugger_button.center(), Modifiers::default());
+        draw(cx);
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).inspection_panel,
+                Panel::Commands,
+                "Debugger did not open the existing Commands panel"
+            );
+        });
+
+        let stop_button = cx.debug_bounds("shared-stop").expect("Stop button");
+        cx.simulate_click(stop_button.center(), Modifiers::default());
+        draw(cx);
+        cx.update(|_, cx| assert!(view.read(cx).has_confirmation()));
+        assert!(cx.debug_bounds("sheet-cancel").is_some());
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.update(|_, cx| assert!(!view.read(cx).has_confirmation()));
+
+        // Pause changes the descriptor label without changing the command id.
+        cx.update(|_, cx| {
+            let mut playing = session("a", 1);
+            playing.telemetry.playing = true;
+            view.update(cx, |view, cx| {
+                view.sessions = Arc::new(vec![playing]);
+                cx.notify();
+            });
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let state = view.read(cx);
+            assert_eq!(state.session_command_id(SessionCommand::Run), run);
+            assert_eq!(
+                registry.read(cx).descriptors().get(&run).unwrap().label,
+                "Pause"
+            );
+        });
+    }
+
     #[test]
     fn load_opens_the_shared_menu_with_target_scoped_assets() {
         let mut app = TestAppContext::single();

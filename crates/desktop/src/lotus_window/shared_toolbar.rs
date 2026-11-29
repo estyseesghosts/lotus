@@ -10,21 +10,140 @@ use silvestris::toolbar::{Toolbar, ToolbarItem};
 use super::shared_commands::{GlobalCommand, SessionCommand};
 use super::*;
 
-/// Silvestris keeps the *higher* priority visible longest. Navigation and
-/// settings stay directly reachable at the 720 px minimum.
-const ESSENTIAL: u8 = 255;
-/// Session commands may overflow before navigation at narrow widths.
-const SESSION: u8 = 128;
-/// Commands that overflow first.
-const SECONDARY: u8 = 64;
+/// The four toolbar groups, in the exact order Lotus requires in both themes.
+/// A group is one measured slot: Silvestris overflows it atomically and keeps
+/// its children together in the overflow submenu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolbarGroup {
+    Session,
+    Display,
+    Panels,
+    App,
+}
+
+impl ToolbarGroup {
+    /// Higher values stay direct longer; `fit_toolbar` hides the lowest first.
+    const fn priority(self) -> u8 {
+        match self {
+            Self::Session => 255,
+            Self::Display => 192,
+            Self::Panels => 128,
+            Self::App => 96,
+        }
+    }
+
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Session => "shared-group-session",
+            Self::Display => "shared-group-display",
+            Self::Panels => "shared-group-panels",
+            Self::App => "shared-group-app",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Session => "Session",
+            Self::Display => "Display",
+            Self::Panels => "Panels",
+            Self::App => "App",
+        }
+    }
+
+    const ALL: [Self; 4] = [Self::Session, Self::Display, Self::Panels, Self::App];
+}
+
+/// The eleven fixed presentation slots. This is a Lotus-only mapping: command
+/// identity and behaviour stay in `SharedCommands`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolbarSlot {
+    Open,
+    Run,
+    Stop,
+    Step,
+    Screens,
+    Zoom,
+    Sidebar,
+    Inspector,
+    Debugger,
+    Actions,
+    Settings,
+}
+
+impl ToolbarSlot {
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Open => "shared-open",
+            Self::Run => "shared-run",
+            Self::Stop => "shared-stop",
+            Self::Step => "shared-step",
+            Self::Screens => "shared-screens",
+            Self::Zoom => "shared-zoom",
+            Self::Sidebar => "shared-sidebar",
+            Self::Inspector => "shared-inspector",
+            Self::Debugger => "shared-debugger",
+            Self::Actions => "shared-actions",
+            Self::Settings => "shared-settings",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::Run => "Run",
+            Self::Stop => "Stop",
+            Self::Step => "Step",
+            Self::Screens => "Screens",
+            Self::Zoom => "Zoom",
+            Self::Sidebar => "Sidebar",
+            Self::Inspector => "Inspector",
+            Self::Debugger => "Debugger",
+            Self::Actions => "Actions",
+            Self::Settings => "Settings",
+        }
+    }
+
+    const fn group(self) -> ToolbarGroup {
+        match self {
+            Self::Open | Self::Run | Self::Stop | Self::Step => ToolbarGroup::Session,
+            Self::Screens | Self::Zoom => ToolbarGroup::Display,
+            Self::Sidebar | Self::Inspector | Self::Debugger => ToolbarGroup::Panels,
+            Self::Actions | Self::Settings => ToolbarGroup::App,
+        }
+    }
+
+    const ALL: [Self; 11] = [
+        Self::Open,
+        Self::Run,
+        Self::Stop,
+        Self::Step,
+        Self::Screens,
+        Self::Zoom,
+        Self::Sidebar,
+        Self::Inspector,
+        Self::Debugger,
+        Self::Actions,
+        Self::Settings,
+    ];
+}
+
+/// Run and Pause share one command id; the descriptor's label is the source of
+/// truth, and the toolbar label must agree with it on the same frame.
+fn run_label(view: &LotusWindow) -> &'static str {
+    if view
+        .selected_summary()
+        .is_some_and(|summary| summary.telemetry.playing)
+    {
+        "Pause"
+    } else {
+        "Run"
+    }
+}
 
 /// Build the standard toolbar for one main window.
 pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
     let registry: Entity<CommandRegistry> = view.shared_commands.registry.clone();
     let global = |command: GlobalCommand| CommandId::from(command.id());
-    let command = |id: &'static str, label: &'static str, target: CommandId| {
-        ToolbarItem::command(id, label, target).priority(ESSENTIAL)
-    };
     let actions = MenuModel {
         label: "Actions".into(),
         entries: view
@@ -36,43 +155,69 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
             })
             .collect(),
     };
-    let items = vec![
-        command("shared-sidebar", "Sidebar", global(GlobalCommand::Sidebar))
-            .glyph(TemplateImage::Sidebar),
-        command(
-            "shared-run",
-            "Run",
-            view.session_command_id(SessionCommand::Run),
-        ),
-        command(
-            "shared-step",
-            "Step",
-            view.session_command_id(SessionCommand::Step),
-        )
-        .priority(SESSION),
-        command("shared-open", "Open", global(GlobalCommand::Open)),
-        ToolbarItem::pop_down("shared-actions", "Actions", actions)
-            .priority(ESSENTIAL)
-            .glyph(TemplateImage::Action),
-        command(
-            "shared-inspector",
-            "Inspector",
-            global(GlobalCommand::Inspector),
-        )
-        .glyph(TemplateImage::Inspector),
-        command(
-            "shared-settings",
-            "Settings",
-            global(GlobalCommand::Settings),
-        ),
-        command("shared-zoom", "Zoom", global(GlobalCommand::ZoomNext)).priority(SECONDARY),
-        command(
-            "shared-screens",
-            "Screens",
-            global(GlobalCommand::ScreensNext),
-        )
-        .priority(SECONDARY),
-    ];
+    let mut groups: Vec<Vec<ToolbarItem>> = ToolbarGroup::ALL.iter().map(|_| Vec::new()).collect();
+    for slot in ToolbarSlot::ALL {
+        let mut item = match slot {
+            ToolbarSlot::Actions => ToolbarItem::pop_down(slot.id(), slot.label(), actions.clone()),
+            ToolbarSlot::Run => ToolbarItem::command(
+                slot.id(),
+                run_label(view),
+                view.session_command_id(SessionCommand::Run),
+            ),
+            ToolbarSlot::Stop => ToolbarItem::command(
+                slot.id(),
+                slot.label(),
+                view.session_command_id(SessionCommand::Stop),
+            ),
+            ToolbarSlot::Step => ToolbarItem::command(
+                slot.id(),
+                slot.label(),
+                view.session_command_id(SessionCommand::Step),
+            ),
+            ToolbarSlot::Open => {
+                ToolbarItem::command(slot.id(), slot.label(), global(GlobalCommand::Open))
+            }
+            ToolbarSlot::Screens => {
+                ToolbarItem::command(slot.id(), slot.label(), global(GlobalCommand::ScreensNext))
+            }
+            ToolbarSlot::Zoom => {
+                ToolbarItem::command(slot.id(), slot.label(), global(GlobalCommand::ZoomNext))
+            }
+            ToolbarSlot::Sidebar => {
+                ToolbarItem::command(slot.id(), slot.label(), global(GlobalCommand::Sidebar))
+                    .glyph(TemplateImage::Sidebar)
+            }
+            ToolbarSlot::Inspector => {
+                ToolbarItem::command(slot.id(), slot.label(), global(GlobalCommand::Inspector))
+                    .glyph(TemplateImage::Inspector)
+            }
+            ToolbarSlot::Debugger => ToolbarItem::command(
+                slot.id(),
+                slot.label(),
+                global(GlobalCommand::DebuggerCommands),
+            ),
+            ToolbarSlot::Settings => {
+                ToolbarItem::command(slot.id(), slot.label(), global(GlobalCommand::Settings))
+            }
+        };
+        if slot == ToolbarSlot::Actions {
+            item = item.glyph(TemplateImage::Action);
+        }
+        let index = ToolbarGroup::ALL
+            .iter()
+            .position(|group| *group == slot.group())
+            .expect("slot maps to a declared group");
+        // The group owns the priority; children keep the default so one group
+        // overflows as a unit instead of splitting its commands.
+        groups[index].push(item);
+    }
+    let items: Vec<ToolbarItem> = groups
+        .into_iter()
+        .zip(ToolbarGroup::ALL)
+        .map(|(items, spec)| {
+            ToolbarItem::group(spec.id(), spec.label(), items).priority(spec.priority())
+        })
+        .collect();
     Toolbar::new("lotus-toolbar", "Lotus toolbar", registry, items).customizable(false)
 }
 
@@ -81,25 +226,18 @@ mod tests {
     use super::*;
     use gpui::{size, VisualTestContext};
 
-    const DIRECT: [&str; 7] = [
-        "shared-sidebar",
-        "shared-run",
-        "shared-step",
+    const ALL: [&str; 11] = [
         "shared-open",
-        "shared-actions",
-        "shared-inspector",
-        "shared-settings",
-    ];
-    const ALL: [&str; 9] = [
-        "shared-sidebar",
         "shared-run",
+        "shared-stop",
         "shared-step",
-        "shared-open",
-        "shared-actions",
-        "shared-inspector",
-        "shared-settings",
-        "shared-zoom",
         "shared-screens",
+        "shared-zoom",
+        "shared-sidebar",
+        "shared-inspector",
+        "shared-debugger",
+        "shared-actions",
+        "shared-settings",
     ];
 
     fn draw(cx: &mut VisualTestContext) {
@@ -107,6 +245,35 @@ mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
         });
+    }
+
+    /// The eleven slots are declared once, have unique stable ids, and keep the
+    /// exact within-group and between-group order the user specified.
+    #[test]
+    fn toolbar_slots_are_unique_and_exactly_ordered() {
+        let ids: Vec<&str> = ToolbarSlot::ALL.iter().map(|slot| slot.id()).collect();
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "toolbar item ids must be unique");
+        assert_eq!(ids, ALL, "exact toolbar order changed");
+
+        let groups: Vec<ToolbarGroup> = ToolbarSlot::ALL.iter().map(|slot| slot.group()).collect();
+        assert_eq!(
+            groups,
+            [
+                ToolbarGroup::Session,
+                ToolbarGroup::Session,
+                ToolbarGroup::Session,
+                ToolbarGroup::Session,
+                ToolbarGroup::Display,
+                ToolbarGroup::Display,
+                ToolbarGroup::Panels,
+                ToolbarGroup::Panels,
+                ToolbarGroup::Panels,
+                ToolbarGroup::App,
+                ToolbarGroup::App,
+            ]
+        );
+        assert_eq!(ToolbarGroup::ALL.len(), 4);
     }
 
     /// Icon/theme matrix for the actual Lotus toolbar. The framework owns the
@@ -180,11 +347,10 @@ mod tests {
         }
     }
 
-    /// The essential commands stay direct down to the supported minimum; the
-    /// low-priority Screens command is the first to use measured overflow. An
-    /// overflow activation must reach the same registry handler as the button.
+    /// Overflow moves whole trailing groups, keeps the required order, and its
+    /// menu entries dispatch through the same registry as the direct buttons.
     #[test]
-    fn toolbar_keeps_direct_commands_and_activates_overflow_through_registry() {
+    fn toolbar_overflow_preserves_group_order_and_dispatches_through_registry() {
         for theme in silvestris::ThemeId::ALL {
             let mut app = gpui::TestAppContext::single();
             app.update(|cx| cx.set_reduce_motion(true));
@@ -196,7 +362,6 @@ mod tests {
             });
             let (view, cx) = app.add_window_view(LotusWindow::test_preview);
 
-            // Every command is directly mounted on the wide layout.
             cx.simulate_resize(size(px(1280.), px(880.)));
             draw(cx);
             for control in ALL {
@@ -207,32 +372,53 @@ mod tests {
             }
             assert!(cx.debug_bounds("toolbar-overflow").is_none());
 
-            // Shrink until the framework measures an overflow. Aqua spills at
-            // 720 px, Geist (wider labels) at 640 px; both stay usable.
+            // Shrink until the framework measures overflow, then keep shrinking
+            // until the Display group (Screens/Zoom) is in it. This is a width
+            // contract, not an assumption that all eleven fit at 720 px.
             let mut width = 720.;
             loop {
                 cx.simulate_resize(size(px(width), px(880.)));
                 draw(cx);
-                if cx.debug_bounds("toolbar-overflow").is_some() {
+                if cx.debug_bounds("shared-screens").is_none() {
                     break;
                 }
                 width -= 40.;
-                assert!(width >= 480., "{theme:?}: no overflow at a usable width");
-            }
-            for control in DIRECT {
                 assert!(
-                    cx.debug_bounds(control).is_some(),
-                    "{theme:?}: essential {control} overflowed at {width}"
+                    width >= 400.,
+                    "{theme:?}: no Screens overflow at a usable width"
                 );
             }
             assert!(
-                cx.debug_bounds("shared-screens").is_none(),
-                "{theme:?}: Screens must be the item that overflowed"
+                cx.debug_bounds("toolbar-overflow").is_some(),
+                "{theme:?}: overflow control missing"
             );
 
-            // The overflow menu carries a registry Command entry. Activate it
-            // and prove it reached ScreensNext (layout -> other()) rather than
-            // a toolbar-local callback.
+            // Direct items are a prefix of the required order: groups never
+            // reorder and a partially hidden group never leaves a lone child.
+            let direct: Vec<&str> = ALL
+                .iter()
+                .copied()
+                .filter(|id| cx.debug_bounds(id).is_some())
+                .collect();
+            assert_eq!(
+                direct,
+                &ALL[..direct.len()],
+                "{theme:?}: toolbar order changed"
+            );
+            let hidden_groups: Vec<ToolbarGroup> = ToolbarGroup::ALL
+                .iter()
+                .copied()
+                .filter(|group| {
+                    ToolbarSlot::ALL
+                        .iter()
+                        .any(|slot| slot.group() == *group && cx.debug_bounds(slot.id()).is_none())
+                })
+                .collect();
+            assert!(
+                hidden_groups.contains(&ToolbarGroup::Display),
+                "{theme:?}: Display did not overflow"
+            );
+
             let screens: CommandId = GlobalCommand::ScreensNext.id().into();
             cx.update(|_, cx| {
                 let registry = view.read(cx).shared_commands.registry.clone();
@@ -253,8 +439,19 @@ mod tests {
                 cx.debug_bounds("menu-panel-0").is_some(),
                 "{theme:?}: overflow menu did not open"
             );
+            let submenu_index = hidden_groups
+                .iter()
+                .position(|group| *group == ToolbarGroup::Display)
+                .expect("Display in overflow");
+            let submenu = cx
+                .debug_bounds(Box::leak(
+                    format!("menu-item-0-{submenu_index}").into_boxed_str(),
+                ))
+                .expect("Display overflow submenu");
+            cx.simulate_click(submenu.center(), gpui::Modifiers::default());
+            draw(cx);
             let entry = cx
-                .debug_bounds("menu-item-0-0")
+                .debug_bounds("menu-item-1-0")
                 .expect("Screens overflow entry");
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
