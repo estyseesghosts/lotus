@@ -46,7 +46,21 @@ sessions so a delayed modal result cannot retarget a new guest.
 A Linux cross-check from Windows with
 `cargo check --locked -p lotus-desktop --target x86_64-unknown-linux-gnu`
 could not run because `x86_64-linux-gnu-gcc` is not installed on the Windows
-host. Linux AppImage packaging and macOS native caption behaviour therefore
+host. The Linux gate was instead run natively in a Fedora44 WSL distro from a
+clean copy of this checkout at the exact pin (Fedora's Rust 1.99.1, since
+rustup/1.98.1 is not installed there):
+
+| Linux gate (Fedora44 x86_64) | Result |
+| --- | --- |
+| `cargo check --locked -p lotus-desktop` | pass |
+| `cargo check --locked -p lotus-desktop --no-default-features --features wgi` | pass |
+| `cargo build --locked -p lotus-session --bin lotus-mock-native` | pass |
+| `cargo test --locked -p lotus-desktop --lib` | 114 passed, 0 failed, 1 ignored |
+
+The first Linux test run had three failures, all from the missing
+`lotus-mock-native` worker prerequisite; building that binary made all Linux
+tests pass. Linux AppImage *packaging* (which needs release outputs, the
+AppImage tool and native worker builds) and macOS native caption behaviour
 remain unverified here. The Windows package path is unchanged by
 this migration other than the pinned source snapshot and the `std-fs`
 feature; the source archive is generated from the clean checkout by
