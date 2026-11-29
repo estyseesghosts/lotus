@@ -43,11 +43,13 @@ is intentionally a separate path and is not retargeted at the new pin.
   target rebuilds the host and restores the selected group; switching theme
   keeps the same host and selection. `fit_size`/`fit_pending` are gone.
 * **Typed artwork.** Generic toolbar commands use Silvestris `TemplateImage`
-  roles in the 19 px template slot. Settings categories are application-owned
-  silhouettes wrapped in `ConsumerArtwork` so the framework controls the
-  32 px category slot and theme presentation. No Silvestris raster asset is
-  copied into Lotus; packaging carries the pinned dependency's font and
-  artwork notices, including Geist Sans OFL.
+  roles in the 19 px template slot. Settings categories use Silvestris
+  artwork: a full-colour `PictorialImage` in Aqua and the matching
+  `GeistPictogram` in Geist. Only the two categories with no honest framework
+  role (saved sessions and debugger tracing) keep Lotus silhouettes in the
+  same 32 px slot. No Silvestris raster asset is copied into Lotus; packaging
+  carries the pinned dependency's font and artwork notices, including Geist
+  Sans OFL.
 * **Window-control placement.** One typed `WindowControlSide` preference
   lives in the `silvestris` metadata object in `desktop.json`, defaulting to
   `Right`. `ui_framework::initialize` reapplies it through Silvestris runtime

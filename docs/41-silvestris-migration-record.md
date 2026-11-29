@@ -86,9 +86,11 @@ handling and Settings bounds policy are unchanged.
   Lotus-owned header inside the content area because the host has no public
   slot at this pin. `fit_size`/`fit_pending`/manual navigator ownership were
   removed; a target switch rebuilds the host and preserves the group.
-* Settings categories are application-owned silhouettes in typed
-  `ConsumerArtwork`; toolbar glyphs use `TemplateImage` roles. No framework
-  raster asset is duplicated in Lotus.
+* Settings categories use upstream `PictorialImage` artwork in Aqua and the
+  matching `GeistPictogram` in Geist through `PreferencePane::icon`; only
+  saved sessions and debugger tracing keep Lotus silhouettes where no honest
+  framework role exists. Toolbar glyphs use `TemplateImage` roles. No
+  framework raster asset is duplicated in Lotus.
 * File > Open uses `OpenPanel::run_modal` and a single `StdFsProvider` with
   `std-fs` enabled. `PanelStateStore` is adapted over Lotus's existing
   preference file under an `open-content` key. The result callback

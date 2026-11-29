@@ -72,6 +72,85 @@ fn group_icon(group: Group) -> Arc<gpui::Image> {
     }
 }
 
+/// Settings category artwork. Generic roles come from Silvestris: the full
+/// colour Aqua pictorial in Aqua and the monochrome Geist pictogram in Geist.
+/// A Lotus silhouette is kept only where neither family names the domain
+/// honestly (saved sessions and debugger tracing).
+fn category_artwork(group: Group, cx: &gpui::App) -> AnyElement {
+    use silvestris::icons::{GeistPictogram, PictorialImage, PictorialState};
+    use silvestris::{ActiveTheme, ThemeFamily};
+
+    let theme = cx.theme().clone();
+    let state = PictorialState::normal();
+    let slot = px(prefs::ICON_SIZE);
+    let geist = |pictogram: GeistPictogram| {
+        div()
+            .size(slot)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(pictogram.themed_element(16.0, state, &theme))
+            .into_any_element()
+    };
+    match group {
+        Group::General => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::Settings)
+            } else {
+                PictorialImage::Preferences.element(state)
+            }
+        }
+        Group::Emulation | Group::Controls => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::Gamepad2)
+            } else if group == Group::Emulation {
+                PictorialImage::HandheldConsole.element(state)
+            } else {
+                PictorialImage::GameController.element(state)
+            }
+        }
+        Group::GraphicsDisplay => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::Monitor)
+            } else {
+                PictorialImage::Display.element(state)
+            }
+        }
+        Group::AudioDevices => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::Volume2)
+            } else {
+                PictorialImage::Speaker.element(state)
+            }
+        }
+        Group::McpAutomation => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::Bot)
+            } else {
+                PictorialImage::Automation.element(state)
+            }
+        }
+        Group::Discord => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::MessageSquare)
+            } else {
+                PictorialImage::ChatBubbles.element(state)
+            }
+        }
+        Group::Advanced => {
+            if theme.id.family == ThemeFamily::Geist {
+                geist(GeistPictogram::Wrench)
+            } else {
+                PictorialImage::Wrench.element(state)
+            }
+        }
+        // No honest framework role for saved sessions or debugger tracing.
+        Group::SessionsStorage | Group::DebuggingTracing => gpui::img(group_icon(group).clone())
+            .size(slot)
+            .into_any_element(),
+    }
+}
+
 /// Overview bands, like System Preferences' Personal/Hardware/… rows.
 const BANDS: [(&str, &[Group]); 3] = [
     (
@@ -138,16 +217,9 @@ impl SettingsWindow {
                 let panes: Vec<_> = groups
                     .iter()
                     .map(|g| {
-                        // Categories are application-owned artwork: wrap the
-                        // Lotus silhouette in Silvestris's typed 32 px slot so
-                        // the host controls theme presentation and state.
-                        let image = group_icon(*g);
-                        let label = g.label();
-                        PreferencePane::new(group_id(*g), label).artwork(
-                            silvestris::icons::ConsumerArtwork::new(label, move |_, _| {
-                                gpui::img(image.clone()).size(px(prefs::ICON_SIZE))
-                            }),
-                        )
+                        let group = *g;
+                        PreferencePane::new(group_id(group), group.label())
+                            .icon(move |_, cx| category_artwork(group, cx))
                     })
                     .collect();
                 (!panes.is_empty()).then(|| PreferenceCategory::new(*label, panes))
@@ -1149,6 +1221,34 @@ fn subgroup_label(subgroup: &str) -> String {
 mod tests {
     use super::*;
     use gpui::{Focusable, TestAppContext};
+
+    #[test]
+    fn every_category_artwork_paints_in_every_theme() {
+        struct Matrix;
+        impl Render for Matrix {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().flex().children(
+                    Group::ALL
+                        .into_iter()
+                        .map(|group| category_artwork(group, cx)),
+                )
+            }
+        }
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let (_, cx) = app.add_window_view(|_, _| Matrix);
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+        }
+    }
 
     #[test]
     fn host_locations_read_as_paths_and_handles() {
