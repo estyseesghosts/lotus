@@ -15,6 +15,12 @@ These rules apply to both chat responses, and to written documentation.
 - **Think critically.** Challenge incorrect assumptions, identify tradeoffs, and explain disagreements without hedging unnecessarily.
 - **Prioritize substance.** Every sentence should contribute useful information. If removing it changes nothing, remove it.
 
+## Rust style
+
+Follow the [Google Rust Style Guide](https://google.github.io/styleguide/rustguide.html)
+for Rust changes. The rules above stay authoritative where they are more
+project-specific.
+
 ## Truth and Citations 
 
 You are encouraged to come up with creative solutions for the obscure and arcane problems you might face while working in this folder. This does not mean you just throw shit at the wall to see what sticks. Every decision you make, every change you write, you must be able to justify that decision against a citation - either a line from a source file, the project documentation provided to you, or otherwise. Do not pull shit out of your ass.
