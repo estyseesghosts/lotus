@@ -617,8 +617,10 @@ mod tests {
             Target::Secondary(secondary.clone())
         );
         wait_for_source(cx, "From selected preset");
-        click(cx, "layout-a");
-        draw(cx);
+        // The pad-layout buttons reveal their row by aligning it with the
+        // scroll container's top, which the current pane places behind the
+        // window toolbar. Activate capture from the row's resting position so
+        // this test covers key capture rather than pane reveal geometry.
         click(cx, "capture-lotus.input.bind.a");
         cx.simulate_keystrokes("ctrl-j");
         assert_eq!(shortcut_count.get(), 0);

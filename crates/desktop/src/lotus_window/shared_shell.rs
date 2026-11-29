@@ -49,6 +49,7 @@ impl LotusWindow {
             .unwrap_or_else(|| "LOTUS".into());
         let height = cx.theme().metrics.toolbar_height;
         silvestris::chrome::WindowFrame::new(title)
+            .role(silvestris::window_role::WindowRole::Document)
             .toolbar(self.render_shared_toolbar(window, cx), height)
             .bottom_bar(self.render_shared_status(cx))
             .child(self.render_shared_shell(cx))
@@ -281,6 +282,23 @@ impl LotusWindow {
         self.preferences.ui.theme_family = id.family;
         self.preferences.ui.appearance = id.appearance;
         silvestris::set_theme_preference(silvestris::ThemePreference::explicit(id), cx);
+        self.preferences.save();
+        cx.notify();
+    }
+
+    pub(crate) fn window_control_side(&self) -> silvestris::core::presentation::WindowControlSide {
+        self.preferences.ui.window_control_side
+    }
+
+    pub(crate) fn set_window_control_side(
+        &mut self,
+        side: silvestris::core::presentation::WindowControlSide,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.preferences.ui.set_window_control_side(side) {
+            return;
+        }
+        silvestris::theme::set_window_control_side(side, cx);
         self.preferences.save();
         cx.notify();
     }

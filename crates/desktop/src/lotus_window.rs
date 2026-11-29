@@ -1192,6 +1192,15 @@ impl LotusWindow {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The confirmation sheet is keyboard-modal. In particular, Escape must
+        // reach its alert handler instead of Lotus's root key handler, which
+        // would move focus back to the workspace before the sheet can cancel.
+        #[cfg(feature = "silvestris-ui")]
+        {
+            if self.shared_commands.has_confirmation() {
+                return;
+            }
+        }
         let modifiers = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
         if modifiers.control && modifiers.shift && self.split() && self.split_shortcut(key) {

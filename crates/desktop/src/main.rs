@@ -150,12 +150,16 @@ fn main() {
         let options = {
             #[cfg(feature = "silvestris-ui")]
             {
-                silvestris::chrome::window_options(
+                let mut options = silvestris::window_role::role_options(
+                    silvestris::window_role::WindowRole::Document,
                     "LOTUS",
                     bounds,
-                    gpui::size(gpui::px(720.), gpui::px(560.)),
                     cx,
-                )
+                );
+                // Role options use a generic minimum; Lotus's main window has
+                // a larger measured minimum that must survive role adoption.
+                options.window_min_size = Some(gpui::size(gpui::px(720.), gpui::px(560.)));
+                options
             }
             #[cfg(not(feature = "silvestris-ui"))]
             {

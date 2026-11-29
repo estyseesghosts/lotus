@@ -8,10 +8,9 @@ use silvestris::core::command::{CommandDescriptor, CommandId, MenuEntry, MenuMod
 use silvestris::menu::PopupMenu;
 use silvestris::ActiveTheme;
 
-/// Key context of the main window's command scope. Text fields keep their
-/// own editing keys (silvestris commands.md).
+/// Key context of the main window's command scope. Silvestris adds its own
+/// text-editing exclusion to this context (silvestris commands.md).
 pub(super) const COMMAND_CONTEXT: &str = "LotusCommands";
-const BINDING_PREDICATE: &str = "LotusCommands && !SilvestrisTextField";
 
 pub(super) struct SharedCommands {
     pub registry: Entity<CommandRegistry>,
@@ -294,6 +293,10 @@ impl SharedCommands {
             confirmation: None,
         }
     }
+
+    pub(super) fn has_confirmation(&self) -> bool {
+        self.confirmation.is_some()
+    }
 }
 
 impl LotusWindow {
@@ -407,8 +410,10 @@ impl LotusWindow {
             // Space/period (reserved keys) stay with the root key handler, which
             // acts only while the window itself is focused so a focused control
             // keeps Space (key_down; lotus_input::layout::RESERVED_KEYS).
+            // Silvestris isolates the whole text-editing family from bindings;
+            // Lotus only supplies its application context.
             let bindings = registry.read(cx).bindings_where(
-                BINDING_PREDICATE,
+                COMMAND_CONTEXT,
                 |d| !d.id.as_str().starts_with("session."),
                 cx,
             );
@@ -439,6 +444,12 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A confirmation sheet owns the keyboard until it closes. Silvestris's
+        // modal routing is not wired for this Lotus-owned confirmation yet, so
+        // keep the consumer-side guard at command dispatch.
+        if self.shared_commands.confirmation.is_some() {
+            return;
+        }
         if !command.descriptor(self).enabled {
             return;
         }
@@ -531,6 +542,9 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.shared_commands.confirmation.is_some() {
+            return;
+        }
         if !command.descriptor(self, target).enabled {
             return;
         }

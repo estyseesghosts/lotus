@@ -138,7 +138,12 @@ pub fn open(
         let bounds = saved
             .map(|b| Bounds::new(b.origin, size))
             .unwrap_or_else(|| Bounds::centered(None, size, cx));
-        silvestris::chrome::fixed_window_options(shared::OVERVIEW_TITLE, bounds, cx)
+        silvestris::window_role::role_options(
+            silvestris::window_role::WindowRole::Preferences,
+            shared::OVERVIEW_TITLE,
+            bounds,
+            cx,
+        )
     };
     #[cfg(not(feature = "silvestris-ui"))]
     let options = WindowOptions {
@@ -243,6 +248,14 @@ pub struct SettingsWindow {
     presets: Vec<String>,
     #[cfg(feature = "silvestris-ui")]
     binding_editor: bindings::Editor,
+    /// Bridge from `WindowControlsSetting`'s callback, which has no `App`, to
+    /// the Lotus setter. The callback never touches storage itself.
+    #[cfg(feature = "silvestris-ui")]
+    control_side_tx:
+        tokio::sync::mpsc::UnboundedSender<silvestris::core::presentation::WindowControlSide>,
+    #[cfg(feature = "silvestris-ui")]
+    control_side_rx:
+        tokio::sync::mpsc::UnboundedReceiver<silvestris::core::presentation::WindowControlSide>,
 }
 
 impl SettingsWindow {
@@ -292,6 +305,8 @@ impl SettingsWindow {
             }
         })
         .detach();
+        #[cfg(feature = "silvestris-ui")]
+        let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut view = Self {
             lotus,
             host,
@@ -312,6 +327,10 @@ impl SettingsWindow {
             presets: Vec::new(),
             #[cfg(feature = "silvestris-ui")]
             binding_editor: bindings::Editor::default(),
+            #[cfg(feature = "silvestris-ui")]
+            control_side_tx,
+            #[cfg(feature = "silvestris-ui")]
+            control_side_rx,
         };
         #[cfg(feature = "silvestris-ui")]
         {
@@ -321,6 +340,24 @@ impl SettingsWindow {
         }
         view.refresh(cx);
         view
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    fn drain_control_side(&mut self, cx: &mut Context<Self>) {
+        while let Ok(side) = self.control_side_rx.try_recv() {
+            self.apply_window_control_side(side, cx);
+        }
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    fn apply_window_control_side(
+        &mut self,
+        side: silvestris::core::presentation::WindowControlSide,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self
+            .lotus
+            .update(cx, |view, cx| view.set_window_control_side(side, cx));
     }
 
     fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
@@ -904,7 +941,10 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "silvestris-ui")]
-        return self.render_preferences(_window, cx);
+        {
+            self.drain_control_side(cx);
+            self.render_preferences(_window, cx)
+        }
         #[cfg(not(feature = "silvestris-ui"))]
         self.render_legacy(cx)
     }
@@ -1405,7 +1445,7 @@ mod tests {
     #[test]
     fn appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows() {
         use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
-        use silvestris::{ActiveTheme, ThemeId, ThemePreference};
+        use silvestris::{ActiveTheme, ThemeFamily, ThemeId, ThemePreference};
         fn draw(cx: &mut VisualTestContext) {
             cx.run_until_parked();
             cx.update(|window, cx| {
@@ -1430,6 +1470,7 @@ mod tests {
             .expect("overview icon");
         cx.simulate_click(general.center(), Modifiers::default());
         draw(cx);
+
         let mut main_cx = VisualTestContext::from_window(main_handle, &cx.cx);
         let workspace = main_cx.debug_bounds("shell-workspace").unwrap();
         for (selector, expected) in [
@@ -1466,7 +1507,15 @@ mod tests {
                 px(metrics.titlebar_height + metrics.toolbar_height)
             );
             assert_eq!(bounds.bottom(), px(880. - metrics.bottom_bar_height));
-            assert!(cx.debug_bounds("appearance-style").is_some());
+            let style = if expected.family == ThemeFamily::Geist {
+                "segment-geist"
+            } else {
+                "segment-aqua"
+            };
+            assert!(
+                cx.debug_bounds(style).is_some(),
+                "{expected:?} lost the appearance control"
+            );
         }
     }
 

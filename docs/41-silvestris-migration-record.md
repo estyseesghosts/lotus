@@ -44,6 +44,34 @@ snapshot of the same revision as release material under
 `vendor/silvestris/` in the source ZIP. That snapshot is generated from the
 pin, not edited in place, and is never used as a Cargo path dependency.
 
+## Compatibility edits
+
+The clean target compiles against every Lotus call site without local API
+shims. The only Task 2 source edit is in
+`crates/desktop/src/lotus_window/shared_commands.rs`: the stale
+`LotusCommands && !SilvestrisTextField` predicate is replaced by the
+application context `LotusCommands`, so Silvestris owns text-editing isolation
+for its whole text-control family. Command IDs, shortcuts, reserved-key
+handling and Settings bounds policy are unchanged.
+
+## Presentation and geometry decisions
+
+* Typography comes only from the active theme through `theme::from_theme`.
+  Geist resolves `GEIST_SANS`/`GEIST_MONO`; Aqua keeps Lato/Source Code Pro.
+  The fixed Lotus palette is rollback-only and no longer claims to describe
+  current Geist. Package staging copies every font notice in the pinned
+  Silvestris manifest, including Geist Sans OFL.
+* Window-control side is one Lotus-owned `WindowControlSide` preference in the
+  `silvestris` metadata object. It defaults to `Right`, survives an Aqua
+  interval and restart, is applied at startup through Silvestris runtime state,
+  and is exposed by `WindowControlsSetting` in Global → General. The control
+  reports a choice; it never writes storage.
+* Main, Settings, Investigations, Regression History and Record Test use
+  explicit window roles with matching `WindowFrame` roles. Main and the three
+  secondary windows keep their existing default and minimum sizes over the
+  generic role minimum. Settings keeps origin-only persistence and
+  content-driven size. Windows `ensure_visible` is unchanged.
+
 ## Style reference
 
 Rust changes follow the

@@ -82,6 +82,9 @@ pub struct SharedUiPreferences {
     pub inspector_panel: String,
     pub theme_family: silvestris::ThemeFamily,
     pub appearance: silvestris::Appearance,
+    /// Geist window-control placement. Defaults to `Right` and is ignored by
+    /// Aqua, so it survives an Aqua interval without changing Aqua chrome.
+    pub window_control_side: silvestris::core::presentation::WindowControlSide,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -95,6 +98,7 @@ impl Default for SharedUiPreferences {
             inspector_panel: "cpu".into(),
             theme_family: silvestris::ThemeId::AQUA_LIGHT.family,
             appearance: silvestris::ThemeId::AQUA_LIGHT.appearance,
+            window_control_side: silvestris::core::presentation::WindowControlSide::default(),
             extra: Default::default(),
         }
     }
@@ -104,6 +108,19 @@ impl Default for SharedUiPreferences {
 impl SharedUiPreferences {
     pub fn theme_id(&self) -> silvestris::ThemeId {
         silvestris::ThemeId::new(self.theme_family, self.appearance)
+    }
+
+    /// Returns `true` only when the stored value changed, so callers can apply
+    /// runtime state and save once without a storage feedback loop.
+    pub fn set_window_control_side(
+        &mut self,
+        side: silvestris::core::presentation::WindowControlSide,
+    ) -> bool {
+        if self.window_control_side == side {
+            return false;
+        }
+        self.window_control_side = side;
+        true
     }
 }
 
@@ -338,6 +355,43 @@ mod tests {
                 (333., 511.)
             );
         }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn window_control_side_defaults_right_and_round_trips_independently() {
+        use silvestris::core::presentation::WindowControlSide;
+        let dir = test_directory("window-side");
+        let path = dir.join("desktop.json");
+        std::fs::write(&path, r#"{"silvestris":{"future":true}}"#).unwrap();
+        let mut store = Store::load(Some(path.clone()));
+        assert_eq!(store.ui.window_control_side, WindowControlSide::Right);
+        assert_eq!(store.ui.theme_id(), silvestris::ThemeId::AQUA_LIGHT);
+        assert!(store.ui.set_window_control_side(WindowControlSide::Left));
+        assert!(!store.ui.set_window_control_side(WindowControlSide::Left));
+        store.ui.theme_family = silvestris::ThemeFamily::Geist;
+        store.save();
+        let loaded = Store::load(Some(path.clone()));
+        assert_eq!(loaded.ui.window_control_side, WindowControlSide::Left);
+        assert_eq!(loaded.ui.theme_family, silvestris::ThemeFamily::Geist);
+        assert_eq!(loaded.ui.extra["future"], serde_json::json!(true));
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn invalid_window_control_side_never_overwrites_the_file() {
+        let dir = test_directory("window-side-invalid");
+        let path = dir.join("desktop.json");
+        let text = r#"{"silvestris":{"window_control_side":"middle"}}"#;
+        std::fs::write(&path, text).unwrap();
+        let store = Store::load(Some(path.clone()));
+        assert!(store.path.is_none(), "invalid side must disable saving");
+        store.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }

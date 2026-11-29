@@ -30,8 +30,13 @@ pub fn open(cx: &mut App, host: Arc<Supervisor>, runtime: tokio::runtime::Handle
         }
     }
     let bounds = Bounds::centered(None, size(px(720.), px(640.)), cx);
-    let options =
-        silvestris::chrome::window_options("Record Test", bounds, size(px(520.), px(440.)), cx);
+    let mut options = silvestris::window_role::role_options(
+        silvestris::window_role::WindowRole::Document,
+        "Record Test",
+        bounds,
+        cx,
+    );
+    options.window_min_size = Some(size(px(520.), px(440.)));
     match silvestris::chrome::open_window(options, cx, |window, cx| {
         cx.new(|cx| RecordTestWindow::new(host, runtime, session, window, cx))
     }) {
@@ -505,22 +510,26 @@ impl Render for RecordTestWindow {
                     .on_click(cx.listener(|view, _, _, cx| view.export(cx))),
             );
 
-        div()
-            .id("record-test")
-            .size_full()
-            .bg(theme.window)
-            .text_color(theme.text)
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_4()
-            .overflow_y_scroll()
-            .child(header)
-            .child(recording)
-            .child(checkpoint)
-            .child(marks)
-            .child(export)
-            .child(self.status.clone())
+        silvestris::chrome::WindowFrame::new("Record Test")
+            .role(silvestris::window_role::WindowRole::Document)
+            .child(
+                div()
+                    .id("record-test")
+                    .size_full()
+                    .bg(theme.window)
+                    .text_color(theme.text)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_4()
+                    .overflow_y_scroll()
+                    .child(header)
+                    .child(recording)
+                    .child(checkpoint)
+                    .child(marks)
+                    .child(export)
+                    .child(self.status.clone()),
+            )
     }
 }
 

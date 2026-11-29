@@ -6,7 +6,11 @@ pub fn initialize(initial_theme: Option<silvestris::ThemeId>, cx: &mut App) -> R
     let store = crate::preferences::Store::load(crate::preferences::default_path());
     let theme = initial_theme.unwrap_or_else(|| store.ui.theme_id());
     silvestris::init(silvestris::ThemePreference::explicit(theme), cx)
-        .map_err(|error| format!("{error:#}"))
+        .map_err(|error| format!("{error:#}"))?;
+    // The side is a consumer preference, not part of the theme: reapply it
+    // after init so a saved Geist choice survives restarts and Aqua intervals.
+    silvestris::theme::set_window_control_side(store.ui.window_control_side, cx);
+    Ok(())
 }
 
 pub fn parse_theme(value: &str) -> Option<silvestris::ThemeId> {
@@ -28,28 +32,5 @@ mod tests {
             assert_eq!(super::parse_theme(arg), Some(expected));
         }
         assert_eq!(super::parse_theme("unknown"), None);
-    }
-    #[test]
-    fn geist_dark_matches_legacy_surfaces_and_diagnostics() {
-        let theme = crate::theme::legacy();
-        let shared = silvestris::core::theme(silvestris::ThemeId::GEIST_DARK);
-        assert_eq!(theme.font, shared.type_.ui);
-        assert_eq!(theme.mono, shared.type_.mono);
-        for (new, old) in [
-            (shared.colors.canvas, theme.canvas),
-            (shared.colors.sidebar, theme.panel),
-            (shared.colors.divider, theme.border),
-            (shared.colors.text, theme.text),
-            (shared.colors.text_secondary, theme.text_secondary),
-            (shared.colors.info, theme.info),
-            (shared.colors.success, theme.success),
-            (shared.colors.warning, theme.warning),
-            (shared.colors.error, theme.error),
-        ] {
-            assert_eq!(
-                gpui::rgb((u32::from(new.r) << 16) | (u32::from(new.g) << 8) | u32::from(new.b)),
-                old
-            );
-        }
     }
 }

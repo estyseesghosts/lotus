@@ -23,12 +23,13 @@ pub fn open(cx: &mut App, root: PathBuf) {
         }
     }
     let bounds = Bounds::centered(None, size(px(880.), px(570.)), cx);
-    let options = silvestris::chrome::window_options(
+    let mut options = silvestris::window_role::role_options(
+        silvestris::window_role::WindowRole::Document,
         "Regression History",
         bounds,
-        size(px(600.), px(390.)),
         cx,
     );
+    options.window_min_size = Some(size(px(600.), px(390.)));
     match silvestris::chrome::open_window(options, cx, |_, cx| {
         cx.new(|cx| {
             let mut view = RegressionWindow {
@@ -288,27 +289,31 @@ impl Render for RegressionWindow {
         } else if self.entries.is_empty() {
             details = details.child("No completed regression suites in this host's history.");
         }
-        div()
-            .size_full()
-            .bg(theme.window)
-            .text_color(theme.text)
-            .flex()
-            .gap_4()
-            .p_4()
+        silvestris::chrome::WindowFrame::new("Regression History")
+            .role(silvestris::window_role::WindowRole::Document)
             .child(
                 div()
-                    .w(px(255.))
-                    .min_h_0()
+                    .size_full()
+                    .bg(theme.window)
+                    .text_color(theme.text)
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .gap_4()
+                    .p_4()
                     .child(
-                        Button::new("regression-refresh", "Refresh")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
+                        div()
+                            .w(px(255.))
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                Button::new("regression-refresh", "Refresh")
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
+                            )
+                            .child(list),
                     )
-                    .child(list),
+                    .child(details),
             )
-            .child(details)
     }
 }

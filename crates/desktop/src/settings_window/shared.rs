@@ -12,7 +12,7 @@ use silvestris::controls::{
     TextField, TextFieldEvent,
 };
 use silvestris::preferences::{
-    self as prefs, Form, FormRow, Navigation, PreferenceCategory, PreferencePane,
+    self as prefs, Form, FormRow, FormRowLayout, Navigation, PreferenceCategory, PreferencePane,
     PreferencesNavigator, PreferencesOverview, PreferencesToolbar, TabView,
 };
 use silvestris::ActiveTheme;
@@ -424,7 +424,7 @@ impl SettingsWindow {
             .title(&self.categories(), OVERVIEW_TITLE);
         let height = cx.theme().metrics.toolbar_height;
         silvestris::chrome::WindowFrame::new(title)
-            .fixed_size()
+            .role(silvestris::window_role::WindowRole::Preferences)
             .toolbar(toolbar, height)
             .child(
                 div()
@@ -709,6 +709,11 @@ impl SettingsWindow {
             .unwrap_or(ThemeId::GEIST_DARK);
         let family_owner = self.lotus.clone();
         let appearance_owner = self.lotus.clone();
+        let side = self
+            .lotus
+            .read_with(cx, |view, _| view.window_control_side())
+            .unwrap_or_default();
+        let side_sender = self.control_side_tx.clone();
         vec![
             FormRow::new(
                 "Style",
@@ -758,6 +763,14 @@ impl SettingsWindow {
                 }),
             )
             .id("appearance-mode"),
+            FormRow::new(
+                "Window controls",
+                silvestris::prefs::WindowControlsSetting::new(side, move |side| {
+                    let _ = side_sender.send(side);
+                }),
+            )
+            .layout(FormRowLayout::Compact)
+            .id("appearance-window-controls"),
         ]
     }
 

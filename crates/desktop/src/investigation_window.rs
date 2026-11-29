@@ -27,8 +27,14 @@ pub fn open(cx: &mut App, host: Arc<Supervisor>, target: Option<SessionReference
         }
     }
     let bounds = Bounds::centered(None, size(px(740.), px(540.)), cx);
-    let options =
-        silvestris::chrome::window_options("Investigations", bounds, size(px(560.), px(380.)), cx);
+    let mut options = silvestris::window_role::role_options(
+        silvestris::window_role::WindowRole::Document,
+        "Investigations",
+        bounds,
+        cx,
+    );
+    // The generic role minimum is smaller than this window's measured minimum.
+    options.window_min_size = Some(size(px(560.), px(380.)));
     match silvestris::chrome::open_window(options, cx, |window, cx| {
         cx.new(|cx| InvestigationWindow::new(host, target, window, cx))
     }) {
@@ -299,37 +305,45 @@ impl Render for InvestigationWindow {
             .child(self.next_steps.clone())
             .child(controls)
             .child(self.status.clone());
-        div()
-            .size_full()
-            .bg(theme.window)
-            .text_color(theme.text)
-            .flex()
-            .gap_4()
-            .p_4()
+        silvestris::chrome::WindowFrame::new("Investigations")
+            .role(silvestris::window_role::WindowRole::Document)
             .child(
                 div()
-                    .w(px(220.))
-                    .min_h_0()
+                    .size_full()
+                    .bg(theme.window)
+                    .text_color(theme.text)
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .gap_4()
+                    .p_4()
                     .child(
                         div()
+                            .w(px(220.))
+                            .min_h_0()
                             .flex()
+                            .flex_col()
                             .gap_2()
                             .child(
-                                Button::new("investigation-new", "New")
-                                    .disabled(!editable)
-                                    .on_click(cx.listener(|view, _, _, cx| view.edit(None, cx))),
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("investigation-new", "New")
+                                            .disabled(!editable)
+                                            .on_click(
+                                                cx.listener(|view, _, _, cx| view.edit(None, cx)),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("investigation-refresh", "Refresh list")
+                                            .disabled(!ready)
+                                            .on_click(
+                                                cx.listener(|view, _, _, cx| view.refresh(cx)),
+                                            ),
+                                    ),
                             )
-                            .child(
-                                Button::new("investigation-refresh", "Refresh list")
-                                    .disabled(!ready)
-                                    .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
-                            ),
+                            .child(list),
                     )
-                    .child(list),
+                    .child(details),
             )
-            .child(details)
     }
 }

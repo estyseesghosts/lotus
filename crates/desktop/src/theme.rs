@@ -1,6 +1,9 @@
-//! Lotus-owned semantic palette adapter. Resolved per render from Silvestris
-//! tokens (#121/#126/#138); default builds retain the original Geist palette.
-use gpui::{rgb, App, Rgba};
+//! Lotus-owned semantic palette adapter. The default build resolves every
+//! render from the active Silvestris theme; only the rollback renderer keeps a
+//! fixed Lotus-owned palette.
+#[cfg(not(feature = "silvestris-ui"))]
+use gpui::rgb;
+use gpui::{App, Rgba};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
@@ -25,7 +28,9 @@ pub struct Palette {
     pub mono: &'static str,
 }
 
-/// Pre-adoption colours, for the rollback renderer and baseline comparisons.
+/// Fixed pre-adoption palette. The rollback renderer keeps this contract; it
+/// is not a claim about the current Silvestris presentation.
+#[cfg(not(feature = "silvestris-ui"))]
 pub fn legacy() -> Palette {
     Palette {
         canvas: rgb(0x000000),
@@ -45,14 +50,8 @@ pub fn legacy() -> Palette {
         primary_fill: rgb(0xededed),
         primary_text: rgb(0x000000),
         ui_size: 14.,
-        #[cfg(not(feature = "silvestris-ui"))]
         font: "Segoe UI",
-        #[cfg(feature = "silvestris-ui")]
-        font: silvestris::core::fonts::INTER,
-        #[cfg(not(feature = "silvestris-ui"))]
         mono: "Consolas",
-        #[cfg(feature = "silvestris-ui")]
-        mono: silvestris::core::fonts::GEIST_MONO,
     }
 }
 
@@ -125,21 +124,42 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
     #[test]
-    fn light_ui_text_never_inherits_the_dark_preview_canvas() {
+    fn every_theme_takes_typography_directly_from_the_active_theme() {
+        use silvestris::core::fonts::{GEIST_MONO, GEIST_SANS, INTER, LATO, SOURCE_CODE_PRO};
         for id in silvestris::ThemeId::ALL {
             let theme = silvestris::core::theme(id);
             let palette = from_theme(&theme);
+            assert_eq!(palette.font, theme.type_.ui, "{id:?} UI font");
+            assert_eq!(palette.mono, theme.type_.mono, "{id:?} mono font");
+            assert_eq!(palette.ui_size, theme.type_.size_regular, "{id:?} UI size");
+            let (ui, mono) = if id.family == silvestris::ThemeFamily::Geist {
+                (GEIST_SANS, GEIST_MONO)
+            } else {
+                (LATO, SOURCE_CODE_PRO)
+            };
+            assert_eq!(palette.font, ui, "{id:?} must not fall back to Inter");
+            assert_eq!(palette.mono, mono, "{id:?} must use its family's mono");
+            assert_ne!(palette.font, INTER, "{id:?} resolved Inter");
+        }
+    }
+
+    #[test]
+    fn every_theme_keeps_text_readable_on_lotus_surfaces() {
+        for id in silvestris::ThemeId::ALL {
+            let palette = from_theme(&silvestris::core::theme(id));
             for background in [palette.window, palette.panel] {
-                assert!(contrast(palette.text, background) >= 4.5, "{id:?}");
-                assert!(contrast(palette.text_muted, background) >= 4.5, "{id:?}");
+                assert!(
+                    contrast(palette.text, background) >= 4.5,
+                    "{id:?} body text lost contrast"
+                );
+                assert!(
+                    contrast(palette.text_muted, background) >= 4.5,
+                    "{id:?} secondary text lost contrast"
+                );
             }
             assert!(
                 contrast(palette.primary_text, palette.primary_fill) >= 4.5,
-                "{id:?}"
-            );
-            assert_eq!(
-                (palette.font, palette.mono),
-                (theme.type_.ui, theme.type_.mono)
+                "{id:?} primary action text lost contrast"
             );
         }
     }
