@@ -4,7 +4,7 @@ use super::shared_commands::GlobalCommand;
 use super::*;
 use gpui::App;
 use silvestris::command::CommandButton;
-use silvestris::controls::{Button, ButtonStyle, ControlSize};
+use silvestris::controls::Button;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
 use silvestris::shell::{Shell, ShellContent};
 
@@ -54,73 +54,13 @@ impl LotusWindow {
             .debug_selector(|| "lotus-unified-toolbar".into())
             .size_full()
             .child(toolbar);
+        let status = shared_status::status(self, cx);
         silvestris::chrome::WindowFrame::new(title)
             .role(silvestris::window_role::WindowRole::Document)
             .toolbar(toolbar, height)
-            .bottom_bar(self.render_shared_status(cx))
+            .bottom_bar_component(status, cx)
             .child(self.render_shared_shell(cx))
             .into_any_element()
-    }
-
-    fn render_shared_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        let mcp = match self.mcp {
-            McpLink::Attached => "MCP attached",
-            #[cfg(windows)]
-            McpLink::Shared => "Shared MCP ready",
-            McpLink::Closed => "MCP disconnected",
-            McpLink::Off => "MCP off",
-        };
-        let host = if self.controller.is_none() {
-            "No host connected"
-        } else if self.control {
-            "Control enabled"
-        } else {
-            "Read-only host"
-        };
-        let session = self
-            .selected_summary()
-            .filter(|summary| !self.split() && summary.info.asset.is_some());
-        let figures = session.map(|summary| gauges::gauges(theme, &summary.telemetry));
-        div()
-            .id("lotus-status")
-            .debug_selector(|| "lotus-status".into())
-            .size_full()
-            .flex()
-            .items_center()
-            .px(px(12.))
-            .pr(px(26.))
-            .gap(px(10.))
-            .text_size(px(11.))
-            .text_color(theme.text_secondary)
-            .child(format!(
-                "{} session{}",
-                self.sessions.len(),
-                if self.sessions.len() == 1 { "" } else { "s" }
-            ))
-            .child(div().flex_1().min_w_0().truncate().child(host))
-            .children(
-                figures
-                    .into_iter()
-                    .flatten()
-                    .take(3)
-                    .enumerate()
-                    .map(|(index, gauge)| status_value(index, gauge, cx)),
-            )
-            .child(mcp)
-            .when(session.is_some(), |bar| {
-                bar.child(
-                    Button::new("telemetry-details", "Details")
-                        .style(ButtonStyle::Textured)
-                        .size(ControlSize::Mini)
-                        .selected(self.gauges_expanded)
-                        .tooltip("Show or hide session telemetry")
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.gauges_expanded = !view.gauges_expanded;
-                            cx.notify();
-                        })),
-                )
-            })
     }
 
     pub(super) fn render_telemetry_details(
