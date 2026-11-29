@@ -17,7 +17,7 @@ Final gate run on Windows 11, GNU host, 2026-11-29.
 | --- | --- |
 | `cargo fmt --all -- --check` | pass |
 | `cargo clippy --locked -p lotus-desktop --all-targets -- -D warnings` | pass |
-| `cargo test --locked -p lotus-desktop --lib` | 109 passed, 0 failed, 1 ignored |
+| `cargo test --locked -p lotus-desktop --lib` | 116 passed, 0 failed, 1 ignored |
 | `cargo build --locked -p lotus-desktop` | pass |
 | `cargo build --locked -p lotus-desktop --no-default-features --features wgi` | pass |
 | `pwsh scripts/verify-pins.ps1` | pass (one GPUI rev, exact Silvestris rev) |
@@ -25,17 +25,29 @@ Final gate run on Windows 11, GNU host, 2026-11-29.
 | `python tests/test_settings_window.py <exe> <worker> <fresh dir>` | pass (Ctrl+, x3, Esc, origin restore, WM_CLOSE) |
 | `python tests/test_window_visible.py <exe>` | pass (hidden-start window is visible) |
 
-The full desktop suite includes GPUI mock tests for all four themes: toolbar
-reachability and overflow geometry, bottom-bar/chrome boundaries, window
+The full desktop suite includes GPUI mock tests for all four themes:
+direct command availability at 1280 px, measured overflow activation at the
+minimum width (a hidden command is invoked through the overflow menu and must
+reach the same registry handler), priority order (essential commands stay
+direct while Zoom/Screens spill first), bottom-bar/chrome boundaries, window
 control persistence, `PreferencesHost` navigation/pane content, Settings
-search and target scope, typed artwork painting, Open-panel target
-revalidation, and guest-key isolation for focused text and controls.
+search and target scope, typed artwork painting, and guest-key isolation for
+focused text, controls and toolbar buttons.
 
-A Linux cross-check was attempted with
-`cargo check --locked -p lotus-desktop --target x86_64-unknown-linux-gnu`;
-it could not run because `x86_64-linux-gnu-gcc` is not installed in this
-environment. Linux AppImage packaging and macOS native caption behaviour
-therefore remain unverified here. The Windows package path is unchanged by
+Task 11 adds `MemoryProvider` Open-panel acceptance tests at the exact pin:
+all three views (Icons/List/Columns) selectable from the toolbar with one
+shared selection, the 560×360 minimum keeping the toolbar and button row
+inside the content area, cancellation never accepting a selection, and the
+last-used view restored from a `PanelStateStore` on the next invocation.
+Lotus's own stale-target rule is a named helper (`open_target_is_current`)
+tested against replaced id, creation time, epoch, stopped state and missing
+sessions so a delayed modal result cannot retarget a new guest.
+
+A Linux cross-check from Windows with
+`cargo check --locked -p lotus-desktop --target x86_64-unknown-linux-gnu`
+could not run because `x86_64-linux-gnu-gcc` is not installed on the Windows
+host. Linux AppImage packaging and macOS native caption behaviour therefore
+remain unverified here. The Windows package path is unchanged by
 this migration other than the pinned source snapshot and the `std-fs`
 feature; the source archive is generated from the clean checkout by
 `scripts/archive-source.py` and was verified to contain the pinned fonts and
