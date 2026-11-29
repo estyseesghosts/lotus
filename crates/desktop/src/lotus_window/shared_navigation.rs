@@ -1,6 +1,7 @@
 //! Staged source-list composition. The generic list owns navigation input;
 //! Lotus retains worker/card actions and the original SessionDrag payload.
 use super::*;
+use crate::command_glyph::CommandGlyph;
 use crate::navigation::{Navigation, SessionTarget, Target as NavigationTarget};
 use silvestris::controls::{Button, ButtonStyle, ControlSize, SourceList, SourceListEvent};
 use silvestris::core::source_list::SourceRow;
@@ -25,12 +26,17 @@ enum SourceAction {
 struct RowAction {
     key: &'static str,
     label: &'static str,
-    icon: Icon,
+    icon: CommandGlyph,
     action: SourceAction,
 }
 
 impl RowAction {
-    fn new(key: &'static str, label: &'static str, icon: Icon, action: SourceAction) -> Self {
+    fn new(
+        key: &'static str,
+        label: &'static str,
+        icon: CommandGlyph,
+        action: SourceAction,
+    ) -> Self {
         Self {
             key,
             label,
@@ -246,14 +252,14 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "settings",
                 "Card Settings",
-                Icon::Gear,
+                CommandGlyph::Domain(Icon::Gear),
                 SourceAction::Settings(card.clone()),
             ));
             if self.control {
                 actions.push(RowAction::new(
                     "start",
                     "Start Primary Session",
-                    Icon::Play,
+                    CommandGlyph::Domain(Icon::Play),
                     SourceAction::Start(card.clone()),
                 ));
             }
@@ -269,14 +275,14 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "settings",
                 "Card Settings",
-                Icon::Gear,
+                CommandGlyph::Domain(Icon::Gear),
                 SourceAction::Settings(card.clone()),
             ));
             if self.control {
                 actions.push(RowAction::new(
                     "fork",
                     "Create Secondary from Card",
-                    Icon::Plus,
+                    CommandGlyph::Add,
                     SourceAction::Fork {
                         expected: expected.clone(),
                         card: card.clone(),
@@ -289,7 +295,7 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "tile",
                 "Show Beside the Current View",
-                Icon::SideBySide,
+                CommandGlyph::Domain(Icon::SideBySide),
                 SourceAction::Tile {
                     expected: expected.clone(),
                     revision: self.workspace.revision,
@@ -306,7 +312,7 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "stop",
                 label,
-                Icon::Close,
+                CommandGlyph::Stop,
                 SourceAction::Stop(expected),
             ));
         }
@@ -373,7 +379,10 @@ impl LotusWindow {
     }
 
     fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<Self>) -> AnyElement {
+        use silvestris::ActiveTheme;
+
         let theme = theme::palette(cx);
+        let family = cx.theme().id.family;
         let mut container = div()
             .debug_selector(|| format!("source-actions-{}", row.id))
             .flex()
@@ -390,7 +399,7 @@ impl LotusWindow {
                 Button::new(id, action.label)
                     .style(ButtonStyle::Gradient)
                     .size(ControlSize::Small)
-                    .icon(move |ink| icon(action.icon, 12.0, ink))
+                    .icon(move |ink| action.icon.element(family, ink, 12.0))
                     .when(!self.has_confirmation(), |button| {
                         button.tooltip(action.label)
                     })

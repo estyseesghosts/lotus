@@ -4,6 +4,8 @@
 //! worker: it renders owned snapshots the controller publishes, and sends
 //! commands the same supervisor methods MCP uses.
 
+#[cfg(feature = "silvestris-ui")]
+mod command_glyph;
 #[doc(hidden)]
 pub mod debugger_coverage;
 #[cfg(feature = "silvestris-ui")]

@@ -109,6 +109,77 @@ mod tests {
         });
     }
 
+    /// Icon/theme matrix for the actual Lotus toolbar. The framework owns the
+    /// 19 px template glyph and the explicit label of each command item; this
+    /// test proves the items mount in all four themes, that a disabled command
+    /// stays inert, and that the toggle's checked state is live.
+    #[test]
+    fn toolbar_artwork_matrix_covers_all_themes_and_states() {
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = gpui::TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+            cx.simulate_resize(size(px(1280.), px(880.)));
+            draw(cx);
+
+            // Normal state: every command item, with its framework-owned glyph
+            // and external label, is mounted in each theme family.
+            for control in ALL {
+                assert!(
+                    cx.debug_bounds(control).is_some(),
+                    "{theme:?}: missing toolbar item {control}"
+                );
+            }
+
+            let (registry, open, sidebar) = cx.update(|_, cx| {
+                let view = view.read(cx);
+                (
+                    view.shared_commands.registry.clone(),
+                    GlobalCommand::Open.id().into(),
+                    GlobalCommand::Sidebar.id().into(),
+                )
+            });
+            cx.update(|_, cx| {
+                let descriptors = registry.read(cx);
+                // No controller in this fixture: Open is disabled, Sidebar is
+                // a checked toggle. These drive the framework's state ink.
+                assert!(!descriptors.descriptors().get(&open).unwrap().enabled);
+                assert!(descriptors.descriptors().get(&sidebar).unwrap().checked);
+            });
+            let open_button = cx.debug_bounds("shared-open").expect("Open button");
+            cx.simulate_click(open_button.center(), gpui::Modifiers::default());
+            draw(cx);
+            cx.update(|_, cx| {
+                assert_eq!(
+                    view.read(cx).menu,
+                    Menu::Closed,
+                    "{theme:?}: disabled Open changed application state"
+                );
+            });
+
+            let sidebar_button = cx.debug_bounds("shared-sidebar").expect("Sidebar toggle");
+            cx.simulate_click(sidebar_button.center(), gpui::Modifiers::default());
+            draw(cx);
+            cx.update(|_, cx| {
+                assert!(
+                    !registry
+                        .read(cx)
+                        .descriptors()
+                        .get(&sidebar)
+                        .unwrap()
+                        .checked,
+                    "{theme:?}: toggle did not change checked state"
+                );
+            });
+        }
+    }
+
     /// The essential commands stay direct down to the supported minimum; the
     /// low-priority Screens command is the first to use measured overflow. An
     /// overflow activation must reach the same registry handler as the button.

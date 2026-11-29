@@ -17,7 +17,7 @@ Final gate run on Windows 11, GNU host, 2026-11-29.
 | --- | --- |
 | `cargo fmt --all -- --check` | pass |
 | `cargo clippy --locked -p lotus-desktop --all-targets -- -D warnings` | pass |
-| `cargo test --locked -p lotus-desktop --lib` | 116 passed, 0 failed, 1 ignored |
+| `cargo test --locked -p lotus-desktop --lib` | 118 passed, 0 failed, 1 ignored |
 | `cargo build --locked -p lotus-desktop` | pass |
 | `cargo build --locked -p lotus-desktop --no-default-features --features wgi` | pass |
 | `pwsh scripts/verify-pins.ps1` | pass (one GPUI rev, exact Silvestris rev) |
@@ -33,6 +33,18 @@ direct while Zoom/Screens spill first), bottom-bar/chrome boundaries, window
 control persistence, `PreferencesHost` navigation/pane content, Settings
 search and target scope, typed artwork painting, and guest-key isolation for
 focused text, controls and toolbar buttons.
+
+Task 7 adds an explicit per-variant icon inventory (`docs/44-lotus-icon-inventory.md`)
+with every call site and build context. Generic source-list row actions now
+resolve to Silvestris `TemplateImage`/`GeistCommandIcon` roles through
+`CommandGlyph`; the three Lotus-owned domain rows (card settings, primary
+start, side-by-side tiling) keep typed silhouettes because no small monochrome
+framework role names them honestly. No rollback-only `Icon` variant was
+deleted. A matrix test covers the toolbar items, disabled and checked states
+in all four themes, and a small-control test paints each generic role in both
+theme families. Packaging staging was exercised against the pinned checkout:
+44 Aqua raster masters are present and `aqua-icons.md`, `geist-icons.md` and
+the Lucide `LICENSE` are staged into the release licence directory.
 
 Task 11 adds `MemoryProvider` Open-panel acceptance tests at the exact pin:
 all three views (Icons/List/Columns) selectable from the toolbar with one

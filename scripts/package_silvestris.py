@@ -49,6 +49,22 @@ def stage(desktop, metadata, licenses):
         shutil.copy2(fonts / family["license"], notice)
     shutil.copy2(fonts / "manifest.json", destination / "fonts.json")
 
+    # The new Aqua raster masters and Geist command symbols live in the pinned
+    # dependency. Stage their provenance and licence documentation; do not copy
+    # the artwork itself into Lotus's own assets directory.
+    artwork_docs = [
+        source / "docs/aqua-icons.md",
+        source / "docs/geist-icons.md",
+        source / "crates/silvestris/icons/lucide/LICENSE",
+    ]
+    masters = sorted((source / "crates/silvestris/icons/aqua").glob("*.png"))
+    if not masters:
+        raise ValueError("Pinned Silvestris checkout has no Aqua raster masters")
+    for document in artwork_docs:
+        target = destination / document.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(document, target)
+
     assets = ROOT / "crates/desktop/assets"
     art = [assets / "lotus.png", *sorted((assets / "prefs").glob("*.svg"))]
     hashes = {}
@@ -58,4 +74,6 @@ def stage(desktop, metadata, licenses):
             raise ValueError(f"Desktop does not contain the pinned artwork: {path.name}")
         hashes[path.relative_to(assets).as_posix()] = hashlib.sha256(data).hexdigest()
     return {"revision": pins["rev"], "source": expected_source,
-            "embedded_art_sha256": hashes}
+            "embedded_art_sha256": hashes,
+            "aqua_master_count": len(masters),
+            "artwork_provenance": [path.name for path in artwork_docs]}
