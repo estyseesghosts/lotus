@@ -13,8 +13,8 @@ use gpui::{
 };
 use silvestris::chrome::WindowFrame;
 use silvestris::file_panel::{
-    FileEntry, FilePanel, FileViewMode, MemoryPanelStateStore, MemoryProvider, OpenPanel,
-    PanelOutcome,
+    FileEntry, FilePanel, FileProvider, FileViewMode, MemoryPanelStateStore, MemoryProvider,
+    OpenPanel, PanelOutcome, PlaceSection, StdFsProvider,
 };
 use silvestris::icons::Icon;
 use silvestris::{ThemeId, ThemePreference};
@@ -260,4 +260,218 @@ fn last_used_view_is_restored_for_the_same_panel_purpose() {
         FileViewMode::List,
         "the next invocation opens in the last-used view"
     );
+}
+
+/// A directory with enough files to need several icon-grid columns at the
+/// documented 560 px Open minimum.
+fn wide_provider() -> MemoryProvider {
+    let provider = MemoryProvider::new();
+    let names: Vec<FileEntry> = (0..8)
+        .map(|index| FileEntry::document(format!("file-{index}"), format!("File {index}.3dsx")))
+        .collect();
+    provider.add_location("/", "Computer", Icon::Volume, None, names);
+    provider
+}
+
+fn present_with(
+    app: &mut TestAppContext,
+    provider: MemoryProvider,
+) -> (Entity<FilePanel>, VisualTestContext) {
+    install(app);
+    let (_owner, cx) = app.add_window_view(|_, cx| Owner {
+        body: cx.new(|_| Body),
+    });
+    let owner = cx.window_handle();
+    let panel = cx.update(|window, cx| {
+        OpenPanel::new(Rc::new(provider))
+            .directory("/")
+            .title("Lotus: Open Content")
+            .can_choose_files(true)
+            .can_choose_directories(false)
+            .allows_multiple(false)
+            .begin_sheet(owner, window, cx)
+    });
+    draw(cx);
+    (panel, cx.clone())
+}
+
+#[test]
+fn icon_view_uses_multiple_columns_at_the_minimum_width() {
+    let mut app = TestAppContext::single();
+    install(&mut app);
+    let (_owner, cx) = app.add_window_view(|_, cx| Owner {
+        body: cx.new(|_| Body),
+    });
+    let owner = cx.window_handle();
+    let _panel = cx.update(|window, cx| {
+        OpenPanel::new(Rc::new(wide_provider()))
+            .directory("/")
+            .title("Lotus: Open Content")
+            .run_modal(window, cx)
+    });
+    let dialog = cx
+        .cx
+        .windows()
+        .into_iter()
+        .find(|window| *window != owner)
+        .expect("application-modal Open dialog");
+    let mut cx = VisualTestContext::from_window(dialog, &cx.cx);
+    draw(&mut cx);
+    cx.update(|window, _| window.resize(size(px(560.), px(360.))));
+    draw(&mut cx);
+    click(&mut cx, "segment-icons");
+    assert!(cx.debug_bounds("icon-grid").is_some());
+    let first = cx
+        .debug_bounds("icon-cell-file-0")
+        .expect("first icon cell");
+    let second = cx
+        .debug_bounds("icon-cell-file-1")
+        .expect("second icon cell");
+    assert_eq!(
+        first.top(),
+        second.top(),
+        "at 560 px the first two files share a row: got {first:?} and {second:?}"
+    );
+    assert!(
+        second.left() > first.left(),
+        "the second file sits in another column, not a one-column stack"
+    );
+    let browser = cx.debug_bounds("icon-grid").expect("icon grid");
+    assert!(
+        second.right() <= browser.right() + px(1.0),
+        "the second column stays inside the browser viewport"
+    );
+}
+
+#[test]
+fn navigating_deeper_in_columns_keeps_the_active_branch_visible() {
+    let mut app = TestAppContext::single();
+    let provider = MemoryProvider::new();
+    provider.add_location(
+        "/",
+        "Computer",
+        Icon::Volume,
+        None,
+        vec![FileEntry::folder("one", "One")],
+    );
+    provider.add_location(
+        "/one",
+        "One",
+        Icon::Documents,
+        Some("/".into()),
+        vec![FileEntry::folder("two", "Two")],
+    );
+    provider.add_location(
+        "/one/two",
+        "Two",
+        Icon::Documents,
+        Some("/one".into()),
+        vec![FileEntry::folder("three", "Three")],
+    );
+    provider.add_location(
+        "/one/two/three",
+        "Three",
+        Icon::Documents,
+        Some("/one/two".into()),
+        vec![FileEntry::document("leaf", "leaf.3dsx")],
+    );
+    let (panel, mut cx) = present_with(&mut app, provider);
+
+    for (depth, row) in ["one", "two"].into_iter().enumerate() {
+        click(
+            &mut cx,
+            Box::leak(format!("table-row-{row}").into_boxed_str()),
+        );
+        cx.update(|_, cx| panel.update(cx, |panel, cx| panel.activate_selection(cx)));
+        draw(&mut cx);
+        // Column widths are known only after layout; reveal_last repeats on the
+        // next turn, so let the deferred reveal settle before asserting.
+        draw(&mut cx);
+        let column = Box::leak(format!("browser-column-{}", depth + 1).into_boxed_str());
+        assert!(
+            cx.debug_bounds(column).is_some(),
+            "{column} did not open for the active branch"
+        );
+        let shown = cx.read(|cx| {
+            panel
+                .read(cx)
+                .browser()
+                .unwrap()
+                .read(cx)
+                .visible_ids(cx)
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            shown.iter().any(|id| id == row),
+            "the active branch {row} is not shown in any open column: {shown:?}"
+        );
+    }
+    assert_eq!(
+        cx.read(|cx| panel.read(cx).model().read(cx).location().to_string()),
+        "/one/two"
+    );
+    assert!(cx
+        .read(|cx| panel.read(cx).browser().unwrap().read(cx).visible_ids(cx))
+        .iter()
+        .any(|id| id.to_string() == "three"));
+}
+
+/// Block on a provider task inside the GPUI test context.
+fn wait<T: 'static>(cx: &mut VisualTestContext, task: gpui::Task<T>) -> T {
+    let slot = Rc::new(RefCell::new(None));
+    let sink = slot.clone();
+    cx.spawn(move |_| async move {
+        *sink.borrow_mut() = Some(task.await);
+    })
+    .detach();
+    cx.run_until_parked();
+    let result = slot.borrow_mut().take();
+    result.expect("provider task completed")
+}
+
+#[test]
+fn std_fs_provider_exposes_the_host_roots_and_home_places() {
+    let mut app = TestAppContext::single();
+    install(&mut app);
+    let (_owner, cx) = app.add_window_view(|_, cx| Owner {
+        body: cx.new(|_| Body),
+    });
+    let provider = StdFsProvider::new();
+    assert!(provider.home().is_some() || cfg!(target_os = "linux"));
+    let task = cx.update(|_, cx| provider.places(cx));
+    let places = wait(cx, task).expect("host places");
+    let labels: Vec<String> = places.iter().map(|place| place.label.to_string()).collect();
+    if cfg!(windows) {
+        // Windows drives are Devices; known folders are Places.
+        assert!(
+            places.iter().any(|place| {
+                place.section == PlaceSection::Devices
+                    && (place.label.ends_with(':') || place.label.contains("(C:)"))
+            }),
+            "no drive place found in {labels:?}"
+        );
+        assert!(
+            places.iter().any(|place| place.label == "Home"),
+            "no Home place found in {labels:?}"
+        );
+    } else if cfg!(target_os = "linux") {
+        assert!(
+            places.iter().any(|place| place.label == "File System"),
+            "no root mount place found in {labels:?}"
+        );
+        assert!(
+            places.iter().any(|place| place.label == "Home"),
+            "no Home place found in {labels:?}"
+        );
+        assert!(provider.location_for("/").is_some());
+    }
+    for place in &places {
+        assert!(
+            provider.resolve(&place.id).is_some(),
+            "place {} has an opaque id this provider cannot resolve",
+            place.label
+        );
+    }
 }
