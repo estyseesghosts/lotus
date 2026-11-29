@@ -415,7 +415,7 @@ fn navigating_deeper_in_columns_keeps_the_active_branch_visible() {
     assert!(cx
         .read(|cx| panel.read(cx).browser().unwrap().read(cx).visible_ids(cx))
         .iter()
-        .any(|id| id.to_string() == "three"));
+        .any(|id| id == "three"));
 }
 
 /// Block on a provider task inside the GPUI test context.

@@ -17,7 +17,7 @@ Final gate run on Windows 11, GNU host, 2026-11-29.
 | --- | --- |
 | `cargo fmt --all -- --check` | pass |
 | `cargo clippy --locked -p lotus-desktop --all-targets -- -D warnings` | pass |
-| `cargo test --locked -p lotus-desktop --lib` | 118 passed, 0 failed, 1 ignored |
+| `cargo test --locked -p lotus-desktop --lib` | 121 passed, 0 failed, 1 ignored |
 | `cargo build --locked -p lotus-desktop` | pass |
 | `cargo build --locked -p lotus-desktop --no-default-features --features wgi` | pass |
 | `pwsh scripts/verify-pins.ps1` | pass (one GPUI rev, exact Silvestris rev) |
@@ -51,9 +51,14 @@ all three views (Icons/List/Columns) selectable from the toolbar with one
 shared selection, the 560×360 minimum keeping the toolbar and button row
 inside the content area, cancellation never accepting a selection, and the
 last-used view restored from a `PanelStateStore` on the next invocation.
-Lotus's own stale-target rule is a named helper (`open_target_is_current`)
-tested against replaced id, creation time, epoch, stopped state and missing
-sessions so a delayed modal result cannot retarget a new guest.
+Further tests prove the icon view uses multiple columns at the 560 px minimum
+instead of the old one-column stack, that navigating deeper in Columns opens a
+new branch column and keeps the activated folder in `visible_ids`, and that
+`StdFsProvider` exposes Windows drive/Home or Linux File System/Home places
+whose opaque ids the same provider can resolve. Lotus's own stale-target rule
+is a named helper (`open_target_is_current`) tested against replaced id,
+creation time, epoch, stopped state and missing sessions so a delayed modal
+result cannot retarget a new guest.
 
 A Linux cross-check from Windows with
 `cargo check --locked -p lotus-desktop --target x86_64-unknown-linux-gnu`
@@ -71,11 +76,25 @@ rustup/1.98.1 is not installed there):
 
 The first Linux test run had three failures, all from the missing
 `lotus-mock-native` worker prerequisite; building that binary made all Linux
-tests pass. Linux AppImage *packaging* (which needs release outputs, the
-AppImage tool and native worker builds) and macOS native caption behaviour
-remain unverified here. The Windows package path is unchanged by
-this migration other than the pinned source snapshot and the `std-fs`
-feature; the source archive is generated from the clean checkout by
+tests pass.
+
+For the Linux AppImage gate, the two pinned packaging tools were downloaded
+and hash-verified against `scripts/package-linux.py::TOOLS`:
+`appimagetool-x86_64.AppImage` sha256 `ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0`
+and `runtime-x86_64` sha256 `2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d`.
+Assembly itself is blocked here: `package-linux.py` requires two native
+`ctr-worker` builds whose manifests match the exact Azahar integration
+(`7b45415d…`) and experimental (`64883d29…`) pins, and no Linux worker build
+exists in this checkout (the only prebuilt worker is a Windows CITnLO build
+from an older commit). Building those C++ backends requires the full native
+toolchain and clean pinned sources, which is outside this environment. macOS
+native caption behaviour likewise cannot be exercised on this Windows host.
+
+The Rust/package staging path was exercised directly against the pinned
+checkout: `scripts/package_silvestris.py::stage` verified the embedded fonts
+and Lotus artwork, staged the Geist/OFL notices plus Aqua and Geist artwork
+provenance, and reported 44 Aqua raster masters in the pinned dependency. The
+source archive is generated from the clean checkout by
 `scripts/archive-source.py` and was verified to contain the pinned fonts and
 notices.
 
