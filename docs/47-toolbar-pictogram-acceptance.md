@@ -7,7 +7,7 @@ were run on Windows 11, GNU host, Rust `1.98.1-x86_64-pc-windows-gnu`.
 
 | Item | Revision |
 | --- | --- |
-| Lotus | `31e1bd8` layout on `migration/silvestris-7085bc9a`; artwork implementation `b36467b`, reproduction tooling `aec9ef5`, `d85044b`, `2f29ab6` |
+| Lotus | `31e1bd8` layout on `migration/silvestris-7085bc9a`; artwork implementation `b36467b`, reproduction tooling `aec9ef5`, `d85044b`, `2f29ab6`, `b914eb8`, `d0ecc23` |
 | Silvestris | `8f9677c6d165ab3c8766f38fe0f9b3716672debd` on `lotus-toolbar-pictograms` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
 | Baseline | `0c370ef9a53426f5e65e92d55d86271a874bb990` |
@@ -30,7 +30,8 @@ pop-down, closing the Task 17 assistive-name requirement.
 | `pwsh scripts/verify-silvestris.ps1` | pass (at the new exact pin) |
 | Focused Silvestris tests at `8f9677c…` | pass: `toolbar` 2, `toolbar_artwork` 10, `icons` 9, lib 185 |
 | Silvestris full suite at `8f9677c…` | not run to completion: unrelated `save_panel` tests stall in this Windows session; no failure observed in completed targets |
-| `python tests/test_settings_window.py` / `test_window_visible.py` | unchanged from the prior pin; not rerun for this presentation-only delta |
+| `python tools/capture_shortcut_parity.py` | pass on the live `--mcp-stdio` desktop with real `keybd_event`: Ctrl+I toggles Inspector, Ctrl+B closes Sessions, Ctrl+, opens LOTUS Settings |
+| `python tests/test_settings_window.py` / `test_window_visible.py` | not rerun; the live shortcut parity run above exercises the same real-key Settings path |
 
 The rollback `--no-default-features --features wgi` path was not rebuilt in this
 round; it does not consume the new toolbar or sidebar artwork.
@@ -70,13 +71,22 @@ the pinned revisions.
    geometry. `runs/toolbar-pictograms-contact/contacts/` holds
    `toolbar-roles.png` (eleven roles, two families, enabled/disabled/selected/
    pressed), `sidebar-compact-sizes.png` (16/18/20 px at 100/125/150/200 %, with
-   18 px chosen) and `power-variant-overlay.png` (green master, amber and red
-   variants, with a changed-pixel-only mask). `report.json` records the exact
+   18 px chosen), `power-variant-overlay.png` (green master, amber and red
+   variants, with a changed-pixel-only mask), `sidebar-status-matrix.png`
+   (offline, starting, idle, paused, running, stopped and crashed rows in all
+   four themes) and `toolbar-focus-states.png` (rest, hover, focused, pressed
+   and disabled in all four themes). `report.json` records the exact
    per-variant pixel counts and alpha equality.
 3. `python tools/capture_toolbar_states.py <out-dir>` drives real sessions through
    the local MCP surface. `runs/toolbar-pictograms-states/` holds seven states
    (`playing`, `paused`, `idle`, `stopped-card`, `hover-step`, `actions-menu`,
    `overflow-menu`) in each of the four themes, plus `report.json`.
+ 4. `python tools/capture_shortcut_parity.py <out-dir> [exe] [worker]` launches
+    the real desktop with `--mcp-stdio`, verifies the window is foreground, and
+    sends real `keybd_event` chords. `runs/toolbar-shortcut-parity/` holds
+    `ctrl-i-inspector.png`, `ctrl-b-sidebar.png`, `ctrl-comma-settings.png` and
+    `report.json`, with effects confirmed against the authoritative preference
+    file and the real "LOTUS Settings" window title.
 
 Reviewed observations:
 
@@ -94,9 +104,9 @@ Reviewed observations:
   and the mock tests prove group-atomic hiding, order preservation and registry
   dispatch. `runs/toolbar-spacing-after/` holds the post-layout matrix.
 * Live state captures confirm the descriptor and pictogram stay in sync: the
-  playing row shows Pause with a green power pictogram, the paused row returns to
-  Run with an amber pictogram, the idle row is amber, and the offline card uses
-  PowerOff. The sidebar action icons are compact and unframed at rest.
+  playing row shows Pause with a green power pictogram, the paused row returns
+  to Run with an amber pictogram, the idle row is amber, and the offline card
+  uses PowerOff. The sidebar action icons are compact and unframed at rest.
 * The Actions capture opens exactly one real pop-down with the existing Lotus,
   File, View, Session, Debug, Window, Help menu tree. At 720 px the overflow
   chevron opens the hidden centre group ("Panels"); both edge groups remain
@@ -105,12 +115,38 @@ Reviewed observations:
   distinct silhouettes, Actions uses the wrench, and the power variants keep one
   identical silhouette. `report.json` records 24,816 recoloured pixels and
   byte-identical alpha for both variants.
-* Crashed and starting sidebars are covered by the `StatusArtwork` unit test and
-  the derived-variant contact sheet; the mock worker cannot enter those states,
-  so no live screenshot is claimed for them. Disabled controls without a session
-  are visible in the four-theme width matrix. Hover feedback is captured in
-  `hover-step.png`; keyboard focus and inactive-window dimming remain covered by
-  mock tests, not by separate screenshots.
+* `sidebar-status-matrix.png` now renders all six `SessionState` values plus an
+  offline card in every theme: green PowerOn for running, amber for
+  starting/idle/paused, red for crashed, PowerOff for stopped/offline, and
+  Geist semantic dots without Aqua rasters. `toolbar-focus-states.png` renders
+  rest, hover, focused, pressed and disabled in every theme with each theme's
+  own focus-ring and pressed tokens. These are deterministic fixtures built
+  from the exact pinned artwork; the mock worker cannot enter starting or
+  crashed states, so they are not live-app screenshots. Live playing, paused,
+  idle and stopped-card rows remain in the state matrix, disabled controls in
+  the four-theme width matrix, and hover feedback in `hover-step.png`. Focus and
+  inactive-window dimming are additionally covered by mock tests.
+
+## Live menu and shortcut parity
+
+Task 18 requires menu/shortcut/command parity on the real desktop application,
+not only a fixture. `tools/capture_shortcut_parity.py` ran the shipped
+`lotus-desktop.exe` with `--mcp-stdio`, verified the main window was foreground
+before each chord, and sent real keyboard events. All three shortcuts resolved
+to the same registry commands the toolbar/menu items invoke:
+
+* Ctrl+I toggled Inspector `false -> true`, confirmed in the saved preference
+  file and captured in `ctrl-i-inspector.png`.
+* Ctrl+B toggled Sessions `true -> false`, confirmed the same way and captured
+  in `ctrl-b-sidebar.png`.
+* Ctrl+, opened the real "LOTUS Settings" window (visible title `lotus
+  settings`), confirmed by enumerating that process's windows and captured in
+  `ctrl-comma-settings.png`; no second Settings window was created.
+
+The Actions pop-down was separately confirmed to open exactly one menu in each
+theme (state-matrix `actions-menu.png`), and the overflow submenu dispatches
+through the same registry (mock tests). Shortcut parity is therefore measured
+live, not inferred from source.
 
 ## Intentional differences and unchanged scope
 
