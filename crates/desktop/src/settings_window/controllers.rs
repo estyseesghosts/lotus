@@ -270,6 +270,7 @@ mod tests {
             );
         }
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });

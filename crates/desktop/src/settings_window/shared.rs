@@ -6,14 +6,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Entity, Focusable, ImageFormat, Pixels, StatefulInteractiveElement};
+use gpui::{AnyElement, Entity, Focusable, ImageFormat, StatefulInteractiveElement};
 use silvestris::controls::{
     Button, CheckState, Checkbox, ControlSize, PopUpButton, Segment, SegmentedControl, Stepper,
     TextField, TextFieldEvent,
 };
 use silvestris::preferences::{
-    self as prefs, Form, FormRow, FormRowLayout, Navigation, PreferenceCategory, PreferencePane,
-    PreferencesNavigator, PreferencesOverview, PreferencesToolbar, TabView,
+    self as prefs, Form, FormRow, FormRowLayout, PreferenceCategory, PreferencePane,
+    PreferencesHost, PreferencesSizing, TabView,
 };
 use silvestris::ActiveTheme;
 
@@ -36,53 +36,6 @@ macro_rules! icon {
         });
         IMAGE.clone()
     }};
-}
-
-/// Share of the display's visible area the window may take in either
-/// direction (user decision, 2026-11-19); longer content scrolls.
-const MAX_SCREEN_FRACTION: f32 = 0.66;
-
-/// Resize the window by `delta` to fit the shown view, as 10.6 System
-/// Preferences resizes per pane (HIG p. 244; M: prefs.pane.geometry). Width
-/// never drops below the 668 px preferences width and grows only for a pane
-/// whose tab strip needs it. Both sides are capped at `MAX_SCREEN_FRACTION`
-/// of the display, independent of where the window sits, so moving the
-/// window never changes its size. Returns true once no resize is needed.
-fn fit_size(delta: gpui::Size<Pixels>, window: &mut Window, cx: &mut App) -> bool {
-    let viewport = window.viewport_size();
-    let mut width = (viewport.width + delta.width).max(px(prefs::WINDOW_WIDTH));
-    let mut height = viewport.height + delta.height;
-    if let Some(display) = window.display(cx) {
-        let outer = window.bounds();
-        let visible = display.visible_bounds().size;
-        let chrome = outer.size - viewport;
-        width = width
-            .min(visible.width * MAX_SCREEN_FRACTION - chrome.width)
-            .max(px(prefs::WINDOW_WIDTH));
-        height = height.min(visible.height * MAX_SCREEN_FRACTION - chrome.height);
-    }
-    if (width - viewport.width).abs() < px(1.0) && (height - viewport.height).abs() < px(1.0) {
-        return true;
-    }
-    window.defer(cx, move |window, _| {
-        window.resize(gpui::size(width, height))
-    });
-    false
-}
-
-/// Apply `fit_size` only while a navigation or tab switch is pending.
-fn fit_pending(
-    this: &gpui::WeakEntity<SettingsWindow>,
-    delta: gpui::Size<Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let Ok(true) = this.read_with(cx, |view, _| view.prefs.fit_pending) else {
-        return;
-    };
-    if fit_size(delta, window, cx) {
-        let _ = this.update(cx, |view, _| view.prefs.fit_pending = false);
-    }
 }
 
 pub(super) fn group_id(group: Group) -> &'static str {
@@ -146,7 +99,6 @@ const BANDS: [(&str, &[Group]); 3] = [
 
 #[derive(Default)]
 pub(super) struct PreferencesState {
-    pub navigator: PreferencesNavigator,
     tabs: HashMap<Group, &'static str>,
     pub(super) fields: HashMap<String, Entity<TextField>>,
     pub(super) field_errors: HashMap<String, String>,
@@ -154,10 +106,25 @@ pub(super) struct PreferencesState {
     pub(super) reset_card: Option<Target>,
     pane_scroll: gpui::ScrollHandle,
     reveal: Option<&'static Descriptor>,
-    sized_for: Option<Option<SharedString>>,
-    /// Set when the pane or tab changes; cleared once the window fits, so
-    /// the window is resized only on navigation, never every frame.
-    fit_pending: bool,
+}
+
+/// Build the single host that owns outer Settings navigation, measurement and
+/// scroll state. The pane callback delegates to Lotus's one content builder.
+pub(super) fn make_preferences_host(
+    owner: gpui::WeakEntity<SettingsWindow>,
+    categories: Vec<PreferenceCategory>,
+    chrome_height: f32,
+) -> PreferencesHost {
+    PreferencesHost::new(
+        OVERVIEW_TITLE,
+        categories,
+        PreferencesSizing::new(prefs::WINDOW_WIDTH, chrome_height),
+        move |id, window, cx| {
+            owner
+                .update(cx, |view, cx| view.pane_content(id, window, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        },
+    )
 }
 
 impl SettingsWindow {
@@ -165,13 +132,22 @@ impl SettingsWindow {
         BANDS
             .iter()
             .filter_map(|(label, groups)| {
+                // Declare every group once. Scope filtering lives in `rows()`;
+                // a host that drops and re-adds panes would lose selection on
+                // a target switch.
                 let panes: Vec<_> = groups
                     .iter()
-                    .filter(|g| !self.rows(**g).is_empty())
                     .map(|g| {
+                        // Categories are application-owned artwork: wrap the
+                        // Lotus silhouette in Silvestris's typed 32 px slot so
+                        // the host controls theme presentation and state.
                         let image = group_icon(*g);
-                        PreferencePane::new(group_id(*g), g.label())
-                            .icon(move |_, _| gpui::img(image.clone()).size(px(prefs::ICON_SIZE)))
+                        let label = g.label();
+                        PreferencePane::new(group_id(*g), label).artwork(
+                            silvestris::icons::ConsumerArtwork::new(label, move |_, _| {
+                                gpui::img(image.clone()).size(px(prefs::ICON_SIZE))
+                            }),
+                        )
                     })
                     .collect();
                 (!panes.is_empty()).then(|| PreferenceCategory::new(*label, panes))
@@ -179,49 +155,39 @@ impl SettingsWindow {
             .collect()
     }
 
-    pub(super) fn navigate(&mut self, to: Navigation, window: &mut Window, cx: &mut Context<Self>) {
-        let nav = &mut self.prefs.navigator;
-        match to {
-            Navigation::Back => nav.go_back(),
-            Navigation::Forward => nav.go_forward(),
-            Navigation::ShowAll => nav.go(None),
-        };
-        self.after_navigation(window, cx);
+    pub(super) fn show_group(
+        &mut self,
+        group: Group,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host = self.preferences_host.clone();
+        host.update(cx, |host, cx| {
+            host.select(Some(group_id(group).into()), _window, cx);
+        });
+        self.after_navigation(cx);
     }
 
-    pub(super) fn show_group(&mut self, group: Group, window: &mut Window, cx: &mut Context<Self>) {
-        self.prefs.navigator.go(Some(group_id(group).into()));
-        self.after_navigation(window, cx);
-    }
-
-    fn after_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn after_navigation(&mut self, cx: &mut Context<Self>) {
         self.cancel_binding_capture(cx);
         self.prefs.pane_scroll = gpui::ScrollHandle::new();
         self.prefs.reveal = None;
         if let Some(search) = &self.prefs.search {
             search.update(cx, |field, cx| field.set_text("", cx));
         }
-        if let Some(group) = self.prefs.navigator.current().and_then(|id| group_from(id)) {
+        self.sync_selected_group(cx);
+        cx.notify();
+    }
+
+    fn sync_selected_group(&mut self, cx: &mut Context<Self>) {
+        let host = self.preferences_host.clone();
+        let current = host.read(cx).current().cloned();
+        if let Some(group) = current.as_deref().and_then(group_from) {
             self.group = group;
             if group == Group::Controls {
                 self.refresh_controllers(cx);
             }
         }
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    /// HIG p. 244: the title names the pane. The height follows the shown
-    /// view (`fit_size`).
-    fn fit_window(&mut self, window: &mut Window) {
-        let current = self.prefs.navigator.current().cloned();
-        if self.prefs.sized_for.as_ref() == Some(&current) {
-            return;
-        }
-        self.prefs.sized_for = Some(current.clone());
-        self.prefs.fit_pending = true;
-        let categories = self.categories();
-        window.set_window_title(&self.prefs.navigator.title(&categories, OVERVIEW_TITLE));
     }
 
     fn scope_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -369,63 +335,32 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // A scope with fewer groups may remove the shown pane.
-        let categories = self.categories();
-        self.prefs
-            .navigator
-            .retain(|id| prefs::find(&categories, id).is_some());
-        self.fit_window(window);
-        let this = cx.entity().downgrade();
         let search = self.search_field(window, cx);
         let query = search.read(cx).text().trim().to_lowercase();
-        let toolbar = PreferencesToolbar::new(&self.prefs.navigator)
-            .on_navigate(move |to, window, cx| {
-                let _ = this.update(cx, |view, cx| view.navigate(to, window, cx));
-            })
-            .search(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(self.scope_popup(cx))
-                    .child(div().w(px(166.0)).child(search)),
-            );
-        let content = if !query.is_empty() {
-            self.render_search(&query, cx)
+        let host = self.preferences_host.clone();
+        host.update(cx, |host, cx| {
+            host.retain(window, cx);
+        });
+        self.sync_selected_group(cx);
+        let title = host.read(cx).title();
+        window.set_window_title(&title);
+        // Search and scope are Lotus application behaviour. They are a plain
+        // header inside the content area, not a second navigation toolbar.
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(12.0))
+            .py(px(6.0))
+            .child(self.scope_popup(cx))
+            .child(div().w(px(166.0)).child(search.clone()));
+        let content = if query.is_empty() {
+            host.clone().into_any_element()
         } else {
-            match self.prefs.navigator.current().and_then(|id| group_from(id)) {
-                None => {
-                    let this = cx.entity().downgrade();
-                    let overview =
-                        PreferencesOverview::new(categories).on_select(move |id, window, cx| {
-                            if let Some(group) = group_from(id) {
-                                let _ =
-                                    this.update(cx, |view, cx| view.show_group(group, window, cx));
-                            }
-                        });
-                    let this = cx.entity().downgrade();
-                    prefs::fit_content(overview, move |needed, window, cx| {
-                        let viewport = window.viewport_size();
-                        let delta = gpui::size(
-                            px(prefs::WINDOW_WIDTH) - viewport.width,
-                            needed - viewport.height,
-                        );
-                        fit_pending(&this, delta, window, cx);
-                    })
-                    .into_any_element()
-                }
-                Some(group) => self.render_pane(group, window, cx).into_any_element(),
-            }
+            self.render_search(&query, cx)
         };
-
-        let title = self
-            .prefs
-            .navigator
-            .title(&self.categories(), OVERVIEW_TITLE);
-        let height = cx.theme().metrics.toolbar_height;
         silvestris::chrome::WindowFrame::new(title)
             .role(silvestris::window_role::WindowRole::Preferences)
-            .toolbar(toolbar, height)
             .child(
                 div()
                     .id("settings-root")
@@ -452,9 +387,25 @@ impl SettingsWindow {
                                 .child(self.card_reset_control(cx)),
                         )
                     })
+                    .child(header)
                     .child(content),
             )
             .into_any_element()
+    }
+
+    /// Lotus's one pane-content builder, called by `PreferencesHost` with the
+    /// selected pane id. Unknown ids get a safe pane rather than a panic.
+    fn pane_content(
+        &mut self,
+        id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(group) = group_from(id) else {
+            return div().child("Unknown settings pane").into_any_element();
+        };
+        self.group = group;
+        self.render_pane(group, window, cx)
     }
 
     fn subgroups(&self, group: Group) -> Vec<&'static str> {
@@ -472,7 +423,7 @@ impl SettingsWindow {
         group: Group,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let subgroups = self.subgroups(group);
         let tabbed = (2..=MAX_TABS).contains(&subgroups.len());
         let tab = self
@@ -544,15 +495,12 @@ impl SettingsWindow {
                         view.cancel_binding_capture(cx);
                         view.prefs.tabs.insert(group, s);
                         view.prefs.pane_scroll = gpui::ScrollHandle::new();
-                        view.prefs.fit_pending = true;
                         cx.notify();
                     }
                 });
             });
         }
-        let this = cx.entity().downgrade();
-        let view = view.on_overflow(move |delta, window, cx| fit_pending(&this, delta, window, cx));
-        prefs::pane_body().child(view.child(body))
+        view.child(body).into_any_element()
     }
 
     pub(super) fn reveal_binding(&mut self, setting: &'static Descriptor, cx: &mut Context<Self>) {
@@ -561,8 +509,11 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn binding_preview_visible(&self) -> bool {
-        self.prefs.navigator.current().and_then(|id| group_from(id)) == Some(Group::Controls)
+    pub(super) fn binding_preview_visible(&self, cx: &gpui::App) -> bool {
+        self.preferences_host
+            .read_with(cx, |host, _| host.current().cloned())
+            .and_then(|id| group_from(&id))
+            == Some(Group::Controls)
             && self.prefs.tabs.get(&Group::Controls) == Some(&"Bindings")
     }
 
@@ -1256,6 +1207,7 @@ mod tests {
     #[cfg(debug_assertions)]
     fn invalid_text_stays_beside_the_control_until_corrected() {
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
@@ -1269,7 +1221,10 @@ mod tests {
         let key = "lotus.desktop.discord_application_id";
         let invalid = "invalid-lotus.desktop.discord_application_id";
         let draw = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
         };
         cx.simulate_resize(gpui::size(px(668.), px(480.)));
         cx.simulate_scale_factor_change(1.75);
@@ -1315,6 +1270,7 @@ mod tests {
     #[test]
     fn typing_and_escape_filter_settings_without_changing_the_pane() {
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
@@ -1335,7 +1291,7 @@ mod tests {
                 view.prefs.search.as_ref().unwrap().read(cx).text(),
                 "discord"
             );
-            assert!(view.prefs.navigator.current().is_none());
+            assert!(view.preferences_host.read(cx).current().is_none());
         });
         assert!(cx.debug_bounds("settings-search-results").is_some());
         assert!(cx.debug_bounds("preference-pane-general").is_none());
@@ -1396,6 +1352,7 @@ mod tests {
         };
         set_global(false);
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
@@ -1493,6 +1450,7 @@ mod tests {
             ))
             .unwrap();
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
@@ -1625,6 +1583,7 @@ mod tests {
         let card = || SettingsTargetArg::Card { card: "dev".into() };
 
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });

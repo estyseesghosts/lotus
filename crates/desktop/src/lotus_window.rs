@@ -49,6 +49,31 @@ use crate::tiling::{self, DividerDrag, SessionDrag, Source, Target};
 use crate::ui_metrics::{PreviewIdentity, RenderedTile};
 use lotus_protocol::debug::{DebugCommand as D, GpuCapture};
 
+/// Adapts Lotus's existing preference owner to Silvestris's panel-state store.
+/// This keeps File > Open state keyed to Lotus's purpose instead of migrating
+/// every desktop preference into Silvestris's generic store.
+#[cfg(feature = "silvestris-ui")]
+struct LotusOpenPanelStates {
+    owner: gpui::WeakEntity<LotusWindow>,
+    state: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
+}
+
+#[cfg(feature = "silvestris-ui")]
+impl silvestris::file_panel::PanelStateStore for LotusOpenPanelStates {
+    fn load(&self, _: &gpui::App) -> silvestris::file_panel::PanelState {
+        *self.state.borrow()
+    }
+
+    fn save(&self, state: silvestris::file_panel::PanelState, cx: &mut gpui::App) {
+        *self.state.borrow_mut() = state;
+        let _ = self.owner.update(cx, move |view, cx| {
+            view.preferences.values.open_content_panel = state;
+            view.preferences.save();
+            cx.notify();
+        });
+    }
+}
+
 #[cfg(feature = "silvestris-ui")]
 mod breakpoints;
 mod builds_panel;
@@ -74,6 +99,10 @@ mod shared_commands;
 mod shared_navigation;
 #[cfg(feature = "silvestris-ui")]
 mod shared_shell;
+#[cfg(feature = "silvestris-ui")]
+mod shared_status;
+#[cfg(feature = "silvestris-ui")]
+mod shared_toolbar;
 #[cfg(feature = "silvestris-ui")]
 mod snapshots_panel;
 
@@ -293,6 +322,12 @@ pub struct LotusWindow {
     touching: Option<(u16, u16)>,
     touch_session: Option<String>,
     preferences: Store,
+    /// One provider instance owns the opaque location ids used by the open panel.
+    #[cfg(feature = "silvestris-ui")]
+    file_provider: std::rc::Rc<silvestris::file_panel::StdFsProvider>,
+    /// Persisted view/directory-adjacent state for Lotus's Open Content purpose.
+    #[cfg(feature = "silvestris-ui")]
+    panel_state: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
     /// The pane opened most recently keeps its width when space runs out.
     recent: Pane,
     drag: Option<Drag>,
@@ -398,6 +433,8 @@ impl LotusWindow {
         }
         #[allow(unused_mut)]
         let mut preferences = Store::load(preferences::default_path());
+        #[cfg(feature = "silvestris-ui")]
+        let open_panel_state = preferences.values.open_content_panel;
         #[cfg(feature = "silvestris-ui")]
         {
             use silvestris::ActiveTheme;
@@ -514,6 +551,10 @@ impl LotusWindow {
                 Pane::Sessions
             },
             preferences,
+            #[cfg(feature = "silvestris-ui")]
+            file_provider: std::rc::Rc::new(silvestris::file_panel::StdFsProvider::new()),
+            #[cfg(feature = "silvestris-ui")]
+            panel_state: std::rc::Rc::new(std::cell::RefCell::new(open_panel_state)),
             drag: None,
             gauges_expanded: false,
             menu: Menu::Closed,
@@ -1117,6 +1158,71 @@ impl LotusWindow {
         }
     }
 
+    #[cfg(feature = "silvestris-ui")]
+    fn open_file(
+        &mut self,
+        window: &mut Window,
+        target: Option<SessionTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        use silvestris::file_panel::OpenPanel;
+
+        if !self.control || self.controller.is_none() || self.has_confirmation() {
+            return;
+        }
+        self.menu = Menu::Closed;
+        self.release_input();
+        let owner = cx.entity().downgrade();
+        let directory = self
+            .file_provider
+            .home()
+            .unwrap_or_else(|| self.file_provider.root());
+        let state_store = std::rc::Rc::new(LotusOpenPanelStates {
+            owner: owner.clone(),
+            state: self.panel_state.clone(),
+        });
+        OpenPanel::new(self.file_provider.clone())
+            .directory(directory)
+            .title("Lotus: Open Content")
+            .can_choose_files(true)
+            .can_choose_directories(false)
+            .allows_multiple(false)
+            .allowed_types(["3dsx"])
+            .allows_other_types(false)
+            .state_store(state_store)
+            .on_finish(move |outcome, cx| {
+                if !outcome.accepted() {
+                    return;
+                }
+                let Some(path) = outcome.first_path().cloned() else {
+                    return;
+                };
+                let owner = owner.clone();
+                let target = target.clone();
+                let _ = owner.update(cx, move |view, cx| {
+                    if !view.control || view.controller.is_none() {
+                        return;
+                    }
+                    // A modal result may arrive after reset, stop or replacement.
+                    if let Some(expected) = &target {
+                        let Some(summary) = expected.resolve(&view.sessions) else {
+                            return;
+                        };
+                        if !summary.telemetry.state.is_active() {
+                            return;
+                        }
+                    }
+                    view.send(Command::OpenFile {
+                        session: target.as_ref().map(|t| t.id.clone()),
+                        path,
+                    });
+                    cx.notify();
+                });
+            })
+            .run_modal(window, cx);
+    }
+
+    #[cfg(not(feature = "silvestris-ui"))]
     fn open_file(&mut self, session: Option<String>, cx: &mut Context<Self>) {
         self.menu = Menu::Closed;
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -5462,11 +5568,22 @@ impl Render for LotusWindow {
                     return;
                 }
                 if event.keystroke.modifiers.control && event.keystroke.key == "o" {
-                    let session = view
-                        .selected_summary()
-                        .filter(|summary| summary.telemetry.state.is_active())
-                        .map(|summary| summary.info.id.clone());
-                    view.open_file(session, cx);
+                    #[cfg(feature = "silvestris-ui")]
+                    {
+                        let target = view
+                            .selected_summary()
+                            .filter(|summary| summary.telemetry.state.is_active())
+                            .map(SessionTarget::from_summary);
+                        view.open_file(window, target, cx);
+                    }
+                    #[cfg(not(feature = "silvestris-ui"))]
+                    {
+                        let session = view
+                            .selected_summary()
+                            .filter(|summary| summary.telemetry.state.is_active())
+                            .map(|summary| summary.info.id.clone());
+                        view.open_file(session, cx);
+                    }
                     return;
                 }
                 view.key_down(event, window, cx);

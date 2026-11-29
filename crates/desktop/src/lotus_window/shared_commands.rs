@@ -463,11 +463,22 @@ impl LotusWindow {
             }
             GlobalCommand::Quit => cx.quit(),
             GlobalCommand::Open => {
-                let session = self
-                    .selected_summary()
-                    .filter(|s| s.telemetry.state.is_active())
-                    .map(|s| s.info.id.clone());
-                self.open_file(session, cx);
+                #[cfg(feature = "silvestris-ui")]
+                {
+                    let target = self
+                        .selected_summary()
+                        .filter(|s| s.telemetry.state.is_active())
+                        .map(SessionTarget::from_summary);
+                    self.open_file(window, target, cx);
+                }
+                #[cfg(not(feature = "silvestris-ui"))]
+                {
+                    let session = self
+                        .selected_summary()
+                        .filter(|s| s.telemetry.state.is_active())
+                        .map(|s| s.info.id.clone());
+                    self.open_file(session, cx);
+                }
             }
             GlobalCommand::OpenTrace => self.open_trace(cx),
             GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands),

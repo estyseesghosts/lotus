@@ -29,6 +29,8 @@ use lotus_session::telemetry::Actor;
 pub use lotus_settings::SETTINGS_BOUNDS_KEY as BOUNDS_KEY;
 use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Scope};
 use serde_json::Value;
+#[cfg(feature = "silvestris-ui")]
+use silvestris::ActiveTheme;
 
 #[cfg(not(feature = "silvestris-ui"))]
 use crate::icons::{icon, Icon};
@@ -242,6 +244,10 @@ pub struct SettingsWindow {
     focus: FocusHandle,
     #[cfg(feature = "silvestris-ui")]
     prefs: shared::PreferencesState,
+    /// One host owns Settings navigation, measurement and scroll state. It is
+    /// recreated only when the target's category set changes.
+    #[cfg(feature = "silvestris-ui")]
+    preferences_host: gpui::Entity<silvestris::preferences::PreferencesHost>,
     #[cfg(feature = "silvestris-ui")]
     controllers: controllers::Panel,
     #[cfg(feature = "silvestris-ui")]
@@ -307,6 +313,8 @@ impl SettingsWindow {
         .detach();
         #[cfg(feature = "silvestris-ui")]
         let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
+        #[cfg(feature = "silvestris-ui")]
+        let host_owner = cx.entity().downgrade();
         let mut view = Self {
             lotus,
             host,
@@ -321,6 +329,9 @@ impl SettingsWindow {
             focus: cx.focus_handle(),
             #[cfg(feature = "silvestris-ui")]
             prefs: shared::PreferencesState::default(),
+            #[cfg(feature = "silvestris-ui")]
+            preferences_host: cx
+                .new(|_| shared::make_preferences_host(host_owner, Vec::new(), 0.0)),
             #[cfg(feature = "silvestris-ui")]
             controllers: controllers::Panel::default(),
             #[cfg(feature = "silvestris-ui")]
@@ -337,6 +348,11 @@ impl SettingsWindow {
             view.init_controllers(cx);
             view.refresh_controllers(cx);
             view.init_binding_editor(window, cx);
+            let this = cx.entity().downgrade();
+            let categories = view.categories();
+            let chrome_height = cx.theme().metrics.titlebar_height;
+            view.preferences_host =
+                cx.new(|_| shared::make_preferences_host(this, categories, chrome_height));
         }
         view.refresh(cx);
         view
@@ -370,6 +386,17 @@ impl SettingsWindow {
                 self.prefs.reset_card = None;
                 self.binding_editor.clear_scope();
                 self.cancel_binding_capture(cx);
+                let owner = cx.entity().downgrade();
+                let categories = self.categories();
+                let chrome_height = cx.theme().metrics.titlebar_height;
+                let group = self.group;
+                self.preferences_host =
+                    cx.new(|_| shared::make_preferences_host(owner, categories, chrome_height));
+                self.preferences_host.update(cx, |host, cx| {
+                    host.controller_mut()
+                        .set_current(Some(shared::group_id(group).into()));
+                    cx.notify();
+                });
             }
             self.report = None;
             self.report_error = None;
@@ -1379,6 +1406,7 @@ mod tests {
         }
         for theme in ThemeId::ALL {
             let mut app = TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
             app.update(|cx| {
                 silvestris::test_support::initialize(ThemePreference::explicit(theme), cx)
             });
@@ -1453,6 +1481,7 @@ mod tests {
             });
         }
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(ThemePreference::explicit(ThemeId::AQUA_LIGHT), cx)
         });

@@ -39,6 +39,10 @@ pub struct Preferences {
     /// Settings window position and size `[x, y, width, height]` in logical pixels, saved
     /// when it closes (lotus#53); `None` centres it.
     pub settings_bounds: Option<[f32; 4]>,
+    /// View/chrome state for Lotus's File > Open (Open Content) panel. Keyed
+    /// by purpose rather than shared with unrelated dialogs.
+    #[cfg(feature = "silvestris-ui")]
+    pub open_content_panel: silvestris::file_panel::PanelState,
 }
 
 impl Default for Preferences {
@@ -54,6 +58,8 @@ impl Default for Preferences {
             split_axis: Axis::Auto,
             split_ratio: RATIO_DEFAULT,
             settings_bounds: None,
+            #[cfg(feature = "silvestris-ui")]
+            open_content_panel: silvestris::file_panel::PanelState::default(),
         }
     }
 }
@@ -498,7 +504,15 @@ mod tests {
         use lotus_session::workspace::{RATIO_MAX, RATIO_MIN};
         use lotus_settings::{Kind, Owner, Registry};
         let defaults = serde_json::to_value(Preferences::default()).unwrap();
-        let fields = defaults.as_object().unwrap();
+        let all_fields = defaults.as_object().unwrap();
+        // Panel state is application-owned persistence, not a registry row.
+        #[cfg(feature = "silvestris-ui")]
+        let fields: Vec<_> = all_fields
+            .iter()
+            .filter(|(key, _)| key.as_str() != "open_content_panel")
+            .collect();
+        #[cfg(not(feature = "silvestris-ui"))]
+        let fields: Vec<_> = all_fields.iter().collect();
         let desktop: Vec<_> = Registry::builtin()
             .descriptors()
             .iter()
@@ -507,7 +521,11 @@ mod tests {
         assert_eq!(desktop.len(), fields.len());
         for d in desktop {
             let field = d.key.strip_prefix("lotus.desktop.").unwrap();
-            assert_eq!(fields.get(field), Some(&d.default), "{}", d.key);
+            let value = fields
+                .iter()
+                .find(|(key, _)| key.as_str() == field)
+                .map(|(_, value)| *value);
+            assert_eq!(value, Some(&d.default), "{}", d.key);
         }
         for (key, min, max) in [
             ("sessions_width", SESSION_MIN, SESSION_MAX),

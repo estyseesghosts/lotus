@@ -45,7 +45,7 @@ impl SettingsWindow {
                     .await;
                 if this
                     .update(cx, |view, cx| {
-                        if view.binding_preview_visible() {
+                        if view.binding_preview_visible(cx) {
                             view.refresh_binding_preview(cx);
                         }
                     })
@@ -561,6 +561,7 @@ mod tests {
 
         let shortcut_count = Rc::new(Cell::new(0));
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx);
             cx.bind_keys([KeyBinding::new("ctrl-j", TestShortcut, None)]);
@@ -588,9 +589,17 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         };
         let click = |cx: &mut VisualTestContext, selector| {
-            let bounds = cx
-                .debug_bounds(selector)
-                .unwrap_or_else(|| panic!("missing {selector}"));
+            let bounds = cx.debug_bounds(selector).unwrap_or_else(|| {
+                let current = cx.update(|_, cx| {
+                    settings
+                        .read(cx)
+                        .preferences_host
+                        .read(cx)
+                        .current()
+                        .cloned()
+                });
+                panic!("missing {selector}; selected pane {current:?}")
+            });
             cx.simulate_click(bounds.center(), Modifiers::default());
             draw(cx);
         };
