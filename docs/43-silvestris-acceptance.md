@@ -44,7 +44,13 @@ deleted. A matrix test covers the toolbar items, disabled and checked states
 in all four themes, and a small-control test paints each generic role in both
 theme families. Packaging staging was exercised against the pinned checkout:
 44 Aqua raster masters are present and `aqua-icons.md`, `geist-icons.md` and
-the Lucide `LICENSE` are staged into the release licence directory.
+the Lucide `LICENSE` are staged into the release licence directory. The same
+check was repeated after the pin advance and reported the new exact revision
+with the identical 44 masters and provenance files. The Windows GUI gates were
+also repeated at the new pin: `test_settings_window.py` passed (Ctrl+, x3,
+one window, Esc close, origin restore and WM_CLOSE) and
+`test_window_visible.py` passed. A clean corresponding-source archive was
+generated with `scripts/archive-source.py` at the new pin (103 MB).
 
 Task 11 adds `MemoryProvider` Open-panel acceptance tests at the exact pin:
 all three views (Icons/List/Columns) selectable from the toolbar with one
@@ -72,9 +78,11 @@ rustup/1.98.1 is not installed there):
 | `cargo check --locked -p lotus-desktop` | pass |
 | `cargo check --locked -p lotus-desktop --no-default-features --features wgi` | pass |
 | `cargo build --locked -p lotus-session --bin lotus-mock-native` | pass |
-| `cargo test --locked -p lotus-desktop --lib` | 114 passed, 0 failed, 1 ignored |
+| `cargo test --locked -p lotus-desktop --lib` | 119 passed, 0 failed, 1 ignored |
 
-The first Linux test run had three failures, all from the missing
+These Linux gates were repeated after the pin advance against the exact
+`018e4dd…` revision and passed with the same counts. The first Linux test run
+had three failures, both before and after the bump, all from the missing
 `lotus-mock-native` worker prerequisite; building that binary made all Linux
 tests pass.
 
