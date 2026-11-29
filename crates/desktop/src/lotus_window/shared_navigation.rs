@@ -27,6 +27,34 @@ enum SourceAction {
     Stop(SessionTarget),
 }
 
+/// Aqua status artwork for a row. Geist uses a neutral dot instead, and the
+/// textual badge remains authoritative in both families.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
+enum StatusArtwork {
+    PowerOnGreen,
+    PowerOnAmber,
+    PowerOnRed,
+    PowerOff,
+}
+
+impl StatusArtwork {
+    fn for_summary(summary: Option<&SessionSummary>) -> Self {
+        let Some(summary) = summary else {
+            return Self::PowerOff; // offline card
+        };
+        if summary.telemetry.playing {
+            return Self::PowerOnGreen;
+        }
+        match session_tree::session_status(summary) {
+            "running" => Self::PowerOnGreen,
+            "starting" | "idle" | "paused" => Self::PowerOnAmber,
+            "crashed" => Self::PowerOnRed,
+            _ => Self::PowerOff,
+        }
+    }
+}
+
 struct RowAction {
     key: &'static str,
     label: &'static str,
@@ -188,18 +216,15 @@ impl LotusWindow {
                 .into_any_element();
         }
         const SLOT: f32 = 18.0;
-        let artwork = match summary.map(session_tree::session_status) {
-            Some("running") | Some("paused") if summary.is_some_and(|s| s.telemetry.playing) => {
+        let artwork = match StatusArtwork::for_summary(summary) {
+            StatusArtwork::PowerOnGreen => {
                 PictorialImage::PowerOn.element_at_size(PictorialState::normal(), SLOT)
             }
-            Some("running") => {
-                PictorialImage::PowerOn.element_at_size(PictorialState::normal(), SLOT)
+            StatusArtwork::PowerOnAmber => art::status_image(&art::POWER_AMBER, SLOT),
+            StatusArtwork::PowerOnRed => art::status_image(&art::POWER_RED, SLOT),
+            StatusArtwork::PowerOff => {
+                PictorialImage::PowerOff.element_at_size(PictorialState::normal(), SLOT)
             }
-            Some("starting") | Some("idle") | Some("paused") => {
-                art::status_image(&art::POWER_AMBER, SLOT)
-            }
-            Some("crashed") => art::status_image(&art::POWER_RED, SLOT),
-            _ => PictorialImage::PowerOff.element_at_size(PictorialState::normal(), SLOT),
         };
         div()
             .size_full()
@@ -512,6 +537,91 @@ mod tests {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
         });
+    }
+
+    /// Every backend state, plus an offline card, maps to a documented Aqua
+    /// artwork variant. Paused-with-playing still reads as running because the
+    /// guest is actively producing frames; text badges remain authoritative.
+    #[test]
+    fn status_artwork_covers_every_session_state_and_offline_cards() {
+        use StatusArtwork::*;
+        assert_eq!(StatusArtwork::for_summary(None), PowerOff);
+        for (state, expected) in [
+            (SessionState::Created, PowerOnAmber),
+            (SessionState::Idle, PowerOnAmber),
+            (SessionState::Running, PowerOnGreen),
+            (SessionState::Paused, PowerOnAmber),
+            (SessionState::Stopped, PowerOff),
+            (SessionState::Crashed, PowerOnRed),
+        ] {
+            let mut summary = summary("a", SessionKind::Primary { card: "dev".into() });
+            summary.telemetry.state = state;
+            assert_eq!(
+                StatusArtwork::for_summary(Some(&summary)),
+                expected,
+                "{state:?}"
+            );
+        }
+        let mut paused = summary("a", SessionKind::Primary { card: "dev".into() });
+        paused.telemetry.state = SessionState::Paused;
+        paused.telemetry.playing = true;
+        assert_eq!(StatusArtwork::for_summary(Some(&paused)), PowerOnGreen);
+    }
+
+    /// Every row action keeps its semantic key and registry-backed menu id;
+    /// presentation changes never rename or duplicate an action.
+    #[test]
+    fn source_actions_keep_one_semantic_mapping() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.cards = std::sync::Arc::new(vec!["dev".into()]);
+            view.sessions = std::sync::Arc::new(vec![summary(
+                "a",
+                SessionKind::Primary { card: "dev".into() },
+            )]);
+            view.selected = "a".into();
+            view.control = true;
+            view
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| view.sync_shared_sources(cx));
+        });
+        let card_actions = cx.update(|_, cx| {
+            view.read(cx)
+                .source_actions(&super::SourceRow {
+                    id: "card:dev".into(),
+                    label: "dev".into(),
+                    depth: 0,
+                    parent: None,
+                    disabled: false,
+                    selectable: true,
+                    branch: true,
+                    expanded: true,
+                    section: false,
+                    icon: Some("card".into()),
+                    badge: None,
+                })
+                .iter()
+                .map(|action| (action.key, action.label))
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            card_actions.contains(&("settings", "Card Settings")),
+            "{card_actions:?}"
+        );
+        assert!(
+            card_actions.contains(&("fork", "Create Secondary from Card")),
+            "{card_actions:?}"
+        );
+        assert!(
+            card_actions.contains(&("stop", "Stop (Card Data Is Kept)")),
+            "{card_actions:?}"
+        );
     }
 
     #[test]

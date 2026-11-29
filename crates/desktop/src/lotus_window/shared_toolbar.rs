@@ -495,6 +495,35 @@ mod tests {
         }
     }
 
+    /// At the minimum width no direct item may sit under the overflow control.
+    #[test]
+    fn toolbar_direct_items_do_not_overlap_overflow() {
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = gpui::TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let (_, cx) = app.add_window_view(LotusWindow::test_preview);
+            cx.simulate_resize(size(px(720.), px(560.)));
+            draw(cx);
+            let overflow = cx
+                .debug_bounds("toolbar-overflow")
+                .expect("{theme:?}: overflow at 720");
+            for control in ALL {
+                if let Some(bounds) = cx.debug_bounds(control) {
+                    assert!(
+                        bounds.right() <= overflow.left(),
+                        "{theme:?}: {control} {bounds:?} overlaps overflow {overflow:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// A focused toolbar control owns the keyboard: reserved guest keys must
     /// not be delivered to the emulator input while it holds focus.
     #[test]
