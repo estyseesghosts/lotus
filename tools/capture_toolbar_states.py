@@ -14,6 +14,8 @@ Scenarios per theme:
 * idle -- a created primary with no asset
 * stopped-card -- a stopped primary keeps its card (offline power)
 * hover-step -- pointer over the Step pictogram
+* sidebar-idle-baseline -- pointer parked over empty workspace, for the diff
+* sidebar-action-hover -- pointer over the idle row's Create Secondary action
 * actions-menu -- the real Actions pop-down
 * overflow-menu -- the labelled overflow at minimum width
 
@@ -129,6 +131,19 @@ def main():
                              round(107 * scale), round(TOOLBAR_Y * scale), 0)
             time.sleep(0.8)
             result["hover-step"] = shot("hover-step")
+            # Shared SourceList row layout at 1280 logical px: rows at y 138,
+            # 158 and 178; the idle row's Create Secondary plus sits at x 256.
+            # Park the pointer off the list first so the baseline has no row or
+            # action hover, then hover only that one action. Both captures use
+            # the same static idle session, so their diff isolates hover.
+            shots.post_mouse(desktop.hwnd, shots.WM_MOUSEMOVE,
+                             round(600 * scale), round(400 * scale), 0)
+            time.sleep(0.6)
+            result["sidebar-idle-baseline"] = shot("sidebar-idle-baseline")
+            shots.post_mouse(desktop.hwnd, shots.WM_MOUSEMOVE,
+                             round(256 * scale), round(158 * scale), 0)
+            time.sleep(0.8)
+            result["sidebar-action-hover"] = shot("sidebar-action-hover")
             shots.post_mouse(desktop.hwnd, shots.WM_MOUSEMOVE, 300, 300, 0)
             time.sleep(0.4)
             # Capture overflow first, on a window that has not just dismissed
