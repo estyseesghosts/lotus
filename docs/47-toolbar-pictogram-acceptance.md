@@ -7,7 +7,7 @@ were run on Windows 11, GNU host, Rust `1.98.1-x86_64-pc-windows-gnu`.
 
 | Item | Revision |
 | --- | --- |
-| Lotus | `b36467b5bf99f67c1149a7c1823733a50d384ad6` on `migration/silvestris-7085bc9a` |
+| Lotus | `b36467b5bf99f67c1149a7c1823733a50d384ad6` implementation on `migration/silvestris-7085bc9a`; reproduction tooling in `aec9ef5` and `d85044b` |
 | Silvestris | `ff4bd648bffb97d21d79685a10c2d0d9d713dc89` on `lotus-toolbar-pictograms` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
 | Baseline | `0c370ef9a53426f5e65e92d55d86271a874bb990` |
@@ -53,12 +53,27 @@ round; it does not consume the new toolbar or sidebar artwork.
 
 ## Visual matrix
 
-`python tools/capture_toolbar_matrix.py <out-dir> target/debug/lotus-desktop.exe`
-launches each theme with `--theme`, isolates preferences, resizes in logical
-pixels and writes window-only PNGs plus `report.json`.
+All captures are window-only PNGs with isolated preference files and logical
+pixel sizes. `runs/` is gitignored; the tools below reproduce every image from
+the pinned revisions.
 
-* Baseline: `runs/toolbar-pictograms-baseline/{aqua-light,aqua-dark,geist-light,geist-dark}/main-{1280,1000,720}.png`
-* Final: `runs/toolbar-pictograms-after/{aqua-light,aqua-dark,geist-light,geist-dark}/main-{1280,1000,720}.png`
+1. `python tools/capture_toolbar_matrix.py <out-dir> target/debug/lotus-desktop.exe`
+   launches each theme with `--theme` and captures the full workspace at three
+   widths. Baseline `runs/toolbar-pictograms-baseline/` and final
+   `runs/toolbar-pictograms-after/` each hold
+   `{aqua-light,aqua-dark,geist-light,geist-dark}/main-{1280,1000,720}.png`.
+2. `python tools/build_toolbar_contact_sheets.py <out-dir> <pinned-silvestris-checkout>`
+   composes artwork sheets from the exact pinned assets and the generated Geist
+   geometry. `runs/toolbar-pictograms-contact/contacts/` holds
+   `toolbar-roles.png` (eleven roles, two families, enabled/disabled/selected/
+   pressed), `sidebar-compact-sizes.png` (16/18/20 px at 100/125/150/200 %, with
+   18 px chosen) and `power-variant-overlay.png` (green master, amber and red
+   variants, with a changed-pixel-only mask). `report.json` records the exact
+   per-variant pixel counts and alpha equality.
+3. `python tools/capture_toolbar_states.py <out-dir>` drives real sessions through
+   the local MCP surface. `runs/toolbar-pictograms-states/` holds seven states
+   (`playing`, `paused`, `idle`, `stopped-card`, `hover-step`, `actions-menu`,
+   `overflow-menu`) in each of the four themes, plus `report.json`.
 
 Reviewed observations:
 
@@ -71,8 +86,23 @@ Reviewed observations:
   items keep their order. The Debugger label is tight against the overflow
   control in the 720 px Aqua capture; it is not clipped in the mock bounds test
   and is not hidden. This is recorded as a cosmetic observation, not a pass.
-* The four-theme touch-up of hover, selected, inactive and playing states is
-  covered by the mock tests, not by separate screenshots.
+* Live state captures confirm the descriptor and pictogram stay in sync: the
+  playing row shows Pause with a green power pictogram, the paused row returns to
+  Run with an amber pictogram, the idle row is amber, and the offline card uses
+  PowerOff. The sidebar action icons are compact and unframed at rest.
+* The Actions capture opens exactly one real pop-down with the existing Lotus,
+  File, View, Session, Debug, Window, Help menu tree. At 720 px the overflow
+  chevron opens the "App" submenu of the trailing group.
+* The contact sheet confirms Inspector (document lens) and Debugger (bug) are
+  distinct silhouettes, Actions uses the wrench, and the power variants keep one
+  identical silhouette. `report.json` records 24,816 recoloured pixels and
+  byte-identical alpha for both variants.
+* Crashed and starting sidebars are covered by the `StatusArtwork` unit test and
+  the derived-variant contact sheet; the mock worker cannot enter those states,
+  so no live screenshot is claimed for them. Disabled controls without a session
+  are visible in the four-theme width matrix. Hover feedback is captured in
+  `hover-step.png`; keyboard focus and inactive-window dimming remain covered by
+  mock tests, not by separate screenshots.
 
 ## Intentional differences and unchanged scope
 
