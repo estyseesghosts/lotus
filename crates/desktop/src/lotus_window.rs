@@ -74,6 +74,21 @@ impl silvestris::file_panel::PanelStateStore for LotusOpenPanelStates {
     }
 }
 
+/// A modal Open result can arrive after a reset, stop or session replacement.
+/// Re-resolve the intended target by id/creation/epoch and require that its
+/// session is still active before dispatching Load. A panel opened with no
+/// session target is a general content load and stays valid until the host
+/// control check in the caller.
+#[cfg(feature = "silvestris-ui")]
+fn open_target_is_current(target: &Option<SessionTarget>, sessions: &[SessionSummary]) -> bool {
+    match target {
+        None => true,
+        Some(expected) => expected
+            .resolve(sessions)
+            .is_some_and(|summary| summary.telemetry.state.is_active()),
+    }
+}
+
 #[cfg(feature = "silvestris-ui")]
 mod breakpoints;
 mod builds_panel;
@@ -83,6 +98,8 @@ mod command_palette;
 mod cpu_panel;
 #[cfg(feature = "silvestris-ui")]
 mod event_timeline;
+#[cfg(all(test, feature = "silvestris-ui"))]
+mod file_panel_acceptance;
 #[cfg(feature = "silvestris-ui")]
 mod gdb_panel;
 #[cfg(feature = "silvestris-ui")]
@@ -1200,17 +1217,11 @@ impl LotusWindow {
                 let owner = owner.clone();
                 let target = target.clone();
                 let _ = owner.update(cx, move |view, cx| {
-                    if !view.control || view.controller.is_none() {
+                    if !view.control
+                        || view.controller.is_none()
+                        || !open_target_is_current(&target, &view.sessions)
+                    {
                         return;
-                    }
-                    // A modal result may arrive after reset, stop or replacement.
-                    if let Some(expected) = &target {
-                        let Some(summary) = expected.resolve(&view.sessions) else {
-                            return;
-                        };
-                        if !summary.telemetry.state.is_active() {
-                            return;
-                        }
                     }
                     view.send(Command::OpenFile {
                         session: target.as_ref().map(|t| t.id.clone()),
@@ -6378,6 +6389,45 @@ mod tests {
         assert!(mcp_line(McpLink::Off).contains("no network port"));
         assert!(mcp_line(McpLink::Attached).contains("stdio"));
         assert!(mcp_line(McpLink::Closed).contains("Restart"));
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn open_result_never_retargets_a_stale_or_replaced_session() {
+        use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+
+        let session = |id: &str, created: u64, epoch: u64, state: SessionState| {
+            let mut telemetry = Telemetry::new();
+            telemetry.epoch = epoch;
+            telemetry.state = state;
+            SessionSummary {
+                info: SessionInfo {
+                    id: id.into(),
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("fixture.3dsx".into()),
+                    created_unix_ms: created,
+                },
+                telemetry,
+            }
+        };
+        let current = session("a", 1, 2, SessionState::Running);
+        let sessions = vec![current.clone()];
+        let target = SessionTarget::from_summary(&current);
+
+        // The exact intended session is still valid.
+        assert!(open_target_is_current(&None, &sessions));
+        assert!(open_target_is_current(&Some(target.clone()), &sessions));
+
+        // A replacement with a new creation time or epoch is a different guest;
+        // a stopped session is no longer controllable. Neither may receive the
+        // delayed selection.
+        let replaced = vec![session("a", 2, 2, SessionState::Running)];
+        let epoch_bump = vec![session("a", 1, 3, SessionState::Running)];
+        let stopped = vec![session("a", 1, 2, SessionState::Stopped)];
+        assert!(!open_target_is_current(&Some(target.clone()), &replaced));
+        assert!(!open_target_is_current(&Some(target.clone()), &epoch_bump));
+        assert!(!open_target_is_current(&Some(target.clone()), &stopped));
+        assert!(!open_target_is_current(&Some(target), &[]));
     }
 
     #[cfg(feature = "silvestris-ui")]

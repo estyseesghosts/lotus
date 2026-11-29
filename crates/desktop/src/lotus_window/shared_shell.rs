@@ -431,14 +431,18 @@ mod tests {
                         "shared-settings",
                     ]
                 } else {
-                    // At the minimum, Silvestris's measured overflow owns the
-                    // lower-priority items; navigation stays directly mounted.
+                    // At the minimum the essential commands stay directly
+                    // mounted; only the low-priority Screens command spills
+                    // into measured overflow (Geist still fits all of them).
                     vec![
                         "shared-sidebar",
                         "shared-run",
+                        "shared-step",
                         "shared-open",
                         "shared-actions",
                         "shared-inspector",
+                        "shared-settings",
+                        "shared-zoom",
                     ]
                 };
                 for control in direct {
