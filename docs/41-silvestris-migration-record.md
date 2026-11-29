@@ -9,7 +9,7 @@ executed in order and committed separately.
 
 * Lotus baseline: `bfdf8576f81abf1b035fdd72bb194d7f1d8ade50` (`main`, inspected
   2026-11-28 America/Toronto).
-* Silvestris target: `ff4bd648bffb97d21d79685a10c2d0d9d713dc89`.
+* Silvestris target: `8f9677c6d165ab3c8766f38fe0f9b3716672debd`.
 * GPUI: `6b720973027999bae402df23d469026f4cced988`, unchanged.
 * Rust toolchain: `1.98.1`, unchanged.
 
@@ -99,7 +99,7 @@ handling and Settings bounds policy are unchanged.
   last-directory persistence; Lotus consumes both without a private path-entry
   implementation.
 
-* The pin was advanced to `ff4bd648bffb97d21d79685a10c2d0d9d713dc89`, the
+* The pin was advanced to `8f9677c6d165ab3c8766f38fe0f9b3716672debd`, the
   newest commit inspected across every remote ref (`devel/sil-cocoa-fixture`,
   2026-11-29). It is a direct descendant of the earlier migration target and
   adds typed location entry/completion, responsive file-panel geometry, a

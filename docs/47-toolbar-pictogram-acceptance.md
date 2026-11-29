@@ -8,13 +8,15 @@ were run on Windows 11, GNU host, Rust `1.98.1-x86_64-pc-windows-gnu`.
 | Item | Revision |
 | --- | --- |
 | Lotus | `b36467b5bf99f67c1149a7c1823733a50d384ad6` implementation on `migration/silvestris-7085bc9a`; reproduction tooling in `aec9ef5` and `d85044b` |
-| Silvestris | `ff4bd648bffb97d21d79685a10c2d0d9d713dc89` on `lotus-toolbar-pictograms` |
+| Silvestris | `8f9677c6d165ab3c8766f38fe0f9b3716672debd` on `lotus-toolbar-pictograms` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
 | Baseline | `0c370ef9a53426f5e65e92d55d86271a874bb990` |
 
 The plan's revisions were re-fetched before implementation and matched. The
-Silvestris pin moved twice by explicit, recorded commits; see
+Silvestris pin moved three times by explicit, recorded commits; see
 `docs/46-toolbar-pictogram-artwork.md`. No user-owned plan document was edited.
+The last move adds an explicit `Role::Button` and `aria_label` to the pictorial
+pop-down, closing the Task 17 assistive-name requirement.
 
 ## Gates
 
@@ -26,7 +28,7 @@ Silvestris pin moved twice by explicit, recorded commits; see
 | `cargo check --locked -p lotus-desktop` | pass |
 | `pwsh scripts/verify-pins.ps1` | pass |
 | `pwsh scripts/verify-silvestris.ps1` | pass (at the new exact pin) |
-| Silvestris full suite at `ff4bd64…` | all test targets pass |
+| Silvestris full suite at `8f9677c…` | all test targets pass |
 | `python tests/test_settings_window.py` / `test_window_visible.py` | unchanged from the prior pin; not rerun for this presentation-only delta |
 
 The rollback `--no-default-features --features wgi` path was not rebuilt in this

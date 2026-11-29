@@ -6,7 +6,7 @@ Final gate run on Windows 11, GNU host, 2026-11-29.
 
 * Lotus: branch `migration/silvestris-7085bc9a`, based on
   `bfdf8576f81abf1b035fdd72bb194d7f1d8ade50`.
-* Silvestris: `ff4bd648bffb97d21d79685a10c2d0d9d713dc89` (exact git rev, one
+* Silvestris: `8f9677c6d165ab3c8766f38fe0f9b3716672debd` (exact git rev, one
   shared GPUI revision; no vendor path dependency).
 * GPUI: `6b720973027999bae402df23d469026f4cced988`.
 * Rust: `1.98.1-x86_64-pc-windows-gnu`.

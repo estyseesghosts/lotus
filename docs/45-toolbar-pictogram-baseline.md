@@ -8,7 +8,7 @@ record is measurement only; no presentation code was changed to produce it.
 | Item | Value | Source |
 | --- | --- | --- |
 | Lotus HEAD | `0c370ef9a53426f5e65e92d55d86271a874bb990` | `git rev-parse HEAD`; remote branch tip matches |
-| Silvestris | `ff4bd648bffb97d21d79685a10c2d0d9d713dc89` | `config/pins.toml:39-42`; still the newest inspected ref on `devel/sil-cocoa-fixture` |
+| Silvestris | `8f9677c6d165ab3c8766f38fe0f9b3716672debd` | `config/pins.toml:39-42`; still the newest inspected ref on `devel/sil-cocoa-fixture` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` | `config/pins.toml:25-31` |
 | Rust | `1.98.1-x86_64-pc-windows-gnu` | `config/pins.toml:33-37` |
 | Platform | Windows 11, GNU host | `git status`/`rustc -vV` |

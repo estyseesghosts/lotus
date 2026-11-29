@@ -1,12 +1,12 @@
 # Toolbar and sidebar pictogram artwork
 
 Task 05/14 inventory and upstream change ledger. All Silvestris APIs below are
-from the exact pin `ff4bd648bffb97d21d79685a10c2d0d9d713dc89`.
+from the exact pin `8f9677c6d165ab3c8766f38fe0f9b3716672debd`.
 
 ## Pin move
 
 Lotus moved from `018e4ddc38f9d5dd133332d1f70bb5788c645aa4` to the exact
-revision `ff4bd648bffb97d21d79685a10c2d0d9d713dc89` on
+revision `8f9677c6d165ab3c8766f38fe0f9b3716672debd` on
 `estyseesghosts/silvestris` branch `lotus-toolbar-pictograms`. Both
 `config/pins.toml`, the two `crates/desktop/Cargo.toml` dependency lines and all
 six `Cargo.lock` source lines carry the new rev. GPUI and the Rust toolchain are
@@ -24,6 +24,7 @@ pass at that commit.
 | No Geist role for Play/Pause/Step/ScreenLayout/Zoom/Debugger | `icons.rs:291-330` had 18 command roles; `ToolbarPictorial::geist_command_icon()` is `None` for built-in pictograms, so Geist fell back to text-only | Six general Lucide 0.468.0 roles added to `GeistCommandIcon` and the generated `geist_pictograms.rs`; generic geometry tests updated |
 | No compact-size pictorial element | `PictorialImage::element` fixed 32 px; `ConsumerArtwork::sized_element` private | `PictorialImage::element_at_size(size, state)` reuses `paint` and its raster cache |
 | No checkable compact render | `PictorialImage::paint` accepts arbitrary bounds but no public wrapper did | covered by `element_at_size` |
+| No accessible name on pictorial pop-down | The new unframed pop-down control had an `id` and `debug_selector` only, unlike `ToolbarIconButton`'s `Role::Button` plus `aria_label` | `render_pop_down` sets `.role(Role::Button).aria_label(label)` on the pictorial control, so Actions stays accessible in both families |
 
 Upstream tests added: pictorial pop-down opens exactly one menu and dispatches
 its command in all four themes (`tests/toolbar_artwork.rs`); new roles round-trip
