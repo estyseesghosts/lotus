@@ -5,6 +5,10 @@ use crate::command_glyph::CommandGlyph;
 use crate::navigation::{Navigation, SessionTarget, Target as NavigationTarget};
 use silvestris::controls::{Button, ButtonStyle, ControlSize, SourceList, SourceListEvent};
 use silvestris::core::source_list::SourceRow;
+use silvestris::icons::{GeistCommandIcon, PictorialImage, PictorialState};
+use silvestris::ThemeFamily;
+
+use crate::toolbar_artwork as art;
 
 #[derive(Clone)]
 enum SourceAction {
@@ -55,9 +59,11 @@ impl LotusWindow {
         sources.update(cx, |list, cx| {
             list.set_icon_renderer(
                 move |role, _, _, _, cx| {
+                    use silvestris::ActiveTheme;
+                    let family = cx.theme().id.family;
                     icons
                         .read_with(cx, |view, cx| {
-                            view.shared_source_icon(theme::palette(cx), role)
+                            view.shared_source_icon(theme::palette(cx), role, family)
                         })
                         .unwrap_or_else(|_| div().into_any_element())
                 },
@@ -144,37 +150,63 @@ impl LotusWindow {
     fn source_action_current(&self, target: &SessionTarget) -> bool {
         self.control && target.resolve(&self.sessions).is_some()
     }
-    fn shared_source_icon(&self, theme: theme::Palette, role: &str) -> AnyElement {
-        if let Some(row) = role.strip_prefix("state:") {
-            if let Some(summary) = self
-                .source_session(row)
-                .and_then(|t| t.resolve(&self.sessions))
-            {
-                return div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(state_dot(
-                        theme,
-                        summary,
-                        matches!(summary.info.kind, SessionKind::Primary { .. }),
-                    ))
-                    .into_any_element();
-            }
+    /// Row status uses a compact Aqua power pictogram; Geist keeps its neutral
+    /// state dot so a monochrome strip never receives coloured rasters. The
+    /// textual badge remains the authoritative status label in both families.
+    fn shared_source_icon(
+        &self,
+        theme: theme::Palette,
+        role: &str,
+        family: ThemeFamily,
+    ) -> AnyElement {
+        let summary = role
+            .strip_prefix("state:")
+            .and_then(|row| self.source_session(row))
+            .and_then(|target| target.resolve(&self.sessions));
+        if family == ThemeFamily::Geist {
+            let dot = if let Some(summary) = summary {
+                state_dot(
+                    theme,
+                    summary,
+                    matches!(summary.info.kind, SessionKind::Primary { .. }),
+                )
+                .into_any_element()
+            } else {
+                div()
+                    .size(px(8.))
+                    .rounded(px(2.))
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .into_any_element()
+            };
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(dot)
+                .into_any_element();
         }
+        const SLOT: f32 = 18.0;
+        let artwork = match summary.map(session_tree::session_status) {
+            Some("running") | Some("paused") if summary.is_some_and(|s| s.telemetry.playing) => {
+                PictorialImage::PowerOn.element_at_size(PictorialState::normal(), SLOT)
+            }
+            Some("running") => {
+                PictorialImage::PowerOn.element_at_size(PictorialState::normal(), SLOT)
+            }
+            Some("starting") | Some("idle") | Some("paused") => {
+                art::status_image(&art::POWER_AMBER, SLOT)
+            }
+            Some("crashed") => art::status_image(&art::POWER_RED, SLOT),
+            _ => PictorialImage::PowerOff.element_at_size(PictorialState::normal(), SLOT),
+        };
         div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .size(px(8.))
-                    .rounded(px(2.))
-                    .border_1()
-                    .border_color(theme.border_strong),
-            )
+            .child(artwork)
             .into_any_element()
     }
 
@@ -252,14 +284,14 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "settings",
                 "Card Settings",
-                CommandGlyph::Domain(Icon::Gear),
+                CommandGlyph::Geist(GeistCommandIcon::Settings),
                 SourceAction::Settings(card.clone()),
             ));
             if self.control {
                 actions.push(RowAction::new(
                     "start",
                     "Start Primary Session",
-                    CommandGlyph::Domain(Icon::Play),
+                    CommandGlyph::Geist(GeistCommandIcon::Play),
                     SourceAction::Start(card.clone()),
                 ));
             }
@@ -275,7 +307,7 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "settings",
                 "Card Settings",
-                CommandGlyph::Domain(Icon::Gear),
+                CommandGlyph::Geist(GeistCommandIcon::Settings),
                 SourceAction::Settings(card.clone()),
             ));
             if self.control {
@@ -295,7 +327,7 @@ impl LotusWindow {
             actions.push(RowAction::new(
                 "tile",
                 "Show Beside the Current View",
-                CommandGlyph::Domain(Icon::SideBySide),
+                CommandGlyph::Geist(GeistCommandIcon::ScreenLayout),
                 SourceAction::Tile {
                     expected: expected.clone(),
                     revision: self.workspace.revision,
@@ -378,6 +410,22 @@ impl LotusWindow {
         }
     }
 
+    /// A compact Aqua row action: full-colour pictorial artwork in a 22 px hit
+    /// target, with no persistent frame. Geist stays a small monochrome button.
+    fn aqua_row_art(&self, key: &str) -> AnyElement {
+        const SLOT: f32 = 18.0;
+        let pictorial = match key {
+            "settings" => Some(PictorialImage::Preferences),
+            "start" => Some(PictorialImage::PowerOn),
+            "fork" => Some(PictorialImage::Add),
+            "stop" => Some(PictorialImage::Remove),
+            _ => None,
+        };
+        pictorial
+            .map(|image| image.element_at_size(PictorialState::normal(), SLOT))
+            .unwrap_or_else(|| art::status_image(&art::SCREENS, SLOT))
+    }
+
     fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<Self>) -> AnyElement {
         use silvestris::ActiveTheme;
 
@@ -388,27 +436,53 @@ impl LotusWindow {
             .flex()
             .items_center()
             .flex_none()
-            .gap(px(2.0))
+            .gap(px(4.0))
             .children(
                 self.source_session(&row.id)
                     .and_then(|target| self.paired_controller_badge(&target.id, theme)),
             );
         for action in self.source_actions(row) {
-            let id = SharedString::from(format!("source-{}-{}", action.key, row.id));
-            container = container.child(
-                Button::new(id, action.label)
-                    .style(ButtonStyle::Gradient)
-                    .size(ControlSize::Small)
-                    .icon(move |ink| action.icon.element(family, ink, 12.0))
-                    .when(!self.has_confirmation(), |button| {
-                        button.tooltip(action.label)
-                    })
-                    .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        view.apply_source_action(&action.action, window, cx);
-                        cx.notify();
-                    })),
-            );
+            let selector = format!("source-{}-{}", action.key, row.id);
+            let id = SharedString::from(selector.clone());
+            let invoke = action.action.clone();
+            let label = action.label;
+            let click = cx.listener(move |view: &mut Self, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                view.apply_source_action(&invoke, window, cx);
+                cx.notify();
+            });
+            if family == ThemeFamily::Geist {
+                container = container.child(
+                    Button::new(id, label)
+                        .style(ButtonStyle::Push)
+                        .size(ControlSize::Small)
+                        .icon(move |ink| action.icon.element(family, ink, 16.0))
+                        .when(!self.has_confirmation(), |button| button.tooltip(label))
+                        .on_click(click),
+                );
+            } else {
+                let focus = cx.focus_handle();
+                let control = div()
+                    .id(id)
+                    .debug_selector(move || selector.clone())
+                    .track_focus(&focus)
+                    .tab_stop(true)
+                    .focus(|style| style.opacity(1.0))
+                    .flex_none()
+                    .size(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.72)
+                    .hover(|style| style.opacity(1.0))
+                    .on_click(click)
+                    .child(self.aqua_row_art(action.key));
+                container = container.child(if !self.has_confirmation() {
+                    silvestris::controls::tooltip::attach(control, label)
+                } else {
+                    control
+                });
+            }
         }
         container.into_any_element()
     }

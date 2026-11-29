@@ -455,7 +455,10 @@ mod tests {
                         bounds.left() >= px(0.) && bounds.right() <= px(width),
                         "{theme:?} {width} {control}: {bounds:?}"
                     );
-                    assert!(bounds.top() >= toolbar.top() && bounds.bottom() <= toolbar.bottom());
+                    assert!(
+                        bounds.top() >= toolbar.top() && bounds.bottom() <= toolbar.bottom(),
+                        "{theme:?} {width} {control}: {bounds:?} vs {toolbar:?}"
+                    );
                 }
                 // The no-host toolbar still exposes navigation/settings, and
                 // disabled Run cannot synthesize a guest control action.

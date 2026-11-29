@@ -1,0 +1,18 @@
+{
+  "source": "C:\\Users\\julie\\AppData\\Local\\Temp\\opencode\\silvestris-upstream\\crates\\silvestris\\icons\\aqua\\power-on.png",
+  "source_sha256": "ee5ef8abaee20cd8d05eb4fd3a6bac84aaf0848e5bcc625876d72c3df7f2a96b",
+  "variants": {
+    "power-on-amber": {
+      "file": "power-on-amber.png",
+      "hue_turns": 0.16666666666666666,
+      "sha256": "9feb441bf15badb64e725c1b1912422ca130361fd8d850a584b256753f585e01",
+      "algorithm": "re-hue green-dominant emissive pixels only; preserve S, V, alpha"
+    },
+    "power-on-red": {
+      "file": "power-on-red.png",
+      "hue_turns": 0.0,
+      "sha256": "db34f12a4f245b8e1a5dc31d763aeaa153edc02eb435796b873a0b480a6a13c3",
+      "algorithm": "re-hue green-dominant emissive pixels only; preserve S, V, alpha"
+    }
+  }
+}

@@ -39,4 +39,4 @@ host = "x86_64-pc-windows-gnu"
 [silvestris]
 # Exact clean source revision consumed by Cargo. Do not use a branch name.
 repository = "https://github.com/estyseesghosts/silvestris"
-rev = "018e4ddc38f9d5dd133332d1f70bb5788c645aa4"
+rev = "ff4bd648bffb97d21d79685a10c2d0d9d713dc89"

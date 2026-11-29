@@ -17,7 +17,11 @@ pub(crate) enum CommandGlyph {
     Add,
     /// Stop a session.
     Stop,
-    /// A domain silhouette with no honest framework role.
+    /// A Geist-only command symbol for a row action Aqua paints pictorially.
+    Geist(GeistCommandIcon),
+    /// A domain silhouette with no honest framework role. Kept for the
+    /// rollback renderer and for controls that still need a Lotus icon.
+    #[allow(dead_code)]
     Domain(Icon),
 }
 
@@ -39,10 +43,17 @@ impl CommandGlyph {
         if let Self::Domain(glyph) = self {
             return icon(glyph, size, colour).into_any_element();
         }
+        if let Self::Geist(geist) = self {
+            return if family == ThemeFamily::Geist {
+                geist.element(size, ink(colour))
+            } else {
+                gpui::div().into_any_element()
+            };
+        }
         let (aqua, geist): (TemplateImage, GeistCommandIcon) = match self {
             Self::Add => (TemplateImage::Add, GeistCommandIcon::Add),
             Self::Stop => (TemplateImage::Stop, GeistCommandIcon::Stop),
-            Self::Domain(_) => unreachable!("domain glyphs render above"),
+            Self::Geist(_) | Self::Domain(_) => unreachable!("handled above"),
         };
         let colour = ink(colour);
         if family == ThemeFamily::Geist {

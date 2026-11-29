@@ -33,6 +33,8 @@ pub mod settings_window;
 pub mod theme;
 pub mod tiling;
 #[cfg(feature = "silvestris-ui")]
+mod toolbar_artwork;
+#[cfg(feature = "silvestris-ui")]
 pub mod ui_framework;
 pub mod ui_metrics;
 

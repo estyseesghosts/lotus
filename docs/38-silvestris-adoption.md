@@ -3,7 +3,7 @@
 Lotus consumes one exact, clean Silvestris revision. There is no private
 patched vendor build: `crates/desktop/Cargo.toml`, `config/pins.toml`,
 `Cargo.lock` and the verification scripts all identify the same SHA. The
-current pin is `018e4ddc38f9d5dd133332d1f70bb5788c645aa4`; GPUI stays at
+current pin is `ff4bd648bffb97d21d79685a10c2d0d9d713dc89`; GPUI stays at
 `6b720973027999bae402df23d469026f4cced988` and the toolchain at 1.98.1.
 Release packaging generates its corresponding-source snapshot from that pin;
 it does not edit a vendored tree in place.
