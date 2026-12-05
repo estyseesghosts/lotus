@@ -91,7 +91,7 @@ descriptors. Menu and chord edits flow through the registry's completion path
 into `adopt_runtime_scale`, which compares before saving. Tests cover linked and
 independent edits, reset, a Settings edit surviving a fresh process in the same
 serialized mode, View entries and chords sharing the registry, increase and
-decrease disabled at both boundaries, View's Reset All returning both axes to
+decrease disabled on both axes at both boundaries, View's Reset All returning both axes to
 the baseline and persisting it, and an already-open inactive window adopting
 the new scale without owning a private copy.
 

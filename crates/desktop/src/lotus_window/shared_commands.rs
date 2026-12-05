@@ -1471,6 +1471,35 @@ mod tests {
             assert!(!registry.descriptors().get(&decrease).unwrap().enabled);
         });
 
+        let font_increase = CommandId::new(silvestris::scale_commands::FONT_INCREASE);
+        let font_decrease = CommandId::new(silvestris::scale_commands::FONT_DECREASE);
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default().with_font_percent(ScalePercent::MAX),
+                cx,
+            );
+            silvestris::scale_commands::refresh(&registry, cx);
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let registry = view.read(cx).shared_commands.registry.read(cx);
+            assert!(!registry.descriptors().get(&font_increase).unwrap().enabled);
+            assert!(registry.descriptors().get(&font_decrease).unwrap().enabled);
+        });
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default().with_font_percent(ScalePercent::MIN),
+                cx,
+            );
+            silvestris::scale_commands::refresh(&registry, cx);
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let registry = view.read(cx).shared_commands.registry.read(cx);
+            assert!(registry.descriptors().get(&font_increase).unwrap().enabled);
+            assert!(!registry.descriptors().get(&font_decrease).unwrap().enabled);
+        });
+
         // View's Reset All returns both axes to the baseline and persists the
         // same value through the registry completion path.
         cx.update(|window, cx| {
