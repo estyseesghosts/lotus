@@ -10,6 +10,8 @@ previous task's passing build as their baseline.
 | --- | --- |
 | Lotus baseline | `c4dce4936d4bd135bb0612143226faff8acec603` |
 | Phase-1 implementation | `a369d04ac06c786d42ef035dad26b42efe76e32f` |
+| Shortcut coverage | `2b2d27b` |
+| Evidence and report | `2307823` |
 | Silvestris baseline pin | `8f9677c6d165ab3c8766f38fe0f9b3716672debd` |
 | Silvestris target (`v0.2.1`) | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
@@ -152,6 +154,11 @@ one command id; only the descriptor label follows telemetry.
 `lotus-unified-toolbar` wrapper is gone. The frame uses `layout_height`, so
 enlarged text grows the band instead of pushing a control below the workspace;
 tests read `silvestris-toolbar-band` instead of the retired selector.
+
+Lotus exposes only Icon & Label: `Toolbar::new` keeps the default display mode
+and no preference changes it, so Icon Only and Text Only are not available in
+this application and were not exercised. Enabled and disabled actions, inset
+clicks and keyboard opening are covered by the tests below.
 
 Tests added or updated:
 
