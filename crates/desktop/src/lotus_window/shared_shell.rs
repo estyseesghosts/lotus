@@ -219,6 +219,20 @@ impl LotusWindow {
         cx.notify();
     }
 
+    /// Persist a scale the framework applied outside the Settings section
+    /// (View menu, keyboard chord). The pending document is replaced, so an
+    /// earlier value cannot be written after this one.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn adopt_runtime_scale(&mut self, cx: &mut Context<Self>) {
+        let current = silvestris::scaling::preferences(cx);
+        if self.preferences.read(cx).ui().scale == current {
+            return;
+        }
+        self.preferences.update(cx, |prefs, cx| {
+            prefs.mutate("scale", cx, |store| store.ui.scale = current);
+        });
+    }
+
     pub(crate) fn window_control_side(
         &self,
         cx: &App,

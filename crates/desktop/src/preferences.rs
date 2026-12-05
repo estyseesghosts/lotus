@@ -623,4 +623,73 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"not json");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn missing_scale_defaults_to_baseline_follow_and_round_trips_independence() {
+        use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
+
+        let dir = test_directory("scale-default");
+        let path = dir.join("desktop.json");
+        let store = Store::load(Some(path.clone()));
+        assert_eq!(store.ui.scale, ScalePreferences::default());
+        assert_eq!(store.ui.scale.ui_percent(), ScalePercent::BASELINE);
+        assert_eq!(store.ui.scale.font_mode(), FontScaleMode::FollowInterface);
+
+        // Equal percentages do not mean linked: the mode is part of the value.
+        let independent = ScalePreferences::default()
+            .with_ui_percent(ScalePercent::try_from(130).unwrap())
+            .with_font_percent(ScalePercent::try_from(130).unwrap());
+        let mut store = Store::load(Some(path.clone()));
+        store.ui.scale = independent;
+        store.save();
+        let loaded = Store::load(Some(path.clone()));
+        assert_eq!(loaded.ui.scale, independent);
+        assert_eq!(
+            loaded.ui.scale.font_mode(),
+            FontScaleMode::Independent(ScalePercent::try_from(130).unwrap())
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn an_out_of_range_scale_is_an_invalid_known_field() {
+        let dir = test_directory("scale-invalid");
+        let path = dir.join("desktop.json");
+        for text in [
+            r#"{"silvestris":{"scale":{"ui_percent":50}}}"#,
+            r#"{"silvestris":{"scale":{"ui_percent":201}}}"#,
+            r#"{"silvestris":{"scale":{"font":{"mode":"independent","percent":74}}}}"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            let store = Store::load(Some(path.clone()));
+            assert!(store.path.is_none(), "{text} must disable saving");
+            store.save();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn the_atomic_writer_replaces_successfully_and_leaves_no_temporary() {
+        let dir = test_directory("atomic");
+        let path = dir.join("desktop.json");
+        let first = Snapshot {
+            path: path.clone(),
+            bytes: br#"{"sessions_width":300}"#.to_vec(),
+        };
+        let second = Snapshot {
+            path: path.clone(),
+            bytes: br#"{"sessions_width":400}"#.to_vec(),
+        };
+        write_atomic(&first).unwrap();
+        write_atomic(&second).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), br#"{"sessions_width":400}"#);
+        assert!(!path.with_extension("json.tmp").exists());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 }

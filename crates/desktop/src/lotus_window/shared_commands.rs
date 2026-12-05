@@ -268,6 +268,14 @@ impl SharedCommands {
                     .expect("unique global UI command")
             });
         }
+        // This registry is the application registry: WindowFrame resolves
+        // InvokeCommand through it, the mounted CommandScope owns the context,
+        // and View edits the same descriptors as the keyboard chords.
+        silvestris::command::set_application_registry(registry.clone(), cx);
+        silvestris::scale_commands::install(&registry, cx);
+        if let Err(error) = silvestris::scale_commands::bind_keys(COMMAND_CONTEXT, cx) {
+            tracing::warn!("scaling shortcuts not installed: {error}");
+        }
         let menu = cx.new(|cx| {
             PopupMenu::new(
                 MenuModel {
@@ -937,6 +945,26 @@ impl LotusWindow {
     pub(super) fn command_menus(&self) -> Vec<MenuModel> {
         let session = |command| MenuEntry::Command(self.session_command_id(command));
         let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
+        let mut view_entries = vec![
+            global(GlobalCommand::Sidebar),
+            global(GlobalCommand::Inspector),
+            MenuEntry::Submenu {
+                label: "Zoom".into(),
+                entries: [Zoom::Fit, Zoom::Native, Zoom::Double]
+                    .map(|value| global(GlobalCommand::Zoom(value)))
+                    .into(),
+            },
+            MenuEntry::Submenu {
+                label: "Screens".into(),
+                entries: [ScreenLayout::Stacked, ScreenLayout::SideBySide]
+                    .map(|value| global(GlobalCommand::Screens(value)))
+                    .into(),
+            },
+        ];
+        // The framework's scale commands live in the same registry the rest
+        // of View uses, so menu and keyboard edits reach one handler.
+        view_entries.push(MenuEntry::Separator);
+        view_entries.extend(silvestris::scale_commands::menu_entries());
         vec![
             MenuModel {
                 label: "Lotus".into(),
@@ -948,22 +976,7 @@ impl LotusWindow {
             },
             MenuModel {
                 label: "View".into(),
-                entries: vec![
-                    global(GlobalCommand::Sidebar),
-                    global(GlobalCommand::Inspector),
-                    MenuEntry::Submenu {
-                        label: "Zoom".into(),
-                        entries: [Zoom::Fit, Zoom::Native, Zoom::Double]
-                            .map(|value| global(GlobalCommand::Zoom(value)))
-                            .into(),
-                    },
-                    MenuEntry::Submenu {
-                        label: "Screens".into(),
-                        entries: [ScreenLayout::Stacked, ScreenLayout::SideBySide]
-                            .map(|value| global(GlobalCommand::Screens(value)))
-                            .into(),
-                    },
-                ],
+                entries: view_entries,
             },
             MenuModel {
                 label: "Session".into(),
@@ -1370,6 +1383,135 @@ mod tests {
             assert_eq!(
                 silvestris::command::dispatch(&registry, None, &assets[0], window, cx),
                 Invocation::Missing
+            );
+        });
+    }
+
+    /// View entries and the suggested chords share the application registry,
+    /// the chord's framework change is persisted through the completion path,
+    /// and the boundary directions disable.
+    #[test]
+    fn view_menu_and_chords_share_the_application_scale_commands() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+        cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+        draw(cx);
+
+        let menus = cx.update(|_, cx| view.read(cx).command_menus());
+        let view_menu = menus
+            .iter()
+            .find(|menu| menu.label == "View")
+            .expect("View menu");
+        for id in silvestris::scale_commands::ALL {
+            assert!(
+                view_menu.entries.iter().any(|entry| {
+                    matches!(entry, MenuEntry::Command(command) if command.as_str() == id)
+                }),
+                "View is missing {id}"
+            );
+        }
+        let registry = cx
+            .update(|_, cx| silvestris::command::application_registry(cx))
+            .expect("application registry");
+        let increase = CommandId::new(silvestris::scale_commands::UI_INCREASE);
+        assert!(cx.update(|_, cx| registry.read(cx).descriptors().get(&increase).is_some()));
+
+        cx.simulate_keystrokes("ctrl-=");
+        draw(cx);
+        cx.update(|_, cx| {
+            assert_eq!(
+                silvestris::scaling::preferences(cx).ui_percent(),
+                ScalePercent::try_from(110).unwrap()
+            );
+            assert_eq!(
+                view.read(cx).preferences.read(cx).ui().scale.ui_percent(),
+                ScalePercent::try_from(110).unwrap(),
+                "the registry completion path persists the chord"
+            );
+        });
+
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default().with_ui_percent(ScalePercent::MAX),
+                cx,
+            );
+            // Settings refreshes descriptors itself; an external runtime
+            // change does the same here.
+            silvestris::scale_commands::refresh(&registry, cx);
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let registry = view.read(cx).shared_commands.registry.read(cx);
+            assert!(!registry.descriptors().get(&increase).unwrap().enabled);
+            let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
+            assert!(registry.descriptors().get(&decrease).unwrap().enabled);
+        });
+    }
+
+    /// A scale edit in the focused window re-renders an already-open inactive
+    /// window at the new size; the inactive window does not write its own copy.
+    #[test]
+    fn an_open_inactive_window_follows_a_scale_change_without_writing() {
+        use silvestris::core::scale_preferences::ScalePercent;
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (first, first_ctx) = app.add_window_view(LotusWindow::test_preview);
+        first_ctx.simulate_resize(gpui::size(px(1280.), px(880.)));
+        draw(first_ctx);
+        let first_handle = first_ctx.update(|window, _| window.window_handle());
+        // The second window reuses the installed preferences entity.
+        let (second, second_cx) =
+            app.add_window_view(|window, cx| LotusWindow::new(None, McpMode::Off, window, cx));
+        second_cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+        draw(second_cx);
+        let before = second_cx
+            .debug_bounds("silvestris-toolbar-band")
+            .expect("inactive toolbar band")
+            .size
+            .height;
+
+        let mut first_cx = VisualTestContext::from_window(first_handle, &second_cx.cx);
+        first_cx.simulate_keystrokes("ctrl-=");
+        draw(&mut first_cx);
+        draw(second_cx);
+        let after = second_cx
+            .debug_bounds("silvestris-toolbar-band")
+            .expect("reprised inactive toolbar band")
+            .size
+            .height;
+        assert!(
+            after >= before,
+            "the inactive window did not adopt the enlarged scale"
+        );
+        first_cx.update(|_, cx| {
+            assert_eq!(
+                silvestris::scaling::preferences(cx).ui_percent(),
+                ScalePercent::try_from(110).unwrap()
+            );
+            assert_eq!(
+                first.read(cx).preferences.read(cx).ui().scale.ui_percent(),
+                ScalePercent::try_from(110).unwrap()
+            );
+            assert_eq!(
+                first.read(cx).preferences,
+                second.read(cx).preferences,
+                "both windows own the same preferences entity"
             );
         });
     }

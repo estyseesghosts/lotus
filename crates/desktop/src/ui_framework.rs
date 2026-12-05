@@ -4,7 +4,17 @@ use gpui::App;
 /// Open the application preferences, register bundled fonts, install the
 /// shared theme and apply the saved interface scale before the first window.
 pub fn initialize(initial_theme: Option<silvestris::ThemeId>, cx: &mut App) -> Result<(), String> {
-    let preferences = crate::desktop_preferences::install(crate::preferences::default_path(), cx);
+    initialize_with(crate::preferences::default_path(), initial_theme, cx)
+}
+
+/// [`initialize`] against an explicit document location; tests use it to
+/// prove the saved scale is applied before a window opens.
+pub fn initialize_with(
+    path: Option<std::path::PathBuf>,
+    initial_theme: Option<silvestris::ThemeId>,
+    cx: &mut App,
+) -> Result<(), String> {
+    let preferences = crate::desktop_preferences::install(path, cx);
     let (theme, side, scale) = {
         let prefs = preferences.read(cx);
         let ui = prefs.ui();
@@ -16,12 +26,7 @@ pub fn initialize(initial_theme: Option<silvestris::ThemeId>, cx: &mut App) -> R
     };
     silvestris::init(silvestris::ThemePreference::explicit(theme), cx)
         .map_err(|error| format!("{error:#}"))?;
-    // The side is a consumer preference, not part of the theme: reapply it
-    // after init so a saved Geist choice survives restarts and Aqua intervals.
-    silvestris::theme::set_window_control_side(side, cx);
-    // Load once, before a window can render at the wrong size. Every later
-    // window observes the framework's one runtime scale.
-    silvestris::scaling::set_preferences(scale, cx);
+    apply_saved(side, scale, cx);
     // Flush the newest document from every real Quit path, including the
     // Windows shared-host `QuitSharedHost` action that calls `cx.quit()`.
     cx.on_app_quit(|cx| {
@@ -30,6 +35,18 @@ pub fn initialize(initial_theme: Option<silvestris::ThemeId>, cx: &mut App) -> R
     })
     .detach();
     Ok(())
+}
+
+/// Apply the saved consumer preferences after `silvestris::init`. The side is
+/// not part of the theme, and the scale must be set before the first window so
+/// every later window observes the framework's one runtime scale.
+fn apply_saved(
+    side: silvestris::core::presentation::WindowControlSide,
+    scale: silvestris::core::scale_preferences::ScalePreferences,
+    cx: &mut App,
+) {
+    silvestris::theme::set_window_control_side(side, cx);
+    silvestris::scaling::set_preferences(scale, cx);
 }
 
 pub fn parse_theme(value: &str) -> Option<silvestris::ThemeId> {
@@ -44,6 +61,8 @@ pub fn parse_theme(value: &str) -> Option<silvestris::ThemeId> {
 
 #[cfg(test)]
 mod tests {
+    use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent};
+
     #[test]
     fn theme_arguments_are_explicit() {
         let args = ["aqua-light", "aqua-dark", "geist-light", "geist-dark"];
@@ -51,5 +70,51 @@ mod tests {
             assert_eq!(super::parse_theme(arg), Some(expected));
         }
         assert_eq!(super::parse_theme("unknown"), None);
+    }
+
+    /// Start-up applies the saved linked and independent percentages before
+    /// any window can open, and records them in the one preferences entity.
+    #[test]
+    fn saved_scale_is_applied_before_a_window_opens() {
+        let path =
+            std::env::temp_dir().join(format!("lotus-init-scale-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            br#"{"silvestris":{"scale":{"ui_percent":150,"font":{"mode":"independent","percent":120}}}}"#,
+        )
+        .unwrap();
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            // The GPUI test harness has a no-op text system, so it cannot run
+            // `silvestris::init`'s font registration. This exercises the same
+            // post-init path production uses, against the same document.
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+            let preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
+            let (side, stored) = {
+                let prefs = preferences.read(cx);
+                (prefs.ui().window_control_side, prefs.ui().scale)
+            };
+            super::apply_saved(side, stored, cx);
+            let scale = silvestris::scaling::preferences(cx);
+            assert_eq!(scale.ui_percent(), ScalePercent::try_from(150).unwrap());
+            assert_eq!(
+                scale.font_mode(),
+                FontScaleMode::Independent(ScalePercent::try_from(120).unwrap())
+            );
+            assert_eq!(
+                scale.effective().font_percent(),
+                ScalePercent::try_from(120).unwrap()
+            );
+            let persisted = crate::desktop_preferences::get(cx)
+                .unwrap()
+                .read(cx)
+                .ui()
+                .scale;
+            assert_eq!(persisted, scale);
+        });
+        let _ = std::fs::remove_file(path);
     }
 }

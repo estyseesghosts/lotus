@@ -519,6 +519,14 @@ impl SettingsWindow {
             .children(self.status_notes(group, cx));
         if group == Group::General && self.target == Target::Global {
             body = body.child(Form::new(LABEL_WIDTH).rows(self.appearance_rows(cx)));
+            // Interface and text scale is application-wide; a card or live
+            // secondary scope must never change it.
+            body = body.child(
+                Form::new(LABEL_WIDTH).separators(true).row(
+                    FormRow::new("Interface and Text Size", self.scale_section.clone())
+                        .layout(FormRowLayout::Stacked),
+                ),
+            );
         }
         if group == Group::Controls {
             if tab == "Bindings" {

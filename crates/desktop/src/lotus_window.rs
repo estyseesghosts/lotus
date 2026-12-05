@@ -493,6 +493,15 @@ impl LotusWindow {
         let shared_sources = Self::make_shared_sources(cx);
         #[cfg(feature = "silvestris-ui")]
         let shared_commands = shared_commands::SharedCommands::new(window, cx);
+        // A menu or keyboard scale command applies through the framework and
+        // republishes its descriptors; that completion is what persists the
+        // change, so Settings only has to do the same for its own edits.
+        #[cfg(feature = "silvestris-ui")]
+        {
+            let registry = shared_commands.registry.clone();
+            cx.observe(&registry, |view, _, cx| view.adopt_runtime_scale(cx))
+                .detach();
+        }
         Self {
             #[cfg(feature = "silvestris-ui")]
             shared_plan: Cell::new(None),

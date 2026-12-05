@@ -39,6 +39,21 @@ use crate::theme;
 #[cfg(not(feature = "silvestris-ui"))]
 use gpui::{TitlebarOptions, WindowBounds, WindowOptions};
 
+/// Apply and persist one scale edit from the Settings section. The section
+/// owns no copy: this is the consumer half of its change callback.
+#[cfg(feature = "silvestris-ui")]
+fn persist_scale(scale: silvestris::core::scale_preferences::ScalePreferences, cx: &mut App) {
+    silvestris::scaling::set_preferences(scale, cx);
+    if let Some(preferences) = crate::desktop_preferences::get(cx) {
+        preferences.update(cx, |prefs, cx| {
+            prefs.mutate("scale", cx, |store| store.ui.scale = scale);
+        });
+    }
+    if let Some(registry) = silvestris::command::application_registry(cx) {
+        silvestris::scale_commands::refresh(&registry, cx);
+    }
+}
+
 #[cfg(feature = "silvestris-ui")]
 mod bindings;
 #[cfg(feature = "silvestris-ui")]
@@ -254,6 +269,10 @@ pub struct SettingsWindow {
     presets: Vec<String>,
     #[cfg(feature = "silvestris-ui")]
     binding_editor: bindings::Editor,
+    /// One retained entity: rebuilding it per render would lose field focus
+    /// and drag state. It reads the runtime scale every frame.
+    #[cfg(feature = "silvestris-ui")]
+    scale_section: gpui::Entity<silvestris::preferences::ScaleSection>,
     /// Bridge from `WindowControlsSetting`'s callback, which has no `App`, to
     /// the Lotus setter. The callback never touches storage itself.
     #[cfg(feature = "silvestris-ui")]
@@ -314,6 +333,10 @@ impl SettingsWindow {
         #[cfg(feature = "silvestris-ui")]
         let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(feature = "silvestris-ui")]
+        let scale_section = cx.new(|cx| {
+            silvestris::preferences::ScaleSection::new(window, cx).on_change(persist_scale)
+        });
+        #[cfg(feature = "silvestris-ui")]
         let host_owner = cx.entity().downgrade();
         let mut view = Self {
             lotus,
@@ -338,6 +361,8 @@ impl SettingsWindow {
             presets: Vec::new(),
             #[cfg(feature = "silvestris-ui")]
             binding_editor: bindings::Editor::default(),
+            #[cfg(feature = "silvestris-ui")]
+            scale_section,
             #[cfg(feature = "silvestris-ui")]
             control_side_tx,
             #[cfg(feature = "silvestris-ui")]
@@ -1478,6 +1503,56 @@ mod tests {
     }
 
     #[cfg(feature = "silvestris-ui")]
+    /// The section's callback is the only write path: it applies the framework
+    /// value and stores the same value, including independent text modes.
+    #[test]
+    fn scale_section_edits_persist_linked_and_independent_modes() {
+        use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
+
+        let app = gpui::TestAppContext::single();
+        let path =
+            std::env::temp_dir().join(format!("lotus-scale-section-{}.json", std::process::id()));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+            let store = crate::desktop_preferences::install(Some(path.clone()), cx);
+            let percent = |value| ScalePercent::try_from(value).unwrap();
+
+            let linked = ScalePreferences::default().with_ui_percent(percent(130));
+            persist_scale(linked, cx);
+            assert_eq!(
+                silvestris::scaling::preferences(cx).font_mode(),
+                FontScaleMode::FollowInterface
+            );
+            assert_eq!(store.read(cx).ui().scale, linked);
+
+            let independent = linked.with_font_percent(percent(90));
+            persist_scale(independent, cx);
+            assert_eq!(
+                silvestris::scaling::preferences(cx)
+                    .effective()
+                    .font_percent(),
+                percent(90)
+            );
+            assert_eq!(store.read(cx).ui().scale, independent);
+            assert_eq!(
+                store.read(cx).ui().scale.font_mode(),
+                FontScaleMode::Independent(percent(90))
+            );
+
+            let reset = independent.reset_all();
+            persist_scale(reset, cx);
+            assert_eq!(
+                silvestris::scaling::preferences(cx),
+                ScalePreferences::default()
+            );
+            assert_eq!(store.read(cx).ui().scale, ScalePreferences::default());
+        });
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows() {
         use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
@@ -1507,6 +1582,10 @@ mod tests {
             .expect("overview icon");
         cx.simulate_click(general.center(), Modifiers::default());
         draw(cx);
+        assert!(
+            cx.debug_bounds("scale-interface-percent").is_some(),
+            "global Appearance hosts the retained scale section"
+        );
 
         let mut main_cx = VisualTestContext::from_window(main_handle, &cx.cx);
         let workspace = main_cx.debug_bounds("shell-workspace").unwrap();
