@@ -1,0 +1,89 @@
+{
+  "source": {
+    "lotus_base": "e7375aa6bf85e7be9abd312a516e0613840f09d4",
+    "silvestris": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
+    "gpui": "6b720973027999bae402df23d469026f4cced988",
+    "rust": "1.98.1",
+    "host": "x86_64-unknown-linux-gnu",
+    "display": "nested headless mutter 51.1 with its own Xwayland, GPUI_X11_SCALE_FACTOR=1",
+    "input": "XTest pointer presses at client-relative logical pixels; no synthesised keyboard"
+  },
+  "method": "Each configuration starts with an isolated desktop.json that already holds the scale and a pinned inspector. A mock primary session is created through the process's stdio MCP server before the capture, so telemetry and the inspector are populated without keyboard input. Settings opens from the toolbar; its control is located by scanning the toolbar label row. The Appearance capture is the General category page, which holds the retained Interface and Text Size section.",
+  "captures": {
+    "100-linked": {
+      "ui_percent": 100,
+      "font_percent": "follow",
+      "window": [
+        1280,
+        880
+      ],
+      "toolbar_band": 95,
+      "sidebar_width": 287,
+      "sidebar_heading_rows": 32,
+      "telemetry_rows": 65,
+      "main": "100-linked/main.png",
+      "menu": "100-linked/actions-menu.png",
+      "overview": "100-linked/settings-overview.png",
+      "appearance": "100-linked/appearance.png",
+      "appearance_size": [
+        668,
+        733
+      ],
+      "appearance_rows": 733
+    },
+    "150-linked": {
+      "ui_percent": 150,
+      "font_percent": "follow",
+      "window": [
+        1280,
+        880
+      ],
+      "toolbar_band": 119,
+      "sidebar_width": 419,
+      "sidebar_heading_rows": 17,
+      "telemetry_rows": 329,
+      "main": "150-linked/main.png",
+      "menu": "150-linked/actions-menu.png",
+      "overview": "150-linked/settings-overview.png",
+      "appearance": "150-linked/appearance.png",
+      "appearance_size": [
+        1002,
+        1077
+      ],
+      "appearance_rows": 1077
+    },
+    "75-ui-200-font": {
+      "ui_percent": 75,
+      "font_percent": 200,
+      "window": [
+        1280,
+        880
+      ],
+      "toolbar_band": 101,
+      "sidebar_width": 142,
+      "sidebar_heading_rows": 62,
+      "telemetry_rows": 150,
+      "main": "75-ui-200-font/main.png",
+      "menu": "75-ui-200-font/actions-menu.png",
+      "appearance": "not captured at an independent extreme"
+    },
+    "200-ui-75-font": {
+      "ui_percent": 200,
+      "font_percent": 75,
+      "window": [
+        720,
+        560
+      ],
+      "toolbar_band": 144,
+      "sidebar_width": 0,
+      "sidebar_heading_rows": 9,
+      "telemetry_rows": 356,
+      "main": "200-ui-75-font/main.png"
+    }
+  },
+  "not_produced": {
+    "independent_extreme_appearance": "The Settings window at UI 75 opens shorter than its overview content, so the General icon is clipped and cannot be driven; the independent extremes are covered by headless scale tests and their main-window captures.",
+    "keyboard": "Xwayland does not deliver XTest key events to the GPUI window; scale chords are covered by view_menu_and_chords_share_the_application_scale_commands.",
+    "windows": "No Windows host was available; write/rename replacement and Windows captions remain to be repeated at release."
+  }
+}
