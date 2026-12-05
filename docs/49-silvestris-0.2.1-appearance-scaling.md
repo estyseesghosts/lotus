@@ -58,8 +58,8 @@ theme then Quit; a controllable recording writer where both edits are scheduled
 before settling and the newer document must commit last; a forced first write
 failure followed by a successful retry; malformed bytes preserved; a fresh
 process reading the finished file; dismissal no forgetting; a dirty Settings
-field published before Quit flushes; a saved pinned inspector docking on the
-next start. `preferences.rs` keeps the existing migration, registry-bounds and
+field published before Quit flushes; a failed write rendering its dismissible
+banner; a saved pinned inspector docking on the next start. `preferences.rs` keeps the existing migration, registry-bounds and
 atomic-replacement tests.
 
 Not repeated here: Windows `MoveFileEx` replacement and caption behaviour; the
@@ -193,7 +193,7 @@ separate pane, which is why the capture clicks General rather than a tab.
 
 ## Phase exit
 
-- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 155 passed, 0 failed,
+- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 156 passed, 0 failed,
   1 ignored.
 - `cargo +1.98.1 clippy --locked -p lotus-desktop --all-targets -- -D warnings`:
   pass.

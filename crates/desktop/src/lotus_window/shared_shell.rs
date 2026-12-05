@@ -894,6 +894,55 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A failed desktop.json write renders the persistent banner; Dismiss
+    /// hides it without forgetting the error, and the window keeps running.
+    #[test]
+    fn a_failed_write_shows_a_dismissible_banner() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+        });
+        // A path under /proc cannot be created as an ordinary file.
+        let prefs = app.update(|cx| {
+            crate::desktop_preferences::install(
+                Some(std::path::PathBuf::from(
+                    "/proc/lotus-desktop-save-test.json",
+                )),
+                cx,
+            )
+        });
+        let (_view, cx) =
+            app.add_window_view(|window, cx| LotusWindow::new(None, McpMode::Off, window, cx));
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        draw(cx);
+        prefs.update(cx, |prefs, cx| {
+            prefs.mutate("sessions_width", cx, |store| {
+                store.values.sessions_width = 401.0
+            });
+            assert!(prefs.flush_now(cx).is_err());
+        });
+        draw(cx);
+        let banner = cx
+            .debug_bounds("preferences-save-error")
+            .expect("a failed write is visible");
+        let dismiss = cx
+            .debug_bounds("preferences-save-dismiss")
+            .expect("the banner can be dismissed");
+        assert!(banner.contains(&dismiss.center()));
+        cx.simulate_click(dismiss.center(), Modifiers::default());
+        draw(cx);
+        assert!(cx.debug_bounds("preferences-save-error").is_none());
+        cx.update(|_, cx| {
+            assert!(
+                prefs.read(cx).last_error().is_some(),
+                "the error is retained after dismissal"
+            );
+        });
+    }
+
     /// A pinned inspector saved by an earlier process docks on the first
     /// frame; restart must not silently close it or reopen it as an overlay.
     #[test]
