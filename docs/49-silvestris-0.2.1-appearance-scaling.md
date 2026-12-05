@@ -16,6 +16,7 @@ run on the pinned toolchain and the live captures on a private X11 display.
 | Gauge strip, tile header, divider baseline | `e8b96cb`, `9f24768`, `9618fe3` |
 | Registry observation and auxiliary bodies | `51c9550`, `364f3cb` |
 | Verification tests | `c573df2`, `e61389b` |
+| Deferred field before Quit | `b2cdb44` |
 | Capture tooling | `9a6d46e` |
 | Evidence | `5264b07` |
 | Silvestris target (`v0.2.1`) | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
@@ -45,17 +46,21 @@ previous file intact and sets `last_error`; the main window shows a dismissible
 banner and a later success clears it. Quit flushes through
 `cx.on_app_quit` → `desktop_preferences::flush_on_quit`, which runs the
 Silvestris flush hooks, publishes the newest snapshot and drains every queue;
-the shared-host Quit action calls `cx.quit()` and reaches the same path. The old
-synchronous UI save calls are gone; the remaining 150 ms timer is the status
-poller, not a save.
+the shared-host Quit action calls `cx.quit()` and reaches the same path. A
+Settings text field defers its value until submit or blur, so Quit first calls
+`settings_window::flush_pending`, which reads every dirty field, parses and
+validates it through the same registry path, and only then publishes the queue
+snapshot. The old synchronous UI save calls are gone; the remaining 150 ms
+timer is the status poller, not a save.
 
 Tests (`c573df2`): two windows editing different fields; four drag values then a
 theme then Quit; a controllable recording writer where both edits are scheduled
 before settling and the newer document must commit last; a forced first write
 failure followed by a successful retry; malformed bytes preserved; a fresh
-process reading the finished file; dismissal no forgetting; a saved pinned
-inspector docking on the next start. `preferences.rs` keeps the existing
-migration, registry-bounds and atomic-replacement tests.
+process reading the finished file; dismissal no forgetting; a dirty Settings
+field published before Quit flushes; a saved pinned inspector docking on the
+next start. `preferences.rs` keeps the existing migration, registry-bounds and
+atomic-replacement tests.
 
 Not repeated here: Windows `MoveFileEx` replacement and caption behaviour; the
 Linux rename and sibling-temporary path are verified.
@@ -85,8 +90,9 @@ descriptors. Menu and chord edits flow through the registry's completion path
 into `adopt_runtime_scale`, which compares before saving. Tests cover linked and
 independent edits, reset, a Settings edit surviving a fresh process in the same
 serialized mode, View entries and chords sharing the registry, increase and
-decrease disabled at both boundaries, and an already-open inactive window
-adopting the new scale without owning a private copy.
+decrease disabled at both boundaries, View's Reset All returning both axes to
+the baseline and persisting it, and an already-open inactive window adopting
+the new scale without owning a private copy.
 
 ## Task 2.3 geometry and text at their owners
 
@@ -187,7 +193,7 @@ separate pane, which is why the capture clicks General rather than a tab.
 
 ## Phase exit
 
-- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 154 passed, 0 failed,
+- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 155 passed, 0 failed,
   1 ignored.
 - `cargo +1.98.1 clippy --locked -p lotus-desktop --all-targets -- -D warnings`:
   pass.
