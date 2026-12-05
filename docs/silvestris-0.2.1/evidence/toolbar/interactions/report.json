@@ -1,0 +1,57 @@
+{
+  "source": {
+    "lotus": "a369d04ac06c786d42ef035dad26b42efe76e32f",
+    "silvestris": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
+    "gpui": "6b720973027999bae402df23d469026f4cced988",
+    "rust": "1.98.1",
+    "host": "x86_64-unknown-linux-gnu",
+    "display": "nested headless mutter with its own Xwayland, GPUI_X11_SCALE_FACTOR=1",
+    "input": "XTest pointer press at client-relative logical pixels; no synthesised keyboard"
+  },
+  "captures": {
+    "aqua-light/actions-menu.png": {
+      "client": [1280, 880],
+      "state": "a mock primary session is selected, the Inspector shows Commands, and the Actions pop-down lists Lotus, File, View, Session, Debug, Window and Help",
+      "exercised": "physical Actions control at 1280"
+    },
+    "aqua-light/overflow-menu.png": {
+      "client": [720, 560],
+      "state": "the labelled overflow is open and offers the Display and Panels submenus; Session and App stay direct",
+      "exercised": "physical overflow control at 720"
+    },
+    "session/playing.png": {
+      "client": [1280, 880],
+      "state": "mock primary running at about 600 fps; the Run/Pause slot reads Pause",
+      "exercised": "card start plus approved-content load through the live UI"
+    },
+    "session/paused.png": {
+      "client": [1328, 928],
+      "state": "the same session paused; the slot reads Run, the row reads paused, FPS is 0",
+      "exercised": "physical Pause control"
+    },
+    "session/running.png": {
+      "client": [1328, 928],
+      "state": "the same session running again after a second press",
+      "exercised": "physical Run control; command identity unchanged"
+    },
+    "session/stop-confirmation.png": {
+      "client": [1280, 880],
+      "state": "Stop opens the keyboard-modal sheet 'Stop capture?' with Stop and Cancel",
+      "exercised": "physical Stop control"
+    },
+    "session/stop-cancelled.png": {
+      "client": [1280, 880],
+      "state": "Cancel closes the sheet and leaves the paused session and its card intact",
+      "exercised": "physical Cancel control"
+    },
+    "session/debugger-commands.png": {
+      "client": [1328, 928],
+      "state": "the Inspector shows the Commands panel for the selected session (Builds, CPU commands)",
+      "exercised": "physical Debugger control after opening the Inspector; the shell demoted the sidebar at this size, which phase 3 owns"
+    }
+  },
+  "not_produced": {
+    "four_theme_menu_captures": "only Aqua light was driven; the four-theme width matrix is complete",
+    "live_keyboard": "Xwayland did not deliver XTest or SendEvent keys and X11 focus did not move the Wayland seat; Ctrl+B, Ctrl+I and Ctrl+, are covered by a headless GPUI test"
+  }
+}
