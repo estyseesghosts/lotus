@@ -1393,3 +1393,114 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
     fixture.host.record_test_discard(&id).expect("discard");
     assert!(fixture.host.record_test(&id).unwrap().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stale_load_after_an_mcp_replacement_cannot_pause_or_replace_its_console() {
+    let fixture = host("stale-load", 1);
+    let id = fixture.running(1).await.remove(0);
+    // The panel captured this target, then an MCP replacement landed before dispatch.
+    let before = fixture.host.summary(&id).expect("summary");
+    fixture
+        .host
+        .load(&id, "demo", Actor::Mcp)
+        .await
+        .expect("mcp replacement");
+    let replaced = fixture.host.summary(&id).expect("summary");
+    assert_ne!(replaced.telemetry.epoch, before.telemetry.epoch);
+
+    let stale = fixture
+        .host
+        .load_at(
+            &id,
+            before.info.created_unix_ms,
+            before.telemetry.epoch,
+            "demo",
+            Actor::Desktop,
+        )
+        .await
+        .expect_err("replaced epoch must be refused");
+    assert!(stale.to_string().contains("expired"), "{stale}");
+
+    let after = fixture.host.summary(&id).expect("summary");
+    assert_eq!(
+        after.telemetry.epoch, replaced.telemetry.epoch,
+        "stale load did not replace content a second time"
+    );
+    assert_eq!(after.info.asset, replaced.info.asset);
+    assert!(!after.telemetry.playing, "replacement remains paused");
+    assert_eq!(fixture.host.sessions().len(), 1, "no fallback worker");
+
+    let stale_run = fixture
+        .host
+        .run_at(
+            &id,
+            before.info.created_unix_ms,
+            before.telemetry.epoch,
+            Actor::Desktop,
+        )
+        .await
+        .expect_err("stale run must be refused");
+    assert!(stale_run.to_string().contains("expired"), "{stale_run}");
+    assert!(
+        !fixture
+            .host
+            .summary(&id)
+            .expect("summary")
+            .telemetry
+            .playing
+    );
+    fixture.host.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_existing_target_loads_and_runs_only_its_captured_epoch() {
+    let fixture = host("checked-load", 1);
+    let id = fixture.running(1).await.remove(0);
+    let before = fixture.host.summary(&id).expect("summary");
+
+    let (info, epoch) = fixture
+        .host
+        .load_at(
+            &id,
+            before.info.created_unix_ms,
+            before.telemetry.epoch,
+            "demo",
+            Actor::Desktop,
+        )
+        .await
+        .expect("current target loads");
+    assert_eq!(info.id, id);
+    assert_eq!(info.asset.as_deref(), Some("demo"));
+    let paused = fixture.host.summary(&id).expect("summary");
+    assert!(!paused.telemetry.playing, "load leaves the console paused");
+    assert_eq!(paused.telemetry.epoch, epoch);
+
+    fixture
+        .host
+        .run_at(&id, info.created_unix_ms, epoch, Actor::Desktop)
+        .await
+        .expect("run is chained to the loaded epoch");
+    assert!(
+        fixture
+            .host
+            .summary(&id)
+            .expect("summary")
+            .telemetry
+            .playing
+    );
+    fixture.host.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_target_never_creates_a_fallback_worker() {
+    let fixture = host("removed-load", 1);
+    fixture.running(1).await;
+    let stale = fixture
+        .host
+        .load_at("gone", 1, 2, "demo", Actor::Desktop)
+        .await
+        .expect_err("removed target cannot load");
+    assert_eq!(stale.kind(), std::io::ErrorKind::PermissionDenied);
+    assert_eq!(fixture.host.sessions().len(), 1, "no fallback worker");
+    fixture.host.close().await;
+}

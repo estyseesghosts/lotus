@@ -491,7 +491,7 @@ fn snapshots_and_movies_use_the_owned_fixture() {
     };
     let load = |previous: &SessionTarget| {
         send(Command::Load {
-            session: previous.id.clone(),
+            target: previous.clone(),
             asset: "fixture".into(),
         });
         wait(&controller, |update| {
@@ -4092,7 +4092,7 @@ fn session_controls_and_reads_match_mcp() {
 
     // Load, then reset to the boot state: the desktop's Load runs, MCP's stays paused.
     send(Command::Load {
-        session: a.clone(),
+        target: target(&a),
         asset: "fixture".into(),
     });
     telemetry(&a, &|_, playing, _| playing);
@@ -4339,7 +4339,7 @@ fn session_controls_and_reads_match_mcp() {
     // Reload: a new epoch with the content still loaded.
     let (before_a, before_b) = (target(&a).epoch, target(&b).epoch);
     send(Command::Load {
-        session: a.clone(),
+        target: target(&a),
         asset: "fixture".into(),
     });
     assert_eq!(

@@ -39,6 +39,28 @@ use lotus_session::SessionState;
 use rmcp::ServiceExt;
 use serde_json::Value;
 
+/// What an accepted file is for: a console captured when the panel opened, or
+/// a new parentless secondary. Only the captured identity and epoch may authorize
+/// replacing that console's content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum OpenTarget {
+    Existing(SessionTarget),
+    #[default]
+    New,
+}
+
+impl OpenTarget {
+    #[must_use]
+    pub fn existing(target: SessionTarget) -> Self {
+        Self::Existing(target)
+    }
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self::New
+    }
+}
+
 /// Commands from the window. Each completes asynchronously.
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -46,14 +68,15 @@ pub enum Command {
         kind: SessionKind,
         asset: Option<String>,
     },
+    /// Approved content for a console captured when the Load menu opened.
     Load {
-        session: String,
+        target: SessionTarget,
         asset: String,
     },
-    /// A file the person picked; approved for this host, then loaded.
-    /// Without a session, a new parentless secondary is created for it.
+    /// A file the person picked; approved for this host, then loaded into the
+    /// console captured by the panel, or a new parentless secondary.
     OpenFile {
-        session: Option<String>,
+        target: OpenTarget,
         path: PathBuf,
     },
     Select(String),
@@ -1938,24 +1961,46 @@ impl Loops {
                     host.run(&info.id, actor).await?;
                 }
             }
-            Command::Load { session, asset } => {
-                host.load(&session, &asset, actor).await?;
-                host.run(&session, actor).await?;
+            Command::Load { target, asset } => {
+                let (info, epoch) = host
+                    .load_at(
+                        &target.id,
+                        target.created_unix_ms,
+                        target.epoch,
+                        &asset,
+                        actor,
+                    )
+                    .await?;
+                host.run_at(&info.id, info.created_unix_ms, epoch, actor)
+                    .await?;
             }
-            Command::OpenFile { session, path } => {
+            Command::OpenFile { target, path } => {
                 let asset = host.approve_local_asset(&path)?;
-                let session = match session {
-                    Some(session) => {
-                        host.load(&session, &asset, actor).await?;
-                        session
+                let session = match target {
+                    OpenTarget::Existing(target) => {
+                        let (info, epoch) = host
+                            .load_at(
+                                &target.id,
+                                target.created_unix_ms,
+                                target.epoch,
+                                &asset,
+                                actor,
+                            )
+                            .await?;
+                        // A reset between load and run must not autoplay unrelated
+                        // content in this console.
+                        host.run_at(&info.id, info.created_unix_ms, epoch, actor)
+                            .await?;
+                        info.id
                     }
-                    None => {
+                    OpenTarget::New => {
                         let kind = SessionKind::Secondary { parent: None };
-                        host.create(kind, Some(&asset), actor).await?.id
+                        let info = host.create(kind, Some(&asset), actor).await?;
+                        host.run(&info.id, actor).await?;
+                        info.id
                     }
                 };
-                self.select(session.clone());
-                host.run(&session, actor).await?;
+                self.select(session);
             }
             Command::Select(_) | Command::Inspect(_) => {}
             Command::DebugAt { .. }

@@ -1107,11 +1107,37 @@ impl Supervisor {
 
     /// Load approved content, replacing what was loaded. Leaves the session paused.
     pub async fn load(&self, id: &str, asset: &str, actor: Actor) -> io::Result<SessionInfo> {
+        Ok(self.load_inner(id, None, asset, actor).await?.0)
+    }
+
+    /// Load only into the captured session identity and guest epoch. A replaced
+    /// session or epoch returns a recoverable error before anything is paused,
+    /// canceled or replaced, matching `debug_at`.
+    pub async fn load_at(
+        &self,
+        id: &str,
+        created_unix_ms: u64,
+        epoch: u64,
+        asset: &str,
+        actor: Actor,
+    ) -> io::Result<(SessionInfo, u64)> {
+        self.load_inner(id, Some((created_unix_ms, epoch)), asset, actor)
+            .await
+    }
+
+    async fn load_inner(
+        &self,
+        id: &str,
+        expected: OptionTarget,
+        asset: &str,
+        actor: Actor,
+    ) -> io::Result<(SessionInfo, u64)> {
         self.require_control()?;
         let content = self.resolve_asset(asset)?;
         let handle = self.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
+        check_debug_target(expected, handle.info().created_unix_ms, native.epoch())?;
         handle.set_playing(false);
         pause_if_running(&mut native).await?;
         handle.cancel_input(true);
@@ -1122,7 +1148,7 @@ impl Supervisor {
         lock(&handle.info).asset = Some(asset.to_string());
         self.settings_revision.fetch_add(1, Ordering::AcqRel);
         handle.record(actor, "load");
-        Ok(handle.info())
+        Ok((handle.info(), native.epoch()))
     }
 
     async fn load_with_gpu_admission(
@@ -1755,6 +1781,23 @@ impl Supervisor {
 
     /// Run continuously: the session's supervision task re-issues bounded runs until paused.
     pub async fn run(&self, id: &str, actor: Actor) -> io::Result<()> {
+        self.run_inner(id, None, actor).await
+    }
+
+    /// Run only if the session still holds the content epoch this request loaded.
+    /// A concurrent reset or load returns a recoverable error without starting it.
+    pub async fn run_at(
+        &self,
+        id: &str,
+        created_unix_ms: u64,
+        epoch: u64,
+        actor: Actor,
+    ) -> io::Result<()> {
+        self.run_inner(id, Some((created_unix_ms, epoch)), actor)
+            .await
+    }
+
+    async fn run_inner(&self, id: &str, expected: OptionTarget, actor: Actor) -> io::Result<()> {
         self.require_control()?;
         let handle = self.handle(id)?;
         if handle.info().asset.is_none() {
@@ -1762,6 +1805,7 @@ impl Supervisor {
         }
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
+        check_debug_target(expected, handle.info().created_unix_ms, native.epoch())?;
         if native.state() == SessionState::Paused {
             native.run().await?;
         }
@@ -3756,10 +3800,12 @@ impl Drop for Reservation<'_> {
     }
 }
 
-fn check_debug_target(expected: Option<(u64, u64)>, created: u64, epoch: u64) -> io::Result<()> {
+type OptionTarget = Option<(u64, u64)>;
+
+fn check_debug_target(expected: OptionTarget, created: u64, epoch: u64) -> io::Result<()> {
     if expected.is_some_and(|target| target != (created, epoch)) {
         return Err(io::Error::other(
-            "debugger action expired because the session or guest changed",
+            "operation expired because the session or guest changed",
         ));
     }
     Ok(())

@@ -29,7 +29,7 @@ use lotus_session::SessionState;
 use serde_json::Value;
 
 use crate::desktop_controller::{
-    Command, DebugRequest, DebugStatus, DesktopController, McpLink, McpMode,
+    Command, DebugRequest, DebugStatus, DesktopController, McpLink, McpMode, OpenTarget,
 };
 use crate::desktop_preferences::DesktopPreferences;
 use crate::gauges;
@@ -84,10 +84,10 @@ impl silvestris::file_panel::PanelStateStore for LotusOpenPanelStates {
 /// session target is a general content load and stays valid until the host
 /// control check in the caller.
 #[cfg(feature = "silvestris-ui")]
-fn open_target_is_current(target: &Option<SessionTarget>, sessions: &[SessionSummary]) -> bool {
+fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> bool {
     match target {
-        None => true,
-        Some(expected) => expected
+        OpenTarget::New => true,
+        OpenTarget::Existing(expected) => expected
             .resolve(sessions)
             .is_some_and(|summary| summary.telemetry.state.is_active()),
     }
@@ -1297,6 +1297,20 @@ impl LotusWindow {
         self.targeting().focused_summary(&self.sessions)
     }
 
+    /// A named console missing from the committed snapshot yields no target
+    /// rather than silently creating an unrelated one.
+    #[cfg(not(feature = "silvestris-ui"))]
+    fn open_target(&self, id: Option<&str>) -> Option<OpenTarget> {
+        match id {
+            None => Some(OpenTarget::new()),
+            Some(id) => self
+                .sessions
+                .iter()
+                .find(|summary| summary.info.id == id)
+                .map(|summary| OpenTarget::existing(SessionTarget::from_summary(summary))),
+        }
+    }
+
     /// What the single renderer shows: the focused tile, or the selection before the
     /// first committed workspace arrives.
     fn presented_summary(&self) -> Option<&SessionSummary> {
@@ -1385,12 +1399,7 @@ impl LotusWindow {
     }
 
     #[cfg(feature = "silvestris-ui")]
-    fn open_file(
-        &mut self,
-        window: &mut Window,
-        target: Option<SessionTarget>,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_file(&mut self, window: &mut Window, target: OpenTarget, cx: &mut Context<Self>) {
         use silvestris::file_panel::OpenPanel;
 
         if !self.control || self.controller.is_none() || self.has_confirmation() {
@@ -1433,7 +1442,7 @@ impl LotusWindow {
                         return;
                     }
                     view.send(Command::OpenFile {
-                        session: target.as_ref().map(|t| t.id.clone()),
+                        target: target.clone(),
                         path,
                     });
                     cx.notify();
@@ -1443,7 +1452,7 @@ impl LotusWindow {
     }
 
     #[cfg(not(feature = "silvestris-ui"))]
-    fn open_file(&mut self, session: Option<String>, cx: &mut Context<Self>) {
+    fn open_file(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
         self.menu = Menu::Closed;
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -1456,7 +1465,12 @@ impl LotusWindow {
                 return;
             };
             if let Some(path) = paths.into_iter().next() {
-                let _ = this.update(cx, |view, _| view.send(Command::OpenFile { session, path }));
+                let _ = this.update(cx, |view, _| {
+                    view.send(Command::OpenFile {
+                        target: target.clone(),
+                        path,
+                    })
+                });
             }
         })
         .detach();
@@ -3205,7 +3219,11 @@ impl LotusWindow {
             .child(div().h(px(1.0)).my_1().bg(theme.border))
             .child(
                 menu_item(theme, "open-file", "Open file…", "Ctrl+O").on_click(cx.listener(
-                    move |view, _: &ClickEvent, _, cx| view.open_file(Some(session.clone()), cx),
+                    move |view, _: &ClickEvent, _, cx| {
+                        if let Some(target) = view.open_target(Some(session.as_str())) {
+                            view.open_file(target, cx);
+                        }
+                    },
                 )),
             )
     }
@@ -3236,15 +3254,16 @@ impl LotusWindow {
                 )
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                     view.menu = Menu::Closed;
-                    match &session {
-                        Some(session) => view.send(Command::Load {
-                            session: session.clone(),
+                    match view.open_target(session.as_deref()) {
+                        Some(OpenTarget::Existing(target)) => view.send(Command::Load {
+                            target,
                             asset: handle.clone(),
                         }),
-                        None => view.create(
+                        Some(OpenTarget::New) => view.create(
                             SessionKind::Secondary { parent: None },
                             Some(handle.clone()),
                         ),
+                        None => {}
                     }
                 })),
             );
@@ -3398,7 +3417,9 @@ impl LotusWindow {
                         .child(
                             menu_item(theme, "idle-open-file", "Open file…", "Ctrl+O").on_click(
                                 cx.listener(move |view, _: &ClickEvent, _, cx| {
-                                    view.open_file(Some(session.clone()), cx)
+                                    if let Some(target) = view.open_target(Some(session.as_str())) {
+                                        view.open_file(target, cx);
+                                    }
                                 }),
                             ),
                         ),
@@ -5852,16 +5873,22 @@ impl Render for LotusWindow {
                         let target = view
                             .focused_summary()
                             .filter(|summary| summary.telemetry.state.is_active())
-                            .map(SessionTarget::from_summary);
+                            .map(|summary| {
+                                OpenTarget::existing(SessionTarget::from_summary(summary))
+                            })
+                            .unwrap_or_default();
                         view.open_file(window, target, cx);
                     }
                     #[cfg(not(feature = "silvestris-ui"))]
                     {
-                        let session = view
+                        let target = view
                             .focused_summary()
                             .filter(|summary| summary.telemetry.state.is_active())
-                            .map(|summary| summary.info.id.clone());
-                        view.open_file(session, cx);
+                            .map(|summary| {
+                                OpenTarget::existing(SessionTarget::from_summary(summary))
+                            })
+                            .unwrap_or_default();
+                        view.open_file(target, cx);
                     }
                     return;
                 }
@@ -6778,9 +6805,12 @@ mod tests {
         let sessions = vec![current.clone()];
         let target = SessionTarget::from_summary(&current);
 
-        // The exact intended session is still valid.
-        assert!(open_target_is_current(&None, &sessions));
-        assert!(open_target_is_current(&Some(target.clone()), &sessions));
+        // The exact intended session is still valid, and create-new needs no target.
+        assert!(open_target_is_current(&OpenTarget::new(), &sessions));
+        assert!(open_target_is_current(
+            &OpenTarget::existing(target.clone()),
+            &sessions
+        ));
 
         // A replacement with a new creation time or epoch is a different guest;
         // a stopped session is no longer controllable. Neither may receive the
@@ -6788,10 +6818,19 @@ mod tests {
         let replaced = vec![session("a", 2, 2, SessionState::Running)];
         let epoch_bump = vec![session("a", 1, 3, SessionState::Running)];
         let stopped = vec![session("a", 1, 2, SessionState::Stopped)];
-        assert!(!open_target_is_current(&Some(target.clone()), &replaced));
-        assert!(!open_target_is_current(&Some(target.clone()), &epoch_bump));
-        assert!(!open_target_is_current(&Some(target.clone()), &stopped));
-        assert!(!open_target_is_current(&Some(target), &[]));
+        assert!(!open_target_is_current(
+            &OpenTarget::existing(target.clone()),
+            &replaced
+        ));
+        assert!(!open_target_is_current(
+            &OpenTarget::existing(target.clone()),
+            &epoch_bump
+        ));
+        assert!(!open_target_is_current(
+            &OpenTarget::existing(target.clone()),
+            &stopped
+        ));
+        assert!(!open_target_is_current(&OpenTarget::existing(target), &[]));
     }
 
     #[cfg(feature = "silvestris-ui")]

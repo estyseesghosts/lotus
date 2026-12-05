@@ -478,16 +478,18 @@ impl LotusWindow {
                     let target = self
                         .focused_summary()
                         .filter(|s| s.telemetry.state.is_active())
-                        .map(SessionTarget::from_summary);
+                        .map(|s| OpenTarget::existing(SessionTarget::from_summary(s)))
+                        .unwrap_or_default();
                     self.open_file(window, target, cx);
                 }
                 #[cfg(not(feature = "silvestris-ui"))]
                 {
-                    let session = self
+                    let target = self
                         .focused_summary()
                         .filter(|s| s.telemetry.state.is_active())
-                        .map(|s| s.info.id.clone());
-                    self.open_file(session, cx);
+                        .map(|s| OpenTarget::existing(SessionTarget::from_summary(s)))
+                        .unwrap_or_default();
+                    self.open_file(target, cx);
                 }
             }
             GlobalCommand::OpenTrace => self.open_trace(cx),
@@ -1078,7 +1080,7 @@ impl LotusWindow {
                             // Revalidate: the session must still be this target.
                             if view.control && target.resolve(&view.sessions).is_some() {
                                 view.send(Command::Load {
-                                    session: target.id.clone(),
+                                    target: target.clone(),
                                     asset: asset.clone(),
                                 });
                             }
