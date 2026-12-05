@@ -1526,7 +1526,7 @@ mod tests {
                 );
             });
             let bounds = main_cx.debug_bounds("shell-workspace").unwrap();
-            let toolbar = main_cx.debug_bounds("lotus-unified-toolbar").unwrap();
+            let toolbar = main_cx.debug_bounds("silvestris-toolbar-band").unwrap();
             let status = main_cx.debug_bounds("lotus-status").unwrap();
             assert_eq!(
                 (bounds.left(), bounds.size.width),

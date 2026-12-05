@@ -395,8 +395,63 @@ mod tests {
         }
     }
 
-    /// Overflow moves whole trailing groups, keeps the required order, and its
-    /// menu entries dispatch through the same registry as the direct buttons.
+    /// Groups hidden by the measured overflow, in declaration order.
+    fn hidden_groups(cx: &mut VisualTestContext) -> Vec<ToolbarGroup> {
+        ToolbarGroup::ALL
+            .iter()
+            .copied()
+            .filter(|group| {
+                ToolbarSlot::ALL
+                    .iter()
+                    .any(|slot| slot.group() == *group && cx.debug_bounds(slot.id()).is_none())
+            })
+            .collect()
+    }
+
+    /// At every baseline width the edge groups stay direct, a hidden group
+    /// moves whole, and the direct slots remain the declared order minus the
+    /// hidden groups.
+    fn assert_width_contract(theme: silvestris::ThemeId, cx: &mut VisualTestContext, width: f32) {
+        let hidden = hidden_groups(cx);
+        for group in ToolbarGroup::ALL {
+            let mounted: Vec<bool> = ToolbarSlot::ALL
+                .iter()
+                .filter(|slot| slot.group() == group)
+                .map(|slot| cx.debug_bounds(slot.id()).is_some())
+                .collect();
+            assert!(
+                mounted.iter().all(|v| *v) || mounted.iter().all(|v| !*v),
+                "{theme:?} at {width}px: group {group:?} overflowed partially: {mounted:?}"
+            );
+        }
+        for group in [ToolbarGroup::Session, ToolbarGroup::App] {
+            for slot in ToolbarSlot::ALL.iter().filter(|slot| slot.group() == group) {
+                assert!(
+                    cx.debug_bounds(slot.id()).is_some(),
+                    "{theme:?} at {width}px: edge group {group:?} hid action {}",
+                    slot.label()
+                );
+            }
+        }
+        let direct: Vec<&str> = ALL
+            .iter()
+            .copied()
+            .filter(|id| cx.debug_bounds(id).is_some())
+            .collect();
+        let expected: Vec<&str> = ToolbarSlot::ALL
+            .iter()
+            .filter(|slot| !hidden.contains(&slot.group()))
+            .map(|slot| slot.id())
+            .collect();
+        assert_eq!(
+            direct, expected,
+            "{theme:?} at {width}px: direct actions changed or left their group order"
+        );
+    }
+
+    /// Overflow moves whole groups, keeps the required order at all three
+    /// baseline widths, and its menu entries dispatch through the same registry
+    /// as the direct buttons.
     #[test]
     fn toolbar_overflow_preserves_group_order_and_dispatches_through_registry() {
         for theme in silvestris::ThemeId::ALL {
@@ -410,23 +465,94 @@ mod tests {
             });
             let (view, cx) = app.add_window_view(LotusWindow::test_preview);
 
-            cx.simulate_resize(size(px(1280.), px(880.)));
-            draw(cx);
-            for control in ALL {
-                assert!(
-                    cx.debug_bounds(control).is_some(),
-                    "{theme:?}: {control} missing at 1280"
-                );
+            for (width, height) in [(1280, 880), (1000, 880), (720, 560)] {
+                cx.simulate_resize(size(px(width as f32), px(height as f32)));
+                draw(cx);
+                assert_width_contract(theme, cx, width as f32);
+                let hidden = hidden_groups(cx);
+                if width == 1280 {
+                    assert!(
+                        hidden.is_empty(),
+                        "{theme:?} at 1280px: unexpected overflow of {hidden:?}"
+                    );
+                }
+                if width == 720 {
+                    assert!(
+                        cx.debug_bounds("toolbar-overflow").is_some(),
+                        "{theme:?} at 720px: overflow control missing"
+                    );
+                }
             }
-            assert!(cx.debug_bounds("toolbar-overflow").is_none());
 
-            // Shrink until the framework measures overflow, then keep shrinking
-            // until the Display group (Screens/Zoom) is in it. This is a width
-            // contract, not an assumption that all eleven fit at 720 px.
+            // At 720 px the centre groups that do not fit are reachable through
+            // the overflow control, and the first hidden group's first entry
+            // reaches the same registry handler as its direct button.
+            cx.simulate_resize(size(px(720.), px(560.)));
+            draw(cx);
+            let hidden = hidden_groups(cx);
+            assert!(
+                !hidden.is_empty(),
+                "{theme:?} at 720px: overflow control without a hidden group"
+            );
+            let group = hidden[0];
+            let slot = ToolbarSlot::ALL
+                .iter()
+                .find(|slot| slot.group() == group)
+                .expect("hidden group has a declared first action");
+            let checked_before = if group == ToolbarGroup::Panels {
+                Some(toggle_checked(&view, cx, GlobalCommand::Sidebar))
+            } else {
+                None
+            };
+            let layout_before = cx.update(|_, cx| view.read(cx).layout);
+
+            let overflow = cx
+                .debug_bounds("toolbar-overflow")
+                .unwrap_or_else(|| panic!("{theme:?} at 720px: overflow control"))
+                .center();
+            cx.simulate_click(overflow, gpui::Modifiers::default());
+            draw(cx);
+            assert!(
+                cx.debug_bounds("menu-panel-0").is_some(),
+                "{theme:?} at 720px: overflow menu did not open"
+            );
+            let submenu_index = hidden
+                .iter()
+                .position(|candidate| *candidate == group)
+                .expect("hidden group in overflow");
+            let submenu = cx
+                .debug_bounds(Box::leak(
+                    format!("menu-item-0-{submenu_index}").into_boxed_str(),
+                ))
+                .unwrap_or_else(|| panic!("{theme:?} at 720px: {group:?} overflow submenu"));
+            cx.simulate_click(submenu.center(), gpui::Modifiers::default());
+            draw(cx);
+            let entry = cx
+                .debug_bounds("menu-item-1-0")
+                .unwrap_or_else(|| panic!("{theme:?} at 720px: {} overflow entry", slot.label()));
+            cx.simulate_click(entry.center(), gpui::Modifiers::default());
+            draw(cx);
+            match checked_before {
+                Some(before) => assert_ne!(
+                    toggle_checked(&view, cx, GlobalCommand::Sidebar),
+                    before,
+                    "{theme:?} at 720px: Sidebar overflow entry did not dispatch"
+                ),
+                None => {
+                    let after = cx.update(|_, cx| view.read(cx).layout);
+                    assert_eq!(
+                        after,
+                        layout_before.other(),
+                        "{theme:?} at 720px: {} overflow entry did not dispatch",
+                        slot.label()
+                    );
+                }
+            }
+
+            // Keep shrinking until the Display group is hidden as well. The
+            // framework must still keep both edge groups direct.
             let mut width = 720.;
             loop {
-                cx.simulate_resize(size(px(width), px(880.)));
-                draw(cx);
                 if cx.debug_bounds("shared-screens").is_none() {
                     break;
                 }
@@ -435,63 +561,13 @@ mod tests {
                     width >= 400.,
                     "{theme:?}: no Screens overflow at a usable width"
                 );
+                cx.simulate_resize(size(px(width), px(880.)));
+                draw(cx);
             }
+            assert_width_contract(theme, cx, width);
             assert!(
-                cx.debug_bounds("toolbar-overflow").is_some(),
-                "{theme:?}: overflow control missing"
-            );
-
-            // Edge groups never hide, centre groups may. Any hidden group moves
-            // whole, so the direct slots are still a subsequence of the exact
-            // eleven-item order and no group leaves a lone child behind.
-            let hidden_groups: Vec<ToolbarGroup> = ToolbarGroup::ALL
-                .iter()
-                .copied()
-                .filter(|group| {
-                    ToolbarSlot::ALL
-                        .iter()
-                        .any(|slot| slot.group() == *group && cx.debug_bounds(slot.id()).is_none())
-                })
-                .collect();
-            for group in ToolbarGroup::ALL {
-                let mounted: Vec<bool> = ToolbarSlot::ALL
-                    .iter()
-                    .filter(|slot| slot.group() == group)
-                    .map(|slot| cx.debug_bounds(slot.id()).is_some())
-                    .collect();
-                assert!(
-                    mounted.iter().all(|v| *v) || mounted.iter().all(|v| !*v),
-                    "{theme:?}: group {group:?} overflowed partially: {mounted:?}"
-                );
-            }
-            assert!(
-                !hidden_groups.contains(&ToolbarGroup::Session),
-                "{theme:?}: Session is an edge group and must stay direct"
-            );
-            assert!(
-                !hidden_groups.contains(&ToolbarGroup::App),
-                "{theme:?}: App is an edge group and must stay direct"
-            );
-            let direct: Vec<&str> = ALL
-                .iter()
-                .copied()
-                .filter(|id| cx.debug_bounds(id).is_some())
-                .collect();
-            let expected: Vec<&str> = ALL
-                .iter()
-                .copied()
-                .filter(|id| {
-                    let slot = ToolbarSlot::ALL
-                        .iter()
-                        .find(|slot| slot.id() == *id)
-                        .expect("known slot");
-                    !hidden_groups.contains(&slot.group())
-                })
-                .collect();
-            assert_eq!(direct, expected, "{theme:?}: toolbar order changed");
-            assert!(
-                hidden_groups.contains(&ToolbarGroup::Display),
-                "{theme:?}: Display did not overflow"
+                hidden_groups(cx).contains(&ToolbarGroup::Display),
+                "{theme:?} at {width}px: Display group did not overflow"
             );
 
             let screens: CommandId = GlobalCommand::ScreensNext.id().into();
@@ -500,7 +576,7 @@ mod tests {
                 let descriptor = registry.read(cx).descriptors().get(&screens).cloned();
                 assert!(
                     descriptor.is_some_and(|d| d.enabled),
-                    "{theme:?}: Screens descriptor missing or disabled"
+                    "{theme:?} at {width}px: Screens descriptor missing or disabled"
                 );
             });
             let before = cx.update(|_, cx| view.read(cx).layout);
@@ -512,9 +588,10 @@ mod tests {
             draw(cx);
             assert!(
                 cx.debug_bounds("menu-panel-0").is_some(),
-                "{theme:?}: overflow menu did not open"
+                "{theme:?} at {width}px: overflow menu did not open"
             );
-            let submenu_index = hidden_groups
+            let hidden = hidden_groups(cx);
+            let submenu_index = hidden
                 .iter()
                 .position(|group| *group == ToolbarGroup::Display)
                 .expect("Display in overflow");
@@ -522,21 +599,41 @@ mod tests {
                 .debug_bounds(Box::leak(
                     format!("menu-item-0-{submenu_index}").into_boxed_str(),
                 ))
-                .expect("Display overflow submenu");
+                .unwrap_or_else(|| panic!("{theme:?} at {width}px: Display overflow submenu"));
             cx.simulate_click(submenu.center(), gpui::Modifiers::default());
             draw(cx);
             let entry = cx
                 .debug_bounds("menu-item-1-0")
-                .expect("Screens overflow entry");
+                .unwrap_or_else(|| panic!("{theme:?} at {width}px: Screens overflow entry"));
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
             let after = cx.update(|_, cx| view.read(cx).layout);
             assert_eq!(
                 after,
                 before.other(),
-                "{theme:?}: overflow activation did not reach the registry handler"
+                "{theme:?} at {width}px: Screens overflow activation did not reach the registry"
             );
         }
+    }
+
+    /// The checked state of a toggle through the same registry the toolbar
+    /// and its overflow menu dispatch.
+    fn toggle_checked(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut VisualTestContext,
+        command: GlobalCommand,
+    ) -> bool {
+        let id: CommandId = command.id().into();
+        cx.update(|_, cx| {
+            view.read(cx)
+                .shared_commands
+                .registry
+                .read(cx)
+                .descriptors()
+                .get(&id)
+                .unwrap_or_else(|| panic!("missing {id} descriptor"))
+                .checked
+        })
     }
 
     /// At the minimum width no direct item may sit under the overflow control.
@@ -556,12 +653,12 @@ mod tests {
             draw(cx);
             let overflow = cx
                 .debug_bounds("toolbar-overflow")
-                .expect("{theme:?}: overflow at 720");
+                .unwrap_or_else(|| panic!("{theme:?} at 720px: overflow control missing"));
             for control in ALL {
                 if let Some(bounds) = cx.debug_bounds(control) {
                     assert!(
                         bounds.right() <= overflow.left(),
-                        "{theme:?}: {control} {bounds:?} overlaps overflow {overflow:?}"
+                        "{theme:?} at 720px: {control} {bounds:?} overlaps overflow {overflow:?}"
                     );
                 }
             }
@@ -664,5 +761,118 @@ mod tests {
                 assert_eq!(bounds.size.width.as_f32(), 48.0, "{theme:?} {role}");
             }
         }
+    }
+
+    /// The physical Actions control opens exactly one menu from an inset
+    /// click and from Enter/Space after keyboard focus; resizing while it is
+    /// open re-anchors that one menu, and no toolbar keystroke reaches the
+    /// guest input state.
+    #[test]
+    fn actions_menu_opens_once_from_clicks_and_keys_and_reanchors() {
+        use gpui::Modifiers;
+
+        let mut app = gpui::TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        draw(cx);
+
+        let sidebar = cx.debug_bounds("shared-sidebar").expect("Sidebar toggle");
+        let sidebar_id: CommandId = GlobalCommand::Sidebar.id().into();
+        let before = cx.update(|_, cx| {
+            view.read(cx)
+                .shared_commands
+                .registry
+                .read(cx)
+                .descriptors()
+                .get(&sidebar_id)
+                .unwrap()
+                .checked
+        });
+        cx.simulate_click(
+            gpui::point(sidebar.left() + px(1.5), sidebar.center().y),
+            Modifiers::default(),
+        );
+        draw(cx);
+        let after = cx.update(|_, cx| {
+            view.read(cx)
+                .shared_commands
+                .registry
+                .read(cx)
+                .descriptors()
+                .get(&sidebar_id)
+                .unwrap()
+                .checked
+        });
+        assert_ne!(before, after, "an inset click left the control hit box");
+
+        // Walk the tab order until Enter opens a pop-down; Actions is the only
+        // pictorial pop-down on the toolbar.
+        let mut opened_by_keys = false;
+        for _ in 0..ALL.len() {
+            cx.simulate_keystrokes("tab");
+            draw(cx);
+            cx.simulate_keystrokes("enter");
+            draw(cx);
+            if cx.debug_bounds("menu-panel-0").is_some() {
+                opened_by_keys = true;
+                break;
+            }
+        }
+        assert!(opened_by_keys, "Enter did not open the Actions menu");
+        assert!(
+            cx.debug_bounds("menu-panel-1").is_none(),
+            "Enter opened a second menu"
+        );
+        cx.update(|_, cx| assert!(view.read(cx).keys.is_empty()));
+
+        let first = cx.debug_bounds("menu-panel-0").expect("first menu bounds");
+        let actions = cx.debug_bounds("shared-actions").expect("Actions control");
+        assert!(first.top() >= actions.bottom() - px(0.5));
+
+        cx.simulate_resize(size(px(720.), px(560.)));
+        draw(cx);
+        assert!(
+            cx.debug_bounds("shared-actions").is_some(),
+            "the edge App group must stay direct at 720"
+        );
+        let moved = cx.debug_bounds("menu-panel-0").expect("reanchored menu");
+        assert!(
+            cx.debug_bounds("menu-panel-1").is_none(),
+            "resize duplicated the open menu"
+        );
+        let actions = cx
+            .debug_bounds("shared-actions")
+            .expect("narrow Actions control");
+        assert!(moved.top() >= actions.bottom() - px(0.5));
+        assert!(
+            (moved.origin.x - first.origin.x).abs() > px(0.5),
+            "the open menu did not follow its control"
+        );
+
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(
+            cx.debug_bounds("menu-panel-0").is_none(),
+            "Escape left the menu open"
+        );
+        cx.simulate_keystrokes("space");
+        draw(cx);
+        assert!(
+            cx.debug_bounds("menu-panel-0").is_some(),
+            "Space did not reopen the Actions menu"
+        );
+        assert!(
+            cx.debug_bounds("menu-panel-1").is_none(),
+            "Space opened a second menu"
+        );
+        cx.update(|_, cx| assert!(view.read(cx).keys.is_empty()));
+        cx.simulate_keystrokes("escape");
     }
 }

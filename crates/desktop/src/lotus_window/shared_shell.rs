@@ -46,18 +46,10 @@ impl LotusWindow {
             .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
             .unwrap_or_else(|| "LOTUS".into());
         let toolbar = shared_toolbar::toolbar(self);
-        let height = toolbar.height(cx);
-        // Keep the application's geometry selector on a transparent wrapper;
-        // height and overflow measurement still come from Silvestris.
-        let toolbar = div()
-            .id("lotus-unified-toolbar")
-            .debug_selector(|| "lotus-unified-toolbar".into())
-            .size_full()
-            .child(toolbar);
         let status = shared_status::status(self, cx);
         silvestris::chrome::WindowFrame::new(title)
             .role(silvestris::window_role::WindowRole::Document)
-            .toolbar(toolbar, height)
+            .toolbar_component(toolbar, cx)
             .bottom_bar_component(status, cx)
             .child(self.render_shared_shell(cx))
             .into_any_element()
@@ -398,6 +390,80 @@ mod tests {
         });
     }
 
+    const TOOLBAR_ITEMS: [&str; 11] = [
+        "shared-open",
+        "shared-run",
+        "shared-stop",
+        "shared-step",
+        "shared-screens",
+        "shared-zoom",
+        "shared-sidebar",
+        "shared-inspector",
+        "shared-debugger",
+        "shared-actions",
+        "shared-settings",
+    ];
+
+    /// `toolbar_component` uses the fitted layout height, so independently
+    /// enlarged text cannot push a control below the workspace. The baseline
+    /// height path would leave the band at its unfitted size.
+    #[test]
+    fn fitted_toolbar_height_keeps_enlarged_text_above_the_workspace() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let (_view, cx) = app.add_window_view(LotusWindow::test_preview);
+            cx.simulate_resize(size(px(1280.), px(880.)));
+            draw(cx);
+            let baseline = cx
+                .debug_bounds("silvestris-toolbar-band")
+                .expect("toolbar band")
+                .size
+                .height
+                .as_f32();
+
+            for percent in [150, ScalePercent::MAX.get()] {
+                cx.update(|_, cx| {
+                    silvestris::scaling::set_preferences(
+                        ScalePreferences::default().with_font_percent(
+                            ScalePercent::try_from(percent).expect("supported font size"),
+                        ),
+                        cx,
+                    );
+                });
+                draw(cx);
+                let band = cx
+                    .debug_bounds("silvestris-toolbar-band")
+                    .unwrap_or_else(|| panic!("{theme:?}: {percent}% toolbar band"));
+                let workspace = cx.debug_bounds("shell-workspace").unwrap();
+                assert_eq!(band.bottom(), workspace.top(), "{theme:?}: {percent}%");
+                assert!(
+                    band.size.height.as_f32() >= baseline,
+                    "{theme:?}: {percent}% shrank the fitted toolbar"
+                );
+                let mut mounted = 0;
+                for item in TOOLBAR_ITEMS {
+                    if let Some(bounds) = cx.debug_bounds(item) {
+                        mounted += 1;
+                        assert!(
+                            bounds.top() >= band.top() - px(0.5)
+                                && bounds.bottom() <= band.bottom() + px(0.5),
+                            "{theme:?}: {percent}% {item} left the toolbar band"
+                        );
+                    }
+                }
+                assert!(mounted > 0, "{theme:?}: {percent}% mounted no toolbar item");
+            }
+        }
+    }
+
     #[test]
     fn frame_budgets_chrome_and_keeps_toolbar_controls_reachable_at_minimum_width() {
         for theme in silvestris::ThemeId::ALL {
@@ -414,7 +480,7 @@ mod tests {
                 draw(cx);
                 let metrics = silvestris::core::theme(theme).metrics;
                 let workspace = cx.debug_bounds("shell-workspace").unwrap();
-                let toolbar = cx.debug_bounds("lotus-unified-toolbar").unwrap();
+                let toolbar = cx.debug_bounds("silvestris-toolbar-band").unwrap();
                 let status = cx.debug_bounds("lotus-status").unwrap();
                 assert_eq!(toolbar.top(), px(metrics.titlebar_height));
                 assert_eq!(toolbar.bottom(), workspace.top());
@@ -842,7 +908,7 @@ mod tests {
             cx.update(|_, cx| view.update(cx, |view, cx| view.set_ui_theme(id, cx)));
             draw(cx);
             let bounds = cx.debug_bounds("shell-workspace").unwrap();
-            let toolbar = cx.debug_bounds("lotus-unified-toolbar").unwrap();
+            let toolbar = cx.debug_bounds("silvestris-toolbar-band").unwrap();
             let status = cx.debug_bounds("lotus-status").unwrap();
             assert_eq!(
                 (bounds.left(), bounds.size.width),
