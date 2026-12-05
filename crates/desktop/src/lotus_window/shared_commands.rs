@@ -1455,6 +1455,21 @@ mod tests {
             let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
             assert!(registry.descriptors().get(&decrease).unwrap().enabled);
         });
+
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default().with_ui_percent(ScalePercent::MIN),
+                cx,
+            );
+            silvestris::scale_commands::refresh(&registry, cx);
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let registry = view.read(cx).shared_commands.registry.read(cx);
+            assert!(registry.descriptors().get(&increase).unwrap().enabled);
+            let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
+            assert!(!registry.descriptors().get(&decrease).unwrap().enabled);
+        });
     }
 
     /// A scale edit in the focused window re-renders an already-open inactive
