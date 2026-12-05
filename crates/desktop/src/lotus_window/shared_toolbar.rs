@@ -136,7 +136,7 @@ impl ToolbarSlot {
 /// truth, and the toolbar label must agree with it on the same frame.
 fn run_label(view: &LotusWindow) -> &'static str {
     if view
-        .selected_summary()
+        .focused_summary()
         .is_some_and(|summary| summary.telemetry.playing)
     {
         "Pause"
@@ -161,7 +161,7 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
             .collect(),
     };
     let playing = view
-        .selected_summary()
+        .focused_summary()
         .is_some_and(|summary| summary.telemetry.playing);
     let mut groups: Vec<Vec<ToolbarItem>> = ToolbarGroup::ALL.iter().map(|_| Vec::new()).collect();
     for slot in ToolbarSlot::ALL {
@@ -339,7 +339,38 @@ mod tests {
                     cx,
                 )
             });
-            let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+            let (view, cx) = app.add_window_view(|window, cx| {
+                use lotus_session::supervisor::{SessionInfo, SessionKind};
+                use lotus_session::telemetry::Telemetry;
+                use lotus_session::workspace::{Operation, Workspace};
+                let mut view = LotusWindow::test_preview(window, cx);
+                let mut telemetry = Telemetry::new();
+                telemetry.epoch = 3;
+                let summary = SessionSummary {
+                    info: SessionInfo {
+                        id: "fixture".into(),
+                        kind: SessionKind::Secondary { parent: None },
+                        asset: Some("fixture.3dsx".into()),
+                        created_unix_ms: 1,
+                    },
+                    telemetry,
+                };
+                view.selected = summary.info.id.clone();
+                view.inspected = summary.info.id.clone();
+                view.sessions = std::sync::Arc::new(vec![summary]);
+                let mut workspace = Workspace::default();
+                workspace
+                    .apply(
+                        &Operation::Single {
+                            session: "fixture".into(),
+                        },
+                        None,
+                        |_| true,
+                    )
+                    .expect("single");
+                view.workspace = workspace.snapshot();
+                view
+            });
             cx.simulate_resize(size(px(1280.), px(880.)));
             draw(cx);
 
@@ -463,7 +494,35 @@ mod tests {
                     cx,
                 )
             });
-            let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+            let (view, cx) = app.add_window_view(|window, cx| {
+                use lotus_session::supervisor::{SessionInfo, SessionKind};
+                use lotus_session::telemetry::Telemetry;
+                let mut view = LotusWindow::test_preview(window, cx);
+                let summary = SessionSummary {
+                    info: SessionInfo {
+                        id: "fixture".into(),
+                        kind: SessionKind::Secondary { parent: None },
+                        asset: Some("fixture.3dsx".into()),
+                        created_unix_ms: 1,
+                    },
+                    telemetry: Telemetry::new(),
+                };
+                view.selected = summary.info.id.clone();
+                view.inspected = summary.info.id.clone();
+                view.sessions = std::sync::Arc::new(vec![summary]);
+                let mut workspace = lotus_session::workspace::Workspace::default();
+                workspace
+                    .apply(
+                        &lotus_session::workspace::Operation::Single {
+                            session: "fixture".into(),
+                        },
+                        None,
+                        |_| true,
+                    )
+                    .expect("single");
+                view.workspace = workspace.snapshot();
+                view
+            });
 
             for (width, height) in [(1280, 880), (1000, 880), (720, 560)] {
                 cx.simulate_resize(size(px(width as f32), px(height as f32)));
@@ -504,7 +563,7 @@ mod tests {
             } else {
                 None
             };
-            let layout_before = cx.update(|_, cx| view.read(cx).layout);
+            let layout_before = cx.update(|_, cx| view.read(cx).focused_screens());
 
             let overflow = cx
                 .debug_bounds("toolbar-overflow")
@@ -539,7 +598,7 @@ mod tests {
                     "{theme:?} at 720px: Sidebar overflow entry did not dispatch"
                 ),
                 None => {
-                    let after = cx.update(|_, cx| view.read(cx).layout);
+                    let after = cx.update(|_, cx| view.read(cx).focused_screens());
                     assert_eq!(
                         after,
                         layout_before.other(),
@@ -579,7 +638,7 @@ mod tests {
                     "{theme:?} at {width}px: Screens descriptor missing or disabled"
                 );
             });
-            let before = cx.update(|_, cx| view.read(cx).layout);
+            let before = cx.update(|_, cx| view.read(cx).focused_screens());
             let overflow = cx
                 .debug_bounds("toolbar-overflow")
                 .expect("overflow control")
@@ -607,7 +666,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{theme:?} at {width}px: Screens overflow entry"));
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
-            let after = cx.update(|_, cx| view.read(cx).layout);
+            let after = cx.update(|_, cx| view.read(cx).focused_screens());
             assert_eq!(
                 after,
                 before.other(),

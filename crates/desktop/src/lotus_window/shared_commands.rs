@@ -170,7 +170,9 @@ impl GlobalCommand {
             Self::ZoomWindow => CommandDescriptor::action(self.id(), "Zoom Window"),
             Self::Keyboard => CommandDescriptor::action(self.id(), "Keyboard Shortcuts"),
             Self::ZoomNext => CommandDescriptor::action(self.id(), view.zoom.label()),
-            Self::ScreensNext => CommandDescriptor::action(self.id(), view.layout.label()),
+            Self::ScreensNext => {
+                CommandDescriptor::action(self.id(), view.focused_screens().label())
+            }
             Self::Zoom(zoom) => {
                 CommandDescriptor::radio(self.id(), zoom.label(), "zoom", view.zoom == zoom)
             }
@@ -178,7 +180,7 @@ impl GlobalCommand {
                 self.id(),
                 layout.label(),
                 "screens",
-                view.layout == layout,
+                view.focused_screens() == layout,
             ),
         }
     }
@@ -217,9 +219,9 @@ impl SessionCommand {
         })
     }
     fn descriptor(self, view: &LotusWindow, target: Option<&SessionTarget>) -> CommandDescriptor {
-        let summary = target
-            .filter(|t| view.selected == t.id)
-            .and_then(|t| t.resolve(&view.sessions));
+        // The target is already the captured row or the focused presentation; the
+        // sidebar selection is a separate fact and must not disable either.
+        let summary = target.and_then(|t| t.resolve(&view.sessions));
         let active = summary.is_some_and(|s| s.telemetry.state.is_active());
         let loaded = summary.is_some_and(|s| s.info.asset.is_some());
         let playing = summary.is_some_and(|s| s.telemetry.playing);
@@ -361,7 +363,7 @@ impl LotusWindow {
     }
 
     pub(super) fn sync_shared_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.selected_summary().map(SessionTarget::from_summary);
+        let target = self.focused_summary().map(SessionTarget::from_summary);
         let registry = self.shared_commands.registry.clone();
         if self.shared_commands.target != target || self.shared_commands.session_ids.is_empty() {
             // menus.md: the consumer invalidates an open menu whose target was
@@ -474,7 +476,7 @@ impl LotusWindow {
                 #[cfg(feature = "silvestris-ui")]
                 {
                     let target = self
-                        .selected_summary()
+                        .focused_summary()
                         .filter(|s| s.telemetry.state.is_active())
                         .map(SessionTarget::from_summary);
                     self.open_file(window, target, cx);
@@ -482,7 +484,7 @@ impl LotusWindow {
                 #[cfg(not(feature = "silvestris-ui"))]
                 {
                     let session = self
-                        .selected_summary()
+                        .focused_summary()
                         .filter(|s| s.telemetry.state.is_active())
                         .map(|s| s.info.id.clone());
                     self.open_file(session, cx);
@@ -547,9 +549,9 @@ impl LotusWindow {
                 self.open_popup_at(model, gpui::point(px(10.0), px(y)), window, cx);
             }
             GlobalCommand::ZoomNext => self.zoom = self.zoom.next(),
-            GlobalCommand::ScreensNext => self.layout = self.layout.other(),
+            GlobalCommand::ScreensNext => self.set_focused_screens(self.focused_screens().other()),
             GlobalCommand::Zoom(zoom) => self.zoom = zoom,
-            GlobalCommand::Screens(layout) => self.layout = layout,
+            GlobalCommand::Screens(layout) => self.set_focused_screens(layout),
         }
         cx.notify();
     }
@@ -769,7 +771,7 @@ impl LotusWindow {
 
     pub(super) fn session_command_id(&self, command: SessionCommand) -> CommandId {
         command.id(self
-            .selected_summary()
+            .focused_summary()
             .map(SessionTarget::from_summary)
             .as_ref())
     }
@@ -1130,6 +1132,16 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
+    /// Commands target the focused console of a committed workspace.
+    fn focus_single(view: &mut LotusWindow, id: &str) {
+        use lotus_session::workspace::{Operation, Workspace};
+        let mut workspace = Workspace::default();
+        workspace
+            .apply(&Operation::Single { session: id.into() }, None, |_| true)
+            .expect("single");
+        view.workspace = workspace.snapshot();
+    }
+
     #[test]
     fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
         for theme in silvestris::ThemeId::ALL {
@@ -1144,6 +1156,7 @@ mod tests {
                 let mut view = LotusWindow::test_preview(window, cx);
                 view.sessions = Arc::new(vec![session("a", 1)]);
                 view.selected = "a".into();
+                focus_single(&mut view, "a");
                 view.control = true;
                 view
             });
@@ -1208,6 +1221,7 @@ mod tests {
             let mut view = LotusWindow::test_preview(window, cx);
             view.sessions = Arc::new(vec![session("a", 1)]);
             view.selected = "a".into();
+            focus_single(&mut view, "a");
             view.control = true;
             view
         });
@@ -1256,6 +1270,7 @@ mod tests {
             view.sessions = Arc::new(vec![session("a", 1)]);
             view.selected = "a".into();
             view.inspected = "a".into();
+            focus_single(&mut view, "a");
             view.control = true;
             view
         });
@@ -1334,6 +1349,7 @@ mod tests {
             let mut view = LotusWindow::test_preview(window, cx);
             view.sessions = Arc::new(vec![session("a", 1)]);
             view.selected = "a".into();
+            focus_single(&mut view, "a");
             view.control = true;
             view.assets = Arc::new(vec!["one.3ds".into(), "two.3ds".into()]);
             view

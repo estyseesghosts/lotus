@@ -42,7 +42,7 @@ impl LotusWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = self
-            .selected_summary()
+            .presented_summary()
             .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
             .unwrap_or_else(|| "LOTUS".into());
         let toolbar = shared_toolbar::toolbar(self);
@@ -185,7 +185,7 @@ impl LotusWindow {
                 Button::new("idle-load", "Load Content…")
                     .disabled(
                         !self
-                            .selected_summary()
+                            .focused_summary()
                             .is_some_and(|summary| summary.telemetry.state.is_active()),
                     )
                     .on_click(cx.listener(|view, event, window, cx| {
@@ -498,6 +498,15 @@ mod tests {
             },
             telemetry,
         }
+    }
+    /// Presentation reads the focused console of a committed workspace.
+    fn focus_single(view: &mut LotusWindow, id: &str) {
+        use lotus_session::workspace::{Operation, Workspace};
+        let mut workspace = Workspace::default();
+        workspace
+            .apply(&Operation::Single { session: id.into() }, None, |_| true)
+            .expect("single");
+        view.workspace = workspace.snapshot();
     }
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
@@ -1074,6 +1083,7 @@ mod tests {
             let mut loaded = session("loaded");
             loaded.info.asset = Some("fixture.3dsx".into());
             view.selected = loaded.info.id.clone();
+            focus_single(&mut view, "loaded");
             view.sessions = Arc::new(vec![loaded]);
             view
         });

@@ -24,8 +24,8 @@ pub(super) fn status(view: &LotusWindow, cx: &mut Context<LotusWindow>) -> Botto
     };
     let palette = theme::palette(cx);
     let session = view
-        .selected_summary()
-        .filter(|summary| !view.split() && summary.info.asset.is_some());
+        .focused_summary()
+        .filter(|summary| summary.info.asset.is_some());
     let figures: Vec<String> = session
         .map(|summary| {
             gauges::gauges(palette, &summary.telemetry)

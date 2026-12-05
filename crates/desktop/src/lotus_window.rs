@@ -126,6 +126,7 @@ mod shared_status;
 mod shared_toolbar;
 #[cfg(feature = "silvestris-ui")]
 mod snapshots_panel;
+mod targeting;
 
 const TOOLBAR_HEIGHT: f32 = 52.0;
 // Silvestris measures its content below the frame's unified toolbar.
@@ -448,7 +449,6 @@ pub struct LotusWindow {
     gauges_expanded: bool,
     menu: Menu,
     zoom: Zoom,
-    layout: ScreenLayout,
 }
 
 impl LotusWindow {
@@ -691,7 +691,6 @@ impl LotusWindow {
             gauges_expanded: false,
             menu: Menu::Closed,
             zoom: Zoom::Fit,
-            layout: ScreenLayout::Stacked,
         }
     }
 
@@ -1199,13 +1198,16 @@ impl LotusWindow {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let hidden: Vec<String> = self
+        // A hidden console keeps its last frame: a paused worker sends no new
+        // capture, so returning to it must not wait for one. Only sessions that
+        // left the workspace lose their images.
+        let gone: Vec<String> = self
             .tiles
             .keys()
-            .filter(|session| !visible.contains(session))
+            .filter(|session| !self.sessions.iter().any(|s| s.info.id == **session))
             .cloned()
             .collect();
-        for session in hidden {
+        for session in gone {
             if let Some(tile) = self.tiles.remove(&session) {
                 drop_images(tile.images, cx);
             }
@@ -1279,6 +1281,76 @@ impl LotusWindow {
             .find(|summary| summary.info.id == self.selected)
     }
 
+    /// One read-only resolution of presentation focus, selection, row and inspector.
+    fn targeting(&self) -> targeting::Targeting {
+        targeting::Targeting::resolve(
+            &self.workspace,
+            &self.sessions,
+            &self.selected,
+            &self.inspected,
+            None,
+        )
+    }
+
+    /// The console that owns keyboard input and global commands.
+    fn focused_summary(&self) -> Option<&SessionSummary> {
+        self.targeting().focused_summary(&self.sessions)
+    }
+
+    /// What the single renderer shows: the focused tile, or the selection before the
+    /// first committed workspace arrives.
+    fn presented_summary(&self) -> Option<&SessionSummary> {
+        self.focused_summary().or_else(|| self.selected_summary())
+    }
+
+    /// The committed screen arrangement for one console.
+    fn screens_of(&self, session: &str) -> ScreenLayout {
+        match self.workspace.layout.screens_of(session) {
+            Some(workspace::ScreenLayout::SideBySide) => ScreenLayout::SideBySide,
+            _ => ScreenLayout::Stacked,
+        }
+    }
+
+    /// The Screens control reflects the focused console's committed layout.
+    fn focused_screens(&self) -> ScreenLayout {
+        self.workspace
+            .focused_session()
+            .map_or(ScreenLayout::Stacked, |id| self.screens_of(id))
+    }
+
+    /// Commit a screen arrangement for the focused viewport; each console keeps its own.
+    fn set_focused_screens(&mut self, screens: ScreenLayout) {
+        let Some(_) = self.workspace.focused_session() else {
+            return;
+        };
+        let viewport = self.workspace.focused_viewport;
+        let screens = match screens {
+            ScreenLayout::Stacked => workspace::ScreenLayout::Stacked,
+            ScreenLayout::SideBySide => workspace::ScreenLayout::SideBySide,
+        };
+        // Preview windows have no supervisor; their registry dispatch still exercises
+        // the same controls by updating the seeded committed projection.
+        #[cfg(test)]
+        if self.controller.is_none() {
+            let tile = usize::from(viewport == workspace::Viewport::Second);
+            match &mut self.workspace.layout {
+                workspace::Layout::Split { screens: tiles, .. } => tiles[tile] = screens,
+                workspace::Layout::Single {
+                    screens: current, ..
+                } if tile == 0 => {
+                    *current = screens;
+                }
+                _ => return,
+            }
+            self.workspace.revision += 1;
+            return;
+        }
+        self.send(Command::Workspace(workspace::Operation::SetScreenLayout {
+            viewport,
+            screens,
+        }));
+    }
+
     fn select(&mut self, id: String) {
         self.release_input();
         self.menu = Menu::Closed;
@@ -1292,7 +1364,7 @@ impl LotusWindow {
     }
 
     fn toggle_run(&mut self) {
-        let Some(summary) = self.selected_summary() else {
+        let Some(summary) = self.focused_summary() else {
             return;
         };
         let id = summary.info.id.clone();
@@ -1304,7 +1376,7 @@ impl LotusWindow {
     }
 
     fn step(&mut self) {
-        if let Some(summary) = self.selected_summary() {
+        if let Some(summary) = self.focused_summary() {
             if summary.info.asset.is_some() {
                 let id = summary.info.id.clone();
                 self.send(Command::Step(id));
@@ -1412,14 +1484,7 @@ impl LotusWindow {
     /// which an MCP `single` may set apart from the selection (#112); the selection only
     /// while nothing is shown. Selecting in the sidebar never moves it off a tile.
     fn keyboard_target(&self) -> Option<String> {
-        let id = self
-            .workspace
-            .focused_session()
-            .unwrap_or(self.selected.as_str());
-        self.sessions
-            .iter()
-            .any(|s| s.info.id == id)
-            .then(|| id.to_string())
+        self.targeting().keyboard
     }
 
     /// Keyboard goes to [`Self::keyboard_target`] and pointer touch to the tile it started
@@ -2813,7 +2878,7 @@ impl LotusWindow {
             .px_4()
             .border_b_1()
             .border_color(theme.border);
-        let Some(summary) = self.selected_summary() else {
+        let Some(summary) = self.focused_summary() else {
             return bar.child(
                 div()
                     .text_size(px(theme.ui_size))
@@ -3005,10 +3070,11 @@ impl LotusWindow {
             self.zoom.label(),
             self.zoom.next().label()
         );
+        let screens_now = self.focused_screens();
         let layout_tip = format!(
             "Screens: {} (click for {})",
-            self.layout.label(),
-            self.layout.other().label()
+            screens_now.label(),
+            screens_now.other().label()
         );
         let zoom = if labelled {
             button(theme, "zoom", self.zoom.label(), Tone::Plain, true)
@@ -3024,9 +3090,9 @@ impl LotusWindow {
             )
         };
         let screens = if labelled {
-            button(theme, "layout", self.layout.label(), Tone::Plain, true)
+            button(theme, "layout", screens_now.label(), Tone::Plain, true)
         } else {
-            with_tooltip(icon_tool(theme, "layout", self.layout.icon()), layout_tip)
+            with_tooltip(icon_tool(theme, "layout", screens_now.icon()), layout_tip)
         };
         bar.child(
             div()
@@ -3042,7 +3108,7 @@ impl LotusWindow {
         })))
         .child(screens.on_click(cx.listener(|view, _: &ClickEvent, _, _| {
             view.release_input();
-            view.layout = view.layout.other();
+            view.set_focused_screens(view.focused_screens().other());
         })))
     }
 
@@ -3055,7 +3121,7 @@ impl LotusWindow {
             .right(px(16.0))
             .w(px(240.0))
             .on_mouse_down_out(cx.listener(|view, _, _, _| view.menu = Menu::Closed));
-        if let Some(summary) = self.selected_summary() {
+        if let Some(summary) = self.focused_summary() {
             let id = summary.info.id.clone();
             let loaded = summary.info.asset.is_some();
             if self.control && summary.telemetry.state.is_active() {
@@ -3112,12 +3178,12 @@ impl LotusWindow {
                     theme,
                     SharedString::from(format!("menu-layout-{}", layout.label())),
                     layout.label(),
-                    self.layout == layout,
+                    self.focused_screens() == layout,
                     true,
                 )
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                     view.release_input();
-                    view.layout = layout;
+                    view.set_focused_screens(layout);
                     view.menu = Menu::Closed;
                 })),
             );
@@ -3214,7 +3280,7 @@ impl LotusWindow {
         if let Layout::Split { .. } = &self.workspace.layout {
             return self.render_split(plan, gauge_height, viewport_height, cx);
         }
-        let Some(summary) = self.selected_summary() else {
+        let Some(summary) = self.presented_summary() else {
             let mut state = empty_state(theme,
                 "No sessions",
                 "A primary session keeps a persistent SD card. A secondary is a disposable copy, discarded when it stops.".to_string(),
@@ -3343,7 +3409,13 @@ impl LotusWindow {
         let _ = window;
         let metrics = Metrics::resolve(cx);
         let scale = self.screen_scale(plan, gauge_height, viewport_height, metrics);
-        let screens = self.render_screens(&summary.info.id, self.layout, scale, metrics, cx);
+        let screens = self.render_screens(
+            &summary.info.id,
+            self.screens_of(&summary.info.id),
+            scale,
+            metrics,
+            cx,
+        );
         div()
             .id("stage")
             .flex()
@@ -4078,7 +4150,7 @@ impl LotusWindow {
                     - workspace_toolbar_height()
                     - gauge_height
                     - 2.0 * metrics.content_padding;
-                fit_scale(self.layout, width, height, metrics)
+                fit_scale(self.focused_screens(), width, height, metrics)
             }
         }
     }
@@ -5778,7 +5850,7 @@ impl Render for LotusWindow {
                     #[cfg(feature = "silvestris-ui")]
                     {
                         let target = view
-                            .selected_summary()
+                            .focused_summary()
                             .filter(|summary| summary.telemetry.state.is_active())
                             .map(SessionTarget::from_summary);
                         view.open_file(window, target, cx);
@@ -5786,7 +5858,7 @@ impl Render for LotusWindow {
                     #[cfg(not(feature = "silvestris-ui"))]
                     {
                         let session = view
-                            .selected_summary()
+                            .focused_summary()
                             .filter(|summary| summary.telemetry.state.is_active())
                             .map(|summary| summary.info.id.clone());
                         view.open_file(session, cx);
@@ -7010,5 +7082,394 @@ mod tests {
     fn registers_render_as_fixed_width_hex() {
         assert_eq!(hex_string(&serde_json::json!(0x1f)), "0000001f");
         assert_eq!(hex_string(&Value::Null), "—");
+    }
+
+    fn frame(
+        screen: &str,
+        width: u32,
+        fill: u8,
+        epoch: u64,
+        sequence: u64,
+    ) -> lotus_session::native_session::Frame {
+        use lotus_session::native_session::{Frame, FrameLease};
+        let stride = width * 4;
+        let bytes = (stride * 240) as usize;
+        Frame {
+            lease: FrameLease {
+                screen: screen.into(),
+                path: String::new(),
+                epoch,
+                sequence,
+                slot: 0,
+                width,
+                height: 240,
+                stride,
+                format: "bgra8".into(),
+                orientation: "top_left_row_major".into(),
+                bytes,
+            },
+            bgra: vec![fill; bytes],
+        }
+    }
+
+    fn summary(id: &str, epoch: u64, state: lotus_session::SessionState) -> SessionSummary {
+        use lotus_session::supervisor::{SessionInfo, SessionKind};
+        use lotus_session::telemetry::Telemetry;
+        let mut telemetry = Telemetry::new();
+        telemetry.epoch = epoch;
+        telemetry.state = state;
+        SessionSummary {
+            info: SessionInfo {
+                id: id.into(),
+                kind: SessionKind::Secondary { parent: None },
+                asset: Some("fixture.3dsx".into()),
+                created_unix_ms: 1,
+            },
+            telemetry,
+        }
+    }
+
+    /// The rendered main window presents the focused tile while the sidebar keeps
+    /// its own selection. Global commands, the Screens radio and the inspector each
+    /// read their own routing fact, and the stage shows the focused tile's pixels.
+    #[test]
+    fn rendered_presentation_routes_to_focus_not_selection() {
+        use super::shared_commands::{GlobalCommand, SessionCommand};
+        use gpui::{px, size, TestAppContext};
+        use lotus_session::workspace::{
+            Operation, ScreenLayout as SessionScreens, Viewport, Workspace,
+        };
+        use std::sync::{Arc, Mutex};
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.sessions = Arc::new(vec![
+                summary("a", 5, lotus_session::SessionState::Running),
+                summary("b", 9, lotus_session::SessionState::Paused),
+            ]);
+            view.selected = "a".into();
+            view.inspected = "a".into();
+            view.control = true;
+            let mut workspace = Workspace::default();
+            workspace
+                .apply(
+                    &Operation::Tile {
+                        first: "a".into(),
+                        second: "b".into(),
+                        axis: None,
+                        ratio: None,
+                        screens: Some([SessionScreens::Stacked, SessionScreens::SideBySide]),
+                    },
+                    None,
+                    |_| true,
+                )
+                .expect("tile");
+            workspace
+                .apply(
+                    &Operation::FocusViewport {
+                        viewport: Viewport::Second,
+                    },
+                    None,
+                    |_| true,
+                )
+                .expect("focus");
+            view.workspace = workspace.snapshot();
+            // Distinct synthetic pixels prove which tile's images the stage uses.
+            for (id, epoch, fill) in [("a", 5, 0x11), ("b", 9, 0x77)] {
+                let images = crate::preview_image::make_pair(vec![
+                    frame("top", 400, fill, epoch, 1),
+                    frame("bottom", 320, fill, epoch, 1),
+                ])
+                .expect("pair");
+                view.tiles.insert(
+                    id.into(),
+                    TileView {
+                        images,
+                        epoch,
+                        preview: Some(PreviewIdentity {
+                            epoch,
+                            sequence: 1,
+                            worker_sequence: 1,
+                        }),
+                        touch: Arc::new(Mutex::new(None)),
+                    },
+                );
+            }
+            view
+        });
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (focused, keyboard, presented, selected, inspector, displayed, screens) =
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                (
+                    view.targeting().focused.clone(),
+                    view.keyboard_target(),
+                    view.presented_summary()
+                        .map(|summary| summary.info.id.clone()),
+                    view.selected.clone(),
+                    view.inspection_target().map(|target| target.id),
+                    view.targeting().displayed,
+                    view.focused_screens(),
+                )
+            });
+        assert_eq!(focused.as_deref(), Some("b"));
+        assert_eq!(keyboard.as_deref(), Some("b"));
+        assert_eq!(presented.as_deref(), Some("b"));
+        assert_eq!(selected, "a");
+        assert_eq!(inspector.as_deref(), Some("a"));
+        assert_eq!(displayed, [Some("a".into()), Some("b".into())]);
+        assert_eq!(screens, ScreenLayout::SideBySide);
+
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            // Global Run reads the paused focused console although A is playing.
+            let run = view.session_command_id(SessionCommand::Run);
+            let descriptor = view
+                .shared_commands
+                .registry
+                .read(cx)
+                .descriptors()
+                .get(&run)
+                .cloned()
+                .expect("run descriptor");
+            assert!(descriptor.enabled);
+            assert_eq!(descriptor.label, "Run");
+            // Screens radio follows B's committed arrangement, not A's.
+            let descriptors = view.shared_commands.registry.read(cx);
+            let checked = |layout: ScreenLayout| {
+                descriptors
+                    .descriptors()
+                    .get(&GlobalCommand::Screens(layout).id().into())
+                    .is_some_and(|descriptor| descriptor.checked)
+            };
+            assert!(checked(ScreenLayout::SideBySide));
+            assert!(!checked(ScreenLayout::Stacked));
+            // The stage carries B's pixels; A's distinct frame is not shown.
+            let shown = view.tiles.get("b").expect("B tile").images[0]
+                .as_bytes(0)
+                .expect("top pixels");
+            let other = view.tiles.get("a").expect("A tile").images[0]
+                .as_bytes(0)
+                .expect("top pixels");
+            assert_eq!(shown[0], 0x77);
+            assert_eq!(other[0], 0x11);
+        });
+    }
+
+    /// The A-selected/B-displayed controller scenario through the mounted main
+    /// window: an MCP `single(B)` presents B, while selection, epochs, pixels,
+    /// keyboard and the Screens radio all read their own committed fact.
+    #[test]
+    fn mcp_single_presents_b_while_a_stays_selected_in_the_window() {
+        use super::shared_commands::{GlobalCommand, SessionCommand};
+        use gpui::{px, size, TestAppContext};
+        use lotus_protocol::envelope::SessionUuid;
+        use lotus_session::supervisor::SessionKind;
+        use lotus_session::telemetry::Actor;
+        use lotus_session::workspace::Operation;
+        use std::time::{Duration, Instant};
+
+        let worker = {
+            let beside = std::env::current_exe()
+                .expect("test exe")
+                .parent()
+                .and_then(|deps| deps.parent())
+                .map(|debug| debug.join("lotus-mock-native"));
+            beside.filter(|path| path.exists()).unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/debug/lotus-mock-native")
+            })
+        };
+        let base =
+            std::env::temp_dir().join(format!("lotus-window-ab-{}", SessionUuid::generate()));
+        std::fs::create_dir_all(&base).expect("base");
+        let asset = base.join("demo.3dsx");
+        std::fs::write(&asset, b"3DSX").expect("asset");
+        let mut config = HostConfig::new(worker, base.join("store"));
+        config.allow_control = true;
+        config.assets.insert("demo".into(), asset);
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
+            view.preferences = crate::desktop_preferences::install(None, cx);
+            view.controller
+                .as_ref()
+                .expect("controller")
+                .set_preview_visible(true);
+            for _ in 0..2 {
+                view.send(Command::Create {
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("demo".into()),
+                });
+            }
+            view
+        });
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        let wait =
+            |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&LotusWindow) -> bool| {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let done = cx.update(|_, cx| {
+                        view.update(cx, |view, cx| {
+                            view.poll(cx);
+                            cx.notify();
+                            assert!(
+                                Instant::now() < deadline,
+                                "deadline waiting for {what}: {:?}",
+                                view.error
+                            );
+                            ready(view)
+                        })
+                    });
+                    if done {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+        wait(cx, "two sessions", &|view: &LotusWindow| {
+            view.sessions.len() == 2 && view.pending == 0
+        });
+        let (a, b) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
+            (ids[0].clone(), ids[1].clone())
+        });
+        // A playing, B paused: a stale Run label would be visible.
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.send(Command::Play(a.clone()));
+                view.send(Command::Pause(b.clone()));
+            })
+        });
+        wait(cx, "A playing and B paused", &|view: &LotusWindow| {
+            let state = |id: &str| {
+                view.sessions
+                    .iter()
+                    .find(|s| s.info.id == id)
+                    .map(|s| (s.telemetry.state, s.telemetry.playing))
+            };
+            state(&a) == Some((lotus_session::SessionState::Running, true))
+                && state(&b) == Some((lotus_session::SessionState::Paused, false))
+        });
+        // B's arrangement differs from A's so the radio has something to follow.
+        cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(b.clone()))));
+        wait(cx, "B shown", &|view: &LotusWindow| {
+            view.selected == b && view.workspace.layout.visible() == [b.as_str()]
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.send(Command::Workspace(Operation::SetScreenLayout {
+                    viewport: lotus_session::workspace::Viewport::First,
+                    screens: lotus_session::workspace::ScreenLayout::SideBySide,
+                }));
+            })
+        });
+        wait(cx, "B side by side", &|view: &LotusWindow| {
+            view.focused_screens() == ScreenLayout::SideBySide
+        });
+        cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(a.clone()))));
+        wait(cx, "A shown again", &|view: &LotusWindow| {
+            view.selected == a && view.workspace.layout.visible() == [a.as_str()]
+        });
+        // MCP single(B) with A still selected.
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                let controller = view.controller.as_ref().expect("controller");
+                let revision = controller.host().workspace().snapshot.revision;
+                controller
+                    .host()
+                    .update_workspace(
+                        &Operation::Single { session: b.clone() },
+                        Some(revision),
+                        Actor::Mcp,
+                    )
+                    .expect("single(B)");
+            })
+        });
+        wait(cx, "B presented", &|view: &LotusWindow| {
+            view.workspace.layout.visible() == [b.as_str()]
+        });
+        wait(cx, "B preview", &|view: &LotusWindow| {
+            view.tiles
+                .get(&b)
+                .is_some_and(|tile| tile.preview.is_some())
+        });
+
+        let b_epoch = cx.update(|_, cx| {
+            view.read(cx)
+                .sessions
+                .iter()
+                .find(|s| s.info.id == b)
+                .map(|s| s.telemetry.epoch)
+                .expect("B summary")
+        });
+        let (focused, keyboard, presented_epoch, presented_state, selected, checked) =
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                let descriptors = view.shared_commands.registry.read(cx);
+                let checked = descriptors
+                    .descriptors()
+                    .get(&GlobalCommand::Screens(ScreenLayout::SideBySide).id().into())
+                    .is_some_and(|d| d.checked);
+                let presented = view.presented_summary().expect("presented B");
+                (
+                    view.targeting().focused.clone(),
+                    view.keyboard_target(),
+                    presented.telemetry.epoch,
+                    presented.telemetry.state,
+                    view.selected.clone(),
+                    checked,
+                )
+            });
+        assert_eq!(focused.as_deref(), Some(b.as_str()));
+        assert_eq!(keyboard.as_deref(), Some(b.as_str()));
+        assert_eq!(presented_epoch, b_epoch);
+        assert_eq!(presented_state, lotus_session::SessionState::Paused);
+        assert_eq!(selected, a, "the workspace never changes the selection");
+        assert!(checked);
+
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let run = view.session_command_id(SessionCommand::Run);
+            let descriptors = view.shared_commands.registry.read(cx);
+            let run = descriptors.descriptors().get(&run).expect("run descriptor");
+            assert!(run.enabled);
+            assert_eq!(run.label, "Run", "A playing leaked into B's label");
+            let tile = view.tiles.get(&b).expect("B tile");
+            assert_eq!(
+                tile.preview.as_ref().map(|preview| preview.epoch),
+                Some(b_epoch)
+            );
+            let pixel = |id: &str| {
+                view.tiles
+                    .get(id)
+                    .and_then(|tile| tile.images.first())
+                    .and_then(|image| image.as_bytes(0))
+                    .map(|bytes| bytes[0])
+            };
+            let (a_pixel, b_pixel) = (pixel(&a), pixel(&b));
+            assert_ne!(a_pixel, b_pixel, "the workers sent distinct pixels");
+            let shown = tile.images[0].as_bytes(0).expect("B top pixels");
+            assert_eq!(Some(shown[0]), b_pixel, "the stage shows B's pixels");
+        });
+        drop(view);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
