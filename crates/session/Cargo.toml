@@ -21,6 +21,9 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 sha2 = { workspace = true }
 md-5 = "=0.10.6"
+# GPUI-free tiling model, pinned to the same exact revision as the desktop widget.
+# See config/pins.toml [silvestris].
+silvestris-tiling-model = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Memory", "Win32_System_SystemInformation"] }

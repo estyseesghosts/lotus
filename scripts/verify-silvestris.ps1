@@ -58,6 +58,22 @@ Test-Pin -Name 'silvestris source checkout' `
     -Ok ($framework.Count -eq 1 -and (Test-Path -LiteralPath $framework[0].manifest_path)) `
     -Detail ($(if ($framework.Count -eq 1) { $framework[0].manifest_path } else { 'not resolved' }))
 
+# 3b. The session crate's GPUI-free model comes from the same pin, and its
+# dependency graph contains no framework code.
+$sessionManifest = Get-Content -LiteralPath (Join-Path $root 'crates/session/Cargo.toml') -Raw
+$modelEntries = @([regex]::Matches($sessionManifest, 'silvestris-tiling-model\s*=\s*\{[^}]*\}') |
+    ForEach-Object { $_.Value })
+Test-Pin -Name 'session model dependency' `
+    -Ok ($modelEntries.Count -eq 1 -and
+        @($modelEntries | Where-Object { $_ -notlike "*$repository*" -or $_ -notlike "*$revision*" -or $_ -like '*path =*' }).Count -eq 0) `
+    -Detail ("expected one git entry at $revision, found $($modelEntries.Count)")
+$tree = & cargo tree -p lotus-session -e normal --offline --locked 2>$null
+$treeModel = @($tree | Where-Object { $_ -match 'silvestris-tiling-model v' })
+$treeGpui = @($tree | Where-Object { $_ -match 'gpui v' })
+Test-Pin -Name 'session dependency graph' `
+    -Ok ($treeModel.Count -eq 1 -and $treeGpui.Count -eq 0) `
+    -Detail 'lotus-session depends on the model and not on GPUI'
+
 # 4. The shared GPUI and toolchain pins are unchanged.
 $checkout = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $framework[0].manifest_path))
 $sourcePins = Read-Pins -Path (Join-Path $checkout 'config/pins.toml')

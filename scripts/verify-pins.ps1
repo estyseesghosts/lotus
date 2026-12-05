@@ -101,6 +101,19 @@ $cleanEntries = @($silvestrisEntries | Where-Object {
 Test-Pin -Name 'silvestris dependency form' `
     -Ok ($silvestrisEntries.Count -eq 2 -and $cleanEntries.Count -eq 2) `
     -Detail 'both desktop dependencies use the exact git revision'
+$sessionManifest = Get-Content -LiteralPath (Join-Path $root 'crates\session\Cargo.toml') -Raw
+$modelEntries = @([regex]::Matches($sessionManifest, 'silvestris-tiling-model\s*=\s*\{[^}]*\}') |
+    ForEach-Object { $_.Value })
+$cleanModel = @($modelEntries | Where-Object {
+    $_ -like "*$expectedSilvestris*" -and $_ -notlike '*path =*'
+})
+Test-Pin -Name 'silvestris model dependency' `
+    -Ok ($modelEntries.Count -eq 1 -and $cleanModel.Count -eq 1) `
+    -Detail 'lotus-session uses the exact git revision and no path override'
+Test-Pin -Name 'silvestris model lock entry' `
+    -Ok ($lock -match [regex]::Escape('name = "silvestris-tiling-model"') -and
+        $lock -match [regex]::Escape($silvestrisSource)) `
+    -Detail ("expected model package at rev {0} in Cargo.lock" -f $expectedSilvestris)
 
 # 5. Rust toolchain.
 $expectedRust = $pins['rust']['channel']
