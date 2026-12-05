@@ -19,7 +19,7 @@ pub fn initialize_with(
         let prefs = preferences.read(cx);
         let ui = prefs.ui();
         (
-            initial_theme.unwrap_or_else(|| ui.theme_id()),
+            startup_theme(initial_theme, ui.theme_id()),
             ui.window_control_side,
             ui.scale,
         )
@@ -35,6 +35,15 @@ pub fn initialize_with(
     })
     .detach();
     Ok(())
+}
+
+/// A command-line theme is an explicit choice for this run; otherwise the
+/// saved theme family and appearance are the start-up theme.
+fn startup_theme(
+    initial: Option<silvestris::ThemeId>,
+    saved: silvestris::ThemeId,
+) -> silvestris::ThemeId {
+    initial.unwrap_or(saved)
 }
 
 /// Apply the saved consumer preferences after `silvestris::init`. The side is
@@ -72,6 +81,21 @@ mod tests {
         assert_eq!(super::parse_theme("unknown"), None);
     }
 
+    /// A CLI theme is an explicit override; without one the saved family and
+    /// appearance are used.
+    #[test]
+    fn a_cli_theme_wins_and_the_saved_theme_is_the_default() {
+        use silvestris::ThemeId;
+        assert_eq!(
+            super::startup_theme(Some(ThemeId::AQUA_LIGHT), ThemeId::GEIST_DARK),
+            ThemeId::AQUA_LIGHT
+        );
+        assert_eq!(
+            super::startup_theme(None, ThemeId::GEIST_DARK),
+            ThemeId::GEIST_DARK
+        );
+    }
+
     /// Start-up applies the saved linked and independent percentages before
     /// any window can open, and records them in the one preferences entity.
     #[test]
@@ -80,7 +104,7 @@ mod tests {
             std::env::temp_dir().join(format!("lotus-init-scale-{}.json", std::process::id()));
         std::fs::write(
             &path,
-            br#"{"silvestris":{"scale":{"ui_percent":150,"font":{"mode":"independent","percent":120}}}}"#,
+            br#"{"silvestris":{"window_control_side":"Left","scale":{"ui_percent":150,"font":{"mode":"independent","percent":120}}}}"#,
         )
         .unwrap();
         let app = gpui::TestAppContext::single();
@@ -107,6 +131,11 @@ mod tests {
             assert_eq!(
                 scale.effective().font_percent(),
                 ScalePercent::try_from(120).unwrap()
+            );
+            assert_eq!(
+                silvestris::theme::window_control_side(cx),
+                silvestris::core::presentation::WindowControlSide::Left,
+                "the saved control side is applied with the scale"
             );
             let persisted = crate::desktop_preferences::get(cx)
                 .unwrap()

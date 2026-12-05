@@ -71,8 +71,9 @@ Linux rename and sibling-temporary path are verified.
 fields default to 100 % with `FollowInterface`; a present percentage outside
 75–200 disables saving exactly like any other invalid known field (test
 `an_out_of_range_scale_is_an_invalid_known_field`). The CLI theme still wins
-over the saved theme, and the saved Geist window-control side is applied
-independently.
+over the saved theme (`a_cli_theme_wins_and_the_saved_theme_is_the_default`),
+and the saved Geist window-control side is applied with the scale and tested at
+start-up.
 
 `initialize_with` reads the document once, runs `silvestris::init`, then applies
 the saved scale and side with `scaling::set_preferences` /
@@ -215,8 +216,8 @@ Commands run on the worktree at the phase-2 tip:
 
 | Command | Result |
 | --- | --- |
-| `cargo +1.98.1 test --locked -p lotus-desktop --lib` | 158 passed, 0 failed, 1 ignored |
-| same, `-- --test-threads=1` | 158 passed, 0 failed |
+| `cargo +1.98.1 test --locked -p lotus-desktop --lib` | 159 passed, 0 failed, 1 ignored |
+| same, `-- --test-threads=1` | 159 passed, 0 failed |
 | `LOTUS_MOCK_NATIVE=… cargo +1.98.1 test --locked -p lotus-desktop --test responsive_controller` | 7 passed |
 | `LOTUS_MOCK_NATIVE=… cargo +1.98.1 test --locked -p lotus-desktop --test input_routing` | 6 passed |
 | `cargo +1.98.1 clippy --locked -p lotus-desktop --all-targets -- -D warnings` | clean |
