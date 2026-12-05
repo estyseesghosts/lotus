@@ -1410,7 +1410,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1604,7 +1604,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3648,7 +3648,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5086,7 +5086,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5402,15 +5402,111 @@ dependencies = [
 
 [[package]]
 name = "silvestris"
-version = "0.1.0"
-source = "git+https://github.com/estyseesghosts/silvestris?rev=8f9677c6d165ab3c8766f38fe0f9b3716672debd#8f9677c6d165ab3c8766f38fe0f9b3716672debd"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-document-panels",
+ "silvestris-documents",
+ "silvestris-files",
+ "silvestris-preferences",
+ "silvestris-runtime",
+ "silvestris-tiling",
+ "silvestris-views",
+ "silvestris-windows",
+ "silvestris-workflow",
+]
+
+[[package]]
+name = "silvestris-controls"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "gpui",
+ "silvestris-core",
+ "silvestris-runtime",
+]
+
+[[package]]
+name = "silvestris-core"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "silvestris-document-panels"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "gpui",
+ "silvestris-documents",
+ "silvestris-files",
+]
+
+[[package]]
+name = "silvestris-documents"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "gpui",
+ "silvestris-core",
+ "silvestris-runtime",
+ "silvestris-windows",
+]
+
+[[package]]
+name = "silvestris-files"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-runtime",
+ "silvestris-views",
+ "silvestris-windows",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "silvestris-fonts"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+
+[[package]]
+name = "silvestris-preferences"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-runtime",
+ "silvestris-views",
+ "silvestris-windows",
+]
+
+[[package]]
+name = "silvestris-runtime"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
 dependencies = [
  "anyhow",
  "gpui",
  "image",
- "libc",
  "log",
- "raw-window-handle",
  "serde",
  "serde_json",
  "silvestris-core",
@@ -5421,18 +5517,72 @@ dependencies = [
 ]
 
 [[package]]
-name = "silvestris-core"
-version = "0.1.0"
-source = "git+https://github.com/estyseesghosts/silvestris?rev=8f9677c6d165ab3c8766f38fe0f9b3716672debd#8f9677c6d165ab3c8766f38fe0f9b3716672debd"
+name = "silvestris-tiling"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
 dependencies = [
- "serde",
+ "gpui",
  "serde_json",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-runtime",
+ "silvestris-tiling-model",
+ "silvestris-views",
+ "silvestris-windows",
 ]
 
 [[package]]
-name = "silvestris-fonts"
-version = "0.1.0"
-source = "git+https://github.com/estyseesghosts/silvestris?rev=8f9677c6d165ab3c8766f38fe0f9b3716672debd#8f9677c6d165ab3c8766f38fe0f9b3716672debd"
+name = "silvestris-tiling-model"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "silvestris-core",
+]
+
+[[package]]
+name = "silvestris-views"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "gpui",
+ "serde",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-runtime",
+]
+
+[[package]]
+name = "silvestris-windows"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "image",
+ "log",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-runtime",
+ "smallvec",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "silvestris-workflow"
+version = "0.2.1"
+source = "git+https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a558d7fddc5791085959fd9d2a96ab65a0"
+dependencies = [
+ "gpui",
+ "silvestris-controls",
+ "silvestris-core",
+ "silvestris-runtime",
+ "silvestris-windows",
+]
 
 [[package]]
 name = "simd-adler32"
@@ -5538,7 +5688,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5751,10 +5901,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6163,7 +6313,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6813,7 +6963,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7281,7 +7431,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

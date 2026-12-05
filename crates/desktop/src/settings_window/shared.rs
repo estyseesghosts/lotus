@@ -549,6 +549,10 @@ impl SettingsWindow {
             body = body.child(Form::new(LABEL_WIDTH).rows(form_rows));
         }
         let mut view = TabView::new(SharedString::from(format!("pane-{}", group_id(group))))
+            // The preferences host measures the pane to fit the window. An
+            // intrinsic tab view reports its natural height instead of the
+            // fill height, and sizes its box to the pane width.
+            .size_mode(silvestris::controls::TabSizeMode::Intrinsic)
             .scroll_handle(self.prefs.pane_scroll.clone());
         if tabbed {
             let this = cx.entity().downgrade();
@@ -1222,6 +1226,20 @@ mod tests {
     use super::*;
     use gpui::{Focusable, TestAppContext};
 
+    /// Containment is the contract. Fractional scaling rounds the two right
+    /// edges independently, so allow half a logical pixel of slack.
+    fn assert_stays_inside(error: gpui::Bounds<gpui::Pixels>, row: gpui::Bounds<gpui::Pixels>) {
+        let slack = px(0.5);
+        assert!(
+            error.left() >= row.left() - slack,
+            "error {error:?} leaves row {row:?}"
+        );
+        assert!(
+            error.right() <= row.right() + slack,
+            "error {error:?} leaves row {row:?}"
+        );
+    }
+
     #[test]
     fn every_category_artwork_paints_in_every_theme() {
         struct Matrix;
@@ -1341,7 +1359,7 @@ mod tests {
         let row = cx
             .debug_bounds("row-lotus.desktop.discord_application_id")
             .unwrap();
-        assert!(error.left() >= row.left() && error.right() <= row.right());
+        assert_stays_inside(error, row);
         cx.update(|_, cx| {
             let view = settings.read(cx);
             assert_eq!(view.prefs.fields[key].read(cx).text(), too_long);
@@ -1355,7 +1373,7 @@ mod tests {
         let row = cx
             .debug_bounds("row-lotus.desktop.discord_application_id")
             .unwrap();
-        assert!(error.left() >= row.left() && error.right() <= row.right());
+        assert_stays_inside(error, row);
         cx.simulate_keystrokes("ctrl-a");
         cx.simulate_input("123456789012345678");
         cx.simulate_keystrokes("enter");
@@ -1591,7 +1609,9 @@ mod tests {
         // `debug_bounds` takes a static selector; the test leaks a few short strings.
         let click = |cx: &mut gpui::VisualTestContext, selector: &str| {
             let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-            let bounds = cx.debug_bounds(selector).unwrap();
+            let bounds = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing selector {selector}"));
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
             draw(cx);
         };

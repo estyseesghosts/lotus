@@ -218,12 +218,12 @@ impl LotusWindow {
         const SLOT: f32 = 18.0;
         let artwork = match StatusArtwork::for_summary(summary) {
             StatusArtwork::PowerOnGreen => {
-                PictorialImage::PowerOn.element_at_size(PictorialState::normal(), SLOT)
+                PictorialImage::PowerOn.sized_element(SLOT, PictorialState::normal())
             }
             StatusArtwork::PowerOnAmber => art::status_image(&art::POWER_AMBER, SLOT),
             StatusArtwork::PowerOnRed => art::status_image(&art::POWER_RED, SLOT),
             StatusArtwork::PowerOff => {
-                PictorialImage::PowerOff.element_at_size(PictorialState::normal(), SLOT)
+                PictorialImage::PowerOff.sized_element(SLOT, PictorialState::normal())
             }
         };
         div()
@@ -447,7 +447,7 @@ impl LotusWindow {
             _ => None,
         };
         pictorial
-            .map(|image| image.element_at_size(PictorialState::normal(), SLOT))
+            .map(|image| image.sized_element(SLOT, PictorialState::normal()))
             .unwrap_or_else(|| art::status_image(&art::SCREENS, SLOT))
     }
 

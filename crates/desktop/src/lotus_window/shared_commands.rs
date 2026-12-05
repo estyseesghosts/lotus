@@ -1175,7 +1175,7 @@ mod tests {
             );
             cx.update(|window, cx| {
                 assert_eq!(
-                    CommandRegistry::invoke(&registry, &stale, window, cx),
+                    silvestris::command::dispatch(&registry, None, &stale, window, cx),
                     Invocation::Missing
                 );
                 let fresh = view.read(cx).session_command_id(SessionCommand::Run);
@@ -1205,7 +1205,7 @@ mod tests {
             let reset = state.session_command_id(SessionCommand::Reset);
             let registry = state.shared_commands.registry.clone();
             assert_eq!(
-                CommandRegistry::invoke(&registry, &reset, window, cx),
+                silvestris::command::dispatch(&registry, None, &reset, window, cx),
                 Invocation::Dispatched
             );
             before
@@ -1337,7 +1337,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             assert_eq!(
-                CommandRegistry::invoke(&registry, &load, window, cx),
+                silvestris::command::dispatch(&registry, None, &load, window, cx),
                 Invocation::Dispatched
             );
         });
@@ -1368,7 +1368,7 @@ mod tests {
         cx.update(|window, cx| {
             assert!(!menu.read(cx).is_open());
             assert_eq!(
-                CommandRegistry::invoke(&registry, &assets[0], window, cx),
+                silvestris::command::dispatch(&registry, None, &assets[0], window, cx),
                 Invocation::Missing
             );
         });
