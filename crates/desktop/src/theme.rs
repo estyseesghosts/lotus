@@ -11,9 +11,9 @@ pub struct Palette {
     pub window: Rgba,
     /// Source-list surface.
     pub sidebar: Rgba,
-    /// Inspector surface; Aqua maps it to the window, Geist may separate it.
+    /// Inspector surface (`colors.inspector`); Aqua maps it to the window.
     pub inspector: Rgba,
-    /// Document and list surfaces that are neither sidebar nor inspector.
+    /// Document surface under the window chrome (`colors.content`).
     pub content: Rgba,
     /// Pointer-hover material for interactive rows and cells.
     pub action_hover: Rgba,
@@ -246,6 +246,39 @@ mod tests {
                 contrast(palette.primary_text, palette.primary_fill) >= 4.5,
                 "{id:?} primary action text lost contrast"
             );
+            // Legacy rows paint body text over the pressed and hover
+            // materials without adopting their label colour. Dark Aqua's
+            // pressed push face is a light button body, and Geist's hover
+            // highlight is the theme accent, so these must stay permissive.
+            let extreme = |root: Rgba, tint: Rgba, share: f32| Rgba {
+                r: root.r * (1.0 - share) + tint.r * share,
+                g: root.g * (1.0 - share) + tint.g * share,
+                b: root.b * (1.0 - share) + tint.b * share,
+                a: 1.0,
+            };
+            for (root, tints) in [
+                (
+                    palette.sidebar,
+                    [palette.action_hover, palette.action_pressed],
+                ),
+                (
+                    palette.inspector,
+                    [palette.action_hover, palette.action_pressed],
+                ),
+                (
+                    palette.content,
+                    [palette.action_hover, palette.action_pressed],
+                ),
+            ] {
+                for tint in tints {
+                    for share in [0.15, 0.35] {
+                        assert!(
+                            contrast(palette.text, extreme(root, tint, share)) >= 3.0,
+                            "{id:?} body text disappears under its own row tint"
+                        );
+                    }
+                }
+            }
         }
     }
 }

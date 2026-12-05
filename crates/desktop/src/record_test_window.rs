@@ -516,7 +516,8 @@ impl Render for RecordTestWindow {
                 div()
                     .id("record-test")
                     .size_full()
-                    .bg(theme.window)
+                    // The document surface under the window chrome.
+                    .bg(theme.content)
                     .text_color(theme.text)
                     .flex()
                     .flex_col()

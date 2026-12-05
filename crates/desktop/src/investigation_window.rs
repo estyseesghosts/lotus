@@ -310,7 +310,8 @@ impl Render for InvestigationWindow {
             .child(
                 div()
                     .size_full()
-                    .bg(theme.window)
+                    // The document surface under the window chrome.
+                    .bg(theme.content)
                     .text_color(theme.text)
                     .flex()
                     .gap_4()
