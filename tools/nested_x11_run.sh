@@ -13,6 +13,11 @@ command=("$@")
 
 log=$(mktemp "${TMPDIR:-/tmp}/nested-x11.XXXXXX.log")
 wayland=nested-x11-$$
+# Mutter writes a fresh MIT-MAGIC-COOKIE file per Xwayland. Remember the files
+# that already exist so the compositor's own auth file can be told apart from
+# the person's session files.
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+auth_before=$(ls "$runtime"/.mutter-Xwaylandauth.* 2>/dev/null || true)
 mutter --wayland --headless --virtual-monitor 1600x1200 \
   --wayland-display="$wayland" >"$log" 2>&1 &
 mutter_pid=$!
@@ -32,8 +37,20 @@ for _ in $(seq 1 100); do
 done
 [ -n "$number" ] || { echo "mutter did not publish an X11 display" >&2; exit 1; }
 
-auth=$(ps -eo args | sed -n "s#^/usr/bin/Xwayland :$number .*-auth \([^ ]*\).*#\1#p" | head -1)
-[ -n "$auth" ] && [ -r "$auth" ] || { echo "Xwayland :$number has no readable auth file" >&2; exit 1; }
+auth=
+for _ in $(seq 1 100); do
+  for candidate in "$runtime"/.mutter-Xwaylandauth.*; do
+    [ -r "$candidate" ] || continue
+    case $'\n'"$auth_before"$'\n' in
+      *$'\n'"$candidate"$'\n'*) continue ;;
+    esac
+    auth=$candidate
+    break
+  done
+  [ -n "$auth" ] && break
+  sleep 0.1
+done
+[ -n "$auth" ] || { echo "Xwayland :$number has no readable auth file" >&2; exit 1; }
 
 export DISPLAY=":$number"
 export XAUTHORITY="$auth"
