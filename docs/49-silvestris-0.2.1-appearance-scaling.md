@@ -197,7 +197,7 @@ separate pane, which is why the capture clicks General rather than a tab.
 
 ## Phase exit
 
-- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 158 passed, 0 failed,
+- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 159 passed, 0 failed,
   1 ignored.
 - `cargo +1.98.1 clippy --locked -p lotus-desktop --all-targets -- -D warnings`:
   pass.
