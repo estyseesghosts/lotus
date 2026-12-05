@@ -44,3 +44,5 @@ mod ui_scale;
 pub mod local_mcp;
 #[cfg(feature = "silvestris-ui")]
 pub mod navigation;
+#[cfg(feature = "silvestris-ui")]
+pub mod workspace_bridge;
