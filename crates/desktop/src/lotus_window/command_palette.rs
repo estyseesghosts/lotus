@@ -598,7 +598,7 @@ pub(super) fn exercise_guest_tools(
 ) {
     cx.update(|window, cx| {
         entity.update(cx, |view, cx| {
-            view.show_panel(Panel::Commands);
+            view.show_panel(Panel::Commands, cx);
             view.ensure_command_palette(window, cx);
         });
     });

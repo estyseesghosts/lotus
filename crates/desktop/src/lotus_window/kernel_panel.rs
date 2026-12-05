@@ -477,7 +477,7 @@ impl LotusWindow {
                                         if let Some(core) = core {
                                             cpu.core = core;
                                         }
-                                        view.show_panel(Panel::Cpu);
+                                        view.show_panel(Panel::Cpu, cx);
                                         view.sync_inspection_selection();
                                         cx.notify();
                                     }

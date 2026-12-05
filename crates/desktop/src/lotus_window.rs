@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, relative, AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent,
+    div, px, relative, AnyElement, App, AppContext, ClickEvent, Context, Div, DragMoveEvent,
     FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
     Render, RenderImage, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
@@ -31,6 +31,7 @@ use serde_json::Value;
 use crate::desktop_controller::{
     Command, DebugRequest, DebugStatus, DesktopController, McpLink, McpMode,
 };
+use crate::desktop_preferences::DesktopPreferences;
 use crate::gauges;
 use crate::icons::{icon, Icon};
 use crate::inspection::{
@@ -39,7 +40,6 @@ use crate::inspection::{
 use crate::layout::{self, Drag, Pane, PaneState, Plan};
 #[cfg(not(feature = "silvestris-ui"))]
 use crate::layout::{GaugeMode, ToolbarDensity};
-use crate::preferences::{self, Store};
 use crate::screen_geometry::TouchTransform;
 use crate::session_tree;
 #[cfg(not(feature = "silvestris-ui"))]
@@ -67,8 +67,12 @@ impl silvestris::file_panel::PanelStateStore for LotusOpenPanelStates {
     fn save(&self, state: silvestris::file_panel::PanelState, cx: &mut gpui::App) {
         *self.state.borrow_mut() = state.clone();
         let _ = self.owner.update(cx, move |view, cx| {
-            view.preferences.values.open_content_panel = state;
-            view.preferences.save();
+            view.preferences.update(cx, |prefs, cx| {
+                let state = state.clone();
+                prefs.mutate("open_content_panel", cx, |store| {
+                    store.values.open_content_panel = state;
+                });
+            });
             cx.notify();
         });
     }
@@ -255,8 +259,6 @@ pub struct LotusWindow {
     #[cfg(feature = "silvestris-ui")]
     shared_plan: Cell<Option<silvestris::core::layout::ShellPlan>>,
     #[cfg(feature = "silvestris-ui")]
-    preference_save: Option<gpui::Task<()>>,
-    #[cfg(feature = "silvestris-ui")]
     shared_sources: gpui::Entity<silvestris::controls::SourceList>,
     #[cfg(feature = "silvestris-ui")]
     shared_commands: shared_commands::SharedCommands,
@@ -338,7 +340,9 @@ pub struct LotusWindow {
     keys: std::collections::BTreeSet<String>,
     touching: Option<(u16, u16)>,
     touch_session: Option<String>,
-    preferences: Store,
+    /// The application's one `desktop.json` owner. Every window reads and
+    /// mutates this entity instead of holding a private store clone.
+    preferences: gpui::Entity<DesktopPreferences>,
     /// One provider instance owns the opaque location ids used by the open panel.
     #[cfg(feature = "silvestris-ui")]
     file_provider: std::rc::Rc<silvestris::file_panel::StdFsProvider>,
@@ -357,8 +361,9 @@ pub struct LotusWindow {
 impl LotusWindow {
     #[cfg(all(test, feature = "silvestris-ui"))]
     pub(crate) fn test_preview(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let preferences = crate::desktop_preferences::install(None, cx);
         let mut view = Self::new(None, McpMode::Off, window, cx);
-        view.preferences = Store::load(None);
+        view.preferences = preferences;
         view.inspection_panel = Panel::Cpu;
         view.recent = Pane::Sessions;
         view
@@ -376,7 +381,9 @@ impl LotusWindow {
         let close_owner = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
             #[cfg(feature = "silvestris-ui")]
-            let _ = close_owner.read_with(cx, |view, _| view.preferences.save());
+            if let Ok(preferences) = close_owner.read_with(cx, |view, _| view.preferences.clone()) {
+                let _ = preferences.update(cx, |prefs, cx| prefs.flush_now(cx));
+            }
             crate::settings_window::close(cx);
             #[cfg(all(windows, feature = "silvestris-ui"))]
             crate::investigation_window::close(cx);
@@ -399,7 +406,7 @@ impl LotusWindow {
             }
             if !window.is_window_active() {
                 view.release_input();
-                view.end_drag();
+                view.end_drag(cx);
                 cx.notify();
             }
         })
@@ -448,34 +455,38 @@ impl LotusWindow {
             })
             .detach();
         }
-        #[allow(unused_mut)]
-        let mut preferences = Store::load(preferences::default_path());
+        let preferences = crate::desktop_preferences::ensure(cx);
+        // A background write failure or a later successful retry repaints the
+        // window that owns this surface. Every window observes the one entity.
+        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
         #[cfg(feature = "silvestris-ui")]
-        let open_panel_state = preferences.values.open_content_panel.clone();
+        let open_panel_state = preferences.read(cx).values().open_content_panel.clone();
         #[cfg(feature = "silvestris-ui")]
         {
             use silvestris::ActiveTheme;
             let active = cx.theme().id;
-            preferences.ui.theme_family = active.family;
-            preferences.ui.appearance = active.appearance;
+            preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
         }
+        let values = preferences.read(cx).values().clone();
+        #[cfg(feature = "silvestris-ui")]
+        let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
         if let Some(controller) = &controller {
             controller.set_preview_visible(window.is_visible());
             #[cfg(feature = "silvestris-ui")]
             {
                 *controller.inspection_selection.lock().unwrap() = InspectionSelection::first_page(
-                    Panel::from_id(&preferences.ui.inspector_panel).unwrap_or(Panel::Cpu),
+                    Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
                 );
             }
             controller
                 .inspector
-                .store(preferences.values.inspector_open, Ordering::Release);
-            controller.presence.configure(&preferences.values);
+                .store(values.inspector_open, Ordering::Release);
+            controller.presence.configure(&values);
             controller
                 .host()
                 .enable_workspace(lotus_session::workspace::SplitDefaults {
-                    axis: preferences.values.split_axis,
-                    ratio: preferences.values.split_ratio,
+                    axis: values.split_axis,
+                    ratio: values.split_ratio,
                 });
         }
         #[cfg(feature = "silvestris-ui")]
@@ -485,8 +496,6 @@ impl LotusWindow {
         Self {
             #[cfg(feature = "silvestris-ui")]
             shared_plan: Cell::new(None),
-            #[cfg(feature = "silvestris-ui")]
-            preference_save: None,
             #[cfg(feature = "silvestris-ui")]
             shared_sources,
             #[cfg(feature = "silvestris-ui")]
@@ -542,7 +551,7 @@ impl LotusWindow {
             inspection_panel: {
                 #[cfg(feature = "silvestris-ui")]
                 {
-                    Panel::from_id(&preferences.ui.inspector_panel).unwrap_or(Panel::Cpu)
+                    Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu)
                 }
                 #[cfg(not(feature = "silvestris-ui"))]
                 {
@@ -562,7 +571,7 @@ impl LotusWindow {
             keys: std::collections::BTreeSet::new(),
             touching: None,
             touch_session: None,
-            recent: if preferences.values.inspector_open {
+            recent: if values.inspector_open {
                 Pane::Inspector
             } else {
                 Pane::Sessions
@@ -580,16 +589,18 @@ impl LotusWindow {
         }
     }
 
-    fn publish_presence(&self) {
+    fn publish_presence(&self, cx: &App) {
         if let Some(controller) = &self.controller {
-            controller.presence.configure(&self.preferences.values);
+            controller
+                .presence
+                .configure(self.preferences.read(cx).values());
         }
     }
 
     // ---- panes ----------------------------------------------------------------
 
-    fn pane(&self, pane: Pane) -> PaneState {
-        let values = &self.preferences.values;
+    fn pane(&self, pane: Pane, cx: &App) -> PaneState {
+        let values = self.preferences.read(cx).values();
         match pane {
             Pane::Sessions => PaneState {
                 open: values.sessions_open,
@@ -602,7 +613,7 @@ impl LotusWindow {
         }
     }
 
-    fn set_pane(&mut self, pane: Pane, state: PaneState) {
+    fn set_pane(&mut self, pane: Pane, state: PaneState, cx: &mut Context<Self>) {
         #[cfg(feature = "silvestris-ui")]
         if pane == Pane::Inspector {
             if state.open {
@@ -612,41 +623,44 @@ impl LotusWindow {
                 self.send(Command::Inspect(None));
             }
         }
-        let values = &mut self.preferences.values;
-        let was_open = match pane {
-            Pane::Sessions => {
-                let was = values.sessions_open;
-                values.sessions_open = state.open;
-                values.sessions_width = state.width;
-                was
-            }
-            Pane::Inspector => {
-                let was = values.inspector_open;
-                values.inspector_open = state.open;
-                values.inspector_width = state.width;
-                if let Some(controller) = &self.controller {
-                    controller.inspector.store(state.open, Ordering::Release);
+        let was_open = self.pane(pane, cx).open;
+        self.preferences.update(cx, |prefs, cx| {
+            prefs.mutate("pane", cx, |store| {
+                let values = &mut store.values;
+                match pane {
+                    Pane::Sessions => {
+                        values.sessions_open = state.open;
+                        values.sessions_width = state.width;
+                    }
+                    Pane::Inspector => {
+                        values.inspector_open = state.open;
+                        values.inspector_width = state.width;
+                    }
                 }
-                was
+            });
+        });
+        if pane == Pane::Inspector {
+            if let Some(controller) = &self.controller {
+                controller.inspector.store(state.open, Ordering::Release);
             }
-        };
+        }
         if state.open && !was_open {
             self.recent = pane;
         }
     }
 
-    fn plan(&self, window: &Window) -> Plan {
+    fn plan(&self, window: &Window, cx: &App) -> Plan {
         #[cfg(feature = "silvestris-ui")]
         {
-            self.shared_layout(window)
+            self.shared_layout(window, cx)
         }
         #[cfg(not(feature = "silvestris-ui"))]
         {
             // A split has no inspector rail; each tile opens its own floating inspector.
-            let inspector = (!self.split()).then(|| self.pane(Pane::Inspector));
+            let inspector = (!self.split()).then(|| self.pane(Pane::Inspector, cx));
             layout::plan_with(
                 f32::from(window.viewport_size().width),
-                self.pane(Pane::Sessions),
+                self.pane(Pane::Sessions, cx),
                 inspector,
                 self.recent,
             )
@@ -659,68 +673,65 @@ impl LotusWindow {
 
     /// Open (or, if already open for it, close) the floating inspector of a tile's
     /// session. Never selects it, so audio focus and the gauges' selection stay put.
-    fn toggle_tile_inspector(&mut self, session: String) {
+    fn toggle_tile_inspector(&mut self, session: String, cx: &mut Context<Self>) {
         let same = self.inspect_tile.as_deref() == Some(session.as_str())
-            && (!cfg!(feature = "silvestris-ui") || self.preferences.values.inspector_open);
+            && (!cfg!(feature = "silvestris-ui")
+                || self.preferences.read(cx).values().inspector_open);
         let next = (!same).then_some(session);
         self.inspect_tile.clone_from(&next);
         self.send(Command::Inspect(next));
         #[cfg(feature = "silvestris-ui")]
-        {
-            self.set_pane(
-                Pane::Inspector,
-                PaneState {
-                    open: self.inspect_tile.is_some(),
-                    ..self.pane(Pane::Inspector)
-                },
-            );
-            self.preferences.save();
-        }
+        self.set_pane(
+            Pane::Inspector,
+            PaneState {
+                open: self.inspect_tile.is_some(),
+                ..self.pane(Pane::Inspector, cx)
+            },
+            cx,
+        );
     }
 
     /// Show a pane expanded. A pane drawn as its rail only for lack of space
     /// becomes the most recent one, so the other pane yields instead.
-    fn open_pane(&mut self, pane: Pane) {
+    fn open_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
         let state = PaneState {
             open: true,
-            ..self.pane(pane)
+            ..self.pane(pane, cx)
         };
-        self.set_pane(pane, state);
+        self.set_pane(pane, state, cx);
         self.recent = pane;
-        self.preferences.save();
     }
 
-    fn close_pane(&mut self, pane: Pane) {
+    fn close_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
         let state = PaneState {
             open: false,
-            ..self.pane(pane)
+            ..self.pane(pane, cx)
         };
-        self.set_pane(pane, state);
-        self.preferences.save();
+        self.set_pane(pane, state, cx);
     }
 
     /// Toggle the saved preference in Silvestris, including when space hides a pane.
-    fn toggle_pane(&mut self, pane: Pane, _window: &Window) {
+    fn toggle_pane(&mut self, pane: Pane, _window: &Window, cx: &mut Context<Self>) {
         #[cfg(feature = "silvestris-ui")]
-        let shown = self.pane(pane).open;
+        let shown = self.pane(pane, cx).open;
         #[cfg(not(feature = "silvestris-ui"))]
         let shown = {
-            let plan = self.plan(_window);
+            let plan = self.plan(_window, cx);
             match pane {
                 Pane::Sessions => plan.sessions.is_some(),
                 Pane::Inspector => plan.inspector.is_some(),
             }
         };
         if shown {
-            self.close_pane(pane);
+            self.close_pane(pane, cx);
         } else {
-            self.open_pane(pane);
+            self.open_pane(pane, cx);
         }
     }
 
     /// Resize the floating inspector from its inner edge; never saved.
-    fn drag_overlay(&mut self, x: f32, window: &Window) {
-        let plan = self.plan(window);
+    fn drag_overlay(&mut self, x: f32, window: &Window, cx: &App) {
+        let plan = self.plan(window, cx);
         let viewport = f32::from(window.viewport_size().width);
         let width = if self.overlay_left() {
             x - plan.sessions_width()
@@ -743,24 +754,22 @@ impl LotusWindow {
         }
     }
 
-    fn drag_to(&mut self, x: f32, window: &Window) {
+    fn drag_to(&mut self, x: f32, window: &Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag else {
             return;
         };
-        let plan = self.plan(window);
+        let plan = self.plan(window, cx);
         let other = match drag.pane {
             Pane::Sessions => plan.inspector_width(),
             Pane::Inspector => plan.sessions_width(),
         };
         let state = layout::drag(drag, x, f32::from(window.viewport_size().width), other);
-        self.set_pane(drag.pane, state);
+        self.set_pane(drag.pane, state, cx);
     }
 
-    fn end_drag(&mut self) {
+    fn end_drag(&mut self, _cx: &mut Context<Self>) {
         self.overlay_drag = false;
-        if self.drag.take().is_some() {
-            self.preferences.save();
-        }
+        self.drag.take();
     }
 
     /// A pane edge that resizes on drag. Lives inside the pane so the centre
@@ -798,7 +807,7 @@ impl LotusWindow {
                     view.release_input();
                     view.drag = Some(Drag {
                         pane,
-                        start_width: view.pane(pane).width,
+                        start_width: view.pane(pane, cx).width,
                     });
                 }),
             )
@@ -927,20 +936,18 @@ impl LotusWindow {
             }
             if let Some(controller) = &self.controller {
                 let open = if cfg!(feature = "silvestris-ui") {
-                    self.preferences.values.inspector_open
+                    self.preferences.read(cx).values().inspector_open
                 } else if matches!(self.workspace.layout, Layout::Split { .. }) {
                     self.inspect_tile.is_some()
                 } else {
-                    self.preferences.values.inspector_open
+                    self.preferences.read(cx).values().inspector_open
                 };
                 controller.inspector.store(open, Ordering::Release);
             }
             let save_preferences =
                 if let Layout::Split { axis, ratio, .. } = update.workspace.layout {
-                    let values = &mut self.preferences.values;
-                    let changed = (values.split_axis, values.split_ratio) != (axis, ratio);
-                    (values.split_axis, values.split_ratio) = (axis, ratio);
-                    changed
+                    let current = self.preferences.read(cx).values();
+                    (current.split_axis, current.split_ratio) != (axis, ratio)
                 } else {
                     false
                 };
@@ -1007,7 +1014,14 @@ impl LotusWindow {
             )
         };
         if save_preferences {
-            self.preferences.save();
+            if let Layout::Split { axis, ratio, .. } = self.workspace.layout {
+                self.preferences.update(cx, |prefs, cx| {
+                    prefs.mutate("split", cx, |store| {
+                        store.values.split_axis = axis;
+                        store.values.split_ratio = ratio;
+                    });
+                });
+            }
         }
         changed |= self.inspection.as_ref().map(|item| Arc::as_ptr(&item.view))
             != snapshot.as_ref().map(|item| Arc::as_ptr(&item.view));
@@ -1325,14 +1339,14 @@ impl LotusWindow {
         }
         if modifiers.control {
             match key {
-                "b" => self.toggle_pane(Pane::Sessions, window),
+                "b" => self.toggle_pane(Pane::Sessions, window, cx),
                 "i" if self.split() && !cfg!(feature = "silvestris-ui") => {
                     if let Some(session) = self.keyboard_target() {
-                        self.toggle_tile_inspector(session);
+                        self.toggle_tile_inspector(session, cx);
                     }
                 }
-                "i" => self.toggle_pane(Pane::Inspector, window),
-                "[" | "]" => self.show_panel(self.inspection_panel.cycle(key == "]")),
+                "i" => self.toggle_pane(Pane::Inspector, window, cx),
+                "[" | "]" => self.show_panel(self.inspection_panel.cycle(key == "]"), cx),
                 digit => {
                     if let Some(panel) = digit
                         .parse::<usize>()
@@ -1340,7 +1354,7 @@ impl LotusWindow {
                         .and_then(|n| n.checked_sub(1))
                         .and_then(|n| Panel::RAIL.get(n))
                     {
-                        self.show_panel(*panel);
+                        self.show_panel(*panel, cx);
                     }
                 }
             }
@@ -1533,8 +1547,8 @@ impl LotusWindow {
                                 "Collapse sidebar (Ctrl+B)",
                             )
                             .on_click(cx.listener(
-                                |view, _: &ClickEvent, _, _| {
-                                    view.close_pane(Pane::Sessions);
+                                |view, _: &ClickEvent, _, cx| {
+                                    view.close_pane(Pane::Sessions, cx);
                                 },
                             )),
                         ),
@@ -1621,8 +1635,8 @@ impl LotusWindow {
                             },
                         )
                         .on_click(cx.listener(
-                            |view, _: &ClickEvent, _, _| {
-                                view.open_pane(Pane::Sessions);
+                            |view, _: &ClickEvent, _, cx| {
+                                view.open_pane(Pane::Sessions, cx);
                             },
                         )),
                     ),
@@ -1731,9 +1745,9 @@ impl LotusWindow {
     }
 
     /// A `lotus.desktop.*` value from `desktop.json` (default when unset or unknown).
-    pub(crate) fn preference(&self, key: &str) -> serde_json::Value {
+    pub(crate) fn preference(&self, key: &str, cx: &App) -> serde_json::Value {
         let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
-        serde_json::to_value(&self.preferences.values)
+        serde_json::to_value(self.preferences.read(cx).values())
             .ok()
             .and_then(|values| values.get(field).cloned())
             .unwrap_or_default()
@@ -1756,13 +1770,13 @@ impl LotusWindow {
         }
         if key == "lotus.desktop.discord_presence"
             && value == serde_json::Value::Bool(true)
-            && crate::presence::application_id(&self.preferences.values).is_none()
+            && crate::presence::application_id(self.preferences.read(cx).values()).is_none()
         {
             return;
         }
         let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
         let Ok(serde_json::Value::Object(mut values)) =
-            serde_json::to_value(&self.preferences.values)
+            serde_json::to_value(self.preferences.read(cx).values())
         else {
             return;
         };
@@ -1770,19 +1784,22 @@ impl LotusWindow {
         let Ok(updated) = serde_json::from_value(serde_json::Value::Object(values)) else {
             return;
         };
-        self.preferences.values = updated;
+        self.preferences.update(cx, |prefs, cx| {
+            prefs.mutate("desktop", cx, |store| {
+                store.values = updated;
+            });
+        });
         #[cfg(feature = "silvestris-ui")]
         if key.starts_with("lotus.desktop.inspector_") {
-            self.set_pane(Pane::Inspector, self.pane(Pane::Inspector));
+            self.set_pane(Pane::Inspector, self.pane(Pane::Inspector, cx), cx);
         }
-        self.preferences.save();
-        self.publish_presence();
+        self.publish_presence(cx);
         cx.notify();
     }
 
     /// Rich Presence connection state for the Settings window: colour and text.
-    pub(crate) fn presence_line(&self, theme: theme::Palette) -> Option<(Rgba, String)> {
-        if !self.preferences.values.discord_presence {
+    pub(crate) fn presence_line(&self, theme: theme::Palette, cx: &App) -> Option<(Rgba, String)> {
+        if !self.preferences.read(cx).values().discord_presence {
             return None;
         }
         let status = self
@@ -1810,8 +1827,8 @@ impl LotusWindow {
     }
 
     /// Whether `desktop.json` is saved (a location exists and the file was readable).
-    pub(crate) fn preferences_saved(&self) -> bool {
-        self.preferences.path.is_some()
+    pub(crate) fn preferences_saved(&self, cx: &App) -> bool {
+        self.preferences.read(cx).writable()
     }
 
     /// The `tile` that shows a running, loaded, hidden `summary` next to what is shown: beside
@@ -3387,6 +3404,7 @@ impl LotusWindow {
                 )
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                     view.choose_inspection(panel);
+                    view.persist_inspection_panel(cx);
                 })),
             );
         }
@@ -3449,9 +3467,9 @@ impl LotusWindow {
                     Icon::Close,
                     "Close inspector (Ctrl+I)",
                 )
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                     if view.inspect_tile.as_deref() == Some(close.as_str()) {
-                        view.toggle_tile_inspector(close.clone());
+                        view.toggle_tile_inspector(close.clone(), cx);
                     }
                 })),
             );
@@ -3751,7 +3769,7 @@ impl LotusWindow {
         header = header.child(
             inspect.on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                view.toggle_tile_inspector(target.clone());
+                view.toggle_tile_inspector(target.clone(), cx);
             })),
         );
         header = header.child(
@@ -3922,12 +3940,23 @@ impl LotusWindow {
 
     fn choose_inspection(&mut self, panel: Panel) {
         self.inspection_panel = panel;
-        #[cfg(feature = "silvestris-ui")]
-        if self.preferences.ui.inspector_panel != panel.id() {
-            self.preferences.ui.inspector_panel = panel.id().into();
-            self.preferences.save();
-        }
         self.sync_inspection_selection();
+    }
+
+    /// Persist the view chosen by a user gesture. Commands that merely target
+    /// the current panel do not call this.
+    fn persist_inspection_panel(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "silvestris-ui")]
+        {
+            let panel = self.inspection_panel;
+            self.preferences.update(cx, |prefs, cx| {
+                prefs.mutate("inspector_panel", cx, |store| {
+                    store.ui.inspector_panel = panel.id().into();
+                });
+            });
+        }
+        #[cfg(not(feature = "silvestris-ui"))]
+        let _ = cx;
     }
 
     fn inspection_offset(&self, target: Option<&SessionTarget>, panel: Panel) -> u64 {
@@ -4072,22 +4101,23 @@ impl LotusWindow {
         .detach();
     }
     /// Select an inspector view and make sure the panel shows it.
-    fn show_panel(&mut self, panel: Panel) {
+    fn show_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.menu = Menu::Closed;
         self.choose_inspection(panel);
+        self.persist_inspection_panel(cx);
         if self.split() {
             // The focused tile's floating inspector; the docked pane state stays as saved.
             if self.inspect_tile.is_none() {
                 if let Some(session) = self.keyboard_target() {
-                    self.toggle_tile_inspector(session);
+                    self.toggle_tile_inspector(session, cx);
                 }
             }
             #[cfg(feature = "silvestris-ui")]
-            self.open_pane(Pane::Inspector);
+            self.open_pane(Pane::Inspector, cx);
             return;
         }
-        if !self.preferences.values.inspector_open || self.recent != Pane::Inspector {
-            self.open_pane(Pane::Inspector);
+        if !self.preferences.read(cx).values().inspector_open || self.recent != Pane::Inspector {
+            self.open_pane(Pane::Inspector, cx);
         }
     }
 
@@ -4129,7 +4159,9 @@ impl LotusWindow {
                     true,
                     format!("{} (Ctrl+{})", panel.label(), index + 1),
                 )
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, _| view.show_panel(panel))),
+                .on_click(
+                    cx.listener(move |view, _: &ClickEvent, _, cx| view.show_panel(panel, cx)),
+                ),
             );
         }
         let overflow_current = open && Panel::OVERFLOW.contains(&self.inspection_panel);
@@ -4245,11 +4277,11 @@ impl LotusWindow {
                                 "Expand inspector (Ctrl+I)"
                             },
                         )
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                             if open {
-                                view.close_pane(Pane::Inspector);
+                                view.close_pane(Pane::Inspector, cx);
                             } else {
-                                view.open_pane(Pane::Inspector);
+                                view.open_pane(Pane::Inspector, cx);
                             }
                         })),
                     ),
@@ -4285,7 +4317,9 @@ impl LotusWindow {
                     if current { "shown" } else { "" },
                 )
                 .when(current, |item| item.bg(theme.surface_active))
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, _| view.show_panel(panel))),
+                .on_click(
+                    cx.listener(move |view, _: &ClickEvent, _, cx| view.show_panel(panel, cx)),
+                ),
             );
         }
         menu
@@ -4388,7 +4422,7 @@ impl LotusWindow {
                     .min_width(140.0)
                     .on_choose(cx.listener(|view, index: &usize, _, cx| {
                         if let Some(panel) = Panel::MENU.get(*index) {
-                            view.show_panel(*panel);
+                            view.show_panel(*panel, cx);
                             cx.notify();
                         }
                     })),
@@ -4905,7 +4939,7 @@ impl LotusWindow {
                                     .hover(|style| style.bg(theme.surface_hover))
                                     .on_click(move |_, _, cx| {
                                         let _ = weak.update(cx, |view, cx| {
-                                            view.jump_to_breakpoint(&target, address, length);
+                                            view.jump_to_breakpoint(&target, address, length, cx);
                                             cx.notify();
                                         });
                                     });
@@ -5482,7 +5516,7 @@ impl Render for LotusWindow {
         }
         #[cfg(not(feature = "silvestris-ui"))]
         let content = {
-            let plan = self.plan(_window);
+            let plan = self.plan(_window, cx);
             let height = f32::from(_window.viewport_size().height);
             let main = self.render_workspace(&plan, height, _window, cx);
             let sidebar = self.render_sidebar(&plan, cx);
@@ -5546,7 +5580,7 @@ impl Render for LotusWindow {
             )
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
                 if view.overlay_drag {
-                    view.drag_overlay(event.position.x.into(), window);
+                    view.drag_overlay(event.position.x.into(), window, cx);
                     cx.notify();
                     return;
                 }
@@ -5556,20 +5590,20 @@ impl Render for LotusWindow {
                 // Ends on button release (inside or outside the window) or
                 // deactivation, not on a move without the button: under mouse
                 // capture such moves can come from another input source.
-                view.drag_to(event.position.x.into(), window);
+                view.drag_to(event.position.x.into(), window, cx);
                 cx.notify();
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.end_drag();
+                    view.end_drag(cx);
                     cx.notify();
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.end_drag();
+                    view.end_drag(cx);
                     cx.notify();
                 }),
             )
@@ -6464,7 +6498,7 @@ mod tests {
             view.sessions = Arc::new(vec![session]);
             view.selected = target.id.clone();
             view.inspected = target.id.clone();
-            view.show_panel(Panel::Gpu);
+            view.show_panel(Panel::Gpu, cx);
             view.inspection = Some(InspectionSnapshot {
                 target: Some(target),
                 panel: Panel::Gpu,

@@ -674,8 +674,12 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::test_preview(window, cx);
             view.controller = Some(DesktopController::start(config, McpMode::Off).unwrap());
-            view.preferences.values.sessions_open = true;
-            view.preferences.values.sessions_width = 264.;
+            view.preferences.update(cx, |prefs, cx| {
+                prefs.mutate("test", cx, |store| {
+                    store.values.sessions_open = true;
+                    store.values.sessions_width = 264.;
+                });
+            });
             view
         });
         let host = cx.update(|_, cx| {
@@ -808,9 +812,13 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
-            view.preferences.path = None;
-            view.preferences.values.sessions_open = true;
-            view.preferences.values.sessions_width = 264.;
+            view.preferences = crate::desktop_preferences::install(None, cx);
+            view.preferences.update(cx, |prefs, cx| {
+                prefs.mutate("test", cx, |store| {
+                    store.values.sessions_open = true;
+                    store.values.sessions_width = 264.;
+                });
+            });
             view.control = true;
             view.cards = Arc::new(vec!["dev".into(), "saved".into()]);
             view.sessions = Arc::new(vec![
@@ -948,7 +956,7 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
-            view.preferences.path = None;
+            view.preferences = crate::desktop_preferences::install(None, cx);
             view.control = true;
             view.sessions = Arc::new(vec![summary(
                 "copy",

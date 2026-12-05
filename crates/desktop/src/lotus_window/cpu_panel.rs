@@ -452,7 +452,7 @@ impl LotusWindow {
                     true,
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.jump_to_memory(&owner, Some(address));
+                    view.jump_to_memory(&owner, Some(address), cx);
                     cx.notify();
                 })),
             );

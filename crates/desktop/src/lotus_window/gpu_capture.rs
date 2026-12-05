@@ -666,7 +666,7 @@ mod tests {
             view.selected = "fixture".into();
             view.inspected = "fixture".into();
             view.control = true;
-            view.show_panel(Panel::Gpu);
+            view.show_panel(Panel::Gpu, cx);
             view
         });
         cx.simulate_resize(gpui::size(px(1400.), px(900.)));

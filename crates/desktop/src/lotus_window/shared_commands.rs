@@ -1,7 +1,7 @@
 //! #129/#133/#138, handbook 12: one command model for the staged toolbar/menu.
 //! Session IDs include creation/epoch; an old menu cannot retarget its actions.
 use super::*;
-use gpui::Entity;
+use gpui::{App, Entity};
 use silvestris::command::CommandRegistry;
 use silvestris::controls::{ConfirmationFocus, ConfirmationSheet};
 use silvestris::core::command::{CommandDescriptor, CommandId, MenuEntry, MenuModel};
@@ -122,18 +122,18 @@ impl GlobalCommand {
             Self::Screens(ScreenLayout::SideBySide) => "view.screens.side-by-side",
         }
     }
-    fn descriptor(self, view: &LotusWindow) -> CommandDescriptor {
+    fn descriptor(self, view: &LotusWindow, cx: &App) -> CommandDescriptor {
         match self {
             Self::Sidebar => CommandDescriptor::toggle(
                 self.id(),
                 "Sidebar",
-                view.preferences.values.sessions_open,
+                view.preferences.read(cx).values().sessions_open,
             )
             .shortcut("secondary-b"),
             Self::Inspector => CommandDescriptor::toggle(
                 self.id(),
                 "Inspector",
-                view.preferences.values.inspector_open,
+                view.preferences.read(cx).values().inspector_open,
             )
             .shortcut("secondary-i"),
             Self::Settings => CommandDescriptor::action(self.id(), "Settings")
@@ -391,7 +391,7 @@ impl LotusWindow {
             self.shared_commands.target = target.clone();
         }
         for command in GlobalCommand::ALL {
-            let descriptor = command.descriptor(self);
+            let descriptor = command.descriptor(self, cx);
             registry.update(cx, |r, cx| {
                 r.publish(descriptor, cx)
                     .expect("registered global UI command")
@@ -450,14 +450,14 @@ impl LotusWindow {
         if self.shared_commands.confirmation.is_some() {
             return;
         }
-        if !command.descriptor(self).enabled {
+        if !command.descriptor(self, cx).enabled {
             return;
         }
         self.release_input();
         self.menu = Menu::Closed;
         match command {
-            GlobalCommand::Sidebar => self.toggle_pane(Pane::Sessions, window),
-            GlobalCommand::Inspector => self.toggle_pane(Pane::Inspector, window),
+            GlobalCommand::Sidebar => self.toggle_pane(Pane::Sessions, window, cx),
+            GlobalCommand::Inspector => self.toggle_pane(Pane::Inspector, window, cx),
             GlobalCommand::Settings => {
                 self.open_settings(crate::settings_window::Target::Global, cx)
             }
@@ -481,8 +481,8 @@ impl LotusWindow {
                 }
             }
             GlobalCommand::OpenTrace => self.open_trace(cx),
-            GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands),
-            GlobalCommand::Gdb => self.show_panel(Panel::Gdb),
+            GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands, cx),
+            GlobalCommand::Gdb => self.show_panel(Panel::Gdb, cx),
             #[cfg(windows)]
             GlobalCommand::Investigations => {
                 self.release_input();
@@ -1218,7 +1218,7 @@ mod tests {
             let state = view.read(cx);
             assert!(state.shared_commands.confirmation.is_some());
             assert!(state.keys.is_empty());
-            assert!(!state.preferences.values.inspector_open);
+            assert!(!state.preferences.read(cx).values().inspector_open);
         });
         cx.simulate_keystrokes("escape");
         draw(cx);

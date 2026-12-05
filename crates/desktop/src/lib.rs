@@ -11,6 +11,7 @@ pub mod debugger_coverage;
 #[cfg(feature = "silvestris-ui")]
 mod debugger_palette;
 pub mod desktop_controller;
+pub mod desktop_preferences;
 pub mod gauges;
 pub mod icons;
 pub mod input_routing;

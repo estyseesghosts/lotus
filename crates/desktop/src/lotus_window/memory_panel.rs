@@ -54,7 +54,12 @@ fn ascii(bytes: &[u8]) -> String {
 }
 
 impl LotusWindow {
-    pub(super) fn jump_to_memory(&mut self, target: &SessionTarget, address: Option<u32>) {
+    pub(super) fn jump_to_memory(
+        &mut self,
+        target: &SessionTarget,
+        address: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
         if self.inspection_target().as_ref() != Some(target) {
             return;
         }
@@ -67,7 +72,7 @@ impl LotusWindow {
         self.inspector_state
             .panel_mut(target, Panel::Memory)
             .set_memory_address(address);
-        self.show_panel(Panel::Memory);
+        self.show_panel(Panel::Memory, cx);
     }
 
     fn memory_edit_block(&self, target: &SessionTarget) -> Option<&'static str> {
@@ -205,7 +210,7 @@ impl LotusWindow {
                                 .hover(|row| row.bg(theme.surface_hover))
                                 .on_click(move |_, _, cx| {
                                     let _ = weak.update(cx, |view, cx| {
-                                        view.jump_to_memory(&target, Some(address));
+                                        view.jump_to_memory(&target, Some(address), cx);
                                         cx.notify();
                                     });
                                 })
@@ -400,7 +405,7 @@ impl LotusWindow {
                 toolbar = toolbar.child(
                     small_button(palette, id, label, Tone::Plain, dest.is_some()).on_click(
                         cx.listener(move |view, _, _, cx| {
-                            view.jump_to_memory(&owner, dest);
+                            view.jump_to_memory(&owner, dest, cx);
                             cx.notify();
                         }),
                     ),
@@ -432,7 +437,7 @@ impl LotusWindow {
                         small_button(palette, "memory-go", "Go", Tone::Plain, next.is_ok())
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if let Ok(address) = next {
-                                    view.jump_to_memory(&go, Some(address));
+                                    view.jump_to_memory(&go, Some(address), cx);
                                     cx.notify();
                                 }
                             })),
@@ -522,7 +527,7 @@ impl LotusWindow {
                 .child(
                     small_button(palette, "memory-watch", "Watchpoint", Tone::Plain, true)
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.jump_to_watchpoint(&watch, cursor);
+                            view.jump_to_watchpoint(&watch, cursor, cx);
                             cx.notify();
                         })),
                 );

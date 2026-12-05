@@ -293,7 +293,11 @@ impl LotusWindow {
                                                 )
                                                 .on_click(move |_, _, cx| {
                                                     let _ = weak_memory.update(cx, |view, cx| {
-                                                        view.jump_to_memory(&memory, Some(address));
+                                                        view.jump_to_memory(
+                                                            &memory,
+                                                            Some(address),
+                                                            cx,
+                                                        );
                                                         cx.notify();
                                                     });
                                                 }),
@@ -308,7 +312,9 @@ impl LotusWindow {
                                                 )
                                                 .on_click(move |_, _, cx| {
                                                     let _ = weak_watch.update(cx, |view, cx| {
-                                                        view.jump_to_watchpoint(&watch, address);
+                                                        view.jump_to_watchpoint(
+                                                            &watch, address, cx,
+                                                        );
                                                         cx.notify();
                                                     });
                                                 }),

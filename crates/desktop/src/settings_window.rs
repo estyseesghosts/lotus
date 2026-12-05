@@ -127,7 +127,7 @@ pub fn open(
     }
     let saved = lotus
         .upgrade()
-        .and_then(|view| bounds_from(&view.read(cx).preference(BOUNDS_KEY)));
+        .and_then(|view| bounds_from(&view.read(cx).preference(BOUNDS_KEY, cx)));
     #[cfg(not(feature = "silvestris-ui"))]
     let bounds = saved.unwrap_or_else(|| {
         Bounds::centered(None, gpui::size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx)
@@ -589,7 +589,7 @@ impl SettingsWindow {
                 let value = self
                     .lotus
                     .upgrade()
-                    .map(|view| view.read(cx).preference(&descriptor.key))
+                    .map(|view| view.read(cx).preference(&descriptor.key, cx))
                     .unwrap_or_else(|| descriptor.default.clone());
                 let source = if value == descriptor.default {
                     "default"
@@ -1052,7 +1052,12 @@ impl SettingsWindow {
                             })
                             .when_some(
                                 (self.group == Group::Discord)
-                                    .then(|| self.lotus.read_with(cx, |l, _| l.presence_line(theme)).ok().flatten())
+                                    .then(|| {
+                                        self.lotus
+                                            .read_with(cx, |l, cx| l.presence_line(theme, cx))
+                                            .ok()
+                                            .flatten()
+                                    })
                                     .flatten(),
                                 |header, (colour, text)| {
                                     header.child(div().text_xs().text_color(colour).child(text))
@@ -1067,7 +1072,10 @@ impl SettingsWindow {
                                 },
                             )
                             .when(
-                                !self.lotus.read_with(cx, |l, _| l.preferences_saved()).unwrap_or(true),
+                                !self
+                                    .lotus
+                                    .read_with(cx, |l, cx| l.preferences_saved(cx))
+                                    .unwrap_or(true),
                                 |header| {
                                     header.child(div().text_xs().text_color(theme.warning).child(
                                         "desktop.json has no location or could not be read: preference changes are not saved and last until Lotus closes.",
@@ -1430,9 +1438,9 @@ mod tests {
             cx.simulate_click(checkbox.center(), Modifiers::default());
             draw(cx);
             cx.update(|_, cx| {
-                assert_eq!(main.read(cx).preference(key), Value::Bool(false));
+                assert_eq!(main.read(cx).preference(key, cx), Value::Bool(false));
                 assert_eq!(
-                    main.read(cx).preference("lotus.desktop.inspector_open"),
+                    main.read(cx).preference("lotus.desktop.inspector_open", cx),
                     Value::Bool(false)
                 );
             });
@@ -1441,7 +1449,7 @@ mod tests {
                 keystroke: gpui::Keystroke::parse("space").unwrap(),
             });
             draw(cx);
-            cx.update(|_, cx| assert_eq!(main.read(cx).preference(key), Value::Bool(true)));
+            cx.update(|_, cx| assert_eq!(main.read(cx).preference(key, cx), Value::Bool(true)));
             let locked = Registry::builtin()
                 .descriptors()
                 .iter()
@@ -1464,7 +1472,7 @@ mod tests {
             cx.update(|window, cx| {
                 assert!(window.focused(cx).is_none());
                 assert!(row.read(cx).settings.read(cx).error.is_none());
-                assert_eq!(main.read(cx).preference(key), Value::Bool(true));
+                assert_eq!(main.read(cx).preference(key, cx), Value::Bool(true));
             });
         }
     }
@@ -1517,7 +1525,7 @@ mod tests {
             draw(&mut main_cx);
             cx.update(|window, cx| {
                 assert_eq!(cx.theme().id, expected);
-                assert_eq!(main.read(cx).ui_theme(), expected);
+                assert_eq!(main.read(cx).ui_theme(cx), expected);
                 assert_eq!(theme::palette(cx), theme::from_theme(cx.theme()));
                 assert_eq!(
                     window.focused(cx),

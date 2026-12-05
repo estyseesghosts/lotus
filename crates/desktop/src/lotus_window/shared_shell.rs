@@ -47,11 +47,66 @@ impl LotusWindow {
             .unwrap_or_else(|| "LOTUS".into());
         let toolbar = shared_toolbar::toolbar(self);
         let status = shared_status::status(self, cx);
+        let content = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(self.render_shared_shell(cx));
+        let content = match self.preferences_error(cx) {
+            Some(message) => content.child(self.render_preferences_error(message, cx)),
+            None => content,
+        };
         silvestris::chrome::WindowFrame::new(title)
             .role(silvestris::window_role::WindowRole::Document)
             .toolbar_component(toolbar, cx)
             .bottom_bar_component(status, cx)
-            .child(self.render_shared_shell(cx))
+            .child(content)
+            .into_any_element()
+    }
+
+    /// A failed `desktop.json` write that the user has not dismissed.
+    fn preferences_error(&self, cx: &App) -> Option<gpui::SharedString> {
+        let prefs = self.preferences.read(cx);
+        prefs.error_visible().then(|| {
+            gpui::SharedString::from(format!(
+                "Could not save desktop.json: {}",
+                prefs.last_error().unwrap_or_default()
+            ))
+        })
+    }
+
+    fn render_preferences_error(
+        &self,
+        message: gpui::SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = theme::palette(cx);
+        div()
+            .id("preferences-save-error")
+            .debug_selector(|| "preferences-save-error".into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(6.))
+            .bg(theme.error)
+            .text_color(theme.primary_text)
+            .child(div().flex_1().text_size(px(12.)).child(message))
+            .child(
+                small_button(
+                    theme,
+                    "preferences-save-dismiss",
+                    "Dismiss",
+                    Tone::Plain,
+                    true,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.preferences
+                        .update(cx, |prefs, cx| prefs.dismiss_error(cx));
+                    cx.notify();
+                })),
+            )
             .into_any_element()
     }
 
@@ -149,20 +204,26 @@ impl LotusWindow {
             .into_any_element()
     }
 
-    pub(crate) fn ui_theme(&self) -> silvestris::ThemeId {
-        self.preferences.ui.theme_id()
+    pub(crate) fn ui_theme(&self, cx: &App) -> silvestris::ThemeId {
+        self.preferences.read(cx).ui().theme_id()
     }
 
     pub(crate) fn set_ui_theme(&mut self, id: silvestris::ThemeId, cx: &mut Context<Self>) {
-        self.preferences.ui.theme_family = id.family;
-        self.preferences.ui.appearance = id.appearance;
+        self.preferences.update(cx, |prefs, cx| {
+            prefs.mutate("theme", cx, |store| {
+                store.ui.theme_family = id.family;
+                store.ui.appearance = id.appearance;
+            });
+        });
         silvestris::set_theme_preference(silvestris::ThemePreference::explicit(id), cx);
-        self.preferences.save();
         cx.notify();
     }
 
-    pub(crate) fn window_control_side(&self) -> silvestris::core::presentation::WindowControlSide {
-        self.preferences.ui.window_control_side
+    pub(crate) fn window_control_side(
+        &self,
+        cx: &App,
+    ) -> silvestris::core::presentation::WindowControlSide {
+        self.preferences.read(cx).ui().window_control_side
     }
 
     pub(crate) fn set_window_control_side(
@@ -170,22 +231,16 @@ impl LotusWindow {
         side: silvestris::core::presentation::WindowControlSide,
         cx: &mut Context<Self>,
     ) {
-        if !self.preferences.ui.set_window_control_side(side) {
+        let changed = self.preferences.update(cx, |prefs, cx| {
+            prefs.mutate("window_control_side", cx, |store| {
+                store.ui.window_control_side = side;
+            })
+        });
+        if !changed {
             return;
         }
         silvestris::theme::set_window_control_side(side, cx);
-        self.preferences.save();
         cx.notify();
-    }
-    fn queue_shell_preferences_save(&mut self, cx: &mut Context<Self>) {
-        // Shared divider callbacks run on every movement. Coalesce disk writes
-        // instead of synchronously writing desktop.json on every input event.
-        self.preference_save = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(150))
-                .await;
-            let _ = view.update(cx, |view, _| view.preferences.save());
-        }));
     }
     pub(super) fn shared_inspector_target(&self) -> Option<&str> {
         let explicit = self.inspect_tile.as_deref().filter(|id| {
@@ -201,30 +256,33 @@ impl LotusWindow {
         })
     }
 
-    fn shared_sidebar_preference(&self) -> SidebarPreference {
+    fn shared_sidebar_preference(&self, cx: &App) -> SidebarPreference {
+        let values = self.preferences.read(cx).values();
         SidebarPreference {
-            expanded: self.preferences.values.sessions_open,
-            width: self.preferences.values.sessions_width,
+            expanded: values.sessions_open,
+            width: values.sessions_width,
         }
     }
 
-    fn shared_inspector_preference(&self) -> InspectorPreference {
+    fn shared_inspector_preference(&self, cx: &App) -> InspectorPreference {
+        let prefs = self.preferences.read(cx);
+        let values = prefs.values();
         InspectorPreference {
-            visible: self.preferences.values.inspector_open,
-            pinned: self.preferences.ui.inspector_pinned,
-            width: self.preferences.values.inspector_width,
+            visible: values.inspector_open,
+            pinned: prefs.ui().inspector_pinned,
+            width: values.inspector_width,
         }
     }
 
     // Event handlers can consult the planner; actual children are built only
     // from Shell::measured's plan, including its retained hysteresis state.
-    pub(super) fn shared_layout(&self, window: &Window) -> Plan {
+    pub(super) fn shared_layout(&self, window: &Window, cx: &App) -> Plan {
         let previous = self.shared_plan.get();
         legacy_plan(&shared::plan(shared::PlanInput {
             viewport: window.viewport_size().width.into(),
             geometry: SHELL_GEOMETRY,
-            sidebar: self.shared_sidebar_preference(),
-            inspector: self.shared_inspector_preference(),
+            sidebar: self.shared_sidebar_preference(cx),
+            inspector: self.shared_inspector_preference(cx),
             // Option 1 (HIG p. 229 inspector): no rail; a closed inspector
             // is hidden and the toolbar Inspector button reopens it.
             rail_enabled: false,
@@ -237,8 +295,8 @@ impl LotusWindow {
         let owner = cx.entity();
         Shell::measured(
             "lotus-shell",
-            self.shared_sidebar_preference(),
-            self.shared_inspector_preference(),
+            self.shared_sidebar_preference(cx),
+            self.shared_inspector_preference(cx),
             false,
             move |plan, size, window, cx| {
                 owner.update(cx, |view, cx| {
@@ -329,21 +387,25 @@ impl LotusWindow {
                     open: preference.expanded,
                     width: preference.width,
                 },
+                cx,
             );
-            view.queue_shell_preferences_save(cx);
             cx.notify();
         }))
         .on_inspector_change(
             cx.listener(|view, preference: &InspectorPreference, _, cx| {
-                view.preferences.ui.inspector_pinned = preference.pinned;
+                view.preferences.update(cx, |prefs, cx| {
+                    prefs.mutate("inspector_pinned", cx, |store| {
+                        store.ui.inspector_pinned = preference.pinned;
+                    });
+                });
                 view.set_pane(
                     Pane::Inspector,
                     PaneState {
                         open: preference.visible,
                         width: preference.width,
                     },
+                    cx,
                 );
-                view.queue_shell_preferences_save(cx);
                 cx.notify();
             }),
         )
@@ -482,7 +544,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::test_preview(window, cx);
-            view.preferences = Store::load(Some(path.clone()));
+            view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
         draw(cx);
@@ -491,10 +553,14 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert!(
-                !view.read(cx).preferences.values.sessions_open,
+                !view.read(cx).preferences.read(cx).values().sessions_open,
                 "Ctrl+B did not close the Sessions pane"
             );
         });
+        // The write is queued off the UI thread; no chord writes synchronously.
+        cx.executor()
+            .advance_clock(silvestris::persist_queue::SETTLE + Duration::from_millis(20));
+        draw(cx);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).expect("Ctrl+B must save desktop.json"))
                 .expect("desktop.json is JSON");
@@ -504,10 +570,13 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert!(
-                view.read(cx).preferences.values.inspector_open,
+                view.read(cx).preferences.read(cx).values().inspector_open,
                 "Ctrl+I did not open the Inspector pane"
             );
         });
+        cx.executor()
+            .advance_clock(silvestris::persist_queue::SETTLE + Duration::from_millis(20));
+        draw(cx);
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).expect("Ctrl+I must save desktop.json"))
                 .expect("desktop.json is JSON");
@@ -612,11 +681,15 @@ mod tests {
                     let inspector = cx.debug_bounds("shared-inspector").unwrap();
                     cx.simulate_click(inspector.center(), Modifiers::default());
                     draw(cx);
-                    cx.update(|_, cx| assert!(view.read(cx).preferences.values.inspector_open));
+                    cx.update(|_, cx| {
+                        assert!(view.read(cx).preferences.read(cx).values().inspector_open)
+                    });
                     // Close before the next size.
                     cx.simulate_click(inspector.center(), Modifiers::default());
                     draw(cx);
-                    cx.update(|_, cx| assert!(!view.read(cx).preferences.values.inspector_open));
+                    cx.update(|_, cx| {
+                        assert!(!view.read(cx).preferences.read(cx).values().inspector_open)
+                    });
                 }
             }
         }
@@ -672,14 +745,17 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
-            view.preferences = Store::load(Some(path.clone()));
+            view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
         for width in [350., 411.] {
             cx.update(|_, cx| {
                 view.update(cx, |view, cx| {
-                    view.preferences.values.sessions_width = width;
-                    view.queue_shell_preferences_save(cx);
+                    view.preferences.update(cx, |prefs, cx| {
+                        prefs.mutate("sessions_width", cx, |store| {
+                            store.values.sessions_width = width;
+                        });
+                    });
                 })
             });
             draw(cx);
@@ -687,12 +763,18 @@ mod tests {
             draw(cx);
             assert!(!path.exists(), "do not write while the divider is moving");
         }
-        cx.executor().advance_clock(Duration::from_millis(60));
+        cx.executor()
+            .advance_clock(silvestris::persist_queue::SETTLE + Duration::from_millis(20));
         draw(cx);
-        assert_eq!(Store::load(Some(path.clone())).values.sessions_width, 411.);
+        assert_eq!(
+            crate::preferences::Store::load(Some(path.clone()))
+                .values
+                .sessions_width,
+            411.
+        );
         cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.preferences.path = None;
+            view.update(cx, |view, cx| {
+                view.preferences = crate::desktop_preferences::install(None, cx);
             })
         });
         std::fs::remove_file(path).unwrap();
@@ -737,7 +819,7 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
-            view.preferences = Store::load(None);
+            view.preferences = crate::desktop_preferences::install(None, cx);
             view.sessions = Arc::new(vec![session("a"), session("b")]);
             view.selected = "a".into();
             view.inspected = "a".into();
@@ -776,12 +858,12 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert!(!view.read(cx).shared_commands.menu.read(cx).is_open());
-            assert!(view.read(cx).preferences.values.inspector_open);
+            assert!(view.read(cx).preferences.read(cx).values().inspector_open);
         });
         cx.simulate_keystrokes("escape");
         draw(cx);
         cx.update(|window, cx| {
-            assert!(!view.read(cx).preferences.values.inspector_open);
+            assert!(!view.read(cx).preferences.read(cx).values().inspector_open);
             assert!(view.read(cx).focus.is_focused(window));
         });
 
@@ -795,7 +877,7 @@ mod tests {
                     ratio: 0.5,
                     screens: Default::default(),
                 };
-                view.toggle_tile_inspector("b".into());
+                view.toggle_tile_inspector("b".into(), cx);
                 cx.notify();
             })
         });
@@ -823,14 +905,14 @@ mod tests {
                 view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 });
                 assert_eq!(view.inspection_panel, Panel::Gpu);
                 view.choose_inspection(Panel::Timeline);
-                view.toggle_tile_inspector("a".into());
+                view.toggle_tile_inspector("a".into(), cx);
                 view.inspected = "a".into();
                 let a = view.inspection_target().unwrap();
                 assert!(view.inspector_state.panel(&a, Panel::Gpu).is_none());
                 assert_eq!(view.inspection_offset(Some(&a), Panel::Timeline), 0);
                 view.change_inspection_page(&a, Panel::Timeline, 0, Some(128));
                 view.change_inspection_page(&b, Panel::Timeline, cursor, None);
-                view.toggle_tile_inspector("b".into());
+                view.toggle_tile_inspector("b".into(), cx);
                 view.inspected = "b".into();
                 assert_eq!(view.inspection_offset(Some(&b), Panel::Timeline), cursor);
                 Arc::make_mut(&mut view.sessions)[1].telemetry.frames += 1;
@@ -923,7 +1005,9 @@ mod tests {
                     "current target can act"
                 );
                 view.choose_inspection(Panel::Cpu);
-                view.preferences.ui.inspector_pinned = true;
+                view.preferences.update(cx, |prefs, cx| {
+                    prefs.mutate("pin", cx, |store| store.ui.inspector_pinned = true)
+                });
                 cx.notify();
             })
         });
@@ -933,7 +1017,7 @@ mod tests {
         cx.simulate_resize(size(px(750.), px(900.)));
         draw(cx);
         cx.update(|_, cx| {
-            assert!(view.read(cx).preferences.ui.inspector_pinned);
+            assert!(view.read(cx).preferences.read(cx).ui().inspector_pinned);
             assert_eq!(
                 view.read(cx).shared_plan.get().unwrap().presentation,
                 shared::Presentation::Overlay
@@ -944,7 +1028,9 @@ mod tests {
         assert_eq!(cx.debug_bounds("shell-workspace").unwrap(), docked);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.preferences.ui.inspector_pinned = false;
+                view.preferences.update(cx, |prefs, cx| {
+                    prefs.mutate("pin", cx, |store| store.ui.inspector_pinned = false)
+                });
                 cx.notify();
             })
         });
@@ -955,7 +1041,7 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             let view = view.read(cx);
-            assert!(!view.preferences.values.inspector_open);
+            assert!(!view.preferences.read(cx).values().inspector_open);
             assert!(view.inspect_tile.is_none());
             assert_eq!(view.selected, "a");
             assert!(matches!(view.workspace.layout, Layout::Split { .. }));
@@ -969,7 +1055,7 @@ mod tests {
                 view.workspace.clone(),
                 view.inspection_panel,
                 view.shared_sources.read(cx).state().rows().to_vec(),
-                view.preferences.values.clone(),
+                view.preferences.read(cx).values().clone(),
             )
         });
         for id in silvestris::ThemeId::ALL {
@@ -993,7 +1079,7 @@ mod tests {
                         view.workspace.clone(),
                         view.inspection_panel,
                         view.shared_sources.read(cx).state().rows().to_vec(),
-                        view.preferences.values.clone()
+                        view.preferences.read(cx).values().clone()
                     ),
                     before
                 );

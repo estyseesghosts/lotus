@@ -211,12 +211,23 @@ impl LotusWindow {
         }
     }
 
-    pub(super) fn jump_to_breakpoint(&mut self, target: &SessionTarget, address: u32, length: u32) {
-        self.jump_to_breakpoint_kind(target, address, length, BreakpointKind::Execute);
+    pub(super) fn jump_to_breakpoint(
+        &mut self,
+        target: &SessionTarget,
+        address: u32,
+        length: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.jump_to_breakpoint_kind(target, address, length, BreakpointKind::Execute, cx);
     }
 
-    pub(super) fn jump_to_watchpoint(&mut self, target: &SessionTarget, address: u32) {
-        self.jump_to_breakpoint_kind(target, address, 1, BreakpointKind::Access);
+    pub(super) fn jump_to_watchpoint(
+        &mut self,
+        target: &SessionTarget,
+        address: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.jump_to_breakpoint_kind(target, address, 1, BreakpointKind::Access, cx);
     }
 
     fn jump_to_breakpoint_kind(
@@ -225,13 +236,14 @@ impl LotusWindow {
         address: u32,
         length: u32,
         kind: BreakpointKind,
+        cx: &mut Context<Self>,
     ) {
         if self.inspection_target().as_ref() == Some(target) {
             let state = self.breakpoint_panels.entry(target.clone()).or_default();
             state.location = Some((address, length, kind));
             state.selected = None;
             state.form = None;
-            self.show_panel(Panel::Breakpoints);
+            self.show_panel(Panel::Breakpoints, cx);
         }
     }
 
@@ -409,7 +421,7 @@ impl LotusWindow {
                     true,
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.jump_to_memory(&owner, Some(address));
+                    view.jump_to_memory(&owner, Some(address), cx);
                     cx.notify();
                 })),
             );
@@ -762,8 +774,8 @@ mod tests {
         });
         let (entity, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
-            view.preferences = Store::load(None);
-            view.show_panel(Panel::Cpu);
+            view.preferences = crate::desktop_preferences::install(None, cx);
+            view.show_panel(Panel::Cpu, cx);
             view.send(Command::Create {
                 kind: SessionKind::Secondary { parent: None },
                 asset: Some("fixture".into()),
@@ -988,7 +1000,7 @@ mod tests {
             !view.memory_panels[&target].searching
                 && get_memory(view) == Some((memory_address, original))
         });
-        cx.update(|_, cx| entity.update(cx, |view, _| view.jump_to_memory(&target, Some(0))));
+        cx.update(|_, cx| entity.update(cx, |view, cx| view.jump_to_memory(&target, Some(0), cx)));
         wait(cx, "unmapped address", &|view, _| {
             view.inspection
                 .as_ref()
@@ -1002,7 +1014,7 @@ mod tests {
                             .is_some_and(|message| message.contains("unmapped"))
                 })
         });
-        cx.update(|_, cx| entity.update(cx, |view, _| view.show_panel(Panel::Cpu)));
+        cx.update(|_, cx| entity.update(cx, |view, cx| view.show_panel(Panel::Cpu, cx)));
         wait(cx, "return to CPU", &|view, _| {
             view.inspection
                 .as_ref()
@@ -1109,7 +1121,11 @@ mod tests {
                     .any(|bp| bp.kind == BreakpointKind::Write && bp.address == address)
             })
         });
-        cx.update(|_, cx| entity.update(cx, |view, _| view.jump_to_memory(&target, Some(address))));
+        cx.update(|_, cx| {
+            entity.update(cx, |view, cx| {
+                view.jump_to_memory(&target, Some(address), cx)
+            })
+        });
         wait(cx, "watchpoint target memory", &|view, _| {
             get_memory(view).is_some()
         });
@@ -1136,7 +1152,11 @@ mod tests {
             });
         }
         click(cx, "breakpoint-add");
-        cx.update(|_, cx| entity.update(cx, |view, _| view.jump_to_memory(&target, Some(address))));
+        cx.update(|_, cx| {
+            entity.update(cx, |view, cx| {
+                view.jump_to_memory(&target, Some(address), cx)
+            })
+        });
         wait(cx, "memory draft can be opened before reset", &|view, _| {
             get_memory(view).is_some()
         });
@@ -1157,7 +1177,7 @@ mod tests {
             (Panel::Timeline, "subscriptions"),
             (Panel::Threads, "processes"),
         ] {
-            cx.update(|_, cx| entity.update(cx, |view, _| view.show_panel(panel)));
+            cx.update(|_, cx| entity.update(cx, |view, cx| view.show_panel(panel, cx)));
             wait(cx, "desktop debugger panel", &|view, _| {
                 view.inspection.as_ref().is_some_and(|snapshot| {
                     snapshot.panel == panel

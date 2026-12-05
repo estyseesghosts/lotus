@@ -10,6 +10,7 @@
 //! defaults and does not save over it. Read failures other than a missing file
 //! also disable saving. Unknown fields survive saves during staged UI adoption
 //! (handbook 19, "Preference migration strategy").
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -80,7 +81,7 @@ pub struct Store {
 /// Staged shell metadata, separate from the existing editable registry keys.
 /// Width/visibility still use the legacy keys so rollback keeps current layout.
 #[cfg(feature = "silvestris-ui")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharedUiPreferences {
     pub schema_version: u32,
@@ -91,6 +92,10 @@ pub struct SharedUiPreferences {
     /// Geist window-control placement. Defaults to `Right` and is ignored by
     /// Aqua, so it survives an Aqua interval without changing Aqua chrome.
     pub window_control_side: silvestris::core::presentation::WindowControlSide,
+    /// Interface and text scale. Missing fields resolve to 100% with text
+    /// following the interface. A present out-of-range percentage is an
+    /// invalid known field and disables saving like any other bad value.
+    pub scale: silvestris::core::scale_preferences::ScalePreferences,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -105,6 +110,7 @@ impl Default for SharedUiPreferences {
             theme_family: silvestris::ThemeId::AQUA_LIGHT.family,
             appearance: silvestris::ThemeId::AQUA_LIGHT.appearance,
             window_control_side: silvestris::core::presentation::WindowControlSide::default(),
+            scale: silvestris::core::scale_preferences::ScalePreferences::default(),
             extra: Default::default(),
         }
     }
@@ -226,30 +232,74 @@ impl Store {
         Ok((values, original))
     }
 
-    /// Write through a temporary file and rename, so a crash never leaves a
-    /// half-written file.
-    pub fn save(&self) {
+    /// Prepare the complete document without touching the disk. `None` when
+    /// saving is disabled (no location, or the existing file was unreadable).
+    /// The original map, flattened UI extras and unknown fields are preserved.
+    pub fn snapshot(&self) -> serde_json::Result<Option<Snapshot>> {
         let Some(path) = &self.path else {
-            return;
+            return Ok(None);
         };
-        let result = (|| {
-            let mut document = self.original.clone();
-            #[cfg(feature = "silvestris-ui")]
-            document.insert("silvestris".into(), serde_json::to_value(&self.ui)?);
-            if let serde_json::Value::Object(known) = serde_json::to_value(&self.values)? {
-                document.extend(known);
-            }
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let temporary = path.with_extension("json.tmp");
-            std::fs::write(&temporary, serde_json::to_vec_pretty(&document)?)?;
-            std::fs::rename(&temporary, path)
-        })();
+        let mut document = self.original.clone();
+        #[cfg(feature = "silvestris-ui")]
+        document.insert("silvestris".into(), serde_json::to_value(&self.ui)?);
+        if let serde_json::Value::Object(known) = serde_json::to_value(&self.values)? {
+            document.extend(known);
+        }
+        Ok(Some(Snapshot {
+            path: path.clone(),
+            bytes: serde_json::to_vec_pretty(&document)?,
+        }))
+    }
+
+    /// Write synchronously. Production uses the background queue in
+    /// [`crate::desktop_preferences`]; tests and migrations may call this.
+    pub fn save(&self) {
+        let result = self
+            .snapshot()
+            .map_err(std::io::Error::other)
+            .and_then(|snapshot| snapshot.map_or(Ok(()), |snapshot| write_atomic(&snapshot)));
         if let Err(error) = result {
-            tracing::warn!(path = %path.display(), %error, "cannot save desktop preferences");
+            tracing::warn!(path = ?self.path, %error, "cannot save desktop preferences");
         }
     }
+}
+
+/// One prepared `desktop.json` document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+/// Replace `snapshot.path` with a sibling temporary file and a rename. A
+/// failed write or rename leaves the previous file intact; `std::fs::rename`
+/// replaces the destination on both Unix and Windows.
+pub fn write_atomic(snapshot: &Snapshot) -> std::io::Result<()> {
+    let path = &snapshot.path;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&temporary)?;
+    file.write_all(&snapshot.bytes)?;
+    file.sync_all()?;
+    drop(file);
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    // Persist the directory entry so a power loss cannot undo the rename.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        if let Ok(dir) = std::fs::File::open(dir) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

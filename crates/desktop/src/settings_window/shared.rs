@@ -657,7 +657,7 @@ impl SettingsWindow {
         }
         if !self
             .lotus
-            .read_with(cx, |l, _| l.preferences_saved())
+            .read_with(cx, |l, cx| l.preferences_saved(cx))
             .unwrap_or(true)
         {
             out.push(note(
@@ -675,7 +675,7 @@ impl SettingsWindow {
             let palette = theme::palette(cx);
             if let Some((_, text)) = self
                 .lotus
-                .read_with(cx, |l, _| l.presence_line(palette))
+                .read_with(cx, |l, cx| l.presence_line(palette, cx))
                 .ok()
                 .flatten()
             {
@@ -732,13 +732,13 @@ impl SettingsWindow {
         use silvestris::{Appearance, ThemeFamily, ThemeId};
         let id = self
             .lotus
-            .read_with(cx, |view, _| view.ui_theme())
+            .read_with(cx, |view, cx| view.ui_theme(cx))
             .unwrap_or(ThemeId::GEIST_DARK);
         let family_owner = self.lotus.clone();
         let appearance_owner = self.lotus.clone();
         let side = self
             .lotus
-            .read_with(cx, |view, _| view.window_control_side())
+            .read_with(cx, |view, cx| view.window_control_side(cx))
             .unwrap_or_default();
         let side_sender = self.control_side_tx.clone();
         vec![
@@ -761,7 +761,7 @@ impl SettingsWindow {
                         _ => return,
                     };
                     let _ = family_owner.update(cx, |view, cx| {
-                        view.set_ui_theme(ThemeId::new(family, view.ui_theme().appearance), cx)
+                        view.set_ui_theme(ThemeId::new(family, view.ui_theme(cx).appearance), cx)
                     });
                 }),
             )
@@ -785,7 +785,7 @@ impl SettingsWindow {
                         _ => return,
                     };
                     let _ = appearance_owner.update(cx, |view, cx| {
-                        view.set_ui_theme(ThemeId::new(view.ui_theme().family, appearance), cx)
+                        view.set_ui_theme(ThemeId::new(view.ui_theme(cx).family, appearance), cx)
                     });
                 }),
             )
@@ -1363,7 +1363,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = settings.read(cx);
             assert_eq!(view.prefs.fields[key].read(cx).text(), too_long);
-            assert_eq!(main.read(cx).preference(key), Value::Null);
+            assert_eq!(main.read(cx).preference(key, cx), Value::Null);
             assert!(view.error.is_none());
         });
         // A rejected draft is local to its row and survives a window resize.
@@ -1380,7 +1380,7 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds(invalid).is_none());
         assert_eq!(
-            cx.update(|_, cx| main.read(cx).preference(key)),
+            cx.update(|_, cx| main.read(cx).preference(key, cx)),
             Value::from("123456789012345678")
         );
     }
