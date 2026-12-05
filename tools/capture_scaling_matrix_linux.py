@@ -58,9 +58,19 @@ X11.XTranslateCoordinates.argtypes = [
     ctypes.POINTER(ctypes.c_int),
     ctypes.POINTER(ctypes.c_ulong),
 ]
-X11.XResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_uint]
+X11.XResizeWindow.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_ulong,
+    ctypes.c_uint,
+    ctypes.c_uint,
+]
 X11.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-X11.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+X11.XSetInputFocus.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_ulong,
+    ctypes.c_int,
+    ctypes.c_ulong,
+]
 X11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
 XTST.XTestFakeMotionEvent.argtypes = [
     ctypes.c_void_p,
@@ -69,7 +79,12 @@ XTST.XTestFakeMotionEvent.argtypes = [
     ctypes.c_int,
     ctypes.c_ulong,
 ]
-XTST.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+XTST.XTestFakeButtonEvent.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_uint,
+    ctypes.c_int,
+    ctypes.c_ulong,
+]
 
 WIDE = (1280, 880)
 NARROW = (720, 560)
@@ -97,12 +112,18 @@ def client_windows() -> list[str]:
         ["xprop", "-root", "-notype", "_NET_CLIENT_LIST"], text=True, timeout=20
     )
     tail = output.split("window id #", 1)[-1]
-    return [item.strip() for item in tail.replace(",", " ").split() if item.strip()]
+    return [
+        item.strip()
+        for item in tail.replace(",", " ").split()
+        if item.strip()
+    ]
 
 
 def window_pid(window: str) -> int:
     output = subprocess.check_output(
-        ["xprop", "-id", window, "-notype", "_NET_WM_PID"], text=True, timeout=20
+        ["xprop", "-id", window, "-notype", "_NET_WM_PID"],
+        text=True,
+        timeout=20,
     )
     return int(output.rsplit("=", 1)[-1].strip())
 
@@ -132,7 +153,9 @@ def activate(window: str) -> None:
     time.sleep(0.4)
 
 
-def capture(window: str, path: pathlib.Path, activate_first: bool = True) -> None:
+def capture(
+    window: str, path: pathlib.Path, activate_first: bool = True
+) -> None:
     """Capture one client window.
 
     Activating first makes an inactive window paint enabled controls, but it
@@ -141,7 +164,9 @@ def capture(window: str, path: pathlib.Path, activate_first: bool = True) -> Non
     path.parent.mkdir(parents=True, exist_ok=True)
     if activate_first:
         activate(window)
-    subprocess.run(["import", "-window", window, str(path)], check=True, timeout=30)
+    subprocess.run(
+        ["import", "-window", window, str(path)], check=True, timeout=30
+    )
 
 
 def click(window: str, point: tuple[int, int]) -> None:
@@ -175,13 +200,18 @@ def click(window: str, point: tuple[int, int]) -> None:
     time.sleep(0.8)
 
 
-def changed(before: pathlib.Path, after: pathlib.Path, box: tuple[int, int, int, int]) -> int:
+def changed(
+    before: pathlib.Path,
+    after: pathlib.Path,
+    box: tuple[int, int, int, int],
+) -> int:
     old = PIL.Image.open(before).convert("RGB").crop(box)
     new = PIL.Image.open(after).convert("RGB").crop(box)
     if old.size != new.size:
         return old.size[0] * old.size[1]
     difference = PIL.ImageChops.difference(old, new)
-    return sum(1 for pixel in difference.getdata() if pixel != (0, 0, 0))
+    data = difference.tobytes()
+    return sum(1 for i in range(0, len(data), 3) if data[i:i + 3] != b"\0\0\0")
 
 
 def require_change(
@@ -193,7 +223,9 @@ def require_change(
 ) -> None:
     count = changed(before, after, box)
     if count < minimum:
-        raise RuntimeError(f"{label}: only {count} changed pixels; input did not land")
+        raise RuntimeError(
+            f"{label}: only {count} changed pixels; input did not land"
+        )
 
 
 def toolbar_band(image: pathlib.Path, size: tuple[int, int]) -> int:
@@ -249,7 +281,10 @@ def toolbar_labels(image: pathlib.Path, band: int) -> list[tuple[int, int]]:
 
 
 def toolbar_control(
-    image: pathlib.Path, band: int, index_from_right: int, fallback: tuple[int, int]
+    image: pathlib.Path,
+    band: int,
+    index_from_right: int,
+    fallback: tuple[int, int],
 ) -> tuple[int, int]:
     """Centre of the ``index_from_right``-th label on the toolbar.
 
@@ -306,7 +341,9 @@ def document(ui: int, font: int | None) -> dict:
     }
 
 
-def prepare_host(root: pathlib.Path, worker: pathlib.Path, fixture: pathlib.Path) -> pathlib.Path:
+def prepare_host(
+    root: pathlib.Path, worker: pathlib.Path, fixture: pathlib.Path
+) -> pathlib.Path:
     storage = root / "storage"
     storage.mkdir(parents=True, exist_ok=True)
     config = root / "host.json"
@@ -466,7 +503,9 @@ def capture_configuration(
     folder = output / name
     folder.mkdir(parents=True, exist_ok=True)
     preferences = folder / "desktop.json"
-    preferences.write_text(json.dumps(document(ui, font), indent=2) + "\n", encoding="utf-8")
+    preferences.write_text(
+        json.dumps(document(ui, font), indent=2) + "\n", encoding="utf-8"
+    )
     worker = executable.parent / "lotus-mock-native"
     config = (
         prepare_host(folder, worker, fixture)
@@ -497,14 +536,26 @@ def capture_configuration(
             main, (20, band + 10, 380, band + 80)
         )
         record["telemetry_rows"] = text_rows(
-            main, (size[0] - 440 * ui // 100, band + 20, size[0] - 1, size[1] - 40)
+            main,
+            (
+                size[0] - 440 * ui // 100,
+                band + 20,
+                size[0] - 1,
+                size[1] - 40,
+            ),
         )
         record["main"] = str(main)
         if size != WIDE:
             return record
 
-        # A repeat with a menu visible: the same frame plus the Actions pop-down.
-        click(window, toolbar_control(main, band, 1, (int(size[0] - 130 * ui / 100), 55)))
+        # A repeat with a menu visible: the same frame plus the Actions
+        # pop-down.
+        click(
+            window,
+            toolbar_control(
+                main, band, 1, (int(size[0] - 130 * ui / 100), 55)
+            ),
+        )
         menu = folder / "actions-menu.png"
         capture(window, menu, activate_first=False)
         require_change(
@@ -537,7 +588,9 @@ def main() -> None:
         raise SystemExit(__doc__)
     output = pathlib.Path(sys.argv[1]).resolve()
     executable = pathlib.Path(
-        sys.argv[2] if len(sys.argv) > 2 else ROOT / "target/debug/lotus-desktop"
+        sys.argv[2]
+        if len(sys.argv) > 2
+        else ROOT / "target/debug/lotus-desktop"
     ).resolve()
     fixture = pathlib.Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
     output.mkdir(parents=True, exist_ok=True)
