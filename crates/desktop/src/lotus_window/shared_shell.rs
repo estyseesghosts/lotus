@@ -464,6 +464,74 @@ mod tests {
         }
     }
 
+    /// The three registered secondary chords dispatch the same global commands
+    /// as their toolbar and menu entries: Ctrl+B and Ctrl+I toggle the saved
+    /// panes through `desktop.json`, and Ctrl+, opens exactly one Settings
+    /// window even when pressed again.
+    #[test]
+    fn global_shortcuts_toggle_saved_panes_and_open_one_settings_window() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+        });
+        let path = std::env::temp_dir().join(format!(
+            "lotus-shortcuts-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.preferences = Store::load(Some(path.clone()));
+            view
+        });
+        draw(cx);
+
+        cx.simulate_keystrokes("ctrl-b");
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(
+                !view.read(cx).preferences.values.sessions_open,
+                "Ctrl+B did not close the Sessions pane"
+            );
+        });
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("Ctrl+B must save desktop.json"))
+                .expect("desktop.json is JSON");
+        assert_eq!(saved["sessions_open"], serde_json::Value::Bool(false));
+
+        cx.simulate_keystrokes("ctrl-i");
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(
+                view.read(cx).preferences.values.inspector_open,
+                "Ctrl+I did not open the Inspector pane"
+            );
+        });
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("Ctrl+I must save desktop.json"))
+                .expect("desktop.json is JSON");
+        assert_eq!(saved["inspector_open"], serde_json::Value::Bool(true));
+
+        let before = cx.update(|_, cx| cx.windows().len());
+        cx.simulate_keystrokes("ctrl-,");
+        draw(cx);
+        assert_eq!(
+            cx.update(|_, cx| cx.windows().len()),
+            before + 1,
+            "Ctrl+, did not open a Settings window"
+        );
+        cx.simulate_keystrokes("ctrl-,");
+        draw(cx);
+        assert_eq!(
+            cx.update(|_, cx| cx.windows().len()),
+            before + 1,
+            "Ctrl+, opened a second Settings window"
+        );
+
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn frame_budgets_chrome_and_keeps_toolbar_controls_reachable_at_minimum_width() {
         for theme in silvestris::ThemeId::ALL {
