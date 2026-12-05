@@ -894,6 +894,84 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A divider dragged at UI 150% draws at 1.5x the pointer's baseline
+    /// distance and stores that baseline width; hit tests and the drawing
+    /// share the same measured plan.
+    #[test]
+    fn dragging_a_divider_at_150_percent_stores_baseline_pixels() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("lotus-drag-{}-{nonce}.json", std::process::id()));
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default()
+                    .with_ui_percent(ScalePercent::try_from(150).unwrap())
+                    .with_font_percent(ScalePercent::try_from(100).unwrap()),
+                cx,
+            );
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
+            view
+        });
+        cx.simulate_resize(size(px(1920.), px(1200.)));
+        draw(cx);
+        // 240 logical pixels of pointer travel is 160 baseline pixels, or 240
+        // drawn at 150%; the stored width must stay 240 baseline pixels either
+        // way and must not grow on a second pass.
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.drag = Some(Drag {
+                    pane: Pane::Sessions,
+                    start_width: view.pane(Pane::Sessions, cx).width,
+                });
+                view.drag_to(360.0, window, cx);
+            });
+        });
+        draw(cx);
+        let (stored, plan_width) = cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                (
+                    view.pane(Pane::Sessions, cx).width,
+                    view.shared_plan.get().map(|plan| plan.sidebar.width),
+                )
+            })
+        });
+        assert_eq!(stored, 240.0, "the stored width stays in baseline pixels");
+        let plan_width = plan_width.expect("measured plan");
+        assert_eq!(
+            plan_width, 360.0,
+            "the drawn span resolves the baseline width through the UI scale"
+        );
+        let handlers = cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.shared_layout(window, cx).sessions_width()
+            })
+        });
+        assert_eq!(
+            handlers, plan_width,
+            "handlers read the drawn plan, not a re-measured one"
+        );
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.end_drag(cx);
+                view.preferences = crate::desktop_preferences::install(None, cx);
+            })
+        });
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn detail_expansion_reserves_only_its_measured_workspace_height() {
         let mut app = TestAppContext::single();

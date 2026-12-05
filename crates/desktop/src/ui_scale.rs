@@ -22,6 +22,19 @@ pub(crate) fn ui_px(value: f32, cx: &App) -> Pixels {
     px(ui_length(value, cx))
 }
 
+/// A measured logical length back to the baseline units a preference stores.
+pub(crate) fn baseline_length(value: f32, cx: &App) -> f32 {
+    #[cfg(feature = "silvestris-ui")]
+    {
+        silvestris::scaling::effective(cx).baseline_length(value)
+    }
+    #[cfg(not(feature = "silvestris-ui"))]
+    {
+        let _ = cx;
+        value
+    }
+}
+
 pub(crate) fn font_length(value: f32, cx: &App) -> f32 {
     #[cfg(feature = "silvestris-ui")]
     {

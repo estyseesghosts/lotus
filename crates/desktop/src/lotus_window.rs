@@ -863,7 +863,22 @@ impl LotusWindow {
             Pane::Sessions => plan.inspector_width(),
             Pane::Inspector => plan.sessions_width(),
         };
-        let state = layout::drag(drag, x, f32::from(window.viewport_size().width), other);
+        // The saved width is a baseline unit while the pointer is a measured
+        // logical coordinate: convert the pointer and the other pane down with
+        // `baseline_length` and solve in baseline units. The shell draws the
+        // stored width through the UI scale, so the value never grows on a
+        // later launch.
+        let baseline = |value: f32| crate::ui_scale::baseline_length(value, cx);
+        let drag = Drag {
+            start_width: baseline(drag.start_width),
+            ..drag
+        };
+        let state = layout::drag(
+            drag,
+            baseline(x),
+            baseline(f32::from(window.viewport_size().width)),
+            baseline(other),
+        );
         self.set_pane(drag.pane, state, cx);
     }
 
@@ -907,6 +922,8 @@ impl LotusWindow {
                     view.release_input();
                     view.drag = Some(Drag {
                         pane,
+                        // The saved width, not the drawn span, so a drag that
+                        // snaps closed restores the same baseline value.
                         start_width: view.pane(pane, cx).width,
                     });
                 }),
