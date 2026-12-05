@@ -209,6 +209,29 @@ separate pane, which is why the capture clicks General rather than a tab.
   delivery on a live host (Xwayland did not deliver XTest keys; the headless
   command test covers persistence).
 
+## Verification log
+
+Commands run on the worktree at the phase-2 tip:
+
+| Command | Result |
+| --- | --- |
+| `cargo +1.98.1 test --locked -p lotus-desktop --lib` | 158 passed, 0 failed, 1 ignored |
+| same, `-- --test-threads=1` | 158 passed, 0 failed |
+| `LOTUS_MOCK_NATIVE=… cargo +1.98.1 test --locked -p lotus-desktop --test responsive_controller` | 7 passed |
+| `LOTUS_MOCK_NATIVE=… cargo +1.98.1 test --locked -p lotus-desktop --test input_routing` | 6 passed |
+| `cargo +1.98.1 clippy --locked -p lotus-desktop --all-targets -- -D warnings` | clean |
+| `cargo +1.98.1 fmt --all -- --check` | clean |
+| `python3 tools/capture_scaling_matrix_linux.py … 100-linked` after the Python-guide wrap | captures regenerated |
+| `python3 -m py_compile tools/capture_scaling_matrix_linux.py` | clean |
+| `bash -n tools/nested_x11_run.sh` | clean |
+
+Style review: the Rust changes use `Result` for I/O, `expect` at invariants,
+named fields, `#[must_use]` on getters, and no dropped save error; the capture
+tool stays inside the Python guide's 80-column limit and avoids the deprecated
+Pillow accessor. The report cites only tests and evidence files that exist in
+this tree (checked by matching every cited `snake_case` name against
+`crates/desktop/src` and every evidence path against the capture report).
+
 ## Audit scenarios carried forward
 
 | Scenario | Owner |
