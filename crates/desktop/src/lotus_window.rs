@@ -3828,9 +3828,9 @@ impl LotusWindow {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
+            .gap(px(metrics.gap))
             .h(px(metrics.tile_header))
-            .px_2()
+            .px(px(metrics.gap))
             .text_size(px(metrics.text_small))
             .child(
                 div()
