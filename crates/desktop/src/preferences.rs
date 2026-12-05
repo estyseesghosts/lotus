@@ -295,8 +295,15 @@ pub fn write_atomic(snapshot: &Snapshot) -> std::io::Result<()> {
     // Persist the directory entry so a power loss cannot undo the rename.
     #[cfg(unix)]
     if let Some(dir) = path.parent() {
-        if let Ok(dir) = std::fs::File::open(dir) {
-            let _ = dir.sync_all();
+        match std::fs::File::open(dir) {
+            Ok(dir) => {
+                if let Err(error) = dir.sync_all() {
+                    tracing::warn!(path = %path.display(), %error, "preferences renamed but the directory entry was not synced");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "cannot open the preferences directory to sync it");
+            }
         }
     }
     Ok(())

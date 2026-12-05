@@ -202,7 +202,9 @@ pub fn open(
 pub fn flush_pending(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
-        let _ = handle.update(cx, |view, _window, cx| view.commit_pending(cx));
+        if let Err(error) = handle.update(cx, |view, _window, cx| view.commit_pending(cx)) {
+            tracing::warn!(%error, "cannot commit pending settings fields on quit");
+        }
     }
 }
 
