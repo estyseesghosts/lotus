@@ -351,6 +351,10 @@ pub struct LotusWindow {
     shared_sources: gpui::Entity<silvestris::controls::SourceList>,
     #[cfg(feature = "silvestris-ui")]
     shared_commands: shared_commands::SharedCommands,
+    /// Held so dropping this window also drops the registry observation that
+    /// records a View-menu or keyboard scale change.
+    #[cfg(feature = "silvestris-ui")]
+    _scale_observation: Option<gpui::Subscription>,
     #[cfg(feature = "silvestris-ui")]
     command_palettes: BTreeMap<SessionTarget, command_palette::CommandPalette>,
     #[cfg(feature = "silvestris-ui")]
@@ -582,15 +586,15 @@ impl LotusWindow {
         let shared_sources = Self::make_shared_sources(cx);
         #[cfg(feature = "silvestris-ui")]
         let shared_commands = shared_commands::SharedCommands::new(window, cx);
-        // A menu or keyboard scale command applies through the framework and
-        // republishes its descriptors; that completion is what persists the
-        // change, so Settings only has to do the same for its own edits.
+        // A scale edit from any window reaches this window's copy of the
+        // entity; when a View command or chord changed the framework value,
+        // record it. The handle is kept so two windows do not observe each
+        // other's adoptions without bound.
         #[cfg(feature = "silvestris-ui")]
-        {
+        let scale_observation = {
             let registry = shared_commands.registry.clone();
-            cx.observe(&registry, |view, _, cx| view.adopt_runtime_scale(cx))
-                .detach();
-        }
+            Some(cx.observe(&registry, |view, _, cx| view.adopt_runtime_scale(cx)))
+        };
         Self {
             #[cfg(feature = "silvestris-ui")]
             shared_plan: Cell::new(None),
@@ -600,6 +604,8 @@ impl LotusWindow {
             shared_sources,
             #[cfg(feature = "silvestris-ui")]
             shared_commands,
+            #[cfg(feature = "silvestris-ui")]
+            _scale_observation: scale_observation,
             #[cfg(feature = "silvestris-ui")]
             command_palettes: BTreeMap::new(),
             #[cfg(feature = "silvestris-ui")]
