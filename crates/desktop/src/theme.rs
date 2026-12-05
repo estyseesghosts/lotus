@@ -223,6 +223,39 @@ mod tests {
         }
     }
 
+    /// The interactive states Lotus paints must remain distinguishable in both
+    /// families and both appearances: hover and inactive selection use the
+    /// hover material, active selection the pressed material, disabled text the
+    /// muted role, and the focus ring its own colour.
+    #[test]
+    fn every_theme_keeps_selected_hover_disabled_and_focus_treatments_visible() {
+        for id in silvestris::ThemeId::ALL {
+            let palette = from_theme(&silvestris::core::theme(id));
+            for (state, background) in [
+                ("selected", palette.action_pressed),
+                ("inactive selected", palette.action_hover),
+                ("hover", palette.action_hover),
+            ] {
+                assert!(
+                    contrast(palette.text, background) >= 3.0,
+                    "{id:?} {state} row loses its label"
+                );
+            }
+            for surface in [palette.sidebar, palette.inspector, palette.content] {
+                assert!(
+                    contrast(palette.text_muted, surface) >= 4.5,
+                    "{id:?} disabled text disappears"
+                );
+                // Silvestris supplies the focus ring; Aqua's is translucent
+                // over the window, so the bar is "still visible", not WCAG 3:1.
+                assert!(
+                    contrast(palette.focus_ring, surface) >= 2.0,
+                    "{id:?} focus ring disappears"
+                );
+            }
+        }
+    }
+
     #[test]
     fn every_theme_keeps_text_readable_on_lotus_surfaces() {
         for id in silvestris::ThemeId::ALL {

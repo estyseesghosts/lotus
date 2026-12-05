@@ -894,6 +894,48 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// A pinned inspector saved by an earlier process docks on the first
+    /// frame; restart must not silently close it or reopen it as an overlay.
+    #[test]
+    fn a_saved_pinned_inspector_docks_on_startup() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("lotus-pinned-{}-{nonce}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            br#"{"inspector_open":true,"inspector_width":420,
+                 "silvestris":{"inspector_pinned":true}}"#,
+        )
+        .unwrap();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
+            view
+        });
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        draw(cx);
+        let (presentation, dock) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.shared_plan.get().unwrap().presentation,
+                view.shared_plan.get().unwrap().dock,
+            )
+        });
+        assert_eq!(presentation, shared::Presentation::Docked);
+        assert_eq!(dock.map(|span| span.width), Some(420.0));
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// A divider dragged at UI 150% draws at 1.5x the pointer's baseline
     /// distance and stores that baseline width; hit tests and the drawing
     /// share the same measured plan.

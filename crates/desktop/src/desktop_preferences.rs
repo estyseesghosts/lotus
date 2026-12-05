@@ -370,6 +370,61 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// A writer that records every committed document sees the newer value
+    /// last even when both edits are scheduled before the queue settles. The
+    /// queue may drop the older snapshot entirely; it may never commit it
+    /// after the newer one.
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn a_controllable_writer_never_commits_an_older_snapshot_after_a_newer_one() {
+        let app = gpui::TestAppContext::single();
+        let path = temp_path("ordered-writer");
+        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = writes.clone();
+        let prefs = app.update(|cx| {
+            let prefs = DesktopPreferences::open_with(
+                Some(path.clone()),
+                move |snapshot| {
+                    let document: serde_json::Value =
+                        serde_json::from_slice(&snapshot.bytes).unwrap();
+                    seen.lock()
+                        .unwrap()
+                        .push(document["sessions_width"].as_f64().unwrap());
+                    crate::preferences::write_atomic(&snapshot)
+                },
+                cx,
+            );
+            prefs.update(cx, |p, cx| {
+                p.mutate("older", cx, |store| store.values.sessions_width = 100.0)
+            });
+            prefs.update(cx, |p, cx| {
+                p.mutate("newer", cx, |store| store.values.sessions_width = 220.0)
+            });
+            prefs
+        });
+        app.executor().advance_clock(
+            silvestris::persist_queue::SETTLE + std::time::Duration::from_millis(20),
+        );
+        app.run_until_parked();
+        app.update(|cx| prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap());
+        let order = writes.lock().unwrap().clone();
+        assert_eq!(order.last(), Some(&220.0), "newest document commits last");
+        assert!(
+            !order
+                .iter()
+                .skip_while(|value| **value != 220.0)
+                .any(|value| *value == 100.0),
+            "an older snapshot committed after the newer one: {order:?}"
+        );
+        assert_eq!(
+            crate::preferences::Store::load(Some(path.clone()))
+                .values
+                .sessions_width,
+            220.0
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
     /// A coalesced pair of edits leaves the newer value, never the older one.
     #[test]
     fn an_older_snapshot_cannot_overwrite_the_latest_edit() {

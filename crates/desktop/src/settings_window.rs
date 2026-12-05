@@ -1554,6 +1554,50 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// A ScaleSection edit survives closing Settings and a fresh process: the
+    /// serialized mode is independent, not just the two effective percentages.
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn a_settings_scale_edit_restarts_in_the_same_linked_or_independent_mode() {
+        use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
+
+        let path =
+            std::env::temp_dir().join(format!("lotus-scale-restart-{}.json", std::process::id()));
+        let percent = |value| ScalePercent::try_from(value).unwrap();
+        let independent = ScalePreferences::default()
+            .with_ui_percent(percent(130))
+            .with_font_percent(percent(90));
+
+        let first = gpui::TestAppContext::single();
+        first.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+            let store = crate::desktop_preferences::install(Some(path.clone()), cx);
+            persist_scale(independent, cx);
+            store.update(cx, |prefs, cx| prefs.flush_now(cx)).unwrap();
+        });
+
+        let second = gpui::TestAppContext::single();
+        second.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+            let store = crate::desktop_preferences::install(Some(path.clone()), cx);
+            let saved = store.read(cx).ui().scale;
+            assert_eq!(saved, independent, "the document keeps the mode");
+            assert_eq!(saved.font_mode(), FontScaleMode::Independent(percent(90)));
+            silvestris::scaling::set_preferences(saved, cx);
+            let runtime = silvestris::scaling::preferences(cx);
+            assert_eq!(runtime, independent);
+            assert_eq!(runtime.effective().ui_percent(), percent(130));
+            assert_eq!(runtime.effective().font_percent(), percent(90));
+        });
+        let _ = std::fs::remove_file(path);
+    }
+
     #[cfg(feature = "silvestris-ui")]
     #[test]
     fn appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows() {
