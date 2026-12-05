@@ -3411,7 +3411,6 @@ impl LotusWindow {
                                 session,
                                 split.vertical,
                                 tile,
-                                #[cfg(feature = "silvestris-ui")]
                                 cx,
                             );
                             let tile = self.render_tile(viewport, session, other, tile, *axis, cx);
@@ -3665,7 +3664,7 @@ impl LotusWindow {
         session: &str,
         vertical: bool,
         tile: TilePlan,
-        #[cfg(feature = "silvestris-ui")] cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         #[cfg(not(feature = "silvestris-ui"))]
         let metrics = Metrics::baseline();
@@ -3740,12 +3739,12 @@ impl LotusWindow {
         #[cfg(not(feature = "silvestris-ui"))]
         let strip = if vertical {
             let width = ((tile.width - (count - 1.0) * layout::PILL_GAP) / count).max(0.0);
-            gauges::gauge_pills(theme, items, width, false)
+            gauges::gauge_pills(theme, items, width, false, cx)
                 .w(px(tile.width.max(0.0)))
                 .h(px(metrics.gauge_row))
                 .items_center()
         } else {
-            gauges::gauge_pills(theme, items, metrics.gauge_column, false)
+            gauges::gauge_pills(theme, items, metrics.gauge_column, false, cx)
                 .flex_col()
                 .w(px(metrics.gauge_column))
                 .h(px(tile.height.max(0.0)))
@@ -5501,7 +5500,7 @@ impl LotusWindow {
         let theme = theme::palette(cx);
         let telemetry = &summary.telemetry;
         match mode {
-            GaugeMode::Cards => gauges::gauge_cards(theme, telemetry).into_any_element(),
+            GaugeMode::Cards => gauges::gauge_cards(theme, telemetry, cx).into_any_element(),
             GaugeMode::Compact { expanded } => {
                 let pills = layout::pills(main);
                 let [fps, speed, frame, rest @ ..] = gauges::gauges(theme, telemetry);
@@ -5524,6 +5523,7 @@ impl LotusWindow {
                                 [fps, speed, frame],
                                 pills.primary_width,
                                 false,
+                                cx,
                             ))
                             .child(
                                 icon_button(
@@ -5553,6 +5553,7 @@ impl LotusWindow {
                             rest,
                             pills.secondary_width,
                             true,
+                            cx,
                         ))
                     })
                     .into_any_element()

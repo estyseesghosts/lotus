@@ -6,8 +6,8 @@
 use std::collections::VecDeque;
 
 use gpui::{
-    canvas, div, fill, point, px, size, Bounds, InteractiveElement, IntoElement, ParentElement,
-    Rgba, Styled,
+    canvas, div, fill, point, px, size, App, Bounds, InteractiveElement, IntoElement,
+    ParentElement, Rgba, Styled,
 };
 use lotus_session::supervisor::SessionSummary;
 use lotus_session::telemetry::{Actor, Telemetry, GUEST_REFRESH_HZ};
@@ -164,29 +164,31 @@ pub fn gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 7] {
 }
 
 /// One row of cards; needs [`crate::layout::CARDS_MIN_WIDTH`].
-pub fn gauge_cards(theme: theme::Palette, telemetry: &Telemetry) -> impl IntoElement {
+pub fn gauge_cards(theme: theme::Palette, telemetry: &Telemetry, cx: &App) -> impl IntoElement {
     let mut strip = div()
         .flex()
         .flex_none()
-        .gap_2()
-        .p_3()
+        .gap(crate::ui_scale::ui_px(8.0, cx))
+        .p(crate::ui_scale::ui_px(12.0, cx))
         .border_t_1()
         .border_color(theme.border);
     for (index, gauge) in gauges(theme, telemetry).into_iter().enumerate() {
-        let mut card = card(theme, gauge.label);
+        let mut card = card(theme, gauge.label, cx);
         if index == 0 {
-            card = card.flex_none().w(px(184.0)).child(
+            card = card.flex_none().w(crate::ui_scale::ui_px(184.0, cx)).child(
                 div()
                     .flex()
                     .items_end()
-                    .gap_3()
+                    .gap(crate::ui_scale::ui_px(12.0, cx))
                     .child(figure(theme, gauge.value, gauge.colour))
-                    .child(sparkline(theme, &telemetry.fps_history)),
+                    .child(sparkline(theme, &telemetry.fps_history, cx)),
             );
         } else {
-            card = card
-                .min_w(px(112.0))
-                .child(figure(theme, gauge.value, gauge.colour));
+            card = card.min_w(crate::ui_scale::ui_px(112.0, cx)).child(figure(
+                theme,
+                gauge.value,
+                gauge.colour,
+            ));
         }
         strip = strip.child(card.child(detail(theme, gauge.detail)));
     }
@@ -200,8 +202,12 @@ pub fn gauge_pills(
     gauges: impl IntoIterator<Item = Gauge>,
     width: f32,
     wrap: bool,
+    cx: &App,
 ) -> gpui::Div {
-    let mut row = div().flex().flex_none().gap(px(PILL_GAP));
+    let mut row = div()
+        .flex()
+        .flex_none()
+        .gap(crate::ui_scale::ui_px(PILL_GAP, cx));
     if wrap {
         row = row.flex_wrap().w_full();
     }
@@ -220,17 +226,17 @@ pub fn gauge_pills(
                 .gap_2()
                 .flex_none()
                 .w(px(width))
-                .h(px(PILL_HEIGHT))
-                .px_2()
-                .rounded(px(5.0))
+                .h(crate::ui_scale::ui_px(PILL_HEIGHT, cx))
+                .px(crate::ui_scale::ui_px(8.0, cx))
+                .rounded(crate::ui_scale::ui_px(5.0, cx))
                 .border_1()
                 .border_color(theme.border)
                 .overflow_hidden()
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(10.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_size(px(theme.mini_size))
+                        .font_weight(theme.medium_weight)
                         .text_color(theme.text_muted)
                         .child(gauge.label),
                 )
@@ -249,7 +255,7 @@ pub fn gauge_pills(
     row
 }
 
-fn card(theme: theme::Palette, label: &'static str) -> gpui::Div {
+fn card(theme: theme::Palette, label: &'static str, cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -257,9 +263,9 @@ fn card(theme: theme::Palette, label: &'static str) -> gpui::Div {
         .flex_1()
         .min_w_0()
         .overflow_hidden()
-        .px_3()
-        .py_2()
-        .rounded(px(6.0))
+        .px(crate::ui_scale::ui_px(12.0, cx))
+        .py(crate::ui_scale::ui_px(8.0, cx))
+        .rounded(crate::ui_scale::ui_px(6.0, cx))
         .border_1()
         .border_color(theme.border)
         .child(
@@ -290,7 +296,7 @@ fn detail(theme: theme::Palette, text: impl Into<gpui::SharedString>) -> impl In
 
 /// Bars of recent fps samples, scaled to what was observed so slow sessions
 /// still show variation; the full-speed line is drawn only when in range.
-fn sparkline(theme: theme::Palette, history: &VecDeque<f32>) -> impl IntoElement {
+fn sparkline(theme: theme::Palette, history: &VecDeque<f32>, cx: &App) -> impl IntoElement {
     let samples: Vec<f32> = history.iter().copied().collect();
     let ceiling = spark_ceiling(&samples);
     canvas(
@@ -323,8 +329,8 @@ fn sparkline(theme: theme::Palette, history: &VecDeque<f32>) -> impl IntoElement
             }
         },
     )
-    .w(px(96.0))
-    .h(px(24.0))
+    .w(crate::ui_scale::ui_px(96.0, cx))
+    .h(crate::ui_scale::ui_px(24.0, cx))
 }
 
 /// Bars drawn in a sparkline.
