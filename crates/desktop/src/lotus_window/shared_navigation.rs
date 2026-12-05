@@ -1014,6 +1014,15 @@ mod tests {
             (action.size.width.as_f32(), action.size.height.as_f32()),
             (18.0, 18.0)
         );
+        // The interactive bounds are the row action's own 22 px target, not the
+        // artwork's size, at every UI scale.
+        let hit = cx
+            .debug_bounds("source-settings-card:dev")
+            .expect("row action target");
+        assert_eq!(
+            (hit.size.width.as_f32(), hit.size.height.as_f32()),
+            (22.0, 22.0)
+        );
 
         cx.update(|_, cx| {
             silvestris::scaling::set_preferences(
@@ -1034,6 +1043,14 @@ mod tests {
         assert_eq!(
             (action.size.width.as_f32(), action.size.height.as_f32()),
             (27.0, 27.0)
+        );
+        let hit = cx
+            .debug_bounds("source-settings-card:dev")
+            .expect("scaled row action target");
+        assert_eq!(
+            (hit.size.width.as_f32(), hit.size.height.as_f32()),
+            (22.0, 22.0),
+            "the 22 px target must not compound with the UI scale"
         );
     }
 }
