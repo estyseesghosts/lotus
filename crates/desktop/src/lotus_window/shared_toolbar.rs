@@ -612,4 +612,57 @@ mod tests {
             );
         });
     }
+
+    /// The consumer-painted child, not the framework's outer slot, must follow
+    /// the runtime UI scale. Covers both the Silvestris pictogram path and the
+    /// Lotus-owned SVG path; a hardcoded 32 px child stays 32 at 150%.
+    #[test]
+    fn toolbar_artwork_child_follows_the_resolved_slot() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        for theme in [
+            silvestris::ThemeId::AQUA_LIGHT,
+            silvestris::ThemeId::AQUA_DARK,
+        ] {
+            let mut app = gpui::TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let (_view, cx) = app.add_window_view(LotusWindow::test_preview);
+            cx.simulate_resize(size(px(1600.), px(880.)));
+            draw(cx);
+            for (selector, role) in [
+                ("toolbar-art-child-play", "Silvestris Play"),
+                ("toolbar-art-child-Screens", "Lotus Screens"),
+            ] {
+                let bounds = cx
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{theme:?}: missing {role} child"));
+                assert_eq!(bounds.size.width.as_f32(), 32.0, "{theme:?} {role}");
+            }
+
+            cx.update(|_, cx| {
+                silvestris::scaling::set_preferences(
+                    ScalePreferences::default()
+                        .with_ui_percent(ScalePercent::try_from(150).expect("150%")),
+                    cx,
+                );
+            });
+            cx.simulate_resize(size(px(2400.), px(880.)));
+            draw(cx);
+            for (selector, role) in [
+                ("toolbar-art-child-play", "Silvestris Play"),
+                ("toolbar-art-child-Screens", "Lotus Screens"),
+            ] {
+                let bounds = cx
+                    .debug_bounds(selector)
+                    .unwrap_or_else(|| panic!("{theme:?}: missing scaled {role} child"));
+                assert_eq!(bounds.size.width.as_f32(), 48.0, "{theme:?} {role}");
+            }
+        }
+    }
 }

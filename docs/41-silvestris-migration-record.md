@@ -57,7 +57,9 @@ handling and Settings bounds policy are unchanged.
 ## Presentation and geometry decisions
 
 * Typography comes only from the active theme through `theme::from_theme`.
-  Geist resolves `GEIST_SANS`/`GEIST_MONO`; Aqua keeps Lato/Source Code Pro.
+  Geist resolves `GEIST_SANS`/`GEIST_MONO`; Aqua resolves
+  `INTER`/`SOURCE_CODE_PRO` in Silvestris 0.2.1 (see
+  [phase 1](48-silvestris-0.2.1-release-and-toolbar.md)).
   The fixed Lotus palette is rollback-only and no longer claims to describe
   current Geist. Package staging copies every font notice in the pinned
   Silvestris manifest, including Geist Sans OFL.

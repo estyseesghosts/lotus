@@ -10,6 +10,10 @@ use silvestris::ThemeFamily;
 
 use crate::toolbar_artwork as art;
 
+/// Nominal row-art size in baseline units. The runtime UI scale resolves it
+/// once per row; the 22 px row-action hit target keeps its own bounds.
+const STATUS_ART_SLOT: f32 = 18.0;
+
 #[derive(Clone)]
 enum SourceAction {
     Settings(String),
@@ -89,9 +93,10 @@ impl LotusWindow {
                 move |role, _, _, _, cx| {
                     use silvestris::ActiveTheme;
                     let family = cx.theme().id.family;
+                    let slot = silvestris::scaling::effective(cx).ui_length(STATUS_ART_SLOT);
                     icons
                         .read_with(cx, |view, cx| {
-                            view.shared_source_icon(theme::palette(cx), role, family)
+                            view.shared_source_icon(theme::palette(cx), role, family, slot)
                         })
                         .unwrap_or_else(|_| div().into_any_element())
                 },
@@ -186,6 +191,7 @@ impl LotusWindow {
         theme: theme::Palette,
         role: &str,
         family: ThemeFamily,
+        slot: f32,
     ) -> AnyElement {
         let summary = role
             .strip_prefix("state:")
@@ -215,17 +221,22 @@ impl LotusWindow {
                 .child(dot)
                 .into_any_element();
         }
-        const SLOT: f32 = 18.0;
         let artwork = match StatusArtwork::for_summary(summary) {
             StatusArtwork::PowerOnGreen => {
-                PictorialImage::PowerOn.sized_element(SLOT, PictorialState::normal())
+                PictorialImage::PowerOn.sized_element(slot, PictorialState::normal())
             }
-            StatusArtwork::PowerOnAmber => art::status_image(&art::POWER_AMBER, SLOT),
-            StatusArtwork::PowerOnRed => art::status_image(&art::POWER_RED, SLOT),
+            StatusArtwork::PowerOnAmber => art::status_image(&art::POWER_AMBER, slot),
+            StatusArtwork::PowerOnRed => art::status_image(&art::POWER_RED, slot),
             StatusArtwork::PowerOff => {
-                PictorialImage::PowerOff.sized_element(SLOT, PictorialState::normal())
+                PictorialImage::PowerOff.sized_element(slot, PictorialState::normal())
             }
         };
+        #[cfg(test)]
+        let artwork = div()
+            .flex_none()
+            .debug_selector(|| "source-status-art".into())
+            .child(artwork)
+            .into_any_element();
         div()
             .size_full()
             .flex()
@@ -437,8 +448,7 @@ impl LotusWindow {
 
     /// A compact Aqua row action: full-colour pictorial artwork in a 22 px hit
     /// target, with no persistent frame. Geist stays a small monochrome button.
-    fn aqua_row_art(&self, key: &str) -> AnyElement {
-        const SLOT: f32 = 18.0;
+    fn aqua_row_art(&self, key: &str, slot: f32) -> AnyElement {
         let pictorial = match key {
             "settings" => Some(PictorialImage::Preferences),
             "start" => Some(PictorialImage::PowerOn),
@@ -446,9 +456,16 @@ impl LotusWindow {
             "stop" => Some(PictorialImage::Remove),
             _ => None,
         };
-        pictorial
-            .map(|image| image.sized_element(SLOT, PictorialState::normal()))
-            .unwrap_or_else(|| art::status_image(&art::SCREENS, SLOT))
+        let artwork = pictorial
+            .map(|image| image.sized_element(slot, PictorialState::normal()))
+            .unwrap_or_else(|| art::status_image(&art::SCREENS, slot));
+        #[cfg(test)]
+        let artwork = div()
+            .flex_none()
+            .debug_selector(|| "aqua-row-art".into())
+            .child(artwork)
+            .into_any_element();
+        artwork
     }
 
     fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<Self>) -> AnyElement {
@@ -456,6 +473,7 @@ impl LotusWindow {
 
         let theme = theme::palette(cx);
         let family = cx.theme().id.family;
+        let art_slot = silvestris::scaling::effective(cx).ui_length(STATUS_ART_SLOT);
         let mut container = div()
             .debug_selector(|| format!("source-actions-{}", row.id))
             .flex()
@@ -501,7 +519,7 @@ impl LotusWindow {
                     .opacity(0.72)
                     .hover(|style| style.opacity(1.0))
                     .on_click(click)
-                    .child(self.aqua_row_art(action.key));
+                    .child(self.aqua_row_art(action.key, art_slot));
                 container = container.child(if !self.has_confirmation() {
                     silvestris::controls::tooltip::attach(control, label)
                 } else {
@@ -954,5 +972,68 @@ mod tests {
             })
         });
         draw(cx);
+    }
+
+    /// The painted sidebar child, not the row or its 22 px hit target, must
+    /// follow the runtime UI scale. A static 18 px child inside a scaled slot
+    /// would fail the 150% assertion.
+    #[test]
+    fn sidebar_artwork_child_follows_the_resolved_slot() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut running = summary("a", SessionKind::Primary { card: "dev".into() });
+            running.telemetry.state = SessionState::Running;
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.cards = Arc::new(vec!["dev".into()]);
+            view.sessions = Arc::new(vec![running]);
+            view.selected = "a".into();
+            view.control = true;
+            view
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| view.sync_shared_sources(cx));
+        });
+        draw(cx);
+
+        let status = cx.debug_bounds("source-status-art").expect("state artwork");
+        assert_eq!(
+            (status.size.width.as_f32(), status.size.height.as_f32()),
+            (18.0, 18.0)
+        );
+        let action = cx.debug_bounds("aqua-row-art").expect("row action artwork");
+        assert_eq!(
+            (action.size.width.as_f32(), action.size.height.as_f32()),
+            (18.0, 18.0)
+        );
+
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default()
+                    .with_ui_percent(ScalePercent::try_from(150).expect("150%")),
+                cx,
+            );
+        });
+        draw(cx);
+        let status = cx
+            .debug_bounds("source-status-art")
+            .expect("scaled state artwork");
+        assert_eq!(
+            (status.size.width.as_f32(), status.size.height.as_f32()),
+            (27.0, 27.0)
+        );
+        let action = cx.debug_bounds("aqua-row-art").expect("scaled row action");
+        assert_eq!(
+            (action.size.width.as_f32(), action.size.height.as_f32()),
+            (27.0, 27.0)
+        );
     }
 }

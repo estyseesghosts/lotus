@@ -125,7 +125,7 @@ mod tests {
     }
     #[test]
     fn every_theme_takes_typography_directly_from_the_active_theme() {
-        use silvestris::core::fonts::{GEIST_MONO, GEIST_SANS, INTER, LATO, SOURCE_CODE_PRO};
+        use silvestris::core::fonts::{GEIST_MONO, GEIST_SANS, INTER, SOURCE_CODE_PRO};
         for id in silvestris::ThemeId::ALL {
             let theme = silvestris::core::theme(id);
             let palette = from_theme(&theme);
@@ -135,11 +135,35 @@ mod tests {
             let (ui, mono) = if id.family == silvestris::ThemeFamily::Geist {
                 (GEIST_SANS, GEIST_MONO)
             } else {
-                (LATO, SOURCE_CODE_PRO)
+                (INTER, SOURCE_CODE_PRO)
             };
-            assert_eq!(palette.font, ui, "{id:?} must not fall back to Inter");
+            assert_eq!(palette.font, ui, "{id:?} must use its family's UI face");
             assert_eq!(palette.mono, mono, "{id:?} must use its family's mono");
-            assert_ne!(palette.font, INTER, "{id:?} resolved Inter");
+        }
+    }
+
+    /// Every appearance must resolve a true 500 face from the pinned font
+    /// table rather than letting the text system synthesise one. GPUI's test
+    /// harness has a no-op text system, so actual family registration is
+    /// covered by the live desktop launch; this checks the theme table.
+    #[test]
+    fn every_appearance_uses_a_true_medium_face() {
+        for id in silvestris::ThemeId::ALL {
+            let theme = silvestris::core::theme(id);
+            assert!(
+                silvestris::theme::medium_face_available(&theme),
+                "{id:?} has no true medium face"
+            );
+            assert_eq!(
+                silvestris::medium_font_weight(&theme),
+                gpui::FontWeight::MEDIUM,
+                "{id:?} medium role"
+            );
+            assert_eq!(
+                theme.type_.size_regular,
+                from_theme(&theme).ui_size,
+                "{id:?} UI size"
+            );
         }
     }
 
