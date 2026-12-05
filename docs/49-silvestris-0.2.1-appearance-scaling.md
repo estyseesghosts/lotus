@@ -53,7 +53,7 @@ validates it through the same registry path, and only then publishes the queue
 snapshot. The old synchronous UI save calls are gone; the remaining 150 ms
 timer is the status poller, not a save.
 
-Tests (`c573df2`): two windows editing different fields; four drag values then a
+Tests (`c573df2` plus the later verification commits): two windows editing different fields; four drag values then a
 theme then Quit; a controllable recording writer where both edits are scheduled
 before settling and the newer document must commit last; a forced first write
 failure followed by a successful retry; malformed bytes preserved; a fresh
