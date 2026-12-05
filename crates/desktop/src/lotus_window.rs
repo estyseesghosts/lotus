@@ -151,6 +151,91 @@ const GAUGE_GAP: f32 = 6.0;
 /// Hit width of a pane divider, inside the pane's edge.
 const DIVIDER_WIDTH: f32 = 6.0;
 
+/// Lotus-authored content measurements in logical pixels. Framework-owned
+/// metrics (WindowFrame, Shell pane widths, toolbar, rem base) are resolved by
+/// Silvestris and are not multiplied again here. Guest frame sizes, DPI and
+/// measured pointer bounds stay in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Metrics {
+    screen_gap: f32,
+    content_padding: f32,
+    tile_header: f32,
+    tile_gap: f32,
+    gauge_column: f32,
+    gauge_row: f32,
+    gauge_gap: f32,
+    telemetry_details: f32,
+    split_grip: f32,
+    /// Authored small gap in compact rows (8 px baseline).
+    gap: f32,
+    /// Each expanded telemetry value's column (120 px baseline).
+    detail_column: f32,
+    text_regular: f32,
+    text_small: f32,
+    text_mini: f32,
+    text_meta: f32,
+    text_mono: f32,
+}
+
+impl Metrics {
+    #[cfg(test)]
+    fn baseline() -> Self {
+        Self {
+            screen_gap: SCREEN_GAP,
+            content_padding: CONTENT_PADDING,
+            tile_header: TILE_HEADER,
+            tile_gap: TILE_GAP,
+            gauge_column: GAUGE_COLUMN,
+            gauge_row: GAUGE_ROW,
+            gauge_gap: GAUGE_GAP,
+            telemetry_details: shared_shell::TELEMETRY_DETAILS_HEIGHT,
+            split_grip: 32.0,
+            gap: 8.0,
+            detail_column: 120.0,
+            text_regular: 13.0,
+            text_small: 11.0,
+            text_mini: 10.0,
+            text_meta: 11.0,
+            text_mono: 12.0,
+        }
+    }
+
+    fn resolve(cx: &App) -> Self {
+        #[cfg(feature = "silvestris-ui")]
+        {
+            use silvestris::ActiveTheme;
+            let scale = silvestris::scaling::effective(cx);
+            let type_ = &cx.theme().type_;
+            Self {
+                screen_gap: scale.ui_length(SCREEN_GAP),
+                content_padding: scale.ui_length(CONTENT_PADDING),
+                tile_header: scale.ui_length(TILE_HEADER),
+                tile_gap: scale.ui_length(TILE_GAP),
+                gauge_column: scale.ui_length(GAUGE_COLUMN),
+                gauge_row: scale.ui_length(GAUGE_ROW),
+                gauge_gap: scale.ui_length(GAUGE_GAP),
+                telemetry_details: scale.ui_length(shared_shell::TELEMETRY_DETAILS_HEIGHT),
+                split_grip: scale.ui_length(32.0),
+                gap: scale.ui_length(8.0),
+                detail_column: scale.ui_length(120.0),
+                text_regular: scale.font_length(type_.size_regular),
+                text_small: scale.font_length(type_.size_small),
+                text_mini: scale.font_length(type_.size_mini),
+                text_meta: scale.font_length(type_.size_metadata),
+                text_mono: scale.font_length(type_.size_mono),
+            }
+        }
+        #[cfg(not(feature = "silvestris-ui"))]
+        {
+            let palette = theme::palette(cx);
+            Self {
+                text_regular: palette.ui_size,
+                ..Self::baseline()
+            }
+        }
+    }
+}
+
 /// Keyboard reference shown in the inspector's utility menu; mirrors
 /// `key_down` and `button`.
 const KEYS: [(&str, &str); 16] = [
@@ -258,6 +343,10 @@ enum Tone {
 pub struct LotusWindow {
     #[cfg(feature = "silvestris-ui")]
     shared_plan: Cell<Option<silvestris::core::layout::ShellPlan>>,
+    /// Scale revision and viewport width that produced `shared_plan`. Event
+    /// handlers reuse the measured plan only while both still match.
+    #[cfg(feature = "silvestris-ui")]
+    shared_plan_key: Cell<Option<(u64, u32)>>,
     #[cfg(feature = "silvestris-ui")]
     shared_sources: gpui::Entity<silvestris::controls::SourceList>,
     #[cfg(feature = "silvestris-ui")]
@@ -505,6 +594,8 @@ impl LotusWindow {
         Self {
             #[cfg(feature = "silvestris-ui")]
             shared_plan: Cell::new(None),
+            #[cfg(feature = "silvestris-ui")]
+            shared_plan_key: Cell::new(None),
             #[cfg(feature = "silvestris-ui")]
             shared_sources,
             #[cfg(feature = "silvestris-ui")]
@@ -1920,14 +2011,17 @@ impl LotusWindow {
             );
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             let size = if vertical { h } else { w };
-            let split = tiling::split_point(size, CONTENT_PADDING, TILE_GAP, ratio) / size.max(1.0);
+            // Hit testing uses the spans this window drew this frame.
+            let metrics = Metrics::resolve(cx);
+            let split = tiling::split_point(size, metrics.content_padding, metrics.tile_gap, ratio)
+                / size.max(1.0);
             tiling::stage_target(
                 event.drag(cx),
                 &self.workspace.layout,
                 (x, y, w, h),
                 vertical,
                 ratio,
-                (CONTENT_PADDING, TILE_GAP),
+                (metrics.content_padding, metrics.tile_gap),
             )
             .map(|target| (target, tiling::preview(target, vertical, split)))
         } else if self
@@ -2047,11 +2141,12 @@ impl LotusWindow {
                     } else {
                         (at.x - bounds.origin.x, bounds.size.width)
                     };
+                    let metrics = Metrics::resolve(cx);
                     let ratio = tiling::ratio_at(
                         f32::from(pos),
                         f32::from(size),
-                        CONTENT_PADDING,
-                        TILE_GAP,
+                        metrics.content_padding,
+                        metrics.tile_gap,
                     );
                     if view.ratio_drag != Some(ratio) {
                         view.ratio_drag = Some(ratio);
@@ -3213,8 +3308,9 @@ impl LotusWindow {
             return state.into_any_element();
         }
         let _ = window;
-        let scale = self.screen_scale(plan, gauge_height, viewport_height);
-        let screens = self.render_screens(&summary.info.id, self.layout, scale, cx);
+        let metrics = Metrics::resolve(cx);
+        let scale = self.screen_scale(plan, gauge_height, viewport_height, metrics);
+        let screens = self.render_screens(&summary.info.id, self.layout, scale, metrics, cx);
         div()
             .id("stage")
             .flex()
@@ -3236,6 +3332,7 @@ impl LotusWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = theme::palette(cx);
+        let metrics = Metrics::resolve(cx);
         let Layout::Split {
             first,
             second,
@@ -3246,11 +3343,21 @@ impl LotusWindow {
         else {
             return div().into_any_element();
         };
-        let width = plan.main - 2.0 * CONTENT_PADDING;
-        let height =
-            viewport_height - workspace_toolbar_height() - gauge_height - 2.0 * CONTENT_PADDING;
+        let width = plan.main - 2.0 * metrics.content_padding;
+        let height = viewport_height
+            - workspace_toolbar_height()
+            - gauge_height
+            - 2.0 * metrics.content_padding;
         let ratio = self.ratio_drag.unwrap_or(*ratio);
-        let split = split_plan(width, height, *axis, ratio, *screens, self.split_held.get());
+        let split = split_plan(
+            width,
+            height,
+            *axis,
+            ratio,
+            *screens,
+            self.split_held.get(),
+            metrics,
+        );
         self.split_held.set(Some(split));
         let scale = split.tiles.map(|tile| match self.zoom {
             Zoom::Native => 1.0,
@@ -3306,14 +3413,14 @@ impl LotusWindow {
                             let slot = div()
                                 .flex()
                                 .flex_none()
-                                .gap(px(GAUGE_GAP))
+                                .gap(px(metrics.gauge_gap))
                                 .when(split.vertical, |slot| slot.flex_col())
                                 .child(lead)
                                 .child(trail)
                                 .into_any_element();
                             // The gap between the tiles is the divider (lotus#68).
-                            let divider =
-                                (index == 0).then(|| self.render_split_divider(split.vertical, cx));
+                            let divider = (index == 0)
+                                .then(|| self.render_split_divider(split.vertical, metrics, cx));
                             std::iter::once(slot).chain(divider)
                         },
                     )),
@@ -3322,7 +3429,12 @@ impl LotusWindow {
     }
 
     /// Drag to resize the split; double-click returns it to an even split.
-    fn render_split_divider(&self, vertical: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_split_divider(
+        &self,
+        vertical: bool,
+        metrics: Metrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = theme::palette(cx);
         div()
             .id("split-divider")
@@ -3332,18 +3444,18 @@ impl LotusWindow {
             .justify_center()
             .rounded(px(4.0))
             .when(vertical, |divider| {
-                divider.h(px(TILE_GAP)).cursor_row_resize()
+                divider.h(px(metrics.tile_gap)).cursor_row_resize()
             })
             .when(!vertical, |divider| {
-                divider.w(px(TILE_GAP)).cursor_col_resize()
+                divider.w(px(metrics.tile_gap)).cursor_col_resize()
             })
             .hover(|style| style.bg(theme.surface_hover))
             .child(
                 div()
                     .rounded(px(1.0))
                     .bg(theme.border_strong)
-                    .when(vertical, |grip| grip.w(px(32.0)).h(px(2.0)))
-                    .when(!vertical, |grip| grip.w(px(2.0)).h(px(32.0))),
+                    .when(vertical, |grip| grip.w(px(metrics.split_grip)).h(px(2.0)))
+                    .when(!vertical, |grip| grip.w(px(2.0)).h(px(metrics.split_grip))),
             )
             .on_drag(DividerDrag, |_: &DividerDrag, _, _, cx| {
                 cx.new(|_| DragGhost(SharedString::default()))
@@ -3618,12 +3730,12 @@ impl LotusWindow {
             let width = ((tile.width - (count - 1.0) * layout::PILL_GAP) / count).max(0.0);
             gauges::gauge_pills(theme, items, width, false)
                 .w(px(tile.width.max(0.0)))
-                .h(px(GAUGE_ROW))
+                .h(px(metrics.gauge_row))
                 .items_center()
         } else {
-            gauges::gauge_pills(theme, items, GAUGE_COLUMN, false)
+            gauges::gauge_pills(theme, items, metrics.gauge_column, false)
                 .flex_col()
-                .w(px(GAUGE_COLUMN))
+                .w(px(metrics.gauge_column))
                 .h(px(tile.height.max(0.0)))
         };
         div()
@@ -3661,6 +3773,7 @@ impl LotusWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = theme::palette(cx);
+        let metrics = Metrics::resolve(cx);
         let focused = self.workspace.focused_viewport == viewport;
         let index = match viewport {
             Viewport::First => 0,
@@ -3682,9 +3795,9 @@ impl LotusWindow {
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(TILE_HEADER))
+            .h(px(metrics.tile_header))
             .px_2()
-            .text_xs()
+            .text_size(px(metrics.text_small))
             .child(
                 div()
                     .flex_1()
@@ -3815,7 +3928,7 @@ impl LotusWindow {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(self.render_screens(session, tile.screens, scale, cx))
+                    .child(self.render_screens(session, tile.screens, scale, metrics, cx))
                     .into_any_element()
             }
         };
@@ -3845,6 +3958,7 @@ impl LotusWindow {
         session: &str,
         layout: ScreenLayout,
         scale: f32,
+        metrics: Metrics,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = theme::palette(cx);
@@ -3904,7 +4018,7 @@ impl LotusWindow {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(SCREEN_GAP))
+            .gap(px(metrics.screen_gap))
             .when(layout == ScreenLayout::Stacked, |screens| {
                 screens.flex_col()
             })
@@ -3914,17 +4028,23 @@ impl LotusWindow {
 
     /// Fit picks the largest scale that shows both screens without scrolling
     /// in the centre column left by the panes, toolbar and gauge strip.
-    fn screen_scale(&self, plan: &Plan, gauge_height: f32, viewport_height: f32) -> f32 {
+    fn screen_scale(
+        &self,
+        plan: &Plan,
+        gauge_height: f32,
+        viewport_height: f32,
+        metrics: Metrics,
+    ) -> f32 {
         match self.zoom {
             Zoom::Native => 1.0,
             Zoom::Double => 2.0,
             Zoom::Fit => {
-                let width = plan.main - 2.0 * CONTENT_PADDING;
+                let width = plan.main - 2.0 * metrics.content_padding;
                 let height = viewport_height
                     - workspace_toolbar_height()
                     - gauge_height
-                    - 2.0 * CONTENT_PADDING;
-                fit_scale(self.layout, width, height)
+                    - 2.0 * metrics.content_padding;
+                fit_scale(self.layout, width, height, metrics)
             }
         }
     }
@@ -5443,6 +5563,7 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let metrics = Metrics::resolve(cx);
         #[cfg(not(feature = "silvestris-ui"))]
         let mode = layout::gauge_mode(plan.main, viewport_height, self.gauges_expanded);
         // A split shows each console's gauges beside its own tile instead (lotus#70).
@@ -5459,7 +5580,7 @@ impl LotusWindow {
         };
         #[cfg(feature = "silvestris-ui")]
         let gauge_height = if loaded.is_some() && self.gauges_expanded {
-            shared_shell::TELEMETRY_DETAILS_HEIGHT
+            metrics.telemetry_details
         } else {
             0.0
         };
@@ -5720,12 +5841,17 @@ impl SplitPlan {
     /// Space each tile's gauges take on its outer edge, gap included: left of the first
     /// and right of the second tile, or above the first and below the second.
     fn gauge_edge(&self) -> f32 {
-        gauge_edge(self.vertical)
+        gauge_edge(self.vertical, Metrics::baseline())
     }
 }
 
-fn gauge_edge(vertical: bool) -> f32 {
-    GAUGE_GAP + if vertical { GAUGE_ROW } else { GAUGE_COLUMN }
+fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
+    metrics.gauge_gap
+        + if vertical {
+            metrics.gauge_row
+        } else {
+            metrics.gauge_column
+        }
 }
 
 /// An `Auto` choice changes only once the alternative is this much larger, so a resize
@@ -5753,13 +5879,14 @@ fn split_plan(
     ratio: f32,
     screens: [workspace::ScreenLayout; 2],
     held: Option<SplitPlan>,
+    metrics: Metrics,
 ) -> SplitPlan {
     let (width, height) = (width.max(0.0), height.max(0.0));
     let plan = |vertical: bool| {
-        let along = (if vertical { height } else { width } - TILE_GAP).max(0.0);
+        let along = (if vertical { height } else { width } - metrics.tile_gap).max(0.0);
         // Each slot gives its outer edge to that console's gauges (lotus#70).
         let sizes = [along * ratio, along * (1.0 - ratio)]
-            .map(|slot| (slot - gauge_edge(vertical)).max(0.0));
+            .map(|slot| (slot - gauge_edge(vertical, metrics)).max(0.0));
         let mut tiles = [0, 1].map(|index| {
             let (w, h) = if vertical {
                 (width, sizes[index])
@@ -5769,7 +5896,7 @@ fn split_plan(
             let held = held
                 .filter(|held| held.vertical == vertical)
                 .map(|held| held.tiles[index].screens);
-            tile_plan(w, h, screens[index], held)
+            tile_plan(w, h, screens[index], held, metrics)
         });
         if !vertical {
             // Same height on both sides keeps the row aligned.
@@ -5808,16 +5935,17 @@ fn tile_plan(
     height: f32,
     screens: workspace::ScreenLayout,
     held: Option<ScreenLayout>,
+    metrics: Metrics,
 ) -> TilePlan {
     let inner = (
-        (width - 2.0 * SCREEN_GAP).max(0.0),
-        (height - TILE_HEADER - 2.0 * SCREEN_GAP).max(0.0),
+        (width - 2.0 * metrics.screen_gap).max(0.0),
+        (height - metrics.tile_header - 2.0 * metrics.screen_gap).max(0.0),
     );
     let fit = |layout| TilePlan {
         width,
         height,
         screens: layout,
-        scale: fit_scale(layout, inner.0, inner.1),
+        scale: fit_scale(layout, inner.0, inner.1, metrics),
     };
     match screens {
         workspace::ScreenLayout::Stacked => fit(ScreenLayout::Stacked),
@@ -5838,7 +5966,7 @@ fn tile_plan(
     }
 }
 
-fn fit_scale(layout: ScreenLayout, width: f32, height: f32) -> f32 {
+fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) -> f32 {
     // `f32::min` ignores NaN, so reject non-finite space before comparing axes.
     if !width.is_finite() || !height.is_finite() {
         return 1.0;
@@ -5848,12 +5976,12 @@ fn fit_scale(layout: ScreenLayout, width: f32, height: f32) -> f32 {
         ScreenLayout::SideBySide => (720.0, 240.0),
     };
     let gap_width = if layout == ScreenLayout::SideBySide {
-        SCREEN_GAP
+        metrics.screen_gap
     } else {
         0.0
     };
     let gap_height = if layout == ScreenLayout::Stacked {
-        SCREEN_GAP
+        metrics.screen_gap
     } else {
         0.0
     };
@@ -6425,6 +6553,83 @@ pub(crate) fn mcp_line(link: McpLink) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The geometry tests assert the baseline contract; the scale-aware
+    // variants are exercised through `Metrics::resolve` and the mounted tests.
+    fn split_plan(
+        width: f32,
+        height: f32,
+        axis: Axis,
+        ratio: f32,
+        screens: [workspace::ScreenLayout; 2],
+        held: Option<SplitPlan>,
+    ) -> SplitPlan {
+        super::split_plan(
+            width,
+            height,
+            axis,
+            ratio,
+            screens,
+            held,
+            Metrics::baseline(),
+        )
+    }
+
+    fn fit_scale(layout: ScreenLayout, width: f32, height: f32) -> f32 {
+        super::fit_scale(layout, width, height, Metrics::baseline())
+    }
+
+    /// UI 150%, font 100%, device scale 1.25: authored geometry grows once,
+    /// explicit typography does not follow the interface, and the bottom
+    /// screen still maps to 320 x 240 guest coordinates.
+    #[test]
+    fn ui_and_font_scale_are_independent_and_guest_geometry_is_absolute() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        let mut app = gpui::TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (_view, cx) = app.add_window_view(LotusWindow::test_preview);
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default()
+                    .with_ui_percent(ScalePercent::try_from(150).unwrap())
+                    .with_font_percent(ScalePercent::try_from(100).unwrap()),
+                cx,
+            );
+            let metrics = Metrics::resolve(cx);
+            assert_eq!(
+                metrics.content_padding, 36.0,
+                "authored 24 px becomes 36 logical pixels at UI 150%"
+            );
+            assert_eq!(metrics.tile_header, 42.0);
+            assert_eq!(metrics.gauge_column, 168.0);
+            assert_eq!(
+                silvestris::scaling::effective(cx).font_px(13.0),
+                px(13.0),
+                "an explicit 13 px font stays 13 logical pixels at font 100%"
+            );
+
+            let transform = TouchTransform {
+                left: metrics.content_padding,
+                top: metrics.content_padding + metrics.tile_header,
+                width: 320.0,
+                height: 240.0,
+            };
+            for dpi in [1.0_f32, 1.25, 2.0] {
+                let at = |x: f32, y: f32| ((transform.left + x) * dpi, (transform.top + y) * dpi);
+                let (x, y) = at(0.5, 0.5);
+                assert_eq!(transform.map_physical(x, y, dpi), Some((0, 0)));
+                let (x, y) = at(319.5, 239.5);
+                assert_eq!(transform.map_physical(x, y, dpi), Some((319, 239)));
+            }
+        });
+    }
 
     #[test]
     fn mcp_line_names_transport_and_how_to_enable() {

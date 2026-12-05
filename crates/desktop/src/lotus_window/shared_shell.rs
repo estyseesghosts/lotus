@@ -116,6 +116,7 @@ impl LotusWindow {
         cx: &App,
     ) -> AnyElement {
         let theme = theme::palette(cx);
+        let metrics = Metrics::resolve(cx);
         div()
             .id("telemetry-details-panel")
             .debug_selector(|| "telemetry-details-panel".into())
@@ -123,9 +124,9 @@ impl LotusWindow {
             .flex_wrap()
             .items_center()
             .content_center()
-            .gap_x(px(8.0))
-            .px(px(8.0))
-            .h(px(TELEMETRY_DETAILS_HEIGHT))
+            .gap_x(px(metrics.gap))
+            .px(px(metrics.gap))
+            .h(px(metrics.telemetry_details))
             .flex_none()
             .min_w_0()
             .overflow_hidden()
@@ -136,7 +137,9 @@ impl LotusWindow {
                     .into_iter()
                     .skip(3)
                     .enumerate()
-                    .map(|(index, gauge)| status_value(index, gauge, cx).w(px(120.0))),
+                    .map(|(index, gauge)| {
+                        status_value(index, gauge, cx).w(px(metrics.detail_column))
+                    }),
             )
             .into_any_element()
     }
@@ -148,15 +151,16 @@ impl LotusWindow {
         tile: TilePlan,
         cx: &App,
     ) -> Div {
+        let metrics = Metrics::resolve(cx);
         div()
             .flex()
             .items_center()
             .when(vertical, |row| {
-                row.w(px(tile.width.max(0.0))).h(px(GAUGE_ROW))
+                row.w(px(tile.width.max(0.0))).h(px(metrics.gauge_row))
             })
             .when(!vertical, |row| {
                 row.flex_col()
-                    .w(px(GAUGE_COLUMN))
+                    .w(px(metrics.gauge_column))
                     .h(px(tile.height.max(0.0)))
             })
             .children(items.into_iter().enumerate().map(|(index, gauge)| {
@@ -291,6 +295,17 @@ impl LotusWindow {
     // Event handlers can consult the planner; actual children are built only
     // from Shell::measured's plan, including its retained hysteresis state.
     pub(super) fn shared_layout(&self, window: &Window, cx: &App) -> Plan {
+        // Event handlers get exactly the spans the last draw measured. The
+        // cached plan is invalidated by a scale revision or width change.
+        let key = (
+            silvestris::scaling::effective(cx).revision(),
+            f32::from(window.viewport_size().width).to_bits(),
+        );
+        if self.shared_plan_key.get() == Some(key) {
+            if let Some(plan) = self.shared_plan.get() {
+                return legacy_plan(&plan);
+            }
+        }
         let previous = self.shared_plan.get();
         legacy_plan(&shared::plan(shared::PlanInput {
             viewport: window.viewport_size().width.into(),
@@ -315,6 +330,10 @@ impl LotusWindow {
             move |plan, size, window, cx| {
                 owner.update(cx, |view, cx| {
                     view.shared_plan.set(Some(*plan));
+                    view.shared_plan_key.set(Some((
+                        silvestris::scaling::effective(cx).revision(),
+                        f32::from(window.viewport_size().width).to_bits(),
+                    )));
                     let legacy = legacy_plan(plan);
                     let sidebar = if plan.sidebar_expanded {
                         let sidebar = view.render_sidebar(&legacy, cx);
@@ -790,6 +809,66 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.preferences = crate::desktop_preferences::install(None, cx);
             })
+        });
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// A divider width is persisted in baseline units: restarting at UI 150%
+    /// resolves it to 1.5x logical pixels once, never compounding.
+    #[test]
+    fn restored_divider_widths_stay_baseline_across_a_scale_restart() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("lotus-restore-{}-{nonce}.json", std::process::id()));
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            );
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default()
+                    .with_ui_percent(ScalePercent::try_from(150).unwrap())
+                    .with_font_percent(ScalePercent::try_from(100).unwrap()),
+                cx,
+            );
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
+            view
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                // This is the baseline width the framework reports after a
+                // drag; it is stored unchanged.
+                view.set_pane(
+                    Pane::Inspector,
+                    PaneState {
+                        open: true,
+                        width: 320.0,
+                    },
+                    cx,
+                );
+            });
+            crate::desktop_preferences::get(cx)
+                .unwrap()
+                .update(cx, |prefs, cx| prefs.flush_now(cx))
+                .unwrap();
+        });
+        let restored = crate::preferences::Store::load(Some(path.clone()))
+            .values
+            .inspector_width;
+        assert_eq!(restored, 320.0, "baseline, not scaled logical pixels");
+        cx.update(|_, cx| {
+            let scale = silvestris::scaling::effective(cx);
+            assert_eq!(scale.ui_length(restored), 480.0);
+            assert_eq!(scale.baseline_length(480.0), restored);
         });
         std::fs::remove_file(path).unwrap();
     }

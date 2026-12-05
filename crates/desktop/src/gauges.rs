@@ -239,7 +239,7 @@ pub fn gauge_pills(
                         .min_w_0()
                         .truncate()
                         .font_family(theme.mono)
-                        .text_sm()
+                        .text_size(px(theme.small_size))
                         .text_color(gauge.colour)
                         .child(gauge.value),
                 ),
@@ -264,7 +264,7 @@ fn card(theme: theme::Palette, label: &'static str) -> gpui::Div {
         .border_color(theme.border)
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(px(theme.mini_size))
                 .text_color(theme.text_muted)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .child(label),
@@ -274,15 +274,15 @@ fn card(theme: theme::Palette, label: &'static str) -> gpui::Div {
 fn figure(theme: theme::Palette, text: String, colour: Rgba) -> impl IntoElement {
     div()
         .font_family(theme.mono)
-        .text_size(px(20.0))
-        .line_height(px(24.0))
+        .text_size(px(theme.figure_size))
+        .line_height(px(theme.figure_line))
         .text_color(colour)
         .child(text)
 }
 
 fn detail(theme: theme::Palette, text: impl Into<gpui::SharedString>) -> impl IntoElement {
     div()
-        .text_xs()
+        .text_size(px(theme.small_size))
         .text_color(theme.text_muted)
         .truncate()
         .child(text.into())

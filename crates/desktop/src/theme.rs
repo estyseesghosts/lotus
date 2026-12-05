@@ -24,6 +24,15 @@ pub struct Palette {
     pub primary_fill: Rgba,
     pub primary_text: Rgba,
     pub ui_size: f32,
+    /// Small, mini and monospaced sizes resolved through the font scale, not
+    /// the interface scale. Components use these instead of GPUI's fixed
+    /// `text_xs`/`text_sm` defaults.
+    pub small_size: f32,
+    pub mini_size: f32,
+    pub mono_size: f32,
+    /// Gauge figure and its absolute line height.
+    pub figure_size: f32,
+    pub figure_line: f32,
     pub font: &'static str,
     pub mono: &'static str,
 }
@@ -50,6 +59,11 @@ pub fn legacy() -> Palette {
         primary_fill: rgb(0xededed),
         primary_text: rgb(0x000000),
         ui_size: 14.,
+        small_size: 11.,
+        mini_size: 10.5,
+        mono_size: 12.,
+        figure_size: 20.,
+        figure_line: 24.,
         font: "Segoe UI",
         mono: "Consolas",
     }
@@ -64,7 +78,15 @@ pub fn palette(cx: &App) -> Palette {
     #[cfg(feature = "silvestris-ui")]
     {
         use silvestris::ActiveTheme;
-        from_theme(cx.theme())
+        let mut palette = from_theme(cx.theme());
+        let scale = silvestris::scaling::effective(cx);
+        palette.ui_size = scale.font_length(palette.ui_size);
+        palette.small_size = scale.font_length(palette.small_size);
+        palette.mini_size = scale.font_length(palette.mini_size);
+        palette.mono_size = scale.font_length(palette.mono_size);
+        palette.figure_size = scale.font_length(palette.figure_size);
+        palette.figure_line = scale.font_length(palette.figure_line);
+        palette
     }
 }
 
@@ -101,6 +123,11 @@ pub fn from_theme(theme: &silvestris::core::Theme) -> Palette {
         primary_fill: rgba(theme.controls.push_default.lower.from),
         primary_text: rgba(theme.controls.push_default.text),
         ui_size: theme.type_.size_regular,
+        small_size: theme.type_.size_small,
+        mini_size: theme.type_.size_mini,
+        mono_size: theme.type_.size_mono,
+        figure_size: 20.,
+        figure_line: 24.,
         font: theme.type_.ui,
         mono: theme.type_.mono,
     }
