@@ -948,6 +948,75 @@ mod tests {
         });
     }
 
+    /// A scale change re-renders the source list but keeps selection by row
+    /// identity; the same row remains mounted and selected.
+    #[test]
+    fn a_scale_change_keeps_the_selected_source_row() {
+        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            view.preferences = crate::desktop_preferences::install(None, cx);
+            view.preferences.update(cx, |prefs, cx| {
+                prefs.mutate("test", cx, |store| {
+                    store.values.sessions_open = true;
+                    store.values.sessions_width = 264.;
+                });
+            });
+            view.cards = Arc::new(vec!["dev".into()]);
+            view.sessions = Arc::new(vec![
+                summary("primary", SessionKind::Primary { card: "dev".into() }),
+                summary(
+                    "copy",
+                    SessionKind::Secondary {
+                        parent: Some("dev".into()),
+                    },
+                ),
+            ]);
+            view.selected = "copy".into();
+            view.sync_shared_sources(cx);
+            view
+        });
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        draw(cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.selected, "copy");
+            assert_eq!(
+                view.shared_sources.read(cx).state().selected(),
+                Some("session:copy")
+            );
+        });
+
+        cx.update(|_, cx| {
+            silvestris::scaling::set_preferences(
+                ScalePreferences::default().with_ui_percent(ScalePercent::try_from(150).unwrap()),
+                cx,
+            );
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.selected, "copy", "selection survives the rescale");
+            assert_eq!(
+                view.shared_sources.read(cx).state().selected(),
+                Some("session:copy"),
+                "the source list keeps the stable row id"
+            );
+        });
+        assert!(
+            cx.debug_bounds("source-row-session:copy").is_some(),
+            "the selected row is still mounted at the new scale"
+        );
+    }
+
     #[test]
     fn epoch_and_permission_changes_invalidate_source_actions() {
         let mut app = TestAppContext::single();

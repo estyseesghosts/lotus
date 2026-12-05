@@ -80,7 +80,8 @@ the saved scale and side with `scaling::set_preferences` /
 `theme::set_window_control_side` before the first window opens. The main and
 Settings windows share the same entity; Settings mounts one retained
 `ScaleSection` entity in the global General/Appearance page only, so a card or
-live secondary scope cannot change the application scale.
+live secondary scope cannot change the application scale
+(`the_scale_section_is_not_mounted_for_a_card_target`).
 
 `scale_commands` are installed on the application registry created by the main
 window, `menu_entries()` are inserted into View, and the suggested chords are
@@ -112,7 +113,9 @@ and divider arithmetic stays tagged for phase 3; the framework's own
 
 `shared_layout` caches the plan against the scale revision and viewport width,
 and event handlers read that measured plan, so hit tests and the drawing use the
-same spans. A divider drag converts the logical delta with `baseline_length`
+same spans. A rescale keeps the selected source row by its stable id
+(`a_scale_change_keeps_the_selected_source_row`); scroll offset stays with the
+framework's scroll handle. A divider drag converts the logical delta with `baseline_length`
 before storing it; the tester drags at UI 150 %, asserts the stored width stays
 in baseline pixels, the drawn span is 1.5×, and a restart does not compound it.
 
@@ -193,7 +196,7 @@ separate pane, which is why the capture clicks General rather than a tab.
 
 ## Phase exit
 
-- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 156 passed, 0 failed,
+- `cargo +1.98.1 test --locked -p lotus-desktop --lib`: 158 passed, 0 failed,
   1 ignored.
 - `cargo +1.98.1 clippy --locked -p lotus-desktop --all-targets -- -D warnings`:
   pass.

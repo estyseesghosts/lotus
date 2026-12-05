@@ -1688,6 +1688,49 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// A card scope edits that card's saved overrides; the application-wide
+    /// scale section stays on the Global target only.
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn the_scale_section_is_not_mounted_for_a_card_target() {
+        use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
+        fn draw(cx: &mut VisualTestContext) {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let (main, main_cx) = app.add_window_view(LotusWindow::test_preview);
+        main_cx.simulate_resize(size(px(1280.), px(880.)));
+        draw(main_cx);
+        let (_settings, cx) = app.add_window_view(|window, cx| {
+            SettingsWindow::new(
+                main.downgrade(),
+                None,
+                true,
+                Target::Card("dev".into()),
+                window,
+                cx,
+            )
+        });
+        draw(cx);
+        let general = cx
+            .debug_bounds("preference-pane-general")
+            .expect("overview icon");
+        cx.simulate_click(general.center(), Modifiers::default());
+        draw(cx);
+        assert!(
+            cx.debug_bounds("scale-interface-percent").is_none(),
+            "a card target must not change the application scale"
+        );
+    }
+
     #[cfg(feature = "silvestris-ui")]
     #[test]
     fn appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows() {
