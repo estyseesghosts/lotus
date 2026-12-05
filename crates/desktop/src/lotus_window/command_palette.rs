@@ -267,7 +267,7 @@ impl LotusWindow {
             .border_color(theme.border)
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_secondary)
                     .child(format!(
                         "{} {} · {} · guest epoch {}",
@@ -279,7 +279,7 @@ impl LotusWindow {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_secondary)
                     .child(control),
             )
@@ -334,7 +334,7 @@ impl LotusWindow {
         form = form.when_some(status, |form, message| {
             form.child(
                 div()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_secondary)
                     .child(message.clone()),
             )
@@ -346,19 +346,28 @@ impl LotusWindow {
                 } else {
                     "Requires control of this host service."
                 };
-                form = form.child(div().text_xs().text_color(theme.warning).child(message));
+                form = form.child(
+                    div()
+                        .text_size(px(theme.small_size))
+                        .text_color(theme.warning)
+                        .child(message),
+                );
             }
             if let Some(feature) = prepared.command.required_feature() {
-                form = form.child(div().text_xs().child(format!("Worker feature · {feature}")));
+                form = form.child(
+                    div()
+                        .text_size(px(theme.small_size))
+                        .child(format!("Worker feature · {feature}")),
+                );
             }
             if state.preview || state.raw {
                 form = form.child(
                     div()
                         .id("palette-json-preview")
-                        .max_h(px(96.))
+                        .max_h(crate::ui_scale::ui_px(96.0, cx))
                         .overflow_scroll()
                         .font_family(theme.mono)
-                        .text_xs()
+                        .text_size(px(theme.mono_size))
                         .child(prepared.json.clone()),
                 );
             }
@@ -431,7 +440,7 @@ impl LotusWindow {
                 list = list.child(
                     div()
                         .pt_1()
-                        .text_xs()
+                        .text_size(px(theme.small_size))
                         .text_color(theme.text_secondary)
                         .child(op.group),
                 );
@@ -472,7 +481,11 @@ impl LotusWindow {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_sm().child(op.name.replace('_', " ")))
+                    .child(
+                        div()
+                            .text_size(px(theme.ui_size))
+                            .child(op.name.replace('_', " ")),
+                    )
                     .child(
                         small_button(theme, "palette-find", "Find command", Tone::Plain, true)
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -487,19 +500,19 @@ impl LotusWindow {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_secondary)
                     .child(format!("{} · {}", op.group, op.permission)),
             );
         if op.feature != "-" {
             form = form.child(
                 div()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .child(format!("Feature requirement · {}", op.feature)),
             );
         }
         if op.route == "external only" {
-            return form.child(div().text_xs().child(op.note));
+            return form.child(div().text_size(px(theme.small_size)).child(op.note));
         }
         for (index, (spec, field)) in op.fields.iter().zip(&state.fields).enumerate() {
             let label = format!(
@@ -511,7 +524,7 @@ impl LotusWindow {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .text_xs()
+                .text_size(px(theme.small_size))
                 .child(label.clone());
             if !spec.description.is_empty() {
                 row = row.child(

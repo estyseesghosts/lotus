@@ -244,7 +244,7 @@ impl LotusWindow {
             .flex_none()
             .gap_1()
             .p_2()
-            .text_xs()
+            .text_size(px(crate::theme::palette(cx).small_size))
             .child(
                 div()
                     .flex()

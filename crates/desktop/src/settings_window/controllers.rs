@@ -80,11 +80,15 @@ impl SettingsWindow {
 
     pub(super) fn render_controllers(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = &self.controllers;
-        let root = div().flex().flex_col().gap(px(6.0)).child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .child("Controller Assignments"),
-        );
+        let root = div()
+            .flex()
+            .flex_col()
+            .gap(crate::ui_scale::ui_px(6.0, cx))
+            .child(
+                div()
+                    .font_weight(crate::theme::palette(cx).heading_weight)
+                    .child("Controller Assignments"),
+            );
         let Some(listing) = &panel.devices else {
             return root.child("Controller routing is unavailable.");
         };

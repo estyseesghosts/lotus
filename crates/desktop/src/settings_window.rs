@@ -18,9 +18,9 @@ use std::sync::Arc;
 #[cfg(not(feature = "silvestris-ui"))]
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled,
-    WeakEntity, Window, WindowHandle,
+    div, px, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, WeakEntity, Window,
+    WindowHandle,
 };
 #[cfg(not(feature = "silvestris-ui"))]
 use gpui::{Stateful, StatefulInteractiveElement};
@@ -750,7 +750,7 @@ impl SettingsWindow {
             .overflow_y_scroll()
             .p_2()
             .gap(px(2.0))
-            .bg(theme.panel)
+            .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.border)
             .child(heading(theme, "SCOPE"));
@@ -1066,7 +1066,7 @@ impl SettingsWindow {
                             .child(
                                 div()
                                     .text_lg()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(format!("{} · {}", self.group.label(), self.target.title())),
                             )
                             .child(div().text_xs().text_color(theme.text_muted).child(note))
@@ -1263,7 +1263,7 @@ fn heading(theme: theme::Palette, text: &'static str) -> impl IntoElement {
         .pt_1()
         .pb_1()
         .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme.text_muted)
         .child(text)
 }
@@ -1289,9 +1289,9 @@ fn nav_item(
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
-        .hover(|style| style.bg(theme.surface_active))
-        .focus_visible(|style| style.border_color(theme.info))
-        .when(selected, |item| item.bg(theme.surface_active))
+        .hover(|style| style.bg(theme.action_hover))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
+        .when(selected, |item| item.bg(theme.action_pressed))
         .child(div().truncate().child(label))
         .when_some(detail, |item, detail| {
             item.child(
@@ -1323,8 +1323,8 @@ fn small_button(
         .border_1()
         .border_color(theme.border)
         .cursor_pointer()
-        .hover(|style| style.bg(theme.surface_active))
-        .focus_visible(|style| style.border_color(theme.info))
+        .hover(|style| style.bg(theme.action_hover))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
         .child(icon(glyph, 12.0, theme.text_secondary));
     with_tooltip(button, description)
 }
@@ -1344,8 +1344,8 @@ fn toggle(theme: theme::Palette, id: String, on: bool) -> Stateful<gpui::Div> {
         .border_1()
         .border_color(theme.border)
         .cursor_pointer()
-        .hover(|style| style.bg(theme.surface_active))
-        .focus_visible(|style| style.border_color(theme.info))
+        .hover(|style| style.bg(theme.action_hover))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
         .child(
             div()
                 .flex()
@@ -1505,6 +1505,7 @@ mod tests {
     #[cfg(feature = "silvestris-ui")]
     /// The section's callback is the only write path: it applies the framework
     /// value and stores the same value, including independent text modes.
+    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn scale_section_edits_persist_linked_and_independent_modes() {
         use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
@@ -1553,6 +1554,7 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows() {
         use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
@@ -1605,6 +1607,7 @@ mod tests {
             cx.update(|window, cx| {
                 assert_eq!(cx.theme().id, expected);
                 assert_eq!(main.read(cx).ui_theme(cx), expected);
+                #[cfg(feature = "silvestris-ui")]
                 assert_eq!(theme::palette(cx), theme::from_theme(cx.theme()));
                 assert_eq!(
                     window.focused(cx),

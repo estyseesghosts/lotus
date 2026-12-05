@@ -50,8 +50,8 @@ fn list(
                 let (id, text) = &rows[index];
                 let (id, select, weak) = (*id, select.clone(), weak.clone());
                 silvestris::controls::table::code_row((title, index), 26.0, cx)
-                    .when(Some(id) == selected, |row| row.bg(theme.surface_active))
-                    .hover(|row| row.bg(theme.surface_hover))
+                    .when(Some(id) == selected, |row| row.bg(theme.action_pressed))
+                    .hover(|row| row.bg(theme.action_hover))
                     .cursor_pointer()
                     .child(text.clone())
                     .on_click(move |_, _, cx| {
@@ -63,7 +63,7 @@ fn list(
             })
             .collect()
     })
-    .h(px(visible * 26.0))
+    .h(crate::ui_scale::ui_px(visible * 26.0, cx))
     .flex_none()
 }
 
@@ -82,7 +82,7 @@ impl LotusWindow {
             .min_h_0()
             .gap_2()
             .p_2()
-            .text_xs()
+            .text_size(px(crate::theme::palette(cx).small_size))
             .overflow_y_scroll()
             .child(format!("{} · epoch {}", target.id, target.epoch));
         if let Some((_, error)) = snapshot.and_then(|snapshot| snapshot.view.error.as_ref()) {
@@ -270,7 +270,7 @@ impl LotusWindow {
             body = body.child(
                 div()
                     .id("kernel-deadlock-raw")
-                    .max_h(px(120.0))
+                    .max_h(crate::ui_scale::ui_px(120.0, cx))
                     .overflow_y_scroll()
                     .font_family(theme::palette(cx).mono)
                     .child(inspection::json_preview(&data["wait_edges"], 16_384)),

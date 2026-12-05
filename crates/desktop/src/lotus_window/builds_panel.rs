@@ -17,7 +17,7 @@ impl LotusWindow {
             .overflow_y_scroll()
             .gap_2()
             .p_3()
-            .text_sm();
+            .text_size(px(crate::theme::palette(cx).ui_size));
         let Some(data) = data else {
             return content.into_any_element();
         };

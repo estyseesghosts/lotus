@@ -67,7 +67,12 @@ impl LotusWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = theme::palette(cx);
-        let content = div().flex().flex_col().gap_2().p_3().text_sm();
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .text_size(px(crate::theme::palette(cx).ui_size));
         let Some(target) = target else {
             return content
                 .child("Select a session to inspect")
@@ -101,7 +106,11 @@ impl LotusWindow {
         let busy =
             status.state == State::Changing || matches!(feedback, Some(GdbFeedback::Pending(_)));
         let mut content = content
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(state))
+            .child(
+                div()
+                    .font_weight(crate::theme::palette(cx).workspace_heading_weight)
+                    .child(state),
+            )
             .child(div().text_color(palette.text_secondary).child(backend));
         if !self.control {
             content = content.child("Host is read-only");

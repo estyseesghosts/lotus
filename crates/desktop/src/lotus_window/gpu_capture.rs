@@ -298,7 +298,7 @@ impl LotusWindow {
             .flex_col()
             .gap_2()
             .p_3()
-            .text_sm()
+            .text_size(px(crate::theme::palette(cx).ui_size))
             .child(
                 PopUpButton::new(
                     "gpu-capture-mode",
@@ -368,7 +368,7 @@ impl LotusWindow {
         if mode.takes_events() {
             body = body.child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(crate::theme::palette(cx).workspace_heading_weight)
                     .child("Pause on PICA events"),
             );
             for (index, name) in EVENTS.into_iter().enumerate() {
@@ -412,7 +412,7 @@ impl LotusWindow {
                         .py_2()
                         .border_t_1()
                         .border_color(palette.border)
-                        .text_sm()
+                        .text_size(px(crate::theme::palette(cx).ui_size))
                         .children(error)
                         .child(
                             div()
@@ -488,7 +488,7 @@ impl LotusWindow {
             .flex_col()
             .gap_1()
             .p_2()
-            .text_xs()
+            .text_size(px(crate::theme::palette(cx).small_size))
             .border_b_1()
             .border_color(palette.border)
             .child(

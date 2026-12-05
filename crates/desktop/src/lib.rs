@@ -38,6 +38,7 @@ mod toolbar_artwork;
 #[cfg(feature = "silvestris-ui")]
 pub mod ui_framework;
 pub mod ui_metrics;
+mod ui_scale;
 
 #[cfg(windows)]
 pub mod local_mcp;

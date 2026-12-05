@@ -96,7 +96,7 @@ impl LotusWindow {
                     let slot = silvestris::scaling::effective(cx).ui_length(STATUS_ART_SLOT);
                     icons
                         .read_with(cx, |view, cx| {
-                            view.shared_source_icon(theme::palette(cx), role, family, slot)
+                            view.shared_source_icon(theme::palette(cx), role, family, slot, cx)
                         })
                         .unwrap_or_else(|_| div().into_any_element())
                 },
@@ -192,6 +192,7 @@ impl LotusWindow {
         role: &str,
         family: ThemeFamily,
         slot: f32,
+        cx: &App,
     ) -> AnyElement {
         let summary = role
             .strip_prefix("state:")
@@ -203,12 +204,13 @@ impl LotusWindow {
                     theme,
                     summary,
                     matches!(summary.info.kind, SessionKind::Primary { .. }),
+                    cx,
                 )
                 .into_any_element()
             } else {
                 div()
-                    .size(px(8.))
-                    .rounded(px(2.))
+                    .size(crate::ui_scale::ui_px(8.0, cx))
+                    .rounded(crate::ui_scale::ui_px(2.0, cx))
                     .border_1()
                     .border_color(theme.border_strong)
                     .into_any_element()
@@ -474,12 +476,13 @@ impl LotusWindow {
         let theme = theme::palette(cx);
         let family = cx.theme().id.family;
         let art_slot = silvestris::scaling::effective(cx).ui_length(STATUS_ART_SLOT);
+        let icon_size = crate::ui_scale::ui_length(16.0, cx);
         let mut container = div()
             .debug_selector(|| format!("source-actions-{}", row.id))
             .flex()
             .items_center()
             .flex_none()
-            .gap(px(4.0))
+            .gap(crate::ui_scale::ui_px(4.0, cx))
             .children(
                 self.source_session(&row.id)
                     .and_then(|target| self.paired_controller_badge(&target.id, theme)),
@@ -499,7 +502,7 @@ impl LotusWindow {
                     Button::new(id, label)
                         .style(ButtonStyle::Push)
                         .size(ControlSize::Small)
-                        .icon(move |ink| action.icon.element(family, ink, 16.0))
+                        .icon(move |ink| action.icon.element(family, ink, icon_size))
                         .when(!self.has_confirmation(), |button| button.tooltip(label))
                         .on_click(click),
                 );

@@ -87,12 +87,17 @@ impl LotusWindow {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(6.))
+            .gap(crate::ui_scale::ui_px(8.0, cx))
+            .px(crate::ui_scale::ui_px(12.0, cx))
+            .py(crate::ui_scale::ui_px(6.0, cx))
             .bg(theme.error)
             .text_color(theme.primary_text)
-            .child(div().flex_1().text_size(px(12.)).child(message))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(crate::ui_scale::font_px(12.0, cx))
+                    .child(message),
+            )
             .child(
                 small_button(
                     theme,
@@ -175,7 +180,7 @@ impl LotusWindow {
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(crate::ui_scale::ui_px(8.0, cx))
             .child(
                 Button::new("idle-load", "Load Content…")
                     .disabled(
@@ -197,13 +202,29 @@ impl LotusWindow {
     pub(super) fn render_shared_disconnected(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme::palette(cx);
         div().id("lotus-disconnected").flex().flex_1().min_h_0().items_center().justify_center()
-            .child(div().flex().flex_col().items_center().gap(px(14.)).max_w(px(420.)).px(px(28.))
-                .child(gpui::img(LOTUS_ART.clone()).size(px(144.)).object_fit(gpui::ObjectFit::Contain))
-                .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Welcome to Lotus"))
-                .child(div().text_size(px(13.)).text_color(theme.text_secondary).text_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(crate::ui_scale::ui_px(14.0, cx))
+                    .max_w(crate::ui_scale::ui_px(420.0, cx))
+                    .px(crate::ui_scale::ui_px(28.0, cx))
+                    .child(
+                        gpui::img(LOTUS_ART.clone())
+                            .size(crate::ui_scale::ui_px(144.0, cx))
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .child(
+                        div()
+                            .text_size(crate::ui_scale::font_px(20.0, cx))
+                            .font_weight(theme.workspace_heading_weight)
+                            .child("Welcome to Lotus"),
+                    )
+                .child(div().text_size(crate::ui_scale::font_px(13.0, cx)).text_color(theme.text_secondary).text_center()
                     .child("Connect a host configuration to open your cards and run Nintendo 3DS sessions."))
                 .child(Button::new("empty-settings", "Open Settings").on_click(cx.listener(|view, _, _, cx| view.open_settings(crate::settings_window::Target::Global, cx))))
-                .child(div().text_size(px(11.)).text_color(theme.text_secondary).text_center()
+                .child(div().text_size(crate::ui_scale::font_px(11.0, cx)).text_color(theme.text_secondary).text_center()
                     .child(if self.startup_error.is_empty() { "Start Lotus with a host.json configuration to connect a workspace.".into() } else { format!("Could not connect: {}", self.startup_error) })))
             .into_any_element()
     }

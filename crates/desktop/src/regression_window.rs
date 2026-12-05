@@ -301,7 +301,7 @@ impl Render for RegressionWindow {
                     .p_4()
                     .child(
                         div()
-                            .w(px(255.))
+                            .w(crate::ui_scale::ui_px(255., cx))
                             .min_h_0()
                             .flex()
                             .flex_col()

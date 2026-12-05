@@ -120,7 +120,7 @@ impl LotusWindow {
             .min_h_0()
             .gap_2()
             .p_2()
-            .text_xs()
+            .text_size(px(crate::theme::palette(cx).small_size))
             .overflow_y_scroll()
             .child(format!("{} · epoch {}", target.id, target.epoch));
         if let Some((_, message)) = snapshot.and_then(|snapshot| snapshot.view.error.as_ref()) {

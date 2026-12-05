@@ -18,10 +18,10 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, px, relative, AnyElement, App, AppContext, ClickEvent, Context, Div, DragMoveEvent,
-    FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
-    Render, RenderImage, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    StyledImage, Window,
+    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
+    RenderImage, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage,
+    Window,
 };
 use lotus_session::supervisor::{HostConfig, SessionKind, SessionSummary};
 use lotus_session::workspace::{self, Axis, Layout, Operation, Snapshot, Viewport};
@@ -178,7 +178,7 @@ struct Metrics {
 }
 
 impl Metrics {
-    #[cfg(test)]
+    #[cfg(any(test, not(feature = "silvestris-ui")))]
     fn baseline() -> Self {
         Self {
             screen_gap: SCREEN_GAP,
@@ -188,7 +188,7 @@ impl Metrics {
             gauge_column: GAUGE_COLUMN,
             gauge_row: GAUGE_ROW,
             gauge_gap: GAUGE_GAP,
-            telemetry_details: shared_shell::TELEMETRY_DETAILS_HEIGHT,
+            telemetry_details: 64.0,
             split_grip: 32.0,
             gap: 8.0,
             detail_column: 120.0,
@@ -897,7 +897,7 @@ impl LotusWindow {
             .when(pane == Pane::Sessions, |edge| edge.right_0())
             .when(pane == Pane::Inspector, |edge| edge.left_0())
             .cursor_col_resize()
-            .hover(|style| style.bg(theme.surface_active))
+            .hover(|style| style.bg(theme.action_hover))
             .child(line)
             .on_mouse_down(
                 MouseButton::Left,
@@ -1579,7 +1579,7 @@ impl LotusWindow {
                     div()
                         .px_4()
                         .py_2()
-                        .text_xs()
+                        .text_size(px(theme.small_size))
                         .text_color(theme.text_muted)
                         .child("No sessions running."),
                 );
@@ -1615,7 +1615,7 @@ impl LotusWindow {
             .flex_none()
             .w(px(width))
             .h_full()
-            .bg(theme.panel)
+            .bg(theme.sidebar)
             .when(!cfg!(feature = "silvestris-ui"), |sidebar| {
                 sidebar.child(
                     div()
@@ -1634,8 +1634,8 @@ impl LotusWindow {
                                 .child(div().size(px(10.0)).rounded(px(2.0)).bg(theme.text))
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(theme.ui_size))
+                                        .font_weight(theme.workspace_heading_weight)
                                         .child("LOTUS"),
                                 ),
                         )
@@ -1663,7 +1663,7 @@ impl LotusWindow {
                     .pr_2()
                     .pt_3()
                     .pb_1()
-                    .child(section_label(theme, "SESSIONS"))
+                    .child(section_label(theme, "SESSIONS", cx))
                     .when(self.control, |row| {
                         row.child(
                             icon_button(theme, "new-session", Icon::Plus, "New session").on_click(
@@ -1713,7 +1713,7 @@ impl LotusWindow {
             .flex_none()
             .w(px(layout::SESSION_RAIL))
             .h_full()
-            .bg(theme.panel)
+            .bg(theme.sidebar)
             .child(
                 div()
                     .flex()
@@ -1786,12 +1786,12 @@ impl LotusWindow {
                         } else {
                             theme.border
                         })
-                        .when(selected, |chip| chip.bg(theme.surface_active))
+                        .when(selected, |chip| chip.bg(theme.action_pressed))
                         .when(depth == Depth::Nested, |chip| chip.border_dashed())
-                        .hover(|style| style.bg(theme.surface_hover))
-                        .focus_visible(|style| style.border_color(theme.info))
+                        .hover(|style| style.bg(theme.action_hover))
+                        .focus_visible(|style| style.border_color(theme.focus_ring))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(theme.small_size))
                         .text_color(theme.text_secondary)
                         .child(initial.to_string())
                         .child(
@@ -2169,7 +2169,7 @@ impl LotusWindow {
                     .child(
                         div()
                             .size_full()
-                            .rounded(px(8.0))
+                            .rounded(crate::ui_scale::ui_px(8.0, cx))
                             .border_2()
                             .border_color(theme.info)
                             .bg(theme.info.opacity(0.12)),
@@ -2207,7 +2207,7 @@ impl LotusWindow {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.0))
+                        .rounded(crate::ui_scale::ui_px(8.0, cx))
                         .border_2()
                         .border_color(theme.info)
                         .bg(theme.info.opacity(0.12))
@@ -2246,7 +2246,7 @@ impl LotusWindow {
             .child(
                 div()
                     .truncate()
-                    .text_sm()
+                    .text_size(px(theme.ui_size))
                     .text_color(if selected {
                         theme.text
                     } else {
@@ -2259,7 +2259,7 @@ impl LotusWindow {
                 div()
                     .flex_none()
                     .font_family(theme.mono)
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_muted)
                     .child(session_tree::short_id(&id)),
             );
@@ -2350,9 +2350,9 @@ impl LotusWindow {
             .pr_1()
             .rounded(px(6.0))
             .cursor_pointer()
-            .when(selected, |row| row.bg(theme.surface_active))
+            .when(selected, |row| row.bg(theme.action_pressed))
             .when(!selected, |row| {
-                row.hover(|style| style.bg(theme.surface_hover))
+                row.hover(|style| style.bg(theme.action_hover))
             })
             .when(depth == Depth::Nested, |row| {
                 row.child(
@@ -2365,13 +2365,13 @@ impl LotusWindow {
                         .bg(theme.border_strong),
                 )
             })
-            .child(state_dot(theme, summary, is_primary))
+            .child(state_dot(theme, summary, is_primary, cx))
             .child(name)
             .child(
                 div()
                     .flex_none()
                     .font_family(theme.mono)
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_muted)
                     .group_hover(group, |style| style.invisible())
                     .child(row_meta(summary)),
@@ -2411,7 +2411,7 @@ impl LotusWindow {
                 div()
                     .flex_1()
                     .truncate()
-                    .text_sm()
+                    .text_size(px(theme.ui_size))
                     .text_color(theme.text_muted)
                     .child(card.to_string()),
             )
@@ -2611,13 +2611,13 @@ impl LotusWindow {
             .py_2()
             .border_t_1()
             .border_color(theme.border)
-            .text_xs()
+            .text_size(px(theme.small_size))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section_label(theme, "CONTROLLERS"))
+                    .child(section_label(theme, "CONTROLLERS", cx))
                     .when(!listing.pads.is_empty(), |row| {
                         let label = if listing.identifying {
                             "Press a button…"
@@ -2654,13 +2654,18 @@ impl LotusWindow {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().size(px(6.0)).rounded_full().bg(if identified {
-                    theme.warning
-                } else if pad.session.is_some() {
-                    theme.success
-                } else {
-                    theme.border_strong
-                }))
+                .child(
+                    div()
+                        .size(crate::ui_scale::ui_px(6.0, cx))
+                        .rounded_full()
+                        .bg(if identified {
+                            theme.warning
+                        } else if pad.session.is_some() {
+                            theme.success
+                        } else {
+                            theme.border_strong
+                        }),
+                )
                 .child(
                     div()
                         .flex()
@@ -2737,14 +2742,19 @@ impl LotusWindow {
             .py_2()
             .border_t_1()
             .border_color(theme.border)
-            .text_xs()
+            .text_size(px(theme.small_size))
             .text_color(theme.text_muted)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().size(px(6.0)).rounded_full().bg(colour))
+                    .child(
+                        div()
+                            .size(crate::ui_scale::ui_px(6.0, cx))
+                            .rounded_full()
+                            .bg(colour),
+                    )
                     .child(div().flex_1().truncate().child(text))
                     .child(div().font_family(theme.mono).child(slots))
                     .child(self.preferences_button(cx)),
@@ -2783,7 +2793,7 @@ impl LotusWindow {
         let Some(summary) = self.selected_summary() else {
             return bar.child(
                 div()
-                    .text_sm()
+                    .text_size(px(theme.ui_size))
                     .text_color(theme.text_muted)
                     .child("No session selected"),
             );
@@ -2819,8 +2829,8 @@ impl LotusWindow {
                 .flex_shrink_1()
                 .min_w(px(48.0))
                 .truncate()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(theme.ui_size))
+                .font_weight(theme.medium_weight)
                 .child(label.clone()),
             format!("{label}\n{kind_label} · {detail}"),
         ));
@@ -2839,7 +2849,7 @@ impl LotusWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(detail),
@@ -2856,7 +2866,7 @@ impl LotusWindow {
             bar = bar.child(
                 div()
                     .flex_none()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_muted)
                     .child(text),
             );
@@ -2983,7 +2993,7 @@ impl LotusWindow {
             with_tooltip(
                 icon_tool(theme, "zoom", Icon::Zoom).child(
                     div()
-                        .text_xs()
+                        .text_size(px(theme.small_size))
                         .font_family(theme.mono)
                         .child(self.zoom.label()),
                 ),
@@ -3120,7 +3130,7 @@ impl LotusWindow {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_muted)
                     .child("None configured for this host."),
             );
@@ -3291,7 +3301,7 @@ impl LotusWindow {
                         .w(px(320.0))
                         .mt_2()
                         .p_1()
-                        .rounded(px(8.0))
+                        .rounded(crate::ui_scale::ui_px(8.0, cx))
                         .border_1()
                         .border_color(theme.border)
                         .child(self.asset_list(Some(session.clone()), cx))
@@ -3449,7 +3459,7 @@ impl LotusWindow {
             .when(!vertical, |divider| {
                 divider.w(px(metrics.tile_gap)).cursor_col_resize()
             })
-            .hover(|style| style.bg(theme.surface_hover))
+            .hover(|style| style.bg(theme.action_hover))
             .child(
                 div()
                     .rounded(px(1.0))
@@ -3523,7 +3533,7 @@ impl LotusWindow {
                     true,
                     panel.label(),
                 )
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                     view.choose_inspection(panel);
                     view.persist_inspection_panel(cx);
                 })),
@@ -3544,7 +3554,7 @@ impl LotusWindow {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(theme.medium_weight)
                     .child(format!("Inspecting {label}")),
             )
             .child(
@@ -3603,7 +3613,7 @@ impl LotusWindow {
             .when(left, |edge| edge.right_0())
             .when(!left, |edge| edge.left_0())
             .cursor_col_resize()
-            .hover(|style| style.bg(theme.surface_active))
+            .hover(|style| style.bg(theme.action_hover))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseDownEvent, _, cx| {
@@ -3633,7 +3643,7 @@ impl LotusWindow {
             .w(px(width))
             .flex()
             .flex_col()
-            .bg(theme.panel)
+            .bg(theme.inspector)
             .border_1()
             .border_color(theme.border_strong)
             .shadow_lg()
@@ -3657,6 +3667,8 @@ impl LotusWindow {
         tile: TilePlan,
         #[cfg(feature = "silvestris-ui")] cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(not(feature = "silvestris-ui"))]
+        let metrics = Metrics::baseline();
         let summary = self.sessions.iter().find(|s| s.info.id == session);
         let mut items = Vec::new();
         match summary {
@@ -4256,11 +4268,7 @@ impl LotusWindow {
     #[cfg(not(feature = "silvestris-ui"))]
     fn render_inspector_rail(&self, plan: &Plan, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
-        let open = if cfg!(feature = "silvestris-ui") {
-            self.preferences.values.inspector_open
-        } else {
-            plan.inspector.is_some()
-        };
+        let open = plan.inspector.is_some();
         let squeezed = plan.squeezed == Some(Pane::Inspector);
         let mut views = div()
             .id("inspector-views")
@@ -4381,7 +4389,7 @@ impl LotusWindow {
             .flex_none()
             .w(px(layout::INSPECTOR_RAIL))
             .h_full()
-            .bg(theme.panel)
+            .bg(theme.inspector)
             .border_l_1()
             .border_color(theme.border)
             .child(
@@ -4445,7 +4453,7 @@ impl LotusWindow {
                     panel.label(),
                     if current { "shown" } else { "" },
                 )
-                .when(current, |item| item.bg(theme.surface_active))
+                .when(current, |item| item.bg(theme.action_pressed))
                 .on_click(
                     cx.listener(move |view, _: &ClickEvent, _, cx| view.show_panel(panel, cx)),
                 ),
@@ -4570,18 +4578,16 @@ impl LotusWindow {
                 .child(icon(current.icon(), 16.0, theme.text))
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(theme.ui_size))
+                        .font_weight(theme.medium_weight)
                         .flex_none()
                         .child(current.label()),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(section_label(theme, current.group())),
-                )
+                .child(div().flex_1().min_w_0().truncate().child(section_label(
+                    theme,
+                    current.group(),
+                    cx,
+                )))
                 .into_any_element()
         }
     }
@@ -4603,7 +4609,7 @@ impl LotusWindow {
             .flex_none()
             .w(px(width))
             .h_full()
-            .bg(theme.panel)
+            .bg(theme.inspector)
             .child(
                 div()
                     .flex()
@@ -4740,7 +4746,7 @@ impl LotusWindow {
                 .px_2()
                 .py_1()
                 .gap_2()
-                .text_xs()
+                .text_size(px(theme.small_size))
                 .text_color(theme.text_secondary)
                 .child(div().min_w_0().child(message));
             if matches!(request.status, DebugStatus::Running) {
@@ -4934,7 +4940,7 @@ impl LotusWindow {
                 .child(
                     div()
                         .p_3()
-                        .text_sm()
+                        .text_size(px(theme.ui_size))
                         .text_color(theme.text_secondary)
                         .child(status),
                 )
@@ -4953,7 +4959,7 @@ impl LotusWindow {
                 div()
                     .px_2()
                     .pt_2()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(view.source.clone()),
@@ -4965,14 +4971,14 @@ impl LotusWindow {
                     .justify_between()
                     .px_2()
                     .pb_1()
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .child(format!("{} rows · {} lost", view.rows.len(), view.lost)),
             );
         if let Some(image) = &self.surface_image {
             panel = panel.child(
                 gpui::img(image.clone())
                     .w_full()
-                    .h(px(180.0))
+                    .h(crate::ui_scale::ui_px(180.0, cx))
                     .object_fit(gpui::ObjectFit::Contain),
             );
         }
@@ -5030,12 +5036,12 @@ impl LotusWindow {
                                     .items_center()
                                     .overflow_hidden()
                                     .font_family(theme.mono)
-                                    .text_xs()
+                                    .text_size(px(theme.small_size))
                             };
                             let line = with_tooltip(
                                 line.when(
                                     current == Panel::Cpu && matches!(row.lane, "PC" | "Line"),
-                                    |line| line.bg(theme.surface_active),
+                                    |line| line.bg(theme.action_pressed),
                                 )
                                 .when(show_lane, |line| {
                                     line.child(
@@ -5065,7 +5071,7 @@ impl LotusWindow {
                                 return line
                                     .debug_selector(move || format!("instruction-{address:08x}"))
                                     .cursor_pointer()
-                                    .hover(|style| style.bg(theme.surface_hover))
+                                    .hover(|style| style.bg(theme.action_hover))
                                     .on_click(move |_, _, cx| {
                                         let _ = weak.update(cx, |view, cx| {
                                             view.jump_to_breakpoint(&target, address, length, cx);
@@ -5106,7 +5112,7 @@ impl LotusWindow {
                             line.when_some(action, |element, command| {
                                 element
                                     .cursor_pointer()
-                                    .hover(|style| style.bg(theme.surface_hover))
+                                    .hover(|style| style.bg(theme.action_hover))
                                     .on_click(move |_, window, cx| {
                                         let _ = weak.update(cx, |view, cx| {
                                             #[cfg(feature = "silvestris-ui")]
@@ -5178,7 +5184,7 @@ impl LotusWindow {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .text_xs()
+            .text_size(px(theme.small_size))
             .child(div().py_1().text_color(theme.text_secondary).child(format!(
                 "{} draws · {} lost",
                 draws.len(),
@@ -5187,7 +5193,7 @@ impl LotusWindow {
             .child(
                 div()
                     .id("gpu-draw-columns")
-                    .h(px(24.0))
+                    .h(crate::ui_scale::ui_px(24.0, cx))
                     .flex_none()
                     .text_color(theme.text_secondary)
                     .child(columns(
@@ -5209,10 +5215,10 @@ impl LotusWindow {
                                 .flex()
                                 .items_center()
                                 .font_family(theme.mono)
-                                .text_xs()
+                                .text_size(px(theme.small_size))
                                 .cursor_pointer()
                                 .when(selected != Some(draw), |row| {
-                                    row.hover(|style| style.bg(theme.surface_hover))
+                                    row.hover(|style| style.bg(theme.action_hover))
                                 })
                                 .child(
                                     columns([
@@ -5226,7 +5232,7 @@ impl LotusWindow {
                                         header.status().into(),
                                     ])
                                     .when(selected == Some(draw), |cells| {
-                                        cells.bg(theme.surface_active)
+                                        cells.bg(theme.action_pressed)
                                     }),
                                 )
                                 .on_click(move |_, _, cx| {
@@ -5268,7 +5274,7 @@ impl LotusWindow {
             .gap_1()
             .px_2()
             .py_1()
-            .text_xs()
+            .text_size(px(theme.small_size))
             .child(baseline.map_or_else(
                 || "Compare captured draws".into(),
                 |a| format!("A · draw {}", a.draw),
@@ -5329,7 +5335,7 @@ impl LotusWindow {
             return None;
         }
         let theme = theme::palette(cx);
-        let mut rows = div().px_2().py_1().text_xs();
+        let mut rows = div().px_2().py_1().text_size(px(theme.small_size));
         for texture in &capture.draw_textures {
             let mut row = div()
                 .flex()
@@ -5378,7 +5384,7 @@ impl LotusWindow {
                     .justify_between()
                     .gap_3()
                     .h(px(20.0))
-                    .text_xs()
+                    .text_size(px(theme.small_size))
                     .child(div().font_family(theme.mono).child(key))
                     .child(div().text_color(theme.text_muted).child(action)),
             );
@@ -5476,7 +5482,7 @@ impl LotusWindow {
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(theme.error)
-                .text_sm()
+                .text_size(px(theme.ui_size))
                 .child(div().size(px(6.0)).rounded_full().bg(theme.error))
                 .child(div().flex_1().child(self.error.clone()))
                 .child(dismiss)
@@ -5563,6 +5569,7 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(feature = "silvestris-ui")]
         let metrics = Metrics::resolve(cx);
         #[cfg(not(feature = "silvestris-ui"))]
         let mode = layout::gauge_mode(plan.main, viewport_height, self.gauges_expanded);
@@ -5693,7 +5700,8 @@ impl Render for LotusWindow {
             .flex()
             .size_full()
             .overflow_hidden()
-            .bg(theme.window)
+            // The workspace under the window chrome is the content surface.
+            .bg(theme.content)
             .text_color(theme.text)
             .font_family(theme.font)
             .text_size(px(theme.ui_size))
@@ -6040,11 +6048,16 @@ fn state_colour(theme: theme::Palette, summary: &SessionSummary) -> Rgba {
 }
 
 /// Square dot for primaries, round for secondaries: shape, not only colour.
-fn state_dot(theme: theme::Palette, summary: &SessionSummary, primary: bool) -> impl IntoElement {
+fn state_dot(
+    theme: theme::Palette,
+    summary: &SessionSummary,
+    primary: bool,
+    cx: &App,
+) -> impl IntoElement {
     div()
         .flex_none()
-        .size(px(8.0))
-        .rounded(px(if primary { 2.0 } else { 4.0 }))
+        .size(crate::ui_scale::ui_px(8.0, cx))
+        .rounded(crate::ui_scale::ui_px(if primary { 2.0 } else { 4.0 }, cx))
         .bg(state_colour(theme, summary))
 }
 
@@ -6053,10 +6066,10 @@ fn row_meta(summary: &SessionSummary) -> String {
     session_tree::session_detail(summary)
 }
 
-fn section_label(theme: theme::Palette, text: &'static str) -> impl IntoElement {
+fn section_label(theme: theme::Palette, text: &'static str, cx: &App) -> impl IntoElement {
     div()
-        .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(crate::ui_scale::font_px(10.5, cx))
+        .font_weight(theme.medium_weight)
         .text_color(theme.text_muted)
         .child(text)
 }
@@ -6070,7 +6083,7 @@ fn badge(text: &'static str, colour: Rgba) -> impl IntoElement {
         .border_1()
         .border_color(colour)
         .text_size(px(10.0))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(colour)
         .child(text)
 }
@@ -6103,10 +6116,10 @@ fn control(
         .gap_1()
         .h(px(height))
         .rounded(px(6.0))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(theme.medium_weight)
         .whitespace_nowrap()
         .text_color(tone_colour(theme, tone))
-        .focus_visible(|style| style.border_color(theme.info));
+        .focus_visible(|style| style.border_color(theme.focus_ring));
     let base = match tone {
         Tone::Primary => base
             .bg(theme.primary_fill)
@@ -6118,7 +6131,7 @@ fn control(
         base.cursor_pointer().hover(move |style| match tone {
             Tone::Primary => style.opacity(0.88),
             Tone::Plain | Tone::Danger => style
-                .bg(theme.surface_hover)
+                .bg(theme.action_hover)
                 .border_color(theme.border_strong),
         })
     } else {
@@ -6150,7 +6163,7 @@ fn button(
 ) -> Stateful<Div> {
     control(theme, id, tone, enabled, 30.0)
         .px_3()
-        .text_sm()
+        .text_size(px(theme.ui_size))
         .child(label)
 }
 
@@ -6192,7 +6205,7 @@ fn small_button(
 ) -> Stateful<Div> {
     control(theme, id, tone, enabled, 26.0)
         .px_2()
-        .text_xs()
+        .text_size(px(theme.small_size))
         .child(label)
 }
 
@@ -6255,7 +6268,7 @@ fn rail_button(
         .rounded(px(6.0))
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(|style| style.border_color(theme.info))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
         .child(icon(
             glyph,
             16.0,
@@ -6266,7 +6279,7 @@ fn rail_button(
             },
         ))
         .when(current, |button| {
-            button.bg(theme.surface_active).child(
+            button.bg(theme.action_pressed).child(
                 div()
                     .absolute()
                     .left(px(-5.0))
@@ -6280,7 +6293,7 @@ fn rail_button(
         .when(enabled, |button| {
             button
                 .cursor_pointer()
-                .hover(|style| style.bg(theme.surface_hover))
+                .hover(|style| style.bg(theme.action_hover))
         })
         .when(!enabled, |button| button.opacity(0.4));
     with_tooltip(button, description)
@@ -6299,11 +6312,11 @@ impl Render for DragGhost {
             .px_2()
             .py_1()
             .rounded(px(4.0))
-            .bg(theme.panel)
+            .bg(theme.window)
             .border_1()
             .border_color(theme.info)
             .font_family(theme.font)
-            .text_xs()
+            .text_size(px(theme.small_size))
             .text_color(theme.text)
             .child(self.0.clone())
     }
@@ -6322,11 +6335,11 @@ impl Render for Tooltip {
             .px_2()
             .py_1()
             .rounded(px(4.0))
-            .bg(theme.panel)
+            .bg(theme.window)
             .border_1()
             .border_color(theme.border_strong)
             .font_family(theme.font)
-            .text_xs()
+            .text_size(px(theme.small_size))
             .text_color(theme.text)
             .child(self.0.clone())
     }
@@ -6377,8 +6390,8 @@ fn icon_button(
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
-        .hover(|style| style.bg(theme.surface_active))
-        .focus_visible(|style| style.border_color(theme.info))
+        .hover(|style| style.bg(theme.action_hover))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
         .child(icon(glyph, 14.0, theme.text_secondary));
     with_tooltip(button, description)
 }
@@ -6392,7 +6405,7 @@ fn popover(theme: theme::Palette, id: &'static str) -> Stateful<Div> {
         .flex_col()
         .p_1()
         .rounded(px(8.0))
-        .bg(theme.panel)
+        .bg(theme.window)
         .border_1()
         .border_color(theme.border_strong)
         .shadow_lg()
@@ -6401,7 +6414,13 @@ fn popover(theme: theme::Palette, id: &'static str) -> Stateful<Div> {
 
 #[cfg(not(feature = "silvestris-ui"))]
 fn menu_heading(theme: theme::Palette, text: &'static str) -> impl IntoElement {
-    div().px_2().pt_2().pb_1().child(section_label(theme, text))
+    div().px_2().pt_2().pb_1().child(
+        div()
+            .text_size(px(10.5))
+            .font_weight(theme.medium_weight)
+            .text_color(theme.text_muted)
+            .child(text),
+    )
 }
 
 #[cfg(not(feature = "silvestris-ui"))]
@@ -6424,13 +6443,13 @@ fn menu_item(
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
-        .hover(|style| style.bg(theme.surface_active))
-        .focus_visible(|style| style.border_color(theme.info))
+        .hover(|style| style.bg(theme.action_hover))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
         .child(div().truncate().child(label.into()))
         .child(
             div()
                 .flex_none()
-                .text_xs()
+                .text_size(px(theme.small_size))
                 .text_color(theme.text_muted)
                 .child(detail.into()),
         )
@@ -6456,7 +6475,7 @@ fn checkbox_item(
         .rounded(px(5.0))
         .border_1()
         .border_color(gpui::transparent_black())
-        .focus_visible(|style| style.border_color(theme.info))
+        .focus_visible(|style| style.border_color(theme.focus_ring))
         .child(
             div()
                 .flex()
@@ -6475,7 +6494,7 @@ fn checkbox_item(
     if enabled {
         item = item
             .cursor_pointer()
-            .hover(|style| style.bg(theme.surface_active));
+            .hover(|style| style.bg(theme.action_hover));
     } else {
         item = item.opacity(0.4);
     }
@@ -6503,15 +6522,15 @@ fn empty_state(theme: theme::Palette, title: &'static str, body: String) -> Div 
         .p_6()
         .child(
             div()
-                .text_base()
-                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(theme.ui_size))
+                .font_weight(theme.medium_weight)
                 .child(title),
         )
         .child(
             div()
                 .max_w(px(420.0))
                 .text_center()
-                .text_sm()
+                .text_size(px(theme.ui_size))
                 .text_color(theme.text_muted)
                 .child(body),
         )
@@ -6582,6 +6601,7 @@ mod tests {
     /// UI 150%, font 100%, device scale 1.25: authored geometry grows once,
     /// explicit typography does not follow the interface, and the bottom
     /// screen still maps to 320 x 240 guest coordinates.
+    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn ui_and_font_scale_are_independent_and_guest_geometry_is_absolute() {
         use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};

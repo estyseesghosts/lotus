@@ -317,7 +317,7 @@ impl Render for InvestigationWindow {
                     .p_4()
                     .child(
                         div()
-                            .w(px(220.))
+                            .w(crate::ui_scale::ui_px(220., cx))
                             .min_h_0()
                             .flex()
                             .flex_col()

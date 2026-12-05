@@ -82,14 +82,14 @@ fn category_artwork(group: Group, cx: &gpui::App) -> AnyElement {
 
     let theme = cx.theme().clone();
     let state = PictorialState::normal();
-    let slot = px(prefs::ICON_SIZE);
+    let slot = crate::ui_scale::ui_px(prefs::ICON_SIZE, cx);
     let geist = |pictogram: GeistPictogram| {
         div()
             .size(slot)
             .flex()
             .items_center()
             .justify_center()
-            .child(pictogram.themed_element(16.0, state, &theme))
+            .child(pictogram.themed_element(crate::ui_scale::ui_length(16.0, cx), state, &theme))
             .into_any_element()
     };
     match group {
@@ -298,8 +298,8 @@ impl SettingsWindow {
         div()
             .flex()
             .items_center()
-            .gap(px(prefs::CONTROL_GAP))
-            .text_size(px(cx.theme().type_.size_small))
+            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
+            .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
             .child("Settings for:")
             .child(
                 PopUpButton::new("settings-scope", "Settings for", items)
@@ -363,7 +363,7 @@ impl SettingsWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(16.0));
+            .p(crate::ui_scale::ui_px(16.0, cx));
         if rows.is_empty() {
             results = results.child(
                 div()
@@ -375,8 +375,8 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(12.0))
-                    .py(px(5.0))
+                    .gap(crate::ui_scale::ui_px(12.0, cx))
+                    .py(crate::ui_scale::ui_px(5.0, cx))
                     .child(
                         Button::new(
                             SharedString::from(format!("find-{}", setting.key)),
@@ -393,7 +393,7 @@ impl SettingsWindow {
                     )
                     .child(
                         div()
-                            .text_size(px(theme.type_.size_small))
+                            .text_size(crate::ui_scale::font_px(theme.type_.size_small, cx))
                             .text_color(silvestris::convert::hsla(theme.colors.text_secondary))
                             .child(format!("{} · {}", setting.group.label(), setting.subgroup)),
                     )
@@ -421,11 +421,15 @@ impl SettingsWindow {
         let header = div()
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .px(px(12.0))
-            .py(px(6.0))
+            .gap(crate::ui_scale::ui_px(12.0, cx))
+            .px(crate::ui_scale::ui_px(12.0, cx))
+            .py(crate::ui_scale::ui_px(6.0, cx))
             .child(self.scope_popup(cx))
-            .child(div().w(px(166.0)).child(search.clone()));
+            .child(
+                div()
+                    .w(crate::ui_scale::ui_px(166.0, cx))
+                    .child(search.clone()),
+            );
         let content = if query.is_empty() {
             host.clone().into_any_element()
         } else {
@@ -454,8 +458,8 @@ impl SettingsWindow {
                     .when(matches!(self.target, Target::Card(_)), |root| {
                         root.child(
                             div()
-                                .px(px(16.0))
-                                .py(px(8.0))
+                                .px(crate::ui_scale::ui_px(16.0, cx))
+                                .py(crate::ui_scale::ui_px(8.0, cx))
                                 .child(self.card_reset_control(cx)),
                         )
                     })
@@ -515,7 +519,7 @@ impl SettingsWindow {
         let mut body = div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(crate::ui_scale::ui_px(12.0, cx))
             .children(self.status_notes(group, cx));
         if group == Group::General && self.target == Target::Global {
             body = body.child(Form::new(LABEL_WIDTH).rows(self.appearance_rows(cx)));
@@ -545,9 +549,9 @@ impl SettingsWindow {
                 current = Some(descriptor.subgroup);
                 body = body.child(
                     div()
-                        .pt(px(4.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(theme.type_.size_small))
+                        .pt(crate::ui_scale::ui_px(4.0, cx))
+                        .font_weight(theme::palette(cx).heading_weight)
+                        .text_size(crate::ui_scale::font_px(theme.type_.size_small, cx))
                         .child(subgroup_label(descriptor.subgroup)),
                 );
             }
@@ -611,7 +615,7 @@ impl SettingsWindow {
         let theme = cx.theme().clone();
         let note = |text: String, color| {
             div()
-                .text_size(px(theme.type_.size_small))
+                .text_size(crate::ui_scale::font_px(theme.type_.size_small, cx))
                 .text_color(silvestris::convert::hsla(color))
                 .child(text)
                 .into_any_element()
@@ -700,7 +704,7 @@ impl SettingsWindow {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(prefs::CONTROL_GAP))
+            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
             .when(!confirm, |row| {
                 row.child(
                     Button::new("reset-card-overrides", "Reset Card Overrides…")
@@ -836,7 +840,7 @@ impl SettingsWindow {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(prefs::CONTROL_GAP));
+            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx));
         let mut labelled = true;
         match &descriptor.kind {
             _ if key == "lotus.input.preset" => {
@@ -932,27 +936,31 @@ impl SettingsWindow {
                         Value::from((next * 1e4).round() / 1e4)
                     }
                 };
-                control = control.child(div().w(px(80.0)).child(field)).child(
-                    Stepper::new(
-                        SharedString::from(format!("stepper-{key}")),
-                        descriptor.label.clone(),
-                    )
-                    .limits(
-                        enabled && min.is_none_or(|m| current > m),
-                        enabled && max.is_none_or(|m| current < m),
-                    )
-                    .on_step(cx.listener(move |view, dir: &i32, _, cx| {
-                        let next = ((current + *dir as f64 * step) / step).round() * step;
-                        view.write(descriptor, Some(clamp(next)), cx);
-                    })),
-                );
+                control = control
+                    .child(div().w(crate::ui_scale::ui_px(80.0, cx)).child(field))
+                    .child(
+                        Stepper::new(
+                            SharedString::from(format!("stepper-{key}")),
+                            descriptor.label.clone(),
+                        )
+                        .limits(
+                            enabled && min.is_none_or(|m| current > m),
+                            enabled && max.is_none_or(|m| current < m),
+                        )
+                        .on_step(cx.listener(
+                            move |view, dir: &i32, _, cx| {
+                                let next = ((current + *dir as f64 * step) / step).round() * step;
+                                view.write(descriptor, Some(clamp(next)), cx);
+                            },
+                        )),
+                    );
             }
             Kind::Bindings { .. } => {
                 control = control.child(self.render_binding(descriptor, enabled, cx));
             }
             Kind::String { .. } | Kind::Json { .. } => {
                 let field = self.value_field(descriptor, &value, enabled, window, cx);
-                control = control.child(div().w(px(260.0)).child(field));
+                control = control.child(div().w(crate::ui_scale::ui_px(260.0, cx)).child(field));
             }
             _ => {
                 control = control.child(div().child(display(&value)));
@@ -1021,7 +1029,7 @@ impl SettingsWindow {
                     div()
                         .id(SharedString::from(error_id.clone()))
                         .debug_selector(move || error_id.clone())
-                        .text_size(px(cx.theme().type_.size_small))
+                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
                         .text_color(silvestris::convert::hsla(cx.theme().colors.error))
                         .child(error.clone()),
                 );

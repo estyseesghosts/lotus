@@ -446,7 +446,7 @@ impl LotusWindow {
             .gap_1()
             .px_2()
             .py_1()
-            .text_xs()
+            .text_size(px(crate::theme::palette(cx).small_size))
             .child(toolbar)
             .child(format!(
                 "{} breakpoints{}",
@@ -481,7 +481,7 @@ impl LotusWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .text_xs();
+            .text_size(px(crate::theme::palette(cx).small_size));
         for entry in &list.breakpoints {
             let id = entry.id;
             let target = target.clone();
@@ -503,9 +503,9 @@ impl LotusWindow {
                     .font_family(palette.mono)
                     .cursor_pointer()
                     .when(selected.is_some_and(|entry| entry.id == id), |row| {
-                        row.bg(palette.surface_active)
+                        row.bg(palette.action_pressed)
                     })
-                    .hover(|row| row.bg(palette.surface_hover))
+                    .hover(|row| row.bg(palette.action_hover))
                     .child(label)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if view.inspection_target().as_ref() == Some(&target) {
@@ -547,7 +547,7 @@ impl LotusWindow {
             .gap_2()
             .px_3()
             .py_2()
-            .text_sm();
+            .text_size(px(crate::theme::palette(cx).ui_size));
         let submit = match form {
             Form::Add {
                 kind,
@@ -703,7 +703,7 @@ impl LotusWindow {
                     panel.child(
                         div()
                             .px_2()
-                            .text_xs()
+                            .text_size(px(crate::theme::palette(cx).small_size))
                             .text_color(palette.text_secondary)
                             .child(message),
                     )

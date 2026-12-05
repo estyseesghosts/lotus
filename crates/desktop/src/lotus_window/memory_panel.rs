@@ -207,7 +207,7 @@ impl LotusWindow {
                                     region.process, address, region.length, region.permissions
                                 ))
                                 .cursor_pointer()
-                                .hover(|row| row.bg(theme.surface_hover))
+                                .hover(|row| row.bg(theme.action_hover))
                                 .on_click(move |_, _, cx| {
                                     let _ = weak.update(cx, |view, cx| {
                                         view.jump_to_memory(&target, Some(address), cx);
@@ -253,7 +253,7 @@ impl LotusWindow {
                             )
                             .child(
                                 div()
-                                    .w(px(68.0))
+                                    .w(crate::ui_scale::ui_px(68.0, cx))
                                     .flex_none()
                                     .child(format!("{address:08X}")),
                             );
@@ -264,13 +264,13 @@ impl LotusWindow {
                                     div()
                                         .id(("memory-byte", column))
                                         .debug_selector(move || format!("memory-byte-{cell:08x}"))
-                                        .w(px(19.0))
+                                        .w(crate::ui_scale::ui_px(19.0, cx))
                                         .flex_none()
                                         .text_center()
                                         .when(cursor == cell, |cell| {
-                                            cell.bg(palette.surface_active)
+                                            cell.bg(palette.action_pressed)
                                         })
-                                        .hover(|cell| cell.bg(palette.surface_hover))
+                                        .hover(|cell| cell.bg(palette.action_hover))
                                         .cursor_pointer()
                                         .child(format!("{byte:02X}"))
                                         .on_click(move |_, _, cx| {
@@ -419,7 +419,7 @@ impl LotusWindow {
             .min_h_0()
             .p_2()
             .gap_1()
-            .text_xs()
+            .text_size(px(crate::theme::palette(cx).small_size))
             .child(format!("{} · epoch {}", target.id, target.epoch))
             .child(toolbar);
         if let Some(form) = state

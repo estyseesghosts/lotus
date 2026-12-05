@@ -9,9 +9,18 @@ use gpui::{App, Rgba};
 pub struct Palette {
     pub canvas: Rgba,
     pub window: Rgba,
-    pub panel: Rgba,
-    pub surface_hover: Rgba,
-    pub surface_active: Rgba,
+    /// Source-list surface.
+    pub sidebar: Rgba,
+    /// Inspector surface; Aqua maps it to the window, Geist may separate it.
+    pub inspector: Rgba,
+    /// Document and list surfaces that are neither sidebar nor inspector.
+    pub content: Rgba,
+    /// Pointer-hover material for interactive rows and cells.
+    pub action_hover: Rgba,
+    /// Pressed or selected material for those rows.
+    pub action_pressed: Rgba,
+    /// Custom focus rings; Silvestris controls resolve their own.
+    pub focus_ring: Rgba,
     pub border: Rgba,
     pub border_strong: Rgba,
     pub text: Rgba,
@@ -33,6 +42,11 @@ pub struct Palette {
     /// Gauge figure and its absolute line height.
     pub figure_size: f32,
     pub figure_line: f32,
+    /// Resolved faces for headings, table headers and medium actions.
+    pub heading_weight: gpui::FontWeight,
+    pub workspace_heading_weight: gpui::FontWeight,
+    pub table_header_weight: gpui::FontWeight,
+    pub medium_weight: gpui::FontWeight,
     pub font: &'static str,
     pub mono: &'static str,
 }
@@ -44,9 +58,12 @@ pub fn legacy() -> Palette {
     Palette {
         canvas: rgb(0x000000),
         window: rgb(0x000000),
-        panel: rgb(0x1a1a1a),
-        surface_hover: rgb(0x1f1f1f),
-        surface_active: rgb(0x292929),
+        sidebar: rgb(0x1a1a1a),
+        inspector: rgb(0x1a1a1a),
+        content: rgb(0x1a1a1a),
+        action_hover: rgb(0x1f1f1f),
+        action_pressed: rgb(0x292929),
+        focus_ring: rgb(0x0095ff),
         border: rgb(0x2e2e2e),
         border_strong: rgb(0x454545),
         text: rgb(0xededed),
@@ -64,6 +81,10 @@ pub fn legacy() -> Palette {
         mono_size: 12.,
         figure_size: 20.,
         figure_line: 24.,
+        heading_weight: gpui::FontWeight::BOLD,
+        workspace_heading_weight: gpui::FontWeight::SEMIBOLD,
+        table_header_weight: gpui::FontWeight::NORMAL,
+        medium_weight: gpui::FontWeight::MEDIUM,
         font: "Segoe UI",
         mono: "Consolas",
     }
@@ -104,9 +125,13 @@ pub fn from_theme(theme: &silvestris::core::Theme) -> Palette {
     Palette {
         canvas: rgba(colors.canvas),
         window: rgba(colors.window),
-        panel: rgba(colors.sidebar),
-        surface_hover: rgba(theme.controls.push.normal.upper.from),
-        surface_active: rgba(theme.controls.push.pressed.upper.from),
+        sidebar: rgba(colors.sidebar),
+        inspector: rgba(colors.inspector),
+        content: rgba(colors.content),
+        // Row hover uses the hover bevel's body, not a push button's face.
+        action_hover: rgba(theme.controls.hover.upper.from),
+        action_pressed: rgba(theme.controls.push.pressed.upper.from),
+        focus_ring: rgba(colors.focus_ring),
         border: rgba(colors.divider),
         // A structural border is neutral; Aqua's pressed button edge is blue.
         border_strong: rgba(theme.controls.field.border),
@@ -128,6 +153,10 @@ pub fn from_theme(theme: &silvestris::core::Theme) -> Palette {
         mono_size: theme.type_.size_mono,
         figure_size: 20.,
         figure_line: 24.,
+        heading_weight: silvestris::theme::heading_font_weight(theme),
+        workspace_heading_weight: silvestris::theme::workspace_heading_font_weight(theme),
+        table_header_weight: silvestris::theme::table_header_font_weight(theme),
+        medium_weight: silvestris::theme::medium_font_weight(theme),
         font: theme.type_.ui,
         mono: theme.type_.mono,
     }
@@ -198,7 +227,12 @@ mod tests {
     fn every_theme_keeps_text_readable_on_lotus_surfaces() {
         for id in silvestris::ThemeId::ALL {
             let palette = from_theme(&silvestris::core::theme(id));
-            for background in [palette.window, palette.panel] {
+            for background in [
+                palette.window,
+                palette.sidebar,
+                palette.inspector,
+                palette.content,
+            ] {
                 assert!(
                     contrast(palette.text, background) >= 4.5,
                     "{id:?} body text lost contrast"

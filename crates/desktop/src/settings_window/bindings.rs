@@ -148,7 +148,11 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let key = &descriptor.key;
-        let mut row = div().flex().flex_wrap().items_center().gap(px(6.0));
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(crate::ui_scale::ui_px(6.0, cx));
         let bindings = self.bindings(descriptor);
         if self.binding_editor.layout.is_none() {
             row = row.child("Bindings unavailable");
@@ -287,8 +291,12 @@ impl SettingsWindow {
         let mut panel = div()
             .flex()
             .flex_col()
-            .gap(px(6.0))
-            .child(div().font_weight(FontWeight::BOLD).child("3DS Layout"));
+            .gap(crate::ui_scale::ui_px(6.0, cx))
+            .child(
+                div()
+                    .font_weight(crate::theme::palette(cx).heading_weight)
+                    .child("3DS Layout"),
+            );
         if matches!(self.target, Target::Secondary(_)) {
             if self.preview_session().is_none() {
                 panel = panel.child("This secondary session has stopped.");
@@ -298,7 +306,7 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
                     .child("Live input")
                     .child(
                         PopUpButton::new(
@@ -335,17 +343,17 @@ impl SettingsWindow {
         let colors = &theme.colors;
         let live = self.binding_editor.live;
         let mut controls = div()
-            .p(px(8.0))
+            .p(crate::ui_scale::ui_px(8.0, cx))
             .rounded_md()
             .border_1()
             .border_color(silvestris::convert::hsla(colors.separator))
             .flex()
             .flex_col()
-            .gap(px(6.0));
+            .gap(crate::ui_scale::ui_px(6.0, cx));
         let line = |actions: &[(Action, &str)]| {
             div()
                 .flex()
-                .gap(px(5.0))
+                .gap(crate::ui_scale::ui_px(5.0, cx))
                 .items_center()
                 .justify_center()
                 .children(actions.iter().map(|&(action, label)| {
@@ -381,7 +389,7 @@ impl SettingsWindow {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(4.0))
+                .gap(crate::ui_scale::ui_px(4.0, cx))
                 .child(label)
         };
         let circle = column("Circle Pad")
@@ -413,7 +421,7 @@ impl SettingsWindow {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
                     .child(circle)
                     .child(
                         div()
@@ -421,8 +429,8 @@ impl SettingsWindow {
                             .flex_col()
                             .items_center()
                             .justify_center()
-                            .w(px(180.0))
-                            .h(px(82.0))
+                            .w(crate::ui_scale::ui_px(180.0, cx))
+                            .h(crate::ui_scale::ui_px(82.0, cx))
                             .rounded_md()
                             .border_1()
                             .border_color(silvestris::convert::hsla(colors.separator))
@@ -435,7 +443,7 @@ impl SettingsWindow {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
                     .child(dpad)
                     .child(line(&[
                         (Select, "Select"),

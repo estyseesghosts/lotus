@@ -47,7 +47,7 @@ impl LotusWindow {
             .min_h_0()
             .gap_1()
             .p_2()
-            .text_xs()
+            .text_size(px(theme.small_size))
             .child(format!("{} · epoch {}", target.id, target.epoch))
             .child(
                 small_button(
@@ -205,7 +205,7 @@ impl LotusWindow {
             body = body.child(
                 div()
                     .id("event-raw")
-                    .max_h(px(130.0))
+                    .max_h(crate::ui_scale::ui_px(130.0, cx))
                     .overflow_y_scroll()
                     .font_family(theme.mono)
                     .child(inspection::json_preview(raw, 48_000)),
@@ -264,7 +264,7 @@ impl LotusWindow {
                             let (seq, owner, weak) = (*seq, owner.clone(), weak.clone());
                             silvestris::controls::table::code_row(("event", index), 26.0, cx)
                                 .cursor_pointer()
-                                .hover(|row| row.bg(theme.surface_hover))
+                                .hover(|row| row.bg(theme.action_hover))
                                 .child(text.clone())
                                 .on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |view, cx| {
@@ -311,7 +311,7 @@ impl LotusWindow {
         let theme = theme::palette(cx);
         let mut controls = div()
             .id("event-capture")
-            .max_h(px(200.0))
+            .max_h(crate::ui_scale::ui_px(200.0, cx))
             .flex_none()
             .overflow_y_scroll()
             .flex()

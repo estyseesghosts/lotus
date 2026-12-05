@@ -13,7 +13,9 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global};
+#[cfg(feature = "silvestris-ui")]
+use gpui::AsyncApp;
+use gpui::{App, AppContext as _, Context, Entity, Global};
 
 use crate::preferences::{write_atomic, Preferences, Snapshot, Store};
 
@@ -187,6 +189,7 @@ impl DesktopPreferences {
         }
     }
 
+    #[cfg(any(feature = "silvestris-ui", test))]
     fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
         if self.last_error.as_deref() != Some(message.as_str()) {
             self.last_error = Some(message);
@@ -300,8 +303,6 @@ pub fn flush_on_quit(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
     fn temp_path(name: &str) -> PathBuf {
         let nonce = std::time::SystemTime::now()
@@ -341,6 +342,7 @@ mod tests {
 
     /// The last drag value and the theme edit are both in the document when
     /// Quit flushes, even though no tick wrote synchronously.
+    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn rapid_drag_then_theme_then_quit_writes_the_last_values() {
         let app = gpui::TestAppContext::single();
@@ -391,19 +393,21 @@ mod tests {
 
     /// A failing write leaves the previously written file intact and surfaces
     /// an error; the next write repairs the document and clears the error.
+    /// The injected writer belongs to the queue-backed Silvestris build.
+    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn a_failed_write_keeps_the_last_file_and_retry_recovers() {
         let app = gpui::TestAppContext::single();
         let path = temp_path("retry");
         crate::preferences::Store::load(Some(path.clone())).save();
         let before = std::fs::read(&path).unwrap();
-        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer_attempts = attempts.clone();
         app.update(|cx| {
             let prefs = DesktopPreferences::open_with(
                 Some(path.clone()),
                 move |snapshot| {
-                    if writer_attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    if writer_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                         Err(std::io::Error::other("disk full"))
                     } else {
                         crate::preferences::write_atomic(&snapshot)
@@ -428,7 +432,7 @@ mod tests {
                 500.0
             );
         });
-        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
         let _ = std::fs::remove_file(path);
     }
 
