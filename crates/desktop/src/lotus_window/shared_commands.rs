@@ -1470,6 +1470,28 @@ mod tests {
             let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
             assert!(!registry.descriptors().get(&decrease).unwrap().enabled);
         });
+
+        // View's Reset All returns both axes to the baseline and persists the
+        // same value through the registry completion path.
+        cx.update(|window, cx| {
+            let reset = CommandId::new(silvestris::scale_commands::RESET_ALL);
+            assert_eq!(
+                silvestris::command::dispatch(&registry, None, &reset, window, cx),
+                Invocation::Dispatched
+            );
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            assert_eq!(
+                silvestris::scaling::preferences(cx),
+                ScalePreferences::default()
+            );
+            assert_eq!(
+                view.read(cx).preferences.read(cx).ui().scale,
+                ScalePreferences::default(),
+                "View Reset All persisted the baseline"
+            );
+        });
     }
 
     /// A scale edit in the focused window re-renders an already-open inactive

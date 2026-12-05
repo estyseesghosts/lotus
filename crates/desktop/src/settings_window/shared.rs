@@ -181,6 +181,9 @@ pub(super) struct PreferencesState {
     tabs: HashMap<Group, &'static str>,
     pub(super) fields: HashMap<String, Entity<TextField>>,
     pub(super) field_errors: HashMap<String, String>,
+    /// Fields whose text changed but has not been submitted. Quit commits
+    /// these before the preferences writer flushes.
+    pub(super) dirty: std::collections::HashSet<String>,
     search: Option<Entity<TextField>>,
     pub(super) reset_card: Option<Target>,
     pane_scroll: gpui::ScrollHandle,
@@ -1123,6 +1126,7 @@ impl SettingsWindow {
                     }
                     if *event == TextFieldEvent::Changed {
                         dirty.set(true);
+                        view.prefs.dirty.insert(descriptor.key.clone());
                         if view.prefs.field_errors.remove(&descriptor.key).is_some() {
                             cx.notify();
                         }
@@ -1131,6 +1135,7 @@ impl SettingsWindow {
                     if !dirty.replace(false) {
                         return;
                     }
+                    view.prefs.dirty.remove(&descriptor.key);
                     let (current, source) = view.value(descriptor, cx);
                     if view.editable(descriptor, &source).is_err() {
                         return;
@@ -1163,6 +1168,33 @@ impl SettingsWindow {
             f.set_disabled(!enabled, window, cx);
         });
         field
+    }
+
+    /// Publish every field whose text changed but whose submit or blur never
+    /// ran. Quit calls this before the preferences queues flush, so the last
+    /// typed value is not replaced by the previous committed one.
+    pub(super) fn commit_pending(&mut self, cx: &mut Context<Self>) {
+        let dirty: Vec<String> = self.prefs.dirty.drain().collect();
+        for key in dirty {
+            let Some(descriptor) = Registry::builtin().get(&key) else {
+                continue;
+            };
+            let Some(field) = self.prefs.fields.get(&key).cloned() else {
+                continue;
+            };
+            let (current, source) = self.value(descriptor, cx);
+            if self.editable(descriptor, &source).is_err() {
+                continue;
+            }
+            match parse_field(descriptor, field.read(cx).text()) {
+                Ok(next) if next != current => self.write(descriptor, Some(next), cx),
+                Ok(_) => {}
+                Err(error) => {
+                    self.prefs.field_errors.insert(key, error);
+                }
+            }
+        }
+        cx.notify();
     }
 }
 

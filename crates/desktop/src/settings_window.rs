@@ -196,6 +196,16 @@ pub fn open(
     }
 }
 
+/// Publish field text that changed but was never submitted or blurred. Quit
+/// calls this before the preferences queues flush.
+#[cfg(feature = "silvestris-ui")]
+pub fn flush_pending(cx: &mut App) {
+    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
+        let handle = *handle;
+        let _ = handle.update(cx, |view, _window, cx| view.commit_pending(cx));
+    }
+}
+
 /// Close the Settings window; the main window calls this when it closes.
 pub fn close(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
@@ -1595,6 +1605,86 @@ mod tests {
             assert_eq!(runtime.effective().ui_percent(), percent(130));
             assert_eq!(runtime.effective().font_percent(), percent(90));
         });
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Typing into a Settings field without pressing Enter or leaving it leaves
+    /// the text dirty. Quit publishes it before the one writer flushes, so the
+    /// last edit is not replaced by the previously committed value.
+    #[cfg(feature = "silvestris-ui")]
+    #[test]
+    fn a_dirty_settings_field_is_published_before_quit_flushes() {
+        use gpui::{size, Focusable, Modifiers, TestAppContext, VisualTestContext};
+        fn draw(cx: &mut VisualTestContext) {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::AQUA_LIGHT),
+                cx,
+            )
+        });
+        let path =
+            std::env::temp_dir().join(format!("lotus-dirty-field-{}.json", std::process::id()));
+        // Install the file-backed entity first; the window adopts the global.
+        let _store = app.update(|cx| crate::desktop_preferences::install(Some(path.clone()), cx));
+        let (main, main_cx) = app.add_window_view(|window, cx| {
+            LotusWindow::new(None, crate::desktop_controller::McpMode::Off, window, cx)
+        });
+        main_cx.simulate_resize(size(px(1280.), px(880.)));
+        draw(main_cx);
+        let (settings, settings_cx) = app.add_window_view(|window, cx| {
+            SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
+        });
+        draw(settings_cx);
+        let general = settings_cx
+            .debug_bounds("preference-pane-general")
+            .expect("overview icon");
+        settings_cx.simulate_click(general.center(), Modifiers::default());
+        draw(settings_cx);
+
+        let key = "lotus.desktop.inspector_width";
+        settings_cx.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                assert!(
+                    view.prefs.fields.contains_key(key),
+                    "the General pane mounts the inspector width field"
+                );
+                let field = view.prefs.fields.get(key).unwrap().clone();
+                // A controlled field only keeps typed text while focused.
+                let focus = field.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                field.update(cx, |field, cx| field.set_text("512".to_string(), cx));
+                assert_eq!(field.read(cx).text(), "512", "field holds the typed text");
+                view.prefs.dirty.insert(key.into());
+            });
+        });
+        let handle = settings_cx.update(|window, _| {
+            window
+                .window_handle()
+                .downcast::<SettingsWindow>()
+                .expect("Settings window handle")
+        });
+        settings_cx.cx.update(|cx| cx.set_global(Opened(handle)));
+        settings_cx
+            .cx
+            .update(crate::desktop_preferences::flush_on_quit);
+        settings_cx.cx.update(|cx| {
+            assert_eq!(
+                main.read(cx).preference(key, cx),
+                serde_json::json!(512.0),
+                "Quit published the typed value"
+            );
+        });
+        assert_eq!(
+            crate::preferences::Store::load(Some(path.clone()))
+                .values
+                .inspector_width,
+            512.0
+        );
         let _ = std::fs::remove_file(path);
     }
 

@@ -287,6 +287,10 @@ impl DesktopPreferences {
 /// Flush the installed document from an application-termination path. Runs
 /// any Silvestris flush hooks first so queues other than this one also drain.
 pub fn flush_on_quit(cx: &mut App) {
+    // A Settings field defers its value until submit or blur. Publish the
+    // last typed value before the queues take their final snapshot.
+    #[cfg(feature = "silvestris-ui")]
+    crate::settings_window::flush_pending(cx);
     #[cfg(feature = "silvestris-ui")]
     persist_queue::run_flush_hooks(cx);
     if let Some(entity) = get(cx) {
