@@ -399,6 +399,9 @@ pub fn wait_or_spawn(
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let mut started: Option<Child> = None;
     let mut owner_grace: Option<Instant> = None;
+    // Hold the spawn coordination until the host is ready or this attempt fails; another
+    // bridge must not start a second host in the gap between fork and its root lock.
+    let mut coordination: Option<File> = None;
     loop {
         if let Some(document) = live_state(root) {
             match check_compatible(&document, requested, root) {
@@ -416,7 +419,12 @@ pub fn wait_or_spawn(
                 Err(Blocked::Quitting | Blocked::Starting) => {}
             }
         } else if started.is_none() {
-            started = try_spawn(root, &mut spawn, &mut owner_grace)?;
+            if coordination.is_none() {
+                coordination = coordination_lock(root)?;
+            }
+            if coordination.is_some() {
+                started = try_spawn(root, &mut spawn, &mut owner_grace)?;
+            }
         }
         if let Some(child) = &mut started {
             if let Some(status) = child.try_wait()? {
@@ -456,9 +464,6 @@ fn try_spawn(
     spawn: &mut impl FnMut() -> io::Result<Child>,
     owner_grace: &mut Option<Instant>,
 ) -> io::Result<Option<Child>> {
-    let Some(_coordination) = coordination_lock(root)? else {
-        return Ok(None);
-    };
     if live_state(root).is_some() {
         return Ok(None);
     }
