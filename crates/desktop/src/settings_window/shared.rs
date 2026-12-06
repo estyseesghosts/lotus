@@ -5,26 +5,26 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
+use super::{closing, display, Descriptor, Group, Kind, Owner, SettingsWindow, Target, Value};
+use crate::theme;
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Entity, Focusable, ImageFormat, StatefulInteractiveElement};
-use silvestris::controls::{
-    Button, CheckState, Checkbox, ControlSize, PopUpButton, Segment, SegmentedControl, Stepper,
-    TextField, TextFieldEvent,
+use gpui::{
+    div, AnyElement, Context, Entity, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, Styled, Window,
 };
+use silvestris::controls::{Segment, TextField};
 use silvestris::preferences::{
-    self as prefs, Form, FormRow, FormRowLayout, PreferenceCategory, PreferencePane,
-    PreferencesHost, PreferencesSizing, TabView,
+    self as prefs, Form, FormRow, FormRowLayout, PreferenceCategory, PreferencesHost,
+    PreferencesSizing, TabView,
 };
 use silvestris::ActiveTheme;
 
-use super::*;
-
 /// Overview title (the 10.6 overview window is titled with the app's name).
 pub(super) const OVERVIEW_TITLE: &str = "Lotus Settings";
-const LABEL_WIDTH: f32 = 200.0;
+pub(super) const LABEL_WIDTH: f32 = 200.0;
 /// More subgroups than this become headings instead of tabs (a 668 px window
 /// fits about five 10.6 tabs).
-const MAX_TABS: usize = 5;
+pub(super) const MAX_TABS: usize = 5;
 
 macro_rules! icon {
     ($name:literal) => {{
@@ -53,11 +53,11 @@ pub(super) fn group_id(group: Group) -> &'static str {
     }
 }
 
-fn group_from(id: &str) -> Option<Group> {
+pub(super) fn group_from(id: &str) -> Option<Group> {
     Group::ALL.into_iter().find(|g| group_id(*g) == id)
 }
 
-fn group_icon(group: Group) -> Arc<gpui::Image> {
+pub(super) fn group_icon(group: Group) -> Arc<gpui::Image> {
     match group {
         Group::General => icon!("general"),
         Group::SessionsStorage => icon!("sessions"),
@@ -76,7 +76,7 @@ fn group_icon(group: Group) -> Arc<gpui::Image> {
 /// colour Aqua pictorial in Aqua and the monochrome Geist pictogram in Geist.
 /// A Lotus silhouette is kept only where neither family names the domain
 /// honestly (saved sessions and debugger tracing).
-fn category_artwork(group: Group, cx: &gpui::App) -> AnyElement {
+pub(super) fn category_artwork(group: Group, cx: &gpui::App) -> AnyElement {
     use silvestris::icons::{GeistPictogram, PictorialImage, PictorialState};
     use silvestris::{ActiveTheme, ThemeFamily};
 
@@ -152,7 +152,7 @@ fn category_artwork(group: Group, cx: &gpui::App) -> AnyElement {
 }
 
 /// Overview bands, like System Preferences' Personal/Hardware/… rows.
-const BANDS: [(&str, &[Group]); 3] = [
+pub(super) const BANDS: [(&str, &[Group]); 3] = [
     (
         "Lotus",
         &[Group::General, Group::SessionsStorage, Group::Discord],
@@ -178,18 +178,18 @@ const BANDS: [(&str, &[Group]); 3] = [
 
 #[derive(Default)]
 pub(super) struct PreferencesState {
-    tabs: HashMap<Group, &'static str>,
+    pub(super) tabs: HashMap<Group, &'static str>,
     pub(super) fields: HashMap<String, Entity<TextField>>,
     pub(super) field_errors: HashMap<String, String>,
     /// Fields whose text changed but has not been submitted. Quit commits
     /// these before the preferences writer flushes.
     pub(super) dirty: std::collections::HashSet<String>,
-    search: Option<Entity<TextField>>,
+    pub(super) search: Option<Entity<TextField>>,
     pub(super) reset_card: Option<Target>,
     /// Last local-approval failure, shown with the asset list.
     pub(super) asset_error: Option<String>,
-    pane_scroll: gpui::ScrollHandle,
-    reveal: Option<&'static Descriptor>,
+    pub(super) pane_scroll: gpui::ScrollHandle,
+    pub(super) reveal: Option<&'static Descriptor>,
 }
 
 /// Build the single host that owns outer Settings navigation, measurement and
@@ -212,201 +212,6 @@ pub(super) fn make_preferences_host(
 }
 
 impl SettingsWindow {
-    pub(super) fn categories(&self) -> Vec<PreferenceCategory> {
-        BANDS
-            .iter()
-            .filter_map(|(label, groups)| {
-                // Declare every group once. Scope filtering lives in `rows()`;
-                // a host that drops and re-adds panes would lose selection on
-                // a target switch.
-                let panes: Vec<_> = groups
-                    .iter()
-                    .map(|g| {
-                        let group = *g;
-                        PreferencePane::new(group_id(group), group.label())
-                            .icon(move |_, cx| category_artwork(group, cx))
-                    })
-                    .collect();
-                (!panes.is_empty()).then(|| PreferenceCategory::new(*label, panes))
-            })
-            .collect()
-    }
-
-    pub(super) fn show_group(
-        &mut self,
-        group: Group,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let host = self.preferences_host.clone();
-        host.update(cx, |host, cx| {
-            host.select(Some(group_id(group).into()), _window, cx);
-        });
-        self.after_navigation(cx);
-    }
-
-    fn after_navigation(&mut self, cx: &mut Context<Self>) {
-        self.cancel_binding_capture(cx);
-        self.prefs.pane_scroll = gpui::ScrollHandle::new();
-        self.prefs.reveal = None;
-        if let Some(search) = &self.prefs.search {
-            search.update(cx, |field, cx| field.set_text("", cx));
-        }
-        self.sync_selected_group(cx);
-        cx.notify();
-    }
-
-    fn sync_selected_group(&mut self, cx: &mut Context<Self>) {
-        let host = self.preferences_host.clone();
-        let current = host.read(cx).current().cloned();
-        if let Some(group) = current.as_deref().and_then(group_from) {
-            self.group = group;
-            if group == Group::Controls {
-                self.refresh_controllers(cx);
-            }
-        }
-    }
-
-    fn scope_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut targets: Vec<Target> = std::iter::once(Target::Global)
-            .chain(self.cards.iter().cloned().map(Target::Card))
-            .chain(
-                self.controllers
-                    .secondaries
-                    .iter()
-                    .cloned()
-                    .map(Target::Secondary),
-            )
-            .collect();
-        if !targets.contains(&self.target) && matches!(self.target, Target::Secondary(_)) {
-            targets.push(self.target.clone());
-        }
-        let items = targets
-            .iter()
-            .map(|t| match t {
-                Target::Global => SharedString::from("All Cards (Global)"),
-                Target::Card(card) => SharedString::from(format!("Card {card}")),
-                Target::Secondary(id) => SharedString::from(
-                    self.controllers
-                        .sessions
-                        .iter()
-                        .find(|(session, _)| session == id)
-                        .map(|(_, label)| format!("{label} (temporary)"))
-                        .unwrap_or_else(|| {
-                            format!("Secondary {} (stopped)", crate::session_tree::short_id(id))
-                        }),
-                ),
-            })
-            .collect();
-        let selected = targets.iter().position(|t| *t == self.target);
-        let this = cx.entity().downgrade();
-        div()
-            .flex()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
-            .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-            .child("Settings for:")
-            .child(
-                PopUpButton::new("settings-scope", "Settings for", items)
-                    .selected(selected)
-                    .min_width(170.0)
-                    .on_choose(move |index, _, cx| {
-                        if let Some(target) = targets.get(*index).cloned() {
-                            let _ = this.update(cx, |view, cx| view.set_target(target, cx));
-                        }
-                    }),
-            )
-    }
-
-    fn search_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextField> {
-        self.prefs
-            .search
-            .get_or_insert_with(|| {
-                let field = cx.new(|cx| {
-                    let mut field = TextField::new(window, cx);
-                    field.set_label("Search Settings", cx);
-                    field.set_placeholder("Search Settings", cx);
-                    field.set_size(ControlSize::Small, cx);
-                    field.set_search(true, cx);
-                    field
-                });
-                cx.subscribe(&field, |_, _, event, cx| {
-                    if matches!(event, TextFieldEvent::Changed) {
-                        cx.notify();
-                    }
-                })
-                .detach();
-                field
-            })
-            .clone()
-    }
-
-    fn render_search(&self, query: &str, cx: &mut Context<Self>) -> AnyElement {
-        let words: Vec<_> = query.split_whitespace().collect();
-        let rows: Vec<_> = BANDS
-            .iter()
-            .flat_map(|(_, groups)| groups.iter().copied())
-            .flat_map(|group| self.rows(group))
-            .filter(|setting| {
-                let haystack = format!(
-                    "{} {} {} {} {} {}",
-                    setting.key,
-                    setting.label,
-                    setting.subgroup,
-                    setting.group.label(),
-                    setting.description,
-                    setting.keywords.join(" "),
-                )
-                .to_lowercase();
-                words.iter().all(|word| haystack.contains(word))
-            })
-            .collect();
-        let theme = cx.theme().clone();
-        let mut results = div()
-            .id("settings-search-results")
-            .debug_selector(|| "settings-search-results".into())
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p(crate::ui_scale::ui_px(16.0, cx));
-        if rows.is_empty() {
-            results = results.child(
-                div()
-                    .text_color(silvestris::convert::hsla(theme.colors.text_secondary))
-                    .child("No settings match your search."),
-            );
-        } else {
-            results = results.children(rows.into_iter().map(|setting| {
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(crate::ui_scale::ui_px(12.0, cx))
-                    .py(crate::ui_scale::ui_px(5.0, cx))
-                    .child(
-                        Button::new(
-                            SharedString::from(format!("find-{}", setting.key)),
-                            setting.label.clone(),
-                        )
-                        .size(ControlSize::Small)
-                        .on_click(cx.listener(
-                            move |view, _: &ClickEvent, window, cx| {
-                                view.show_group(setting.group, window, cx);
-                                view.prefs.tabs.insert(setting.group, setting.subgroup);
-                                view.prefs.reveal = Some(setting);
-                            },
-                        )),
-                    )
-                    .child(
-                        div()
-                            .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                            .text_color(silvestris::convert::hsla(theme.colors.text_secondary))
-                            .child(format!("{} · {}", setting.group.label(), setting.subgroup)),
-                    )
-            }));
-        }
-        results.into_any_element()
-    }
-
     pub(super) fn render_preferences(
         &mut self,
         window: &mut Window,
@@ -487,176 +292,6 @@ impl SettingsWindow {
         };
         self.group = group;
         self.render_pane(group, window, cx)
-    }
-
-    /// Local content approvals, the application content folder and directory errors. Host
-    /// wide, so it is shown only for Global scope; edits are local file-dialog actions.
-    fn assets_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.target != Target::Global {
-            return None;
-        }
-        let host = self.host.clone()?;
-        let theme = theme::palette(cx);
-        let (files, folders) = host.local_approvals();
-        let unavailable = host.unavailable_asset_directories();
-        let mut rows: Vec<FormRow> = Vec::new();
-        rows.push(FormRow::new(
-            "Content folder",
-            div()
-                .flex()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                        .text_color(theme.text_secondary)
-                        .child(host.content_directory().display().to_string()),
-                )
-                .child(
-                    Button::new("assets-refresh", "Refresh").on_click(cx.listener(
-                        |view, _: &ClickEvent, _, cx| {
-                            if let Some(host) = &view.host {
-                                host.refresh_assets();
-                            }
-                            cx.notify();
-                        },
-                    )),
-                ),
-        ));
-        rows.push(FormRow::new(
-            "Approve",
-            div()
-                .flex()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child(
-                    Button::new("assets-add-file", "Add File…").on_click(
-                        cx.listener(|view, _: &ClickEvent, _, cx| view.add_asset(false, cx)),
-                    ),
-                )
-                .child(
-                    Button::new("assets-add-folder", "Add Folder…").on_click(
-                        cx.listener(|view, _: &ClickEvent, _, cx| view.add_asset(true, cx)),
-                    ),
-                ),
-        ));
-        for (handle, _) in files.iter().chain(folders.iter()) {
-            let id = SharedString::from(format!("assets-remove-{handle}"));
-            let target = handle.clone();
-            rows.push(FormRow::new(
-                if files.contains_key(handle) {
-                    "File"
-                } else {
-                    "Folder"
-                },
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(crate::ui_scale::ui_px(8.0, cx))
-                    .child(div().flex_1().child(handle.clone()))
-                    .child(Button::new(id, "Remove").on_click(cx.listener(
-                        move |view, _: &ClickEvent, _, cx| {
-                            let Some(host) = view.host.clone() else {
-                                return;
-                            };
-                            let target = target.clone();
-                            // Revocation rewrites assets.json and rescans; run it off GPUI.
-                            cx.spawn(async move |view, cx| {
-                                let result = cx
-                                    .background_executor()
-                                    .spawn(async move { host.revoke_asset(&target) })
-                                    .await;
-                                let _ = view.update(cx, |view, cx| {
-                                    view.prefs.asset_error =
-                                        result.err().map(|error| error.to_string());
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                        },
-                    ))),
-            ));
-        }
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .gap(crate::ui_scale::ui_px(8.0, cx))
-            .child(
-                div()
-                    .font_weight(theme.heading_weight)
-                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                    .child("Content"),
-            )
-            .child(Form::new(LABEL_WIDTH).separators(true).rows(rows));
-        for (handle, error) in unavailable {
-            section = section.child(
-                div()
-                    .text_color(theme.warning)
-                    .child(format!("{handle} is unavailable: {error}")),
-            );
-        }
-        if let Some(error) = &self.prefs.asset_error {
-            section = section.child(
-                div()
-                    .text_color(theme.error)
-                    .child(format!("Could not save the approval: {error}")),
-            );
-        }
-        Some(section.into_any_element())
-    }
-
-    /// Approve a file or directory chosen in the system picker. Runs off the render path;
-    /// a failed durable write is reported instead of showing the handle as approved.
-    fn add_asset(&mut self, directory: bool, cx: &mut Context<Self>) {
-        let Some(host) = self.host.clone() else {
-            return;
-        };
-        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: !directory,
-            directories: directory,
-            multiple: false,
-            prompt: Some(if directory {
-                "Approve a folder (its direct .3dsx files become assets)".into()
-            } else {
-                "Approve homebrew (.3dsx)".into()
-            }),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = prompt.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            // The durable write and the catalog rescan touch the filesystem; keep them
-            // off GPUI so a slow or unavailable directory cannot stall the window.
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    if directory {
-                        host.approve_asset_directory(&path)
-                    } else {
-                        host.approve_local_asset(&path)
-                    }
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.prefs.asset_error = result.err().map(|error| error.to_string());
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn subgroups(&self, group: Group) -> Vec<&'static str> {
-        let mut out: Vec<&'static str> = Vec::new();
-        for d in self.rows(group) {
-            if !out.contains(&d.subgroup) {
-                out.push(d.subgroup);
-            }
-        }
-        out
     }
 
     fn render_pane(
@@ -779,592 +414,9 @@ impl SettingsWindow {
         self.show_group(Group::Controls, window, cx);
         self.prefs.tabs.insert(Group::Controls, "Bindings");
     }
-
-    fn status_notes(&self, group: Group, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let theme = cx.theme().clone();
-        let note = |text: String, color| {
-            div()
-                .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                .text_color(silvestris::convert::hsla(color))
-                .child(text)
-                .into_any_element()
-        };
-        let c = &theme.colors;
-        let mut out = vec![note(
-            match &self.target {
-                Target::Global => {
-                    "Defaults for cards and new secondary sessions. Live settings update \
-                    mounted cards that inherit the value. Other worker settings apply at the next start."
-                        .into()
-                }
-                Target::Card(card) => format!(
-                    "Overrides for card {card}. Unset values inherit Global. Live settings update \
-                     the mounted worker. Other worker settings apply at the next start."
-                ),
-                Target::Secondary(_) =>
-                    "Changes apply to this secondary session and expire when it stops.".into(),
-            },
-            c.text_secondary,
-        )];
-        if let Some(error) = self.error.clone() {
-            out.push(note(error, c.error));
-        }
-        if let Some(error) = &self.report_error {
-            let context = if matches!(self.target, Target::Secondary(_)) {
-                "Could not read temporary settings."
-            } else {
-                "Could not read saved settings."
-            };
-            out.push(note(format!("{context} {error}"), c.error));
-        } else if self.host.is_some() && self.report.is_none() {
-            out.push(note("Loading saved settings…".into(), c.text_secondary));
-        }
-        if self.saved_read_only() {
-            out.push(note(
-                "The saved settings file could not be read. Its values are read-only.".into(),
-                c.warning,
-            ));
-        }
-        if self.host.is_none() {
-            out.push(note(
-                "No host configuration: only desktop preferences can be changed.".into(),
-                c.warning,
-            ));
-        } else if !self.control {
-            out.push(note(
-                "This host is read-only (allow_control is off): only desktop preferences can be changed.".into(),
-                c.warning,
-            ));
-        }
-        if !self
-            .lotus
-            .read_with(cx, |l, cx| l.preferences_saved(cx))
-            .unwrap_or(true)
-        {
-            out.push(note(
-                "desktop.json has no location or could not be read: preference changes last until Lotus closes."
-                    .into(),
-                c.warning,
-            ));
-        }
-        if group == Group::McpAutomation {
-            if let Ok(text) = self.lotus.read_with(cx, |l, _| l.mcp_line()) {
-                out.push(note(text.to_string(), c.text_secondary));
-            }
-        }
-        if group == Group::Discord {
-            let palette = theme::palette(cx);
-            if let Some((_, text)) = self
-                .lotus
-                .read_with(cx, |l, cx| l.presence_line(palette, cx))
-                .ok()
-                .flatten()
-            {
-                out.push(note(text.to_string(), c.text_secondary));
-            }
-        }
-        out
-    }
-
-    fn card_reset_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let target = self.target.clone();
-        let confirm = self.prefs.reset_card.as_ref() == Some(&target);
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
-            .when(!confirm, |row| {
-                row.child(
-                    Button::new("reset-card-overrides", "Reset Card Overrides…")
-                        .disabled(!self.saved_editable())
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                            if view.target == target {
-                                view.prefs.reset_card = Some(target.clone());
-                                cx.notify();
-                            }
-                        })),
-                )
-            })
-            .when(confirm, |row| {
-                row.child("Clear all saved overrides for this card?")
-                    .child(
-                        Button::new("cancel-reset-card", "Cancel").on_click(cx.listener(
-                            |view, _: &ClickEvent, _, cx| {
-                                view.prefs.reset_card = None;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        Button::new("confirm-reset-card", "Reset to Global")
-                            .disabled(!self.saved_editable())
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                if let Some(target) = view.prefs.reset_card.take() {
-                                    view.reset_card(target, cx);
-                                }
-                                cx.notify();
-                            })),
-                    )
-            })
-    }
-
-    fn appearance_rows(&self, cx: &mut Context<Self>) -> Vec<FormRow> {
-        use silvestris::{Appearance, ThemeFamily, ThemeId};
-        let id = self
-            .lotus
-            .read_with(cx, |view, cx| view.ui_theme(cx))
-            .unwrap_or(ThemeId::GEIST_DARK);
-        let family_owner = self.lotus.clone();
-        let appearance_owner = self.lotus.clone();
-        let side = self
-            .lotus
-            .read_with(cx, |view, cx| view.window_control_side(cx))
-            .unwrap_or_default();
-        let side_sender = self.control_side_tx.clone();
-        vec![
-            FormRow::new(
-                "Style",
-                SegmentedControl::new(
-                    "theme-family",
-                    "Style",
-                    vec![Segment::new("aqua", "Aqua"), Segment::new("geist", "Geist")],
-                )
-                .selected(if id.family == ThemeFamily::Aqua {
-                    "aqua"
-                } else {
-                    "geist"
-                })
-                .on_select(move |id, _, cx| {
-                    let family = match id.as_ref() {
-                        "aqua" => ThemeFamily::Aqua,
-                        "geist" => ThemeFamily::Geist,
-                        _ => return,
-                    };
-                    let _ = family_owner.update(cx, |view, cx| {
-                        view.set_ui_theme(ThemeId::new(family, view.ui_theme(cx).appearance), cx)
-                    });
-                }),
-            )
-            .id("appearance-style"),
-            FormRow::new(
-                "Appearance",
-                SegmentedControl::new(
-                    "theme-appearance",
-                    "Appearance",
-                    vec![Segment::new("light", "Light"), Segment::new("dark", "Dark")],
-                )
-                .selected(if id.appearance == Appearance::Light {
-                    "light"
-                } else {
-                    "dark"
-                })
-                .on_select(move |id, _, cx| {
-                    let appearance = match id.as_ref() {
-                        "light" => Appearance::Light,
-                        "dark" => Appearance::Dark,
-                        _ => return,
-                    };
-                    let _ = appearance_owner.update(cx, |view, cx| {
-                        view.set_ui_theme(ThemeId::new(view.ui_theme(cx).family, appearance), cx)
-                    });
-                }),
-            )
-            .id("appearance-mode"),
-            FormRow::new(
-                "Window controls",
-                silvestris::prefs::WindowControlsSetting::new(side, move |side| {
-                    let _ = side_sender.send(side);
-                }),
-            )
-            .layout(FormRowLayout::Compact)
-            .id("appearance-window-controls"),
-        ]
-    }
-
-    /// One registry setting as a form row. Checkboxes carry their own label
-    /// (HIG p. 348: checkboxes left-aligned in the control column).
-    pub(super) fn form_row(
-        &mut self,
-        descriptor: &'static Descriptor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> FormRow {
-        let (value, source) = self.value(descriptor, cx);
-        let editable = self.editable(descriptor, &source);
-        let binding = matches!(descriptor.kind, Kind::Bindings { .. });
-        let ready = !binding
-            || (self.binding_editor.layout.is_some()
-                && !self.binding_editor.pending.contains(&self.target));
-        let overridden = match descriptor.owner {
-            Owner::Desktop => value != descriptor.default,
-            _ => source == self.target.layer(),
-        };
-        let key = descriptor.key.clone();
-        let card_value = matches!(self.target, Target::Card(_))
-            && descriptor.owner.saved_in_layers()
-            && source != "managed";
-        let enabled = ready && editable.is_ok() && (!card_value || overridden);
-        let mut control = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx));
-        let mut labelled = true;
-        match &descriptor.kind {
-            _ if key == "lotus.input.preset" => {
-                let current = value.as_str().unwrap_or(lotus_input::layout::BUILTIN);
-                let mut presets: Vec<String> = lotus_input::layout::builtins()
-                    .into_iter()
-                    .map(|preset| preset.name)
-                    .chain(self.presets.iter().cloned())
-                    .collect();
-                let missing = !presets.iter().any(|name| name == current);
-                if missing {
-                    presets.push(current.to_string());
-                }
-                let selected = presets.iter().position(|name| name == current);
-                let items = presets
-                    .iter()
-                    .map(|name| {
-                        if missing && name == current {
-                            SharedString::from(format!("{name} (missing)"))
-                        } else {
-                            SharedString::from(name.clone())
-                        }
-                    })
-                    .collect();
-                control = control.child(
-                    PopUpButton::new("input-preset", descriptor.label.clone(), items)
-                        .selected(selected)
-                        .disabled(!enabled)
-                        .min_width(140.0)
-                        .on_choose(cx.listener(move |view, index: &usize, _, cx| {
-                            if let Some(name) = presets.get(*index) {
-                                view.write(descriptor, Some(Value::String(name.clone())), cx);
-                            }
-                        })),
-                );
-            }
-            Kind::Boolean => {
-                labelled = false;
-                control = control.child(
-                    Checkbox::new(
-                        SharedString::from(format!("toggle-{key}")),
-                        descriptor.label.clone(),
-                    )
-                    .checked(value.as_bool().unwrap_or(false))
-                    .disabled(!enabled)
-                    .on_change(cx.listener(
-                        move |view, state: &CheckState, _, cx| {
-                            view.write(descriptor, Some(Value::Bool(*state == CheckState::On)), cx);
-                        },
-                    )),
-                );
-            }
-            kind if choices(kind).is_some() => {
-                let options = choices(kind).unwrap_or_default();
-                let items = options
-                    .iter()
-                    .map(|o| SharedString::from(choice_text(descriptor, o)))
-                    .collect();
-                let selected = options.iter().position(|o| *o == value);
-                control = control.child(
-                    PopUpButton::new(
-                        SharedString::from(format!("choice-{key}")),
-                        descriptor.label.clone(),
-                        items,
-                    )
-                    .selected(selected)
-                    .disabled(!enabled)
-                    .min_width(140.0)
-                    .on_choose(cx.listener(
-                        move |view, index: &usize, _, cx| {
-                            if let Some(choice) = options.get(*index) {
-                                view.write(descriptor, Some(choice.clone()), cx);
-                            }
-                        },
-                    )),
-                );
-            }
-            kind if stepper(kind).is_some() => {
-                let (step, min, max, integer) = stepper(kind).unwrap_or((1.0, None, None, true));
-                let current = value.as_f64().unwrap_or(0.0);
-                let field = self.value_field(descriptor, &value, enabled, window, cx);
-                let clamp = move |next: f64| {
-                    let mut next = next;
-                    if let Some(min) = min {
-                        next = next.max(min);
-                    }
-                    if let Some(max) = max {
-                        next = next.min(max);
-                    }
-                    if integer {
-                        Value::from(next.round() as i64)
-                    } else {
-                        Value::from((next * 1e4).round() / 1e4)
-                    }
-                };
-                control = control
-                    .child(div().w(crate::ui_scale::ui_px(80.0, cx)).child(field))
-                    .child(
-                        Stepper::new(
-                            SharedString::from(format!("stepper-{key}")),
-                            descriptor.label.clone(),
-                        )
-                        .limits(
-                            enabled && min.is_none_or(|m| current > m),
-                            enabled && max.is_none_or(|m| current < m),
-                        )
-                        .on_step(cx.listener(
-                            move |view, dir: &i32, _, cx| {
-                                let next = ((current + *dir as f64 * step) / step).round() * step;
-                                view.write(descriptor, Some(clamp(next)), cx);
-                            },
-                        )),
-                    );
-            }
-            Kind::Bindings { .. } => {
-                control = control.child(self.render_binding(descriptor, enabled, cx));
-            }
-            Kind::String { .. } | Kind::Json { .. } => {
-                let field = self.value_field(descriptor, &value, enabled, window, cx);
-                control = control.child(div().w(crate::ui_scale::ui_px(260.0, cx)).child(field));
-            }
-            _ => {
-                control = control.child(div().child(display(&value)));
-            }
-        }
-        if overridden && enabled {
-            control =
-                control.child(
-                    Button::new(
-                        SharedString::from(format!("reset-{key}")),
-                        reset_label(&self.target, descriptor),
-                    )
-                    .size(ControlSize::Mini)
-                    .on_click(cx.listener(
-                        move |view, _: &ClickEvent, _, cx| view.write(descriptor, None, cx),
-                    )),
-                );
-        } else if ready && card_value && editable.is_ok() {
-            control = control.child(
-                Button::new(SharedString::from(format!("override-{key}")), "Override")
-                    .size(ControlSize::Mini)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        let (value, source) = view.value(descriptor, cx);
-                        if matches!(view.target, Target::Card(_)) && source != view.target.layer() {
-                            let value = if binding {
-                                serde_json::json!(view.bindings(descriptor))
-                            } else {
-                                value
-                            };
-                            view.write(descriptor, Some(value), cx);
-                        }
-                    })),
-            );
-        }
-        if self.prefs.reveal.is_some_and(|setting| setting.key == key) {
-            self.prefs.reveal = None;
-            let scroll = self.prefs.pane_scroll.clone();
-            control = control.relative().child(
-                gpui::canvas(
-                    move |bounds, window, cx| {
-                        let scroll = scroll.clone();
-                        window.defer(cx, move |window, _| {
-                            let offset = scroll.offset();
-                            let y = (offset.y + scroll.bounds().top() - bounds.top())
-                                .clamp(-scroll.max_offset().y, px(0.0));
-                            scroll.set_offset(gpui::point(offset.x, y));
-                            window.refresh();
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            );
-        }
-        if let Some(error) = self.prefs.field_errors.get(&key) {
-            let error_id = format!("invalid-{key}");
-            control = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(control)
-                .child(
-                    div()
-                        .id(SharedString::from(error_id.clone()))
-                        .debug_selector(move || error_id.clone())
-                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                        .text_color(silvestris::convert::hsla(cx.theme().colors.error))
-                        .child(error.clone()),
-                );
-        }
-        // The consumer citation is a help tag, not body text (HIG p. 82 help tags).
-        let control: AnyElement = if descriptor.sources.is_empty() {
-            control.into_any_element()
-        } else {
-            with_tooltip(
-                control.id(SharedString::from(format!("help-{key}"))),
-                format!("Read by {}", descriptor.sources.join(", ")),
-            )
-            .into_any_element()
-        };
-        let mut row = if labelled {
-            FormRow::new(descriptor.label.clone(), control)
-        } else {
-            FormRow::control(control)
-        };
-        // Window-wide reasons (no host, read-only host) are stated once in
-        // status_notes; rows add only their own.
-        let window_wide = self.host.is_none() || !self.control;
-        let mut note = match editable {
-            Err(reason) if !(window_wide && descriptor.owner.saved_in_layers()) => {
-                format!("{} {reason}", descriptor.description)
-            }
-            _ => descriptor.description.clone(),
-        };
-        if binding && self.binding_editor.layout.is_some() {
-            let source = self.binding_source(descriptor);
-            note = match editable {
-                Err(reason) if !window_wide => format!("{source}. {reason}"),
-                _ => source,
-            };
-        } else if card_value && self.report.is_some() {
-            note.push_str(if overridden {
-                " Overridden for this card."
-            } else {
-                " Inherited from Global."
-            });
-        }
-        if let Some(pending) = self.pending_note(&key) {
-            if !note.is_empty() {
-                note.push(' ');
-            }
-            note.push_str(&pending);
-        } else if matches!(
-            descriptor.apply,
-            lotus_settings::Apply::Renderer
-                | lotus_settings::Apply::Boot
-                | lotus_settings::Apply::CfgSavedata
-        ) {
-            note.push_str(" Changes apply at the next start.");
-        }
-        if !note.trim().is_empty() {
-            row = row.note(note);
-        }
-        row.id(SharedString::from(format!("row-{key}")))
-    }
-
-    /// Text, numeric and structured values share the same editor lifecycle.
-    fn value_field(
-        &mut self,
-        descriptor: &'static Descriptor,
-        value: &Value,
-        enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TextField> {
-        let shown = field_text(descriptor, value);
-        let field = match self.prefs.fields.get(&descriptor.key) {
-            Some(field) => field.clone(),
-            None => {
-                let field = cx.new(|cx| {
-                    let mut f = TextField::new(window, cx);
-                    f.set_size(ControlSize::Small, cx);
-                    f.set_label(descriptor.label.clone(), cx);
-                    if matches!(descriptor.kind, Kind::Json { .. }) {
-                        f.set_placeholder("JSON value", cx);
-                    }
-                    f.set_text(shown.clone(), cx);
-                    f
-                });
-                let dirty = std::cell::Cell::new(false);
-                let target = self.target.clone();
-                cx.subscribe(&field, move |view, field, event: &TextFieldEvent, cx| {
-                    if view.target != target
-                        || view.prefs.fields.get(&descriptor.key) != Some(&field)
-                    {
-                        return;
-                    }
-                    if *event == TextFieldEvent::Changed {
-                        dirty.set(true);
-                        view.prefs.dirty.insert(descriptor.key.clone());
-                        if view.prefs.field_errors.remove(&descriptor.key).is_some() {
-                            cx.notify();
-                        }
-                        return;
-                    }
-                    if !dirty.replace(false) {
-                        return;
-                    }
-                    view.prefs.dirty.remove(&descriptor.key);
-                    let (current, source) = view.value(descriptor, cx);
-                    if view.editable(descriptor, &source).is_err() {
-                        return;
-                    }
-                    let input = field.read(cx).text();
-                    match parse_field(descriptor, input) {
-                        Ok(next) if next != current => view.write(descriptor, Some(next), cx),
-                        Ok(_) => {}
-                        Err(error) => {
-                            view.prefs
-                                .field_errors
-                                .insert(descriptor.key.clone(), error);
-                            cx.notify();
-                        }
-                    }
-                })
-                .detach();
-                self.prefs
-                    .fields
-                    .insert(descriptor.key.clone(), field.clone());
-                field
-            }
-        };
-        let focused = field.read(cx).focus_handle(cx).is_focused(window);
-        let invalid = self.prefs.field_errors.contains_key(&descriptor.key);
-        field.update(cx, |f, cx| {
-            if (!focused && !invalid || !enabled) && f.text() != shown {
-                f.set_text(shown, cx);
-            }
-            f.set_disabled(!enabled, window, cx);
-        });
-        field
-    }
-
-    /// Publish every field whose text changed but whose submit or blur never
-    /// ran. Quit calls this before the preferences queues flush, so the last
-    /// typed value is not replaced by the previous committed one.
-    pub(super) fn commit_pending(&mut self, cx: &mut Context<Self>) {
-        let dirty: Vec<String> = self.prefs.dirty.drain().collect();
-        for key in dirty {
-            let Some(descriptor) = Registry::builtin().get(&key) else {
-                continue;
-            };
-            let Some(field) = self.prefs.fields.get(&key).cloned() else {
-                continue;
-            };
-            let (current, source) = self.value(descriptor, cx);
-            if self.editable(descriptor, &source).is_err() {
-                continue;
-            }
-            match parse_field(descriptor, field.read(cx).text()) {
-                Ok(next) if next != current => self.write(descriptor, Some(next), cx),
-                Ok(_) => {}
-                Err(error) => {
-                    self.prefs.field_errors.insert(key, error);
-                }
-            }
-        }
-        cx.notify();
-    }
 }
 
-fn field_text(descriptor: &Descriptor, value: &Value) -> String {
+pub(super) fn field_text(descriptor: &Descriptor, value: &Value) -> String {
     // Host rows are read-only: show paths as text and handle maps as `handle = path`.
     if descriptor.owner == Owner::Host && matches!(descriptor.kind, Kind::Json { .. }) {
         let path = |value: &Value| {
@@ -1391,7 +443,7 @@ fn field_text(descriptor: &Descriptor, value: &Value) -> String {
     }
 }
 
-fn parse_field(descriptor: &Descriptor, text: &str) -> Result<Value, String> {
+pub(super) fn parse_field(descriptor: &Descriptor, text: &str) -> Result<Value, String> {
     let value = match &descriptor.kind {
         Kind::String { .. } => Value::String(text.to_owned()),
         Kind::Json { .. } | Kind::Bindings { .. } => {
@@ -1418,7 +470,7 @@ fn parse_field(descriptor: &Descriptor, text: &str) -> Result<Value, String> {
     Ok(value)
 }
 
-fn subgroup_label(subgroup: &str) -> String {
+pub(super) fn subgroup_label(subgroup: &str) -> String {
     // Registry subgroups are short identifiers ("cpu", "audio_input"…).
     subgroup
         .split(['_', '-'])
@@ -1437,6 +489,7 @@ fn subgroup_label(subgroup: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
     use gpui::{Focusable, TestAppContext};
 

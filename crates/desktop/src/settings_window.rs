@@ -16,9 +16,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, px, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, WeakEntity, Window,
-    WindowHandle,
+    div, px, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, IntoElement, ParentElement,
+    Render, SharedString, Styled, WeakEntity, Window, WindowHandle,
 };
 use lotus_session::supervisor::{SettingChange, SettingStatus, SettingsTarget, Supervisor};
 use lotus_session::telemetry::Actor;
@@ -27,8 +26,7 @@ use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Sco
 use serde_json::Value;
 use silvestris::ActiveTheme;
 
-use crate::lotus_window::{with_tooltip, LotusWindow};
-use crate::theme;
+use crate::lotus_window::LotusWindow;
 
 /// Apply and persist one scale edit from the Settings section. The section
 /// owns no copy: this is the consumer half of its change callback.
@@ -44,8 +42,13 @@ fn persist_scale(scale: silvestris::core::scale_preferences::ScalePreferences, c
     }
 }
 
+mod appearance;
+mod assets;
 mod bindings;
+mod catalog;
 mod controllers;
+mod editors;
+mod scope;
 mod shared;
 
 /// What the window edits.
@@ -397,32 +400,44 @@ impl SettingsWindow {
             (report, cards, presets, layout)
         });
         cx.spawn(async move |this, cx| {
-            let (report, cards, _presets, _layout) = loading.await;
+            let (report, cards, presets, layout) = loading.await;
             let _ = this.update(cx, |view, cx| {
-                if view.generation != generation {
-                    return;
-                }
-                match report {
-                    Ok(report) => {
-                        view.report = Some(report);
-                        view.report_error = None;
-                    }
-                    Err(error) => {
-                        view.report = None;
-                        view.report_error = Some(error.to_string());
-                    }
-                }
-                if let Ok(cards) = cards {
-                    view.cards = cards;
-                }
-                {
-                    view.presets = _presets;
-                    view.binding_editor.layout = _layout;
-                }
-                cx.notify();
+                view.apply_report(generation, report, cards, presets, layout, cx);
             });
         })
         .detach();
+    }
+
+    /// Apply a report only if it belongs to the target still selected. A
+    /// response for the previous target is dropped rather than painted.
+    fn apply_report(
+        &mut self,
+        generation: u64,
+        report: Result<Value, std::io::Error>,
+        cards: Result<Vec<String>, std::io::Error>,
+        presets: Vec<String>,
+        layout: Option<lotus_input::layout::Resolved>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.generation != generation {
+            return;
+        }
+        match report {
+            Ok(report) => {
+                self.report = Some(report);
+                self.report_error = None;
+            }
+            Err(error) => {
+                self.report = None;
+                self.report_error = Some(error.to_string());
+            }
+        }
+        if let Ok(cards) = cards {
+            self.cards = cards;
+        }
+        self.presets = presets;
+        self.binding_editor.layout = layout;
+        cx.notify();
     }
 
     /// Save (`Some`) or remove (`None`) one value at the current target.
@@ -811,6 +826,7 @@ fn reset_label(target: &Target, descriptor: &Descriptor) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme;
 
     #[test]
     fn shared_checkbox_writes_only_its_setting_and_read_only_boolean_cannot_activate() {
@@ -1236,5 +1252,49 @@ mod tests {
         assert!(bounds_from(&serde_json::json!([10.0, 20.0, 100.0, 0.0])).is_none());
         assert!(bounds_from(&serde_json::json!([1e100, 20.0, 900.0, 640.0])).is_none());
         assert!(bounds_from(&serde_json::json!(null)).is_none());
+    }
+
+    /// A report for the target the window left must never replace the new
+    /// target's report, even when it arrives last.
+    #[test]
+    fn a_late_report_for_the_previous_target_is_dropped() {
+        use gpui::TestAppContext;
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+        });
+        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (settings, cx) = app.add_window_view(|window, cx| {
+            SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
+        });
+        cx.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                // Switching targets advances the generation; A's response
+                // still carries the old one.
+                view.generation = 2;
+                view.apply_report(
+                    1,
+                    Ok(serde_json::json!({"target": "a"})),
+                    Ok(vec!["a".into()]),
+                    Vec::new(),
+                    None,
+                    cx,
+                );
+                assert!(
+                    view.report.is_none(),
+                    "a delayed response for A was painted into B"
+                );
+                view.apply_report(
+                    2,
+                    Ok(serde_json::json!({"target": "b"})),
+                    Ok(vec!["b".into()]),
+                    Vec::new(),
+                    None,
+                    cx,
+                );
+                assert_eq!(view.report.as_ref().unwrap()["target"], "b");
+            });
+        });
     }
 }
