@@ -399,16 +399,9 @@ fn resolve_config_paths(config: &mut HostConfig, base: &Path) {
     }
     for profile in config.build_profiles.values_mut() {
         profile.root = resolve_relative(base, &profile.root);
-        profile.output = resolve_relative(&profile.root, &profile.output);
-        if let Some(path) = &mut profile.elf {
-            *path = resolve_relative(&profile.root, path);
-        }
-        if let Some(path) = &mut profile.map {
-            *path = resolve_relative(&profile.root, path);
-        }
-        if let Some(path) = &mut profile.sources {
-            *path = resolve_relative(&profile.root, path);
-        }
+        // `output`, `elf`, `map` and `sources` are relative to `root` by
+        // construction: `build::validate` rejects an absolute or escaping path, so
+        // resolving them here would make every explicit build profile fail startup.
         match &mut profile.tool {
             crate::build::BuildTool::Make { program, .. }
             | crate::build::BuildTool::CmakePreset { program, .. } => {
@@ -671,6 +664,9 @@ mod tests {
         let custom = fixture.base.join("explicit/custom/missing-worker");
         fs::create_dir_all(custom.parent().unwrap()).unwrap();
         fs::write(&custom, b"worker").unwrap();
+        let project = path.parent().unwrap().join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("make"), b"").unwrap();
         let request = Launch {
             config: Some(path.clone()),
             ..Launch::default()
@@ -686,10 +682,9 @@ mod tests {
             path.parent().unwrap().join("workers/non ascii é.worker")
         );
         let profile = &resolved.config.build_profiles["app"];
-        assert_eq!(
-            profile.output,
-            path.parent().unwrap().join("project/out/app.3dsx")
-        );
+        assert_eq!(profile.root, path.parent().unwrap().join("project"));
+        assert_eq!(profile.output, PathBuf::from("out/app.3dsx"));
+        crate::build::validate("app", profile).expect("resolved profile passes startup validation");
         let _ = fs::remove_dir_all(fixture.base);
     }
 
