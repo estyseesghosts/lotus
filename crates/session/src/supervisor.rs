@@ -1878,12 +1878,18 @@ impl Supervisor {
         });
         drop(registry);
         result.map_err(|error| {
-            let kind = match error {
-                crate::workspace::WorkspaceError::Stale { .. } => io::ErrorKind::ResourceBusy,
-                crate::workspace::WorkspaceError::UnknownSession(_) => io::ErrorKind::NotFound,
-                _ => io::ErrorKind::InvalidInput,
+            let (kind, category) = match error {
+                crate::workspace::WorkspaceError::Stale { .. } => (
+                    io::ErrorKind::ResourceBusy,
+                    crate::error::FailureCategory::StaleRevision,
+                ),
+                crate::workspace::WorkspaceError::UnknownSession(_) => (
+                    io::ErrorKind::NotFound,
+                    crate::error::FailureCategory::MissingSession,
+                ),
+                _ => return io::Error::new(io::ErrorKind::InvalidInput, error.to_string()),
             };
-            io::Error::new(kind, error.to_string())
+            crate::error::categorized(kind, category, error.to_string())
         })
     }
 
@@ -1974,8 +1980,9 @@ impl Supervisor {
             .get(id)
             .cloned()
             .ok_or_else(|| {
-                io::Error::new(
+                crate::error::categorized(
                     io::ErrorKind::PermissionDenied,
+                    crate::error::FailureCategory::MissingSession,
                     "unknown session for this host; session handles expire when the server exits. Create a new session; use a primary card to keep guest storage",
                 )
             })
@@ -2189,8 +2196,18 @@ impl Supervisor {
                 }
             }
         }
-        Err(io::Error::new(
+        // The handle stays unknown; the category says whether an approved directory is
+        // merely absent right now or the caller never had access to this name.
+        let unavailable = handle.rsplit_once('/').is_some_and(|(directory, _)| {
+            self.unavailable_asset_directories().contains_key(directory)
+        });
+        Err(crate::error::categorized(
             io::ErrorKind::PermissionDenied,
+            if unavailable {
+                crate::error::FailureCategory::AssetUnavailable
+            } else {
+                crate::error::FailureCategory::AssetDenied
+            },
             "unknown asset handle",
         ))
     }
@@ -2251,7 +2268,9 @@ type OptionTarget = Option<(u64, u64)>;
 
 fn check_debug_target(expected: OptionTarget, created: u64, epoch: u64) -> io::Result<()> {
     if expected.is_some_and(|target| target != (created, epoch)) {
-        return Err(io::Error::other(
+        return Err(crate::error::categorized(
+            io::ErrorKind::Other,
+            crate::error::FailureCategory::StaleEpoch,
             "operation expired because the session or guest changed",
         ));
     }
@@ -2548,7 +2567,13 @@ mod tests {
             "other/demo.3dsx",
             "C:/Windows/notepad.exe",
         ] {
-            assert!(host.resolve_asset(bad).is_err(), "resolved {bad}");
+            let error = host.resolve_asset(bad).expect_err(bad);
+            assert_eq!(error.to_string(), "unknown asset handle", "{bad}");
+            assert_eq!(
+                crate::error::category(&error),
+                Some(crate::error::FailureCategory::AssetDenied),
+                "{bad}"
+            );
         }
         let _ = fs::remove_dir_all(base);
     }
@@ -2564,7 +2589,13 @@ mod tests {
         assert!(host.assets().is_empty());
         let unavailable = host.unavailable_asset_directories();
         assert!(unavailable["late"].contains("late"), "{unavailable:?}");
-        assert!(host.resolve_asset("late/demo.3dsx").is_err());
+        let error = host
+            .resolve_asset("late/demo.3dsx")
+            .expect_err("missing directory");
+        assert_eq!(
+            crate::error::category(&error),
+            Some(crate::error::FailureCategory::AssetUnavailable)
+        );
         fs::create_dir_all(&late).expect("late dir");
         fs::write(late.join("demo.3dsx"), b"3DSX").expect("content");
         host.rescan_assets(); // the refresh worker also does this periodically
@@ -2748,6 +2779,10 @@ mod tests {
             .err()
             .expect("second host refused");
         assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy);
+        assert_eq!(
+            crate::error::category(&refused),
+            Some(crate::error::FailureCategory::BusyRoot)
+        );
         assert!(
             refused.to_string().contains(&store.display().to_string()),
             "{refused}"
@@ -2773,6 +2808,49 @@ mod tests {
         drop(restarted);
         drop(host);
         let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn workspace_refusals_keep_their_text_and_carry_a_category() {
+        use crate::error::{category, FailureCategory};
+        use crate::workspace::Operation;
+        let (base, host) = host("workspace-errors", true);
+        host.enable_workspace(Default::default());
+        let stale = host
+            .update_workspace(&Operation::Swap, Some(7), Actor::Mcp)
+            .expect_err("revision changed");
+        assert_eq!(stale.kind(), io::ErrorKind::ResourceBusy);
+        assert_eq!(
+            stale.to_string(),
+            "workspace changed: expected revision 7, current 0; read it again"
+        );
+        assert_eq!(category(&stale), Some(FailureCategory::StaleRevision));
+        let missing = host
+            .update_workspace(
+                &Operation::Single {
+                    session: "missing".into(),
+                },
+                None,
+                Actor::Mcp,
+            )
+            .expect_err("unknown session");
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        assert_eq!(missing.to_string(), "no session missing");
+        assert_eq!(category(&missing), Some(FailureCategory::MissingSession));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_captured_epoch_that_changed_is_stale() {
+        use crate::error::{category, FailureCategory};
+        let error = check_debug_target(Some((1, 1)), 1, 2).expect_err("epoch changed");
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(
+            error.to_string(),
+            "operation expired because the session or guest changed"
+        );
+        assert_eq!(category(&error), Some(FailureCategory::StaleEpoch));
+        assert!(check_debug_target(Some((1, 2)), 1, 2).is_ok());
     }
 
     #[test]

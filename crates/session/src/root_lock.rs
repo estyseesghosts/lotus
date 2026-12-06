@@ -66,8 +66,9 @@ impl HostLock {
             })?;
         match try_lock(&file) {
             Ok(()) => Ok(Self { file, path }),
-            Err(TryLockError::WouldBlock) => Err(io::Error::new(
+            Err(TryLockError::WouldBlock) => Err(crate::error::categorized(
                 io::ErrorKind::ResourceBusy,
+                crate::error::FailureCategory::BusyRoot,
                 format!(
                     "storage root {} is in use by another LOTUS host; close that window or pass a different data directory",
                     root.display()

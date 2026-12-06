@@ -165,16 +165,29 @@ impl LotusServer {
 }
 
 fn unconfigured_host() -> io::Error {
-    io::Error::new(
+    lotus_session::error::categorized(
         io::ErrorKind::PermissionDenied,
+        lotus_session::error::FailureCategory::UnavailableHost,
         "native host is not configured",
     )
 }
 
+/// Tool text and `is_error` stay as before; a categorized host failure additionally carries
+/// `{category, message}` in `structuredContent` for clients that understand it.
 fn tool_result(value: io::Result<Value>) -> CallToolResult {
     match value {
         Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
-        Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
+        Err(error) => {
+            let message = error.to_string();
+            let mut result = CallToolResult::error(vec![ContentBlock::text(message.clone())]);
+            if let Some(category) = lotus_session::error::category(&error) {
+                result.structured_content = Some(serde_json::json!({
+                    "category": category.name(),
+                    "message": message,
+                }));
+            }
+            result
+        }
     }
 }
 
@@ -914,8 +927,13 @@ mod tests {
         };
         let (failed, body) = text(call(tile(), None).await);
         assert!(failed && body.contains("no session missing-a"), "{body}");
-        let (failed, body) = text(call(WorkspaceOperation::Swap, Some(99)).await);
+        let stale = call(WorkspaceOperation::Swap, Some(99)).await;
+        let (failed, body) = text(stale.clone());
         assert!(failed && body.contains("expected revision 99"), "{body}");
+        assert_eq!(
+            stale.structured_content.expect("category")["category"],
+            "stale_revision"
+        );
         let (_, body) = text(call(WorkspaceOperation::Get, None).await);
         let read: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(read["available"], true);
@@ -942,12 +960,51 @@ mod tests {
             }))
             .await;
         assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            result.content[0].as_text().map(|text| text.text.as_str()),
+            Some("native host is not configured")
+        );
+        let structured = result.structured_content.expect("category");
+        assert_eq!(structured["category"], "unavailable_host");
+        assert_eq!(structured["message"], "native host is not configured");
         let result = server
             .lotus_validate_scenario(Parameters(ValidateScenarioArgs {
                 path: "../../config/pins.toml".into(),
             }))
             .await;
         assert_eq!(result.is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn missing_session_errors_keep_their_text_and_add_a_category() {
+        let root = std::env::temp_dir().join(format!("lotus-mcp-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let worker = std::env::current_exe().unwrap();
+        let mut config = HostConfig::new(worker, root.join("store"));
+        config.allow_control = true;
+        let server = LotusServer::configured(config, BTreeMap::new()).unwrap();
+        let result = server
+            .lotus_input(Parameters(InputArgs {
+                session: "missing".into(),
+                owner: "mcp".into(),
+                buttons: 0,
+                x: 0,
+                y: 0,
+                touch: false,
+                circle_pad: [0.0; 2],
+                c_stick: [0.0; 2],
+            }))
+            .await;
+        assert_eq!(result.is_error, Some(true));
+        assert!(result.content[0]
+            .as_text()
+            .expect("text")
+            .text
+            .starts_with("unknown session for this host"));
+        let structured = result.structured_content.expect("category");
+        assert_eq!(structured["category"], "missing_session");
+        drop(server);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// MCP and `ctr-cli scenario validate` both call `validate_execution` (lotus#94).
@@ -1044,5 +1101,39 @@ mod tests {
                 tool.name
             );
         }
+        // Argument names and required lists are part of the same wire contract.
+        assert_eq!(
+            argument_digest(&server),
+            "7566169adb8281b64761fa54e432804bb67584b6ffb12f09d1311772610c6d88",
+            "tools/list arguments changed; update the recorded digest deliberately"
+        );
+    }
+
+    fn argument_digest(server: &LotusServer) -> String {
+        use sha2::{Digest, Sha256};
+        let mut tools: Vec<Value> = server
+            .tool_router
+            .list_all()
+            .into_iter()
+            .map(|tool| {
+                let mut arguments: Vec<String> = tool
+                    .input_schema
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .map(|properties| properties.keys().cloned().collect())
+                    .unwrap_or_default();
+                arguments.sort();
+                serde_json::json!({
+                    "name": tool.name,
+                    "arguments": arguments,
+                    "required": tool.input_schema.get("required"),
+                })
+            })
+            .collect();
+        tools.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&tools).expect("tool surface serializes"))
+        )
     }
 }

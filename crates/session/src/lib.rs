@@ -11,6 +11,7 @@ mod assets;
 mod build;
 pub mod card_store;
 mod debug_image;
+pub mod error;
 pub mod failure;
 pub mod host_resolve;
 pub mod investigation;
