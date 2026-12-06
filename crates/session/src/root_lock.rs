@@ -1,4 +1,4 @@
-//! Exclusive `worker.lock` acquisition (#116).
+//! Exclusive `worker.lock` acquisition (#116) and the host-lifetime storage guard.
 //!
 //! On Unix, std's `File::try_lock` is `flock`, which belongs to the open file description.
 //! A `fork` on another thread copies the descriptor into the child until its `exec` closes it
@@ -8,6 +8,8 @@
 //! inherited by `std` children, so there it is a single attempt.
 
 use std::fs::{File, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
 
 /// Longest wait for a transiently inherited copy to close.
 #[cfg(unix)]
@@ -28,6 +30,66 @@ pub(crate) fn try_lock(file: &File) -> Result<(), TryLockError> {
     }
     #[cfg(not(unix))]
     file.try_lock()
+}
+
+/// Exclusive host-lifetime ownership of one canonical storage root (`host.lock`).
+///
+/// The path is canonicalized before the lock is taken, so two spellings of one directory
+/// contend for the same inode. No process deletes or recreates the file: a waiting start sees
+/// the lock held by a live host instead of a fresh empty inode. The lock is released when the
+/// value, and with it the open handle, is dropped after every session has stopped. It is
+/// separate from the launcher's coordination lock, which only decides who starts a desktop.
+#[derive(Debug)]
+pub struct HostLock {
+    file: File,
+    path: PathBuf,
+}
+
+impl HostLock {
+    /// Take ownership of `root`; the caller must have created it already.
+    pub fn acquire(root: &Path) -> io::Result<Self> {
+        let root = root.canonicalize().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("storage_root: {}: {error}", root.display()),
+            )
+        })?;
+        let path = root.join("host.lock");
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
+        match try_lock(&file) {
+            Ok(()) => Ok(Self { file, path }),
+            Err(TryLockError::WouldBlock) => Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!(
+                    "storage root {} is in use by another LOTUS host; close that window or pass a different data directory",
+                    root.display()
+                ),
+            )),
+            Err(TryLockError::Error(error)) => {
+                Err(io::Error::new(error.kind(), format!("{}: {error}", path.display())))
+            }
+        }
+    }
+
+    /// The lock file this guard holds open.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for HostLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 #[cfg(all(test, unix))]

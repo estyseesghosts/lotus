@@ -20,7 +20,7 @@ mod process_group;
 #[cfg(windows)]
 mod process_job;
 mod process_memory;
-mod root_lock;
+pub mod root_lock;
 pub mod settings_store;
 mod shader_seed;
 mod source_debug;

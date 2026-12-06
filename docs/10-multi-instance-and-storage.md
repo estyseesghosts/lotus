@@ -34,6 +34,17 @@ Base files are referenced by a manifest/reader abstraction, not copied indiscrim
 - Files: no two workers write same physical path unless a proven safe shared cache with atomic/immutable file semantics.
 - Hardware console/network devices: exclusive resource leases; UDS/local wireless is a separate emulation problem.
 
+### Storage root ownership
+
+Every `Supervisor` constructor (desktop window, shared host, `lotus-mcp`, tests) takes one
+exclusive `host.lock` inside the canonical storage root before opening cards, artifacts,
+settings or worker roots. `ArtifactStore::open` deletes files that no catalog can name; that
+is only safe once the root is owned. The guard is held until the host and all its sessions are
+gone. A second host on the same root — including a second spelling or symlink of it — fails
+with `ResourceBusy` and a message naming the root and the remedy, before it mutates anything.
+The lock is never treated as a launcher instruction: an ordinary desktop activation request
+and the spawn-coordination lock are separate concerns.
+
 ## Scheduling and host interference
 
 Expose policies:

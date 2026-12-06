@@ -519,10 +519,30 @@ pub struct Supervisor {
     workspace_resolved: Mutex<Option<crate::workspace::Resolved>>,
     /// Set by a windowed frontend; headless hosts refuse workspace changes.
     workspace_available: AtomicBool,
+    /// Host-lifetime ownership of the canonical storage root. Held until this host, and with
+    /// it every session, is gone; stores and worker roots are only touched after it is taken.
+    ownership: crate::root_lock::HostLock,
 }
 
 impl Supervisor {
-    pub fn new(mut config: HostConfig) -> io::Result<Self> {
+    /// Open the host and claim its storage root.
+    pub fn new(config: HostConfig) -> io::Result<Self> {
+        Self::open(config, None)
+    }
+
+    /// Open the host with ownership already taken by the caller (a launcher that claimed the
+    /// root before spawning this process). The guard is held for the same lifetime.
+    pub fn new_owned(
+        config: HostConfig,
+        ownership: crate::root_lock::HostLock,
+    ) -> io::Result<Self> {
+        Self::open(config, Some(ownership))
+    }
+
+    fn open(
+        mut config: HostConfig,
+        ownership: Option<crate::root_lock::HostLock>,
+    ) -> io::Result<Self> {
         if !(1..=MAX_SESSIONS_LIMIT).contains(&config.max_sessions) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -553,6 +573,12 @@ impl Supervisor {
         fs::create_dir_all(&config.storage_root)
             .map_err(|error| labeled("storage_root", &config.storage_root, error))?;
         config.storage_root = canonical("storage_root", &config.storage_root)?;
+        // Ownership precedes every store: ArtifactStore::open removes files on the assumption
+        // that no other catalog can name them, which is only true once the root is ours.
+        let ownership = match ownership {
+            Some(ownership) => ownership,
+            None => crate::root_lock::HostLock::acquire(&config.storage_root)?,
+        };
         for (name, profile) in &mut config.build_profiles {
             *profile = crate::build::validate(name, profile)?;
             if let Some(sources) = &profile.sources {
@@ -602,7 +628,14 @@ impl Supervisor {
             workspace_available: AtomicBool::new(false),
             settings_edits: tokio::sync::Mutex::new(()),
             settings_revision: AtomicU64::new(0),
+            ownership,
         })
+    }
+
+    /// Path of the root-ownership lock this host holds.
+    #[must_use]
+    pub fn ownership_path(&self) -> &Path {
+        self.ownership.path()
     }
 
     #[must_use]
@@ -3984,6 +4017,50 @@ mod tests {
             .approve_local_asset(&base.join("content/notes.txt"))
             .is_err());
         assert!(host.resolve_asset(&first).is_ok());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_second_host_refuses_a_held_root_without_touching_it() {
+        let base = std::env::temp_dir().join(format!("lotus-host-own-{}", SessionUuid::generate()));
+        let store = base.join("store");
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
+        let first = Supervisor::new(config.clone()).expect("first host");
+        assert!(first.ownership_path().ends_with("host.lock"));
+        // ArtifactStore::open clears files of an expired catalog; a losing start must leave
+        // a live host's capture where it is.
+        let capture = store.join("artifacts").join("live.bin");
+        fs::write(&capture, b"live capture").expect("capture");
+        let refused = Supervisor::new(config.clone())
+            .err()
+            .expect("second host refused");
+        assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy);
+        assert!(
+            refused.to_string().contains(&store.display().to_string()),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read(&capture).expect("capture survives"),
+            b"live capture"
+        );
+        drop(first);
+        let _reacquired = Supervisor::new(config).expect("released on drop");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn two_spellings_of_one_root_share_one_lock() {
+        let base =
+            std::env::temp_dir().join(format!("lotus-host-alias-{}", SessionUuid::generate()));
+        let store = base.join("store");
+        fs::create_dir_all(&store).expect("store");
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
+        let first = Supervisor::new(config).expect("first host");
+        let alias = store.join(".").join("..").join("store");
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), alias);
+        let refused = Supervisor::new(config).err().expect("alias refused");
+        assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
+        drop(first);
         let _ = fs::remove_dir_all(base);
     }
 
