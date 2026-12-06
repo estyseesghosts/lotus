@@ -444,7 +444,7 @@ impl Budgets {
         let queue_limit = self.policy.snapshot_queue_limit;
         if self
             .queued
-            .fetch_update(Relaxed, Relaxed, |queued| {
+            .try_update(Relaxed, Relaxed, |queued| {
                 (queued < queue_limit).then(|| queued + 1)
             })
             .is_err()
