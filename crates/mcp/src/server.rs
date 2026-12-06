@@ -9,7 +9,6 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use base64::Engine;
 use lotus_runner::Scenario;
 use lotus_session::native_session::InputState;
 use lotus_session::supervisor::{Artifact, HostConfig, SessionKind, Supervisor};
@@ -24,6 +23,10 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_handler, tool_router, ErrorData, RoleServer, ServerHandler};
 use serde_json::Value;
+
+mod investigations;
+mod resources;
+mod workspace;
 
 use crate::tool_arguments::{
     AdvanceArgs, CaptureImageArgs, ControlArgs, ControlOperation, CreateArgs, DebugArgs, GdbArgs,
@@ -381,71 +384,26 @@ impl LotusServer {
         description = "Start, stop, or report the shared loopback GDB listener for this session. Port 0 selects a free port. GDB exclusively leases mutation control while attached."
     )]
     pub async fn lotus_gdb(&self, Parameters(args): Parameters<GdbArgs>) -> CallToolResult {
-        tool_result(
-            async {
-                let host = self.require_host()?;
-                let gdb = self
-                    .gdb
-                    .as_ref()
-                    .ok_or_else(|| io::Error::other("GDB service is unavailable"))?;
-                let target = lotus_gdb::Target::resolve(host, &args.session)?;
-                match args.operation {
-                    GdbOperation::Start => Ok(gdb_status(gdb.start(target, args.port).await?)),
-                    GdbOperation::Status => Ok(gdb_status(gdb.status(&target)?)),
-                    GdbOperation::Stop => {
-                        gdb.stop(&target).await?;
-                        Ok(serde_json::json!({"stopped": true}))
-                    }
-                }
-            }
-            .await,
-        )
+        investigations::lotus_gdb(self, args).await
     }
-
     #[tool(
         description = "Report LOTUS frontend (headless/windowed), protocol, session tree, cards, approved asset handles, limits and the window workspace layout (workspace.available is false headless)."
     )]
     pub async fn lotus_status(&self) -> String {
-        let host = self.host.as_deref();
-        serde_json::json!({
-            "protocol_version": lotus_protocol::protocol_id(),
-            "frontend": self.frontend.name(),
-            "frontend_pid": std::process::id(),
-            "control": host.is_some_and(Supervisor::allows_control),
-            "sessions": host.map(Supervisor::summaries).unwrap_or_default(),
-            "cards": host.and_then(|host| host.cards().ok()).unwrap_or_default(),
-            "mounted_cards": host.map(Supervisor::mounted_cards).unwrap_or_default(),
-            "assets": host.map(Supervisor::assets).unwrap_or_default(),
-            "unavailable_asset_directories": host.map(Supervisor::unavailable_asset_directories).unwrap_or_default(),
-            "max_sessions": host.map(Supervisor::max_sessions).unwrap_or(0),
-            "guest_refresh_hz": GUEST_REFRESH_HZ,
-            "frontend_metrics": host.map(Supervisor::frontend_metrics).unwrap_or_default(),
-            "artifacts": host.map(Supervisor::artifact_usage),
-            "policy": host.map(Supervisor::policy_status),
-            "workspace": host.map(Supervisor::workspace),
-        })
-        .to_string()
+        workspace::lotus_status(self).await
     }
-
     #[tool(
         description = "List owned sessions: id, kind (primary/secondary), card or parent, loaded asset, and gauges (state, playing, fps, speed, frames, audio, memory, last actor). Never waits on a busy worker."
     )]
     pub async fn lotus_list_sessions(&self) -> CallToolResult {
-        tool_result(self.require_host().and_then(|host| json(&host.summaries())))
+        workspace::lotus_list_sessions(self).await
     }
-
     #[tool(
         description = "List persistent cards (primary SD/NAND roots) and which session mounts each."
     )]
     pub async fn lotus_list_cards(&self) -> CallToolResult {
-        tool_result(self.require_host().and_then(|host| {
-            Ok(serde_json::json!({
-                "cards": host.cards()?,
-                "mounted": host.mounted_cards(),
-            }))
-        }))
+        workspace::lotus_list_cards(self).await
     }
-
     #[tool(
         description = "Settings registry: every Lotus host/desktop and Azahar worker setting with label, group, type and bounds, default, scopes, apply class (live, renderer, boot, cfg_savedata, ...), availability per worker branch with exclusion reasons, and consumer citations. Optional scope: global, primary or secondary_runtime. Read-only."
     )]
@@ -453,11 +411,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<SettingsSchemaArgs>,
     ) -> CallToolResult {
-        tool_result(Ok(
-            lotus_settings::Registry::builtin().schema(args.scope.map(Into::into))
-        ))
+        workspace::lotus_settings_schema(self, args).await
     }
-
     #[tool(
         description = "Read saved global or card settings, or effective settings reported by a session. Mounted cards and sessions list desired settings and pending changes with the current value and next action. Ignored entries and unreadable files appear under problems."
     )]
@@ -465,10 +420,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<SettingsArgs>,
     ) -> CallToolResult {
-        let result = async { self.require_host()?.settings(&args.target.into()).await }.await;
-        tool_result(result)
+        workspace::lotus_settings(self, args).await
     }
-
     #[tool(
         description = "Save global or card overrides and apply live settings to affected mounted primary workers. Boot, renderer and guest CFG changes take effect at the next card start. Secondary session overrides are temporary and the worker refuses non-live changes while loaded. Input layouts update at once. Returns per-setting applied, pending or rejected outcomes. Requires host control permission."
     )]
@@ -476,35 +429,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<SettingsChangeArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            let target = args.target.into();
-            let key = || {
-                args.key
-                    .as_deref()
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "key is required"))
-            };
-            let changes = match args.operation {
-                SettingsOperation::Set => {
-                    let value = args.value.clone().ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidInput, "value is required for set")
-                    })?;
-                    host.set_setting(&target, key()?, Some(value), Actor::Mcp)
-                        .await?
-                }
-                SettingsOperation::Unset => {
-                    host.set_setting(&target, key()?, None, Actor::Mcp).await?
-                }
-                SettingsOperation::Reset => host.reset_settings(&target, Actor::Mcp).await?,
-            };
-            let mut report = host.settings(&target).await?;
-            report["changes"] = serde_json::to_value(changes).map_err(io::Error::other)?;
-            Ok(report)
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_settings_change(self, args).await
     }
-
     #[tool(
         description = "Input-layout preset library (lotus#63): list builtin and saved presets, export one as JSON, import exported JSON (a taken name gets a -N suffix), duplicate, rename or delete a saved preset. Builtin presets (default, xbox-labels) are read-only. Select one with the lotus.input.preset setting. Changes need host control permission."
     )]
@@ -512,54 +438,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<InputPresetArgs>,
     ) -> CallToolResult {
-        use lotus_session::settings_store::PresetChange;
-        let result = (|| {
-            let host = self.require_host()?;
-            let need = |value: Option<String>, what: &str| {
-                value.ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, format!("{what} is required"))
-                })
-            };
-            let change = match args.operation {
-                InputPresetOperation::List => {
-                    let (saved, problems) = host.input_presets();
-                    return Ok(serde_json::json!({
-                        "builtin": lotus_input::layout::builtins()
-                            .iter()
-                            .map(|p| p.name.clone())
-                            .collect::<Vec<_>>(),
-                        "saved": saved.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
-                        "problems": problems,
-                    }));
-                }
-                InputPresetOperation::Export => {
-                    let json = host.export_input_preset(&need(args.name, "name")?)?;
-                    return serde_json::from_str(&json).map_err(io::Error::other);
-                }
-                InputPresetOperation::Import => PresetChange::Import {
-                    json: need(args.json, "json")?,
-                },
-                InputPresetOperation::Duplicate => PresetChange::Duplicate {
-                    from: need(args.name, "name")?,
-                    to: need(args.to, "to")?,
-                },
-                InputPresetOperation::Rename => PresetChange::Rename {
-                    from: need(args.name, "name")?,
-                    to: need(args.to, "to")?,
-                },
-                InputPresetOperation::Delete => PresetChange::Delete {
-                    name: need(args.name, "name")?,
-                },
-            };
-            let (name, warnings) = host.change_input_preset(change)?;
-            Ok(serde_json::json!({
-                "name": name,
-                "warnings": warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            }))
-        })();
-        tool_result(result)
+        workspace::lotus_input_presets(self, args).await
     }
-
     #[tool(description = "Validate a host-approved scenario handle; no filesystem paths accepted.")]
     pub async fn lotus_validate_scenario(
         &self,
@@ -588,37 +468,14 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<CreateArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            let kind = match (args.kind, args.card) {
-                (KindArg::Primary, Some(card)) => SessionKind::Primary { card },
-                (KindArg::Primary, None) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "a primary session needs a card",
-                    ))
-                }
-                (KindArg::Secondary, parent) => SessionKind::Secondary { parent },
-            };
-            let info = host.create(kind, args.asset.as_deref(), Actor::Mcp).await?;
-            Ok(serde_json::json!({"session": info.id, "info": info}))
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_create_session(self, args).await
     }
-
     #[tool(
         description = "Load an approved asset into an owned session, replacing its content; leaves it paused. Requires control permission."
     )]
     pub async fn lotus_load(&self, Parameters(args): Parameters<LoadArgs>) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            json(&host.load(&args.session, &args.asset, Actor::Mcp).await?)
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_load(self, args).await
     }
-
     #[tool(
         description = "Advance an owned session by exactly 1–600 frames and leave it paused (20-second native deadline). Stops continuous running."
     )]
@@ -626,38 +483,14 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<AdvanceArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            host.advance(&args.session, args.frames, Actor::Mcp).await
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_run_until(self, args).await
     }
-
     #[tool(
         description = "run (continuous, returns immediately), pause, reset or stop an owned session. Requires host control permission."
     )]
     pub async fn lotus_control(&self, Parameters(args): Parameters<ControlArgs>) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            let id = &args.session;
-            match args.operation {
-                ControlOperation::Run => {
-                    host.run(id, Actor::Mcp).await?;
-                    Ok(serde_json::json!({"playing": true}))
-                }
-                ControlOperation::Pause => host.pause(id, Actor::Mcp).await,
-                ControlOperation::Reset => host.reset(id, Actor::Mcp).await,
-                ControlOperation::Stop => {
-                    host.stop(id, Actor::Mcp).await?;
-                    Ok(serde_json::json!({"state": "stopped"}))
-                }
-            }
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_control(self, args).await
     }
-
     #[tool(
         description = "Query an owned worker at a safe point; returns worker status plus gauges."
     )]
@@ -665,29 +498,14 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<SessionArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            let status = host.status(&args.session).await?;
-            let summary = host.summary(&args.session)?;
-            Ok(serde_json::json!({"status": status, "session": summary}))
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_session_status(self, args).await
     }
-
     #[tool(
         description = "Inspect settings with consumer sources, full CPU/VFP registers, threads/waits, processes, memory map, profiler, and frame-pointer backtraces. CITnLO supports paused register/memory editing and named checkpoints checked against the source pin and settings. Commands are typed and bounded; mutations require host control permission."
     )]
     pub async fn lotus_debug(&self, Parameters(args): Parameters<DebugArgs>) -> CallToolResult {
-        let result = async {
-            self.require_host()?
-                .debug(&args.session, &args.command, Actor::Mcp)
-                .await
-        }
-        .await;
-        tool_result(result)
+        investigations::lotus_debug(self, args).await
     }
-
     #[tool(
         description = "Read r0–r15 and CPSR of one CPU core at a safe point. Values describe the instant of the reply only."
     )]
@@ -695,14 +513,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<RegistersArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            host.registers(&args.session, args.core).await
-        }
-        .await;
-        tool_result(result)
+        investigations::lotus_registers(self, args).await
     }
-
     #[tool(
         description = "Read 1–4096 mapped bytes from an owned worker at a safe point. No writes."
     )]
@@ -710,51 +522,20 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<MemoryArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            host.memory(&args.session, args.address, args.length).await
-        }
-        .await;
-        tool_result(result)
+        investigations::lotus_read_memory(self, args).await
     }
-
     #[tool(
         description = "Set complete buttons/touch/Circle Pad/C-stick state on an owned session (sticks need a worker listing analog_input); scenario ownership excludes live input. Requires control permission."
     )]
     pub async fn lotus_input(&self, Parameters(args): Parameters<InputArgs>) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            let state = InputState {
-                buttons: args.buttons,
-                x: args.x,
-                y: args.y,
-                touch: args.touch,
-                circle_pad: args.circle_pad,
-                c_stick: args.c_stick,
-            };
-            host.input(&args.session, state, &args.owner, Actor::Mcp)
-                .await
-        }
-        .await;
-        tool_result(result)
+        workspace::lotus_input(self, args).await
     }
-
     #[tool(
         description = "Capture two native screens; return immutable bounded artifact resources, not inline pixels."
     )]
     pub async fn lotus_capture(&self, Parameters(args): Parameters<SessionArgs>) -> CallToolResult {
-        let result = async { self.require_host()?.capture(&args.session).await }.await;
-        match result {
-            Ok(artifacts) => CallToolResult::success(
-                artifacts
-                    .iter()
-                    .map(|artifact| ContentBlock::resource_link(resource(artifact)))
-                    .collect(),
-            ),
-            Err(error) => tool_result(Err(error)),
-        }
+        resources::lotus_capture(self, args).await
     }
-
     #[tool(
         description = "Capture both screens of an owned session as inline lossless PNG images, top then bottom, each preceded by its label and dimensions. Scale defaults to 1 (400×240 and 320×240) and accepts 1–4. Use lotus_capture for raw BGRA artifact links."
     )]
@@ -762,33 +543,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<CaptureImageArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            // Bound the number of owned scaled frame pairs queued for encoding.
-            let slot = self
-                .screenshot_slots
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(io::Error::other)?;
-            let frames = host
-                .capture_frames(&args.session, args.scale.unwrap_or(1))
-                .await?;
-            // The worker can make progress while its owned screen copies are encoded.
-            tokio::task::spawn_blocking(move || {
-                let _slot = slot;
-                crate::screenshot::inline_images(frames)
-            })
-            .await
-            .map_err(io::Error::other)?
-        }
-        .await;
-        match result {
-            Ok(content) => CallToolResult::success(content),
-            Err(error) => tool_result(Err(error)),
-        }
+        resources::lotus_capture_image(self, args).await
     }
-
     #[tool(
         description = "Delete artifacts now and free their quota. Evicted or released URIs later read as expired. Requires control permission."
     )]
@@ -796,12 +552,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<ReleaseArtifactsArgs>,
     ) -> CallToolResult {
-        tool_result(self.require_host().and_then(|host| {
-            let released = host.release_artifacts(&args.uris)?;
-            Ok(serde_json::json!({"released": released, "usage": host.artifact_usage()}))
-        }))
+        resources::lotus_release_artifacts(self, args).await
     }
-
     #[tool(
         description = "Pin an artifact so eviction never removes it (a session may pin up to its guaranteed share, see lotus_status.artifacts.floor_*), or unpin it. New artifacts are otherwise leased for lease_seconds, then evictable least-recently-used first. Requires control permission."
     )]
@@ -809,12 +561,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<PinArtifactArgs>,
     ) -> CallToolResult {
-        tool_result(
-            self.require_host()
-                .and_then(|host| json(&host.pin_artifact(&args.uri, args.pinned)?)),
-        )
+        resources::lotus_pin_artifact(self, args).await
     }
-
     #[tool(
         description = "List, read, create or update persistent investigation records. Attach selects one record for this connection; detach clears the selection. Create and update require host control. Update replaces details at an expected revision."
     )]
@@ -822,38 +570,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<InvestigationArgs>,
     ) -> CallToolResult {
-        let Some(host) = self.host.clone() else {
-            return tool_result(Err(unconfigured_host()));
-        };
-        let attached = self.attached_investigation.clone();
-        let bundle = matches!(args.operation, InvestigationOperation::Bundle { .. });
-        let replay_path = match &args.operation {
-            InvestigationOperation::Export {
-                replay_scenario: Some(handle),
-                ..
-            } => self.scenarios.get(handle).cloned(),
-            _ => None,
-        };
-        let result = tokio::task::spawn_blocking(move || {
-            investigation_operation(&host, &attached, args.operation, replay_path)
-        })
-        .await
-        .map_err(io::Error::other)
-        .and_then(|result| result);
-        if bundle {
-            if let Ok(value) = &result {
-                let mut content = vec![ContentBlock::text(value.to_string())];
-                for image in value["images"].as_array().into_iter().flatten() {
-                    if let Some(data) = image["data"].as_str() {
-                        content.push(ContentBlock::image(data, "image/png"));
-                    }
-                }
-                return CallToolResult::success(content);
-            }
-        }
-        tool_result(result)
+        investigations::lotus_investigation(self, args).await
     }
-
     #[tool(
         description = "Read recent completed regression suites, inspect a suite by ID, or compare two suite IDs. Reads only the configured host's regression history."
     )]
@@ -861,29 +579,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<RegressionHistoryArgs>,
     ) -> CallToolResult {
-        use lotus_runner::history;
-        let result = self
-            .require_host()
-            .map(|host| host.config().storage_root.join(history::HISTORY_DIRECTORY));
-        let root = match result {
-            Ok(root) => root,
-            Err(error) => return tool_result(Err(error)),
-        };
-        tool_result(
-            tokio::task::spawn_blocking(move || match args.operation {
-                RegressionHistoryOperation::List => json(&history::list(&root)?),
-                RegressionHistoryOperation::Detail { id } => json(&history::detail(&root, &id)?),
-                RegressionHistoryOperation::Compare {
-                    baseline,
-                    candidate,
-                } => json(&history::compare(&root, &baseline, &candidate)?),
-            })
-            .await
-            .map_err(io::Error::other)
-            .and_then(|result| result),
-        )
+        investigations::lotus_regression_history(self, args).await
     }
-
     #[tool(
         description = "Record a live session as a scenario test (lotus#95). start reloads the content and records accepted inputs from frame 0; mark pauses at a frame boundary, keeps both screen hashes and the listed memory values, and resumes; stop ends at the current frame; export writes recorded-tests/<name>/scenario.yaml and manifest.json under the storage root, listing anything the scenario runner cannot replay. Requires host control and the debugger lease if one is held."
     )]
@@ -891,14 +588,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<RecordTestArgs>,
     ) -> CallToolResult {
-        let result = async {
-            let host = self.require_host()?;
-            record_test_operation(host, &args.session, args.operation, Actor::Mcp).await
-        }
-        .await;
-        tool_result(result)
+        investigations::lotus_record_test(self, args).await
     }
-
     #[tool(
         description = "Restore one saved logical source breakpoint onto a paused session. Requires the saved investigation revision, current session identity and an approved ELF already verified against the guest. Its content and ELF hashes must match the saved definition. Requires host control and the debugger lease."
     )]
@@ -906,21 +597,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<RestoreInvestigationBreakpointArgs>,
     ) -> CallToolResult {
-        let Some(host) = self.host.as_ref() else {
-            return tool_result(Err(unconfigured_host()));
-        };
-        tool_result(
-            host.restore_investigation_breakpoint(
-                args.id,
-                args.expected_revision,
-                args.index,
-                &args.target,
-                Actor::Mcp,
-            )
-            .await,
-        )
+        investigations::lotus_investigation_restore_breakpoint(self, args).await
     }
-
     #[tool(
         description = "Read or change what the LOTUS window shows (lotus#72), the same workspace the person changes in the window. operation.op: get (read-only), tile (two different sessions; axis auto/horizontal/vertical, ratio 0.2-0.8, screens per tile), single, untile (keep one), swap, set_axis, set_ratio, set_screen_layout, focus_viewport (keyboard target). A change commits all or nothing and returns the new revision; with expected_revision it is refused if the workspace changed since. Presentation only: never starts, stops or reconfigures a worker, the inspector target, audio focus or controllers. Changes need control permission. Headless: get reports available=false and every change fails as Unsupported."
     )]
@@ -928,17 +606,8 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<WorkspaceArgs>,
     ) -> CallToolResult {
-        tool_result(self.require_host().and_then(|host| {
-            let Some(change) = args.operation.change() else {
-                return json(&host.workspace());
-            };
-            // The snapshot this change committed, not a later read another client may have
-            // changed meanwhile.
-            let snapshot = host.update_workspace(&change, args.expected_revision, Actor::Mcp)?;
-            Ok(serde_json::json!({"committed": true, "workspace": snapshot}))
-        }))
+        workspace::lotus_workspace(self, args).await
     }
-
     #[tool(
         description = "Make a session the LOTUS window's inspector target (inspector, gauges, audio). Outside a split the window also shows it; a split is never collapsed, reordered or changed, and controller assignment never moves. No effect when headless."
     )]
@@ -946,10 +615,7 @@ impl LotusServer {
         &self,
         Parameters(args): Parameters<SessionArgs>,
     ) -> CallToolResult {
-        tool_result(self.require_host().and_then(|host| {
-            host.request_focus(&args.session)?;
-            Ok(serde_json::json!({"frontend": self.frontend.name()}))
-        }))
+        workspace::lotus_focus_session(self, args).await
     }
 }
 
@@ -965,15 +631,7 @@ impl ServerHandler for LotusServer {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        let resources = self
-            .host
-            .as_deref()
-            .map(Supervisor::artifacts)
-            .unwrap_or_default()
-            .iter()
-            .map(resource)
-            .collect();
-        Ok(ListResourcesResult::with_all_items(resources))
+        resources::list_resources(self).await
     }
 
     async fn read_resource(
@@ -981,23 +639,7 @@ impl ServerHandler for LotusServer {
         request: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        let bytes = self
-            .resource_bytes(&request.uri)
-            .await
-            .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
-        let mime = self
-            .require_host()
-            .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?
-            .artifacts()
-            .into_iter()
-            .find(|a| a.uri == request.uri)
-            .map(|a| a.mime_type)
-            .unwrap_or_else(|| "application/octet-stream".into());
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        Ok(ReadResourceResult::new(vec![
-            ResourceContents::blob(encoded, request.uri).with_mime_type(mime)
-        ])
-        .into())
+        resources::read_resource(self, request).await
     }
 }
 
@@ -1346,5 +988,61 @@ mod tests {
         let args: CreateArgs = serde_json::from_str("{}").expect("defaults");
         assert_eq!(args.kind, KindArg::Secondary);
         assert!(serde_json::from_str::<CreateArgs>(r#"{"path":"x"}"#).is_err());
+    }
+
+    /// The registered surface is a wire contract: names, descriptions and
+    /// object input schemas must not drift when implementations move.
+    #[test]
+    fn the_registered_tool_surface_is_stable() {
+        let server = LotusServer::new();
+        let mut names: Vec<String> = server.registered_tool_names();
+        names.sort();
+        let mut expected = vec![
+            "lotus_capture",
+            "lotus_capture_image",
+            "lotus_control",
+            "lotus_create_session",
+            "lotus_debug",
+            "lotus_focus_session",
+            "lotus_gdb",
+            "lotus_input",
+            "lotus_input_presets",
+            "lotus_investigation",
+            "lotus_investigation_restore_breakpoint",
+            "lotus_list_cards",
+            "lotus_list_sessions",
+            "lotus_load",
+            "lotus_pin_artifact",
+            "lotus_read_memory",
+            "lotus_record_test",
+            "lotus_registers",
+            "lotus_regression_history",
+            "lotus_release_artifacts",
+            "lotus_run_until",
+            "lotus_session_status",
+            "lotus_settings",
+            "lotus_settings_change",
+            "lotus_settings_schema",
+            "lotus_status",
+            "lotus_validate_scenario",
+            "lotus_workspace",
+        ];
+        expected.sort_unstable();
+        assert_eq!(names, expected);
+        for tool in server.tool_router.list_all() {
+            assert!(
+                !tool.description.as_deref().unwrap_or_default().is_empty(),
+                "{} has no description",
+                tool.name
+            );
+            assert_eq!(
+                tool.input_schema
+                    .get("type")
+                    .and_then(|value| value.as_str()),
+                Some("object"),
+                "{} accepts a non-object argument object",
+                tool.name
+            );
+        }
     }
 }

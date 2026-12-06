@@ -8,6 +8,10 @@
 //!
 //! Sessions are *primary* (mount a persistent card) or *secondary* (private
 //! scratch copy, discarded on end); see [`crate::card_store`].
+//!
+//! Lock order at this owner: registry -> one session handle -> that session's
+//! native state; the artifact store is independent. The registry lock is
+//! released before awaiting a worker, and no lock is held across IPC.
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};

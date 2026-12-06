@@ -11,6 +11,11 @@
 //! supervisor; the window submits input without waiting. With [`McpMode::Stdio`] the same runtime also serves the
 //! MCP tools over stdio against the same supervisor, so an agent and the person
 //! at the window drive one set of sessions.
+//!
+//! Lock order at this owner: `published` may be taken before `visible`,
+//! `in_flight`, `active_debug` or `inspection_selection`, never after them,
+//! and no lock is held across an await or an IPC call. A loop copies the
+//! state it needs under the lock, releases it, then awaits.
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::PathBuf;
