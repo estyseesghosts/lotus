@@ -632,9 +632,7 @@ mod tests {
             config: Some(path.clone()),
             ..Launch::default()
         };
-        let error = resolve(request, &fixture.locations)
-            .err()
-            .expect("malformed");
+        let error = resolve(request, &fixture.locations).expect_err("malformed");
         assert!(
             error.to_string().contains(&path.display().to_string()),
             "{error}"
@@ -656,9 +654,7 @@ mod tests {
             config: Some(path.clone()),
             ..Launch::default()
         };
-        let error = resolve(request, &fixture.locations)
-            .err()
-            .expect("missing custom worker");
+        let error = resolve(request, &fixture.locations).expect_err("missing custom worker");
         assert!(error.to_string().contains("missing-worker"), "{error}");
 
         let custom = fixture.base.join("explicit/custom/missing-worker");
@@ -793,9 +789,7 @@ mod tests {
         assert!(resolve_optional(Launch::default(), &fixture.locations)
             .expect("headless")
             .is_none());
-        let error = resolve(Launch::default(), &fixture.locations)
-            .err()
-            .expect("desktop");
+        let error = resolve(Launch::default(), &fixture.locations).expect_err("desktop");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(error.to_string().contains("runtimes"), "{error}");
         let _ = fs::remove_dir_all(fixture.base);

@@ -3193,7 +3193,6 @@ dependencies = [
  "addr2line",
  "gimli",
  "lotus-protocol",
- "lotus-trace",
  "object",
  "serde",
  "serde_json",

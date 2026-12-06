@@ -301,9 +301,7 @@ mod tests {
         let path = base.join("assets.json");
         let text = br#"{"version": 1, "assets": {}, "directories": {}, "future": true}"#;
         fs::write(&path, text).unwrap();
-        let error = AssetCatalog::open(&base)
-            .err()
-            .expect("unknown field refused");
+        let error = AssetCatalog::open(&base).expect_err("unknown field refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("future"), "{error}");
         assert_eq!(fs::read(&path).unwrap(), text);
@@ -314,7 +312,7 @@ mod tests {
         )
         .unwrap();
         let before = fs::read(&path).unwrap();
-        let error = AssetCatalog::open(&base).err().expect("version refused");
+        let error = AssetCatalog::open(&base).expect_err("version refused");
         assert!(error.to_string().contains("version 99"), "{error}");
         assert_eq!(fs::read(&path).unwrap(), before);
         let _ = fs::remove_dir_all(base);

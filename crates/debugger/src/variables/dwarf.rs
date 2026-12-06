@@ -1,0 +1,792 @@
+//! DWARF unit and type lookup and the bounded type traversal.
+
+use std::io;
+
+use super::other;
+use super::AttributeValue;
+use super::Debug;
+use super::Reader;
+use super::Registers;
+use super::UnitOffset;
+use super::Value;
+use super::MAX_CHAIN;
+use super::MAX_MEMBERS;
+
+impl Debug {
+    pub(crate) fn parse(dwarf: gimli::Dwarf<Reader>) -> io::Result<Self> {
+        let mut units = Vec::new();
+        let mut ranges = Vec::new();
+        let mut headers = dwarf.units();
+        while let Some(header) = headers.next().map_err(other)? {
+            let unit = dwarf.unit(header).map_err(other)?;
+            let mut list = Vec::new();
+            let mut iter = dwarf.unit_ranges(&unit).map_err(other)?;
+            while let Some(range) = iter.next().map_err(other)? {
+                if range.begin < range.end {
+                    list.push((range.begin, range.end));
+                }
+            }
+            units.push(unit);
+            ranges.push(list);
+            if units.len() > 1 << 16 {
+                return Err(io::Error::other("DWARF units exceed budget"));
+            }
+        }
+        Ok(Self {
+            dwarf,
+            units,
+            ranges,
+        })
+    }
+
+    pub(crate) fn entry(
+        &self,
+        unit: usize,
+        offset: UnitOffset,
+    ) -> io::Result<gimli::DebuggingInformationEntry<Reader>> {
+        self.units[unit].entry(offset).map_err(other)
+    }
+
+    pub(crate) fn unit_ref(&self, unit: usize) -> gimli::UnitRef<'_, Reader> {
+        self.units[unit].unit_ref(&self.dwarf)
+    }
+
+    pub(crate) fn reference(
+        &self,
+        unit: usize,
+        value: AttributeValue<Reader>,
+    ) -> Option<(usize, UnitOffset)> {
+        match value {
+            AttributeValue::UnitRef(offset) => Some((unit, offset)),
+            AttributeValue::DebugInfoRef(offset) => {
+                self.units
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, candidate)| {
+                        offset
+                            .to_unit_offset(&candidate.header)
+                            .map(|offset| (index, offset))
+                    })
+            }
+            _ => None,
+        }
+    }
+
+    /// An attribute of a DIE, else of the DIEs it completes (`DW_AT_abstract_origin`,
+    /// `DW_AT_specification`), with the unit it was found in.
+    pub(crate) fn inherited(
+        &self,
+        unit: usize,
+        offset: UnitOffset,
+        name: gimli::DwAt,
+    ) -> io::Result<Option<(usize, AttributeValue<Reader>)>> {
+        let (mut unit, mut offset) = (unit, offset);
+        for _ in 0..MAX_CHAIN {
+            let entry = self.entry(unit, offset)?;
+            if let Some(value) = entry.attr_value(name) {
+                return Ok(Some((unit, value)));
+            }
+            let next = entry
+                .attr_value(gimli::DW_AT_abstract_origin)
+                .or_else(|| entry.attr_value(gimli::DW_AT_specification));
+            match next.and_then(|value| self.reference(unit, value)) {
+                Some(next) => (unit, offset) = next,
+                None => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn string(&self, unit: usize, value: AttributeValue<Reader>) -> io::Result<String> {
+        use gimli::Reader as _;
+        Ok(self
+            .unit_ref(unit)
+            .attr_string(value)
+            .map_err(other)?
+            .to_string_lossy()
+            .map_err(other)?
+            .into_owned())
+    }
+
+    pub(crate) fn name(&self, unit: usize, offset: UnitOffset) -> io::Result<Option<String>> {
+        match self.inherited(unit, offset, gimli::DW_AT_name)? {
+            Some((unit, value)) => self.string(unit, value).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn type_of(&self, unit: usize, offset: UnitOffset) -> io::Result<Ty> {
+        Ok(self
+            .inherited(unit, offset, gimli::DW_AT_type)?
+            .and_then(|(unit, value)| self.reference(unit, value))
+            .map_or(Ty::Void, |(unit, offset)| Ty::Die(unit, offset)))
+    }
+
+    /// The scopes containing `pc`, outermost (a subprogram) first. A lexical block
+    /// without PC bounds is processed as part of its parent, as gdb's
+    /// `read_lexical_block_scope` does.
+    pub(crate) fn chain(&self, pc: u64) -> io::Result<Option<Chain>> {
+        let Some(unit) = self
+            .ranges
+            .iter()
+            .position(|ranges| ranges.iter().any(|&(b, e)| b <= pc && pc < e))
+        else {
+            return Ok(None);
+        };
+        let unit_ref = self.unit_ref(unit);
+        let mut scopes: Vec<Option<Scope>> = Vec::new();
+        let mut parents: Vec<Option<usize>> = Vec::new();
+        // (depth, active, enclosing scope)
+        let mut stack: Vec<(isize, bool, Option<usize>)> = Vec::new();
+        let mut cursor = self.units[unit].entries();
+        while let Some(entry) = cursor.next_dfs().map_err(other)? {
+            let depth = entry.depth();
+            while stack.last().is_some_and(|(d, _, _)| *d >= depth) {
+                stack.pop();
+            }
+            let (active, scope) = stack.last().map_or((true, None), |(_, a, s)| (*a, *s));
+            let tag = entry.tag();
+            let inner = match tag {
+                gimli::DW_TAG_subprogram
+                | gimli::DW_TAG_inlined_subroutine
+                | gimli::DW_TAG_lexical_block => {
+                    let mut ranges = unit_ref.die_ranges(entry).map_err(other)?;
+                    let (mut bounded, mut contains) = (false, false);
+                    while let Some(range) = ranges.next().map_err(other)? {
+                        bounded = true;
+                        contains |= range.begin <= pc && pc < range.end;
+                    }
+                    if !active {
+                        (false, None)
+                    } else if !bounded && tag == gimli::DW_TAG_lexical_block {
+                        (true, scope)
+                    } else if contains {
+                        scopes.push(Some(Scope {
+                            offset: entry.offset(),
+                            tag,
+                            vars: Vec::new(),
+                            call_sites: Vec::new(),
+                        }));
+                        parents.push(scope);
+                        (true, Some(scopes.len() - 1))
+                    } else {
+                        (false, None)
+                    }
+                }
+                gimli::DW_TAG_variable | gimli::DW_TAG_formal_parameter => {
+                    if let (true, Some(scope)) = (active, scope) {
+                        if let Some(scope) = scopes[scope].as_mut() {
+                            scope.vars.push(entry.offset());
+                        }
+                    }
+                    (false, None)
+                }
+                gimli::DW_TAG_call_site | gimli::DW_TAG_GNU_call_site => {
+                    if let (true, Some(scope)) = (active, scope) {
+                        if let Some(scope) = scopes[scope].as_mut() {
+                            scope.call_sites.push(entry.offset());
+                        }
+                    }
+                    (false, None)
+                }
+                gimli::DW_TAG_compile_unit
+                | gimli::DW_TAG_partial_unit
+                | gimli::DW_TAG_namespace => (active, scope),
+                _ => (false, None),
+            };
+            if entry.has_children() {
+                stack.push((depth, inner.0, inner.1));
+            }
+            if scopes.len() > 4096 {
+                return Err(io::Error::other(
+                    "DWARF scopes at this address exceed budget",
+                ));
+            }
+        }
+        let Some(mut index) = scopes.len().checked_sub(1) else {
+            return Ok(None);
+        };
+        let mut path = vec![index];
+        while let Some(parent) = parents[index] {
+            path.push(parent);
+            index = parent;
+        }
+        path.reverse();
+        let scopes: Vec<Scope> = path.into_iter().filter_map(|i| scopes[i].take()).collect();
+        if scopes.first().map(|s| s.tag) != Some(gimli::DW_TAG_subprogram) {
+            return Ok(None);
+        }
+        Ok(Some(Chain { unit, scopes }))
+    }
+
+    /// Children of a DIE (one level).
+    pub(crate) fn children(&self, unit: usize, offset: UnitOffset) -> io::Result<Vec<UnitOffset>> {
+        let mut cursor = self.units[unit].entries_at_offset(offset).map_err(other)?;
+        let mut children = Vec::new();
+        let mut first = true;
+        while let Some(entry) = cursor.next_dfs().map_err(other)? {
+            if first {
+                first = false;
+                if !entry.has_children() {
+                    break;
+                }
+                continue;
+            }
+            if entry.depth() <= 0 {
+                break;
+            }
+            if entry.depth() == 1 {
+                children.push(entry.offset());
+                if children.len() > 1 << 16 {
+                    return Err(io::Error::other("DWARF children exceed budget"));
+                }
+            }
+        }
+        Ok(children)
+    }
+
+    pub(crate) fn value_type(
+        &self,
+        unit: usize,
+        offset: UnitOffset,
+    ) -> Result<gimli::ValueType, Missing> {
+        let entry = self.entry(unit, offset).map_err(Missing::from)?;
+        let encoding = match entry.attr_value(gimli::DW_AT_encoding) {
+            Some(AttributeValue::Encoding(encoding)) => encoding,
+            _ => {
+                return Err(Missing::Unsupported(
+                    "typed DWARF operation without a base type".into(),
+                ))
+            }
+        };
+        let size = entry
+            .attr_value(gimli::DW_AT_byte_size)
+            .and_then(|v| v.udata_value())
+            .unwrap_or(0);
+        gimli::ValueType::from_encoding(encoding, size).ok_or_else(|| {
+            Missing::Unsupported(format!("DWARF base type {encoding} of {size} bytes"))
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Scope {
+    pub(crate) offset: UnitOffset,
+    pub(crate) tag: gimli::DwTag,
+    pub(crate) vars: Vec<UnitOffset>,
+    pub(crate) call_sites: Vec<UnitOffset>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Chain {
+    pub(crate) unit: usize,
+    pub(crate) scopes: Vec<Scope>,
+}
+
+/// One frame as a user sees it: a concrete function or an inlined subroutine.
+#[derive(Debug)]
+pub(crate) struct Virtual {
+    pub(crate) concrete: usize,
+    pub(crate) unit: usize,
+    /// The concrete subprogram, whose `DW_AT_frame_base` the frame uses.
+    pub(crate) subprogram: UnitOffset,
+    /// The subprogram or inlined subroutine.
+    pub(crate) function: UnitOffset,
+    pub(crate) inline: bool,
+    /// Outermost first, ending at the innermost lexical block of this frame.
+    pub(crate) scopes: Vec<Scope>,
+    /// Position within the concrete frame's inline chain, innermost 0.
+    pub(crate) level: u32,
+}
+
+pub(crate) fn virtuals(concrete: usize, chain: Chain) -> Vec<Virtual> {
+    let subprogram = chain.scopes[0].offset;
+    let mut frames: Vec<Virtual> = Vec::new();
+    for scope in chain.scopes {
+        if scope.tag == gimli::DW_TAG_lexical_block && !frames.is_empty() {
+            frames.last_mut().unwrap().scopes.push(scope);
+            continue;
+        }
+        frames.push(Virtual {
+            concrete,
+            unit: chain.unit,
+            subprogram,
+            function: scope.offset,
+            inline: scope.tag == gimli::DW_TAG_inlined_subroutine,
+            scopes: vec![scope],
+            level: 0,
+        });
+    }
+    frames.reverse();
+    for (level, frame) in frames.iter_mut().enumerate() {
+        frame.level = level as u32;
+    }
+    frames
+}
+
+/// A concrete frame recovered by unwinding.
+#[derive(Debug, Clone)]
+pub(crate) struct Concrete {
+    pub(crate) pc: u32,
+    pub(crate) thumb: bool,
+    pub(crate) registers: Registers,
+    pub(crate) cfa: Option<u32>,
+    pub(crate) caller: bool,
+}
+
+impl Concrete {
+    pub(crate) fn lookup(&self) -> u32 {
+        if self.caller {
+            self.pc.wrapping_sub(1)
+        } else {
+            self.pc
+        }
+    }
+}
+
+/// Why a value is not shown.
+#[derive(Debug, Clone)]
+pub(crate) enum Missing {
+    OptimizedOut(String),
+    Unavailable(String),
+    InvalidPointer(String),
+    Unsupported(String),
+    Truncated(String),
+}
+
+impl From<io::Error> for Missing {
+    fn from(error: io::Error) -> Self {
+        Missing::Unsupported(error.to_string())
+    }
+}
+
+impl From<gimli::Error> for Missing {
+    fn from(error: gimli::Error) -> Self {
+        Missing::Unsupported(format!("DWARF expression: {error}"))
+    }
+}
+
+impl Missing {
+    pub(crate) fn write(&self, out: &mut Value) {
+        let (state, reason) = match self {
+            Missing::OptimizedOut(reason) => ("optimized_out", reason),
+            Missing::Unavailable(reason) => ("unavailable", reason),
+            Missing::InvalidPointer(reason) => ("invalid_pointer", reason),
+            Missing::Unsupported(reason) => ("unsupported", reason),
+            Missing::Truncated(reason) => ("truncated", reason),
+        };
+        out["state"] = state.into();
+        out["reason"] = reason.as_str().into();
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Place {
+    Memory(u32),
+    Bytes { data: Vec<u8>, known: Vec<bool> },
+}
+
+impl Place {
+    pub(crate) fn offset(&self, by: u64) -> Place {
+        match self {
+            Place::Memory(address) => Place::Memory(address.wrapping_add(by as u32)),
+            Place::Bytes { data, known } => {
+                let start = (by as usize).min(data.len());
+                Place::Bytes {
+                    data: data[start..].to_vec(),
+                    known: known[start..].to_vec(),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn known(data: Vec<u8>) -> Place {
+        let known = vec![true; data.len()];
+        Place::Bytes { data, known }
+    }
+}
+
+/// A type: a DIE, or one built by an expression (`&x`, a slice of a multi-dimensional
+/// array).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Ty {
+    Void,
+    Die(usize, UnitOffset),
+    Pointer(Box<Ty>),
+    Array(Box<Ty>, Vec<Option<u64>>),
+}
+
+#[derive(Debug)]
+pub(crate) enum Shape {
+    Void,
+    Base {
+        encoding: gimli::DwAte,
+        size: u64,
+    },
+    Pointer {
+        target: Ty,
+        reference: bool,
+    },
+    Composite {
+        kind: &'static str,
+        size: Option<u64>,
+        unit: usize,
+        offset: UnitOffset,
+    },
+    Array {
+        element: Ty,
+        count: Option<u64>,
+    },
+    Enum {
+        size: u64,
+        unit: usize,
+        offset: UnitOffset,
+    },
+    Function,
+    Unknown(String),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Member {
+    pub(crate) name: String,
+    pub(crate) ty: Ty,
+    pub(crate) offset: Result<u64, String>,
+    /// Bit position from the start of the containing object, and width.
+    pub(crate) bits: Option<(u64, u64)>,
+}
+
+impl Debug {
+    pub(crate) fn shape(&self, ty: &Ty) -> io::Result<Shape> {
+        let mut ty = ty.clone();
+        for _ in 0..MAX_CHAIN {
+            let (unit, offset) = match &ty {
+                Ty::Void => return Ok(Shape::Void),
+                Ty::Pointer(target) => {
+                    return Ok(Shape::Pointer {
+                        target: (**target).clone(),
+                        reference: false,
+                    })
+                }
+                Ty::Array(element, dims) => {
+                    let element = if dims.len() > 1 {
+                        Ty::Array(element.clone(), dims[1..].to_vec())
+                    } else {
+                        (**element).clone()
+                    };
+                    return Ok(Shape::Array {
+                        element,
+                        count: dims.first().copied().flatten(),
+                    });
+                }
+                Ty::Die(unit, offset) => (*unit, *offset),
+            };
+            let entry = self.entry(unit, offset)?;
+            let size = entry
+                .attr_value(gimli::DW_AT_byte_size)
+                .and_then(|v| v.udata_value());
+            let inner = || self.type_of(unit, offset);
+            match entry.tag() {
+                gimli::DW_TAG_typedef
+                | gimli::DW_TAG_const_type
+                | gimli::DW_TAG_volatile_type
+                | gimli::DW_TAG_restrict_type
+                | gimli::DW_TAG_atomic_type => ty = inner()?,
+                gimli::DW_TAG_base_type => {
+                    let encoding = match entry.attr_value(gimli::DW_AT_encoding) {
+                        Some(AttributeValue::Encoding(encoding)) => encoding,
+                        _ => return Ok(Shape::Unknown("base type without an encoding".into())),
+                    };
+                    return Ok(Shape::Base {
+                        encoding,
+                        size: size.unwrap_or(0),
+                    });
+                }
+                gimli::DW_TAG_pointer_type => {
+                    return Ok(Shape::Pointer {
+                        target: inner()?,
+                        reference: false,
+                    })
+                }
+                gimli::DW_TAG_reference_type | gimli::DW_TAG_rvalue_reference_type => {
+                    return Ok(Shape::Pointer {
+                        target: inner()?,
+                        reference: true,
+                    })
+                }
+                tag @ (gimli::DW_TAG_structure_type
+                | gimli::DW_TAG_class_type
+                | gimli::DW_TAG_union_type) => {
+                    let declaration = entry.attr_value(gimli::DW_AT_declaration).is_some();
+                    return Ok(Shape::Composite {
+                        kind: match tag {
+                            gimli::DW_TAG_union_type => "union",
+                            gimli::DW_TAG_class_type => "class",
+                            _ => "struct",
+                        },
+                        size: size.filter(|_| !declaration),
+                        unit,
+                        offset,
+                    });
+                }
+                gimli::DW_TAG_array_type => {
+                    let mut dims = Vec::new();
+                    for child in self.children(unit, offset)? {
+                        let range = self.entry(unit, child)?;
+                        if range.tag() != gimli::DW_TAG_subrange_type {
+                            continue;
+                        }
+                        let count = range
+                            .attr_value(gimli::DW_AT_count)
+                            .and_then(|v| v.udata_value());
+                        let upper = range
+                            .attr_value(gimli::DW_AT_upper_bound)
+                            .and_then(|v| v.udata_value());
+                        let lower = range
+                            .attr_value(gimli::DW_AT_lower_bound)
+                            .and_then(|v| v.udata_value())
+                            .unwrap_or(0);
+                        dims.push(
+                            count.or_else(|| {
+                                upper.and_then(|u| u.checked_add(1)?.checked_sub(lower))
+                            }),
+                        );
+                    }
+                    if dims.is_empty() {
+                        dims.push(None);
+                    }
+                    ty = Ty::Array(Box::new(inner()?), dims);
+                }
+                gimli::DW_TAG_enumeration_type => {
+                    return Ok(Shape::Enum {
+                        size: size.unwrap_or(4),
+                        unit,
+                        offset,
+                    })
+                }
+                gimli::DW_TAG_subroutine_type => return Ok(Shape::Function),
+                gimli::DW_TAG_unspecified_type => return Ok(Shape::Void),
+                tag => return Ok(Shape::Unknown(format!("DWARF type {tag}"))),
+            }
+        }
+        Ok(Shape::Unknown("type chain exceeds 32 links".into()))
+    }
+
+    pub(crate) fn size_of(&self, ty: &Ty) -> io::Result<Option<u64>> {
+        self.size_bounded(ty, 0)
+    }
+
+    pub(crate) fn size_bounded(&self, ty: &Ty, depth: usize) -> io::Result<Option<u64>> {
+        if depth > MAX_CHAIN {
+            return Ok(None);
+        }
+        Ok(match self.shape(ty)? {
+            Shape::Base { size, .. } | Shape::Enum { size, .. } => Some(size),
+            Shape::Pointer { .. } => Some(4),
+            Shape::Composite { size, .. } => size,
+            Shape::Array { element, count } => count
+                .zip(self.size_bounded(&element, depth + 1)?)
+                .and_then(|(count, size)| count.checked_mul(size)),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn type_name(&self, ty: &Ty) -> String {
+        self.name_bounded(ty, 0)
+            .unwrap_or_else(|error| format!("<{error}>"))
+    }
+
+    pub(crate) fn name_bounded(&self, ty: &Ty, depth: usize) -> io::Result<String> {
+        if depth > MAX_CHAIN {
+            return Ok("<type chain exceeds 32 links>".into());
+        }
+        let (unit, offset) = match ty {
+            Ty::Void => return Ok("void".into()),
+            Ty::Pointer(target) => {
+                return Ok(format!("{} *", self.name_bounded(target, depth + 1)?))
+            }
+            Ty::Array(element, dims) => {
+                let mut name = self.name_bounded(element, depth + 1)?;
+                for dim in dims {
+                    name += &dim.map_or("[]".into(), |n| format!("[{n}]"));
+                }
+                return Ok(name);
+            }
+            Ty::Die(unit, offset) => (*unit, *offset),
+        };
+        let entry = self.entry(unit, offset)?;
+        let own = self.name(unit, offset)?;
+        let inner =
+            || -> io::Result<String> { self.name_bounded(&self.type_of(unit, offset)?, depth + 1) };
+        Ok(match entry.tag() {
+            gimli::DW_TAG_base_type | gimli::DW_TAG_typedef | gimli::DW_TAG_unspecified_type => {
+                own.unwrap_or_else(|| "<unnamed>".into())
+            }
+            gimli::DW_TAG_structure_type => {
+                format!("struct {}", own.as_deref().unwrap_or("<anonymous>"))
+            }
+            gimli::DW_TAG_class_type => {
+                format!("class {}", own.as_deref().unwrap_or("<anonymous>"))
+            }
+            gimli::DW_TAG_union_type => {
+                format!("union {}", own.as_deref().unwrap_or("<anonymous>"))
+            }
+            gimli::DW_TAG_enumeration_type => {
+                format!("enum {}", own.as_deref().unwrap_or("<anonymous>"))
+            }
+            gimli::DW_TAG_const_type => format!("const {}", inner()?),
+            gimli::DW_TAG_volatile_type => format!("volatile {}", inner()?),
+            gimli::DW_TAG_restrict_type => format!("{} restrict", inner()?),
+            gimli::DW_TAG_atomic_type => format!("_Atomic {}", inner()?),
+            gimli::DW_TAG_reference_type => format!("{} &", inner()?),
+            gimli::DW_TAG_rvalue_reference_type => format!("{} &&", inner()?),
+            gimli::DW_TAG_pointer_type => {
+                let target = self.type_of(unit, offset)?;
+                if let Ty::Die(tu, to) = &target {
+                    if self.entry(*tu, *to)?.tag() == gimli::DW_TAG_subroutine_type {
+                        let (result, parameters) = self.signature(*tu, *to, depth)?;
+                        return Ok(format!("{result} (*)({parameters})"));
+                    }
+                }
+                format!("{} *", self.name_bounded(&target, depth + 1)?)
+            }
+            gimli::DW_TAG_array_type => self.name_bounded(
+                &match self.shape(&Ty::Die(unit, offset))? {
+                    Shape::Array { element, count } => Ty::Array(Box::new(element), vec![count]),
+                    _ => Ty::Void,
+                },
+                depth + 1,
+            )?,
+            gimli::DW_TAG_subroutine_type => {
+                let (result, parameters) = self.signature(unit, offset, depth)?;
+                format!("{result} ({parameters})")
+            }
+            tag => format!("<{tag}>"),
+        })
+    }
+
+    pub(crate) fn signature(
+        &self,
+        unit: usize,
+        offset: UnitOffset,
+        depth: usize,
+    ) -> io::Result<(String, String)> {
+        let result = self.name_bounded(&self.type_of(unit, offset)?, depth + 1)?;
+        let mut parameters = Vec::new();
+        for child in self.children(unit, offset)? {
+            match self.entry(unit, child)?.tag() {
+                gimli::DW_TAG_formal_parameter => {
+                    parameters.push(self.name_bounded(&self.type_of(unit, child)?, depth + 1)?)
+                }
+                gimli::DW_TAG_unspecified_parameters => parameters.push("...".into()),
+                _ => {}
+            }
+        }
+        Ok((result, parameters.join(", ")))
+    }
+
+    pub(crate) fn members(
+        &self,
+        unit: usize,
+        offset: UnitOffset,
+        union: bool,
+    ) -> io::Result<Vec<Member>> {
+        let mut members = Vec::new();
+        for child in self.children(unit, offset)? {
+            let entry = self.entry(unit, child)?;
+            let inheritance = entry.tag() == gimli::DW_TAG_inheritance;
+            if entry.tag() != gimli::DW_TAG_member && !inheritance {
+                continue;
+            }
+            // A DWARF 4 C++ static data member is a declaration, not storage in the object.
+            if entry.attr_value(gimli::DW_AT_external).is_some()
+                && entry.attr_value(gimli::DW_AT_declaration).is_some()
+            {
+                continue;
+            }
+            let ty = self.type_of(unit, child)?;
+            let name = match self.name(unit, child)? {
+                Some(name) => name,
+                None if inheritance => format!("<base {}>", self.type_name(&ty)),
+                None => "<anonymous>".into(),
+            };
+            let offset = match entry.attr_value(gimli::DW_AT_data_member_location) {
+                None if union => Ok(0),
+                None => Ok(0),
+                Some(AttributeValue::Exprloc(expression)) => {
+                    // DWARF 2 style: a lone DW_OP_plus_uconst from the object address.
+                    let mut ops = expression.operations(self.units[unit].encoding());
+                    match (ops.next(), ops.next()) {
+                        (Ok(Some(gimli::Operation::PlusConstant { value })), Ok(None)) => Ok(value),
+                        _ => Err("member location is a DWARF expression".to_string()),
+                    }
+                }
+                Some(value) => value
+                    .udata_value()
+                    .ok_or_else(|| "member location form".to_string()),
+            };
+            let bit_size = entry
+                .attr_value(gimli::DW_AT_bit_size)
+                .and_then(|v| v.udata_value());
+            let bits = match bit_size {
+                None => None,
+                Some(size) => {
+                    let start = if let Some(position) = entry
+                        .attr_value(gimli::DW_AT_data_bit_offset)
+                        .and_then(|v| v.udata_value())
+                    {
+                        position
+                    } else {
+                        // DWARF 3 DW_AT_bit_offset counts from the most significant bit of
+                        // the storage unit; on a little-endian target that unit starts at
+                        // the member offset.
+                        let byte = *offset.as_ref().unwrap_or(&0);
+                        let storage = entry
+                            .attr_value(gimli::DW_AT_byte_size)
+                            .and_then(|v| v.udata_value())
+                            .or(self.size_of(&ty)?)
+                            .unwrap_or(4);
+                        let from_msb = entry
+                            .attr_value(gimli::DW_AT_bit_offset)
+                            .and_then(|v| v.udata_value())
+                            .unwrap_or(0);
+                        (byte * 8 + storage * 8).saturating_sub(from_msb + size)
+                    };
+                    Some((start, size))
+                }
+            };
+            members.push(Member {
+                name,
+                ty,
+                offset: if bits.is_some() { Ok(0) } else { offset },
+                bits,
+            });
+            if members.len() > MAX_MEMBERS {
+                break;
+            }
+        }
+        Ok(members)
+    }
+
+    pub(crate) fn enumerator(
+        &self,
+        unit: usize,
+        offset: UnitOffset,
+        raw: i64,
+    ) -> io::Result<Option<String>> {
+        for child in self.children(unit, offset)? {
+            let entry = self.entry(unit, child)?;
+            if entry.tag() != gimli::DW_TAG_enumerator {
+                continue;
+            }
+            let value = entry.attr_value(gimli::DW_AT_const_value);
+            let matches = value.as_ref().is_some_and(|value| {
+                value.sdata_value() == Some(raw)
+                    || value.udata_value().map(|u| u as i64) == Some(raw)
+            });
+            if matches {
+                return self.name(unit, child);
+            }
+        }
+        Ok(None)
+    }
+}
