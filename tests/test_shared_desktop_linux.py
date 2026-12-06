@@ -96,13 +96,23 @@ def main():
         return Client(desktop, config, output / f"client-{index}.jsonl",
                       arguments=["--mcp"], stderr_path=output / f"client-{index}.stderr")
 
+    host_process = None
     try:
+        # Desktop-first: an ordinary launch becomes the host before any bridge exists.
+        host_stderr = open(output / "host.stderr", "wb")
+        try:
+            host_process = subprocess.Popen([desktop, config], stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL, stderr=host_stderr)
+        finally:
+            host_stderr.close()
+        until("desktop-first host ready", lambda: (state(storage) or {}).get("state") == "ready", 20)
+        until("desktop-first window visible", lambda: visible_window("LOTUS"), 20)
         with ThreadPoolExecutor(max_workers=args.clients) as pool:
             futures = [pool.submit(connect, index) for index in range(args.clients)]
             for future in futures:
                 live.append(future.result())
         host_pid = assert_single_host(live)
-        until("shared window visible", lambda: visible_window("LOTUS"), 20)
+        assert host_process.pid == host_pid, "the ordinary launch must be the host"
         print(f"{args.clients} concurrent clients share one desktop, PID {host_pid}", flush=True)
 
         session = shared_session(live[0], live[1])
@@ -155,6 +165,7 @@ def main():
         # An abrupt host death leaves the lock and socket for the kernel to release. The
         # next launch must clear the stale endpoint and become the host again.
         os.kill(host_pid, signal.SIGKILL)
+        host_process.wait(timeout=10)
         until("host process gone", lambda: not process_alive(host_pid), 10)
         sockets = [path for path in Path(
             os.environ.get("XDG_RUNTIME_DIR", "/tmp")).glob("lotus-mcp-*.sock")
@@ -193,6 +204,9 @@ def main():
         for client in live:
             if client.process.poll() is None:
                 client.process.kill()
+        if host_process is not None and host_process.poll() is None:
+            host_process.kill()
+            host_process.wait(timeout=10)
 
 
 if __name__ == "__main__":

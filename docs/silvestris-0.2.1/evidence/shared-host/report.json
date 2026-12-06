@@ -12,6 +12,8 @@
     "concurrent_bridges": 4,
     "shared_host_pids": 1,
     "checks": [
+      "desktop-first: an ordinary launch is the host before any bridge starts",
+      "client-first: a bridge starts the host after the previous instance is killed",
       "every lotus_status reports frontend=windowed and the same frontend_pid",
       "each bridge process has a different pid from the host",
       "a session created by one client is listed by another",

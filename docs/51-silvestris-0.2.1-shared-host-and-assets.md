@@ -65,8 +65,10 @@ considered live. See [23](23-local-mcp.md).
 
 **Verified on Linux** (`Linux 7.3.6`, `rustc 1.100.0`, real X11 session):
 
-- `tests/test_shared_desktop_linux.py` passed: four concurrent stdio bridges
-  reported one windowed host PID; a session created by one client was listed by
+- `tests/test_shared_desktop_linux.py` passed both launch orders: an ordinary
+  launch became the host, then four concurrent stdio bridges reported its one
+  windowed PID; after a kill, a bridge started the replacement host. A session
+  created by one client was listed by
   another; investigations attached per connection; a leased capture kept its
   bytes across the losing launch; a second ordinary launch exited 0 after
   writing `activate-request`; `SIGKILL` left the socket on disk
