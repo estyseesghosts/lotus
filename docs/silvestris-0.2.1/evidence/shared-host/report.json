@@ -3,7 +3,7 @@
   "platform": "linux",
   "kernel": "Linux 7.3.6-300.fc45.x86_64",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
-  "lotus_tip": "b9d9f2d",
+  "lotus_tip": "67f6fd1",
   "silvestris_pin": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
   "desktop_features": [
     "wgi",
