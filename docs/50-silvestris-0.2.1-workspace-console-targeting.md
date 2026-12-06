@@ -15,6 +15,7 @@ Silvestris model and tiling widget.
 | 3.2 captured content targets and epoch checks | `5419052` |
 | 3.4 widget bridge | `9680869` |
 | 3.5 consoles and 3.6 paint observations | `4961af6` |
+| 3.6 stall/stop/replacement coverage | `0054bf4` |
 | Silvestris target (`v0.2.1`) | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
 | GPUI | `6b720973027999bae402df23d469026f4cced988` |
 | Rust pin | `1.98.1` |
