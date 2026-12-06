@@ -23,8 +23,8 @@ def stage(desktop, metadata, licenses):
                            if package["name"] == "lotus-desktop")
     resolved = {node["id"]: node for node in metadata["resolve"]["nodes"]}
     node = resolved[desktop_package["id"]]
-    if "silvestris-ui" not in node["features"]:
-        raise ValueError("Portable LOTUS requires a Silvestris desktop build")
+    # Silvestris is an unconditional dependency since the rollback renderer
+    # was retired (phase 5); its absence means a non-portable build.
     dependency = next(dep for dep in node["deps"] if dep["name"] == "silvestris")
     framework = next(package for package in metadata["packages"]
                      if package["id"] == dependency["pkg"])
@@ -75,10 +75,10 @@ def stage(desktop, metadata, licenses):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(document, target)
 
-    # The default build draws generic settings categories and the window mark
-    # with Silvestris artwork, so crates/desktop/assets/lotus.png is only used by
-    # the rollback renderer and is not in a silvestris-ui executable. The two
-    # debugger/session silhouettes have no honest framework role and remain.
+    # The build draws generic settings categories and the window mark with
+    # Silvestris artwork, so crates/desktop/assets/lotus.png is not embedded in
+    # the executable. The two debugger/session silhouettes have no honest
+    # framework role and remain.
     assets = ROOT / "crates/desktop/assets"
     art = [
         assets / "prefs/sessions.svg",

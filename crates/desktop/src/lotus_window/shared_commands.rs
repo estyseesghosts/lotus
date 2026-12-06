@@ -464,7 +464,6 @@ impl LotusWindow {
             return;
         }
         self.release_input();
-        self.menu = Menu::Closed;
         match command {
             GlobalCommand::Sidebar => self.toggle_pane(Pane::Sessions, window, cx),
             GlobalCommand::Inspector => self.toggle_pane(Pane::Inspector, window, cx),
@@ -473,24 +472,12 @@ impl LotusWindow {
             }
             GlobalCommand::Quit => cx.quit(),
             GlobalCommand::Open => {
-                #[cfg(feature = "silvestris-ui")]
-                {
-                    let target = self
-                        .focused_summary()
-                        .filter(|s| s.telemetry.state.is_active())
-                        .map(|s| OpenTarget::existing(SessionTarget::from_summary(s)))
-                        .unwrap_or_default();
-                    self.open_file(window, target, cx);
-                }
-                #[cfg(not(feature = "silvestris-ui"))]
-                {
-                    let target = self
-                        .focused_summary()
-                        .filter(|s| s.telemetry.state.is_active())
-                        .map(|s| OpenTarget::existing(SessionTarget::from_summary(s)))
-                        .unwrap_or_default();
-                    self.open_file(target, cx);
-                }
+                let target = self
+                    .focused_summary()
+                    .filter(|s| s.telemetry.state.is_active())
+                    .map(|s| OpenTarget::existing(SessionTarget::from_summary(s)))
+                    .unwrap_or_default();
+                self.open_file(window, target, cx);
             }
             GlobalCommand::OpenTrace => self.open_trace(cx),
             GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands, cx),
@@ -580,7 +567,6 @@ impl LotusWindow {
         let id = summary.info.id.clone();
         let playing = summary.telemetry.playing;
         self.release_input();
-        self.menu = Menu::Closed;
         match command {
             SessionCommand::Run => self.send(if playing {
                 Command::Pause(id)
@@ -819,7 +805,6 @@ impl LotusWindow {
         cx: &mut Context<Self>,
     ) {
         self.release_input();
-        self.menu = Menu::Closed;
         self.shared_commands.menu.update(cx, |menu, cx| {
             menu.set_model(model, window, cx);
             menu.open(position, window, cx);
@@ -1022,21 +1007,6 @@ impl LotusWindow {
 }
 
 impl LotusWindow {
-    /// Load Content: the host's approved assets, then Open… (replaces the
-    /// legacy load popover). Each asset is a command scoped to `target`, so a
-    /// menu left open across a reset cannot load into the new guest.
-    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
-    pub(super) fn open_inline_load(
-        &mut self,
-        event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.shared_commands.anchor = event.position();
-        let target = self.selected_summary().map(SessionTarget::from_summary);
-        self.invoke_session(SessionCommand::Load, target.as_ref(), window, cx);
-    }
-
     fn open_load_menu(
         &mut self,
         target: SessionTarget,
@@ -1376,7 +1346,6 @@ mod tests {
         draw(cx);
         let assets = cx.update(|_, cx| {
             assert!(menu.read(cx).is_open());
-            assert_eq!(view.read(cx).menu, Menu::Closed, "no legacy popover");
             view.read(cx).shared_commands.popup_ids.clone()
         });
         assert_eq!(assets.len(), 2);

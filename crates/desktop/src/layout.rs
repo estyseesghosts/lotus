@@ -6,10 +6,7 @@
 //! 720 logical pixels; UI scale and window size reduce to the same inputs.
 //! Pure functions so the policy is unit-tested without a window.
 
-#[cfg(not(feature = "silvestris-ui"))]
-pub const SESSION_RAIL: f32 = 52.0;
 /// Silvestris uses the unified toolbar to reopen a fully hidden sidebar.
-#[cfg(feature = "silvestris-ui")]
 pub const SESSION_RAIL: f32 = 0.0;
 pub const SESSION_MIN: f32 = 200.0;
 pub const SESSION_MAX: f32 = 440.0;

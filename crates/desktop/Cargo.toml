@@ -38,7 +38,7 @@ tokio = { workspace = true }
 sha2 = { workspace = true }
 discord-rich-presence = "=1.1.0"
 # Pinned exact Silvestris revision. See config/pins.toml [silvestris].
-silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false, features = ["preferences", "std-fs", "tiling", "inter", "source-code-pro", "geist-sans", "geist-mono"], optional = true }
+silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false, features = ["preferences", "std-fs", "tiling", "inter", "source-code-pro", "geist-sans", "geist-mono"] }
 silvestris-tiling-model = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -61,13 +61,16 @@ name = "lotus-screen-spike"
 path = "src/screen_spike.rs"
 
 [features]
-# The portable desktop uses Silvestris. Disable default features and select
-# wgi (or xinput) to build the legacy renderer.
-default = ["wgi", "silvestris-ui"]
+# The portable desktop always renders through Silvestris. Select exactly one
+# gamepad backend: wgi (default) or xinput.
+default = ["wgi"]
 # gilrs backends, passed through to lotus-input. The two are mutually exclusive.
 wgi = ["lotus-input/wgi"]
 xinput = ["lotus-input/xinput"]
-silvestris-ui = ["dep:silvestris"]
+# Retired compatibility alias: the rollback renderer was removed in phase 5.
+# Scripts that still spell `--features silvestris-ui` keep working; it selects
+# nothing, because Silvestris is now an unconditional dependency.
+silvestris-ui = []
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

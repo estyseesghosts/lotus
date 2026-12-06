@@ -1,8 +1,5 @@
-//! Lotus-owned semantic palette adapter. The default build resolves every
-//! render from the active Silvestris theme; only the rollback renderer keeps a
-//! fixed Lotus-owned palette.
-#[cfg(not(feature = "silvestris-ui"))]
-use gpui::rgb;
+//! Lotus-owned semantic palette adapter. Every render resolves from the active
+//! Silvestris theme.
 use gpui::{App, Rgba};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,67 +48,19 @@ pub struct Palette {
     pub mono: &'static str,
 }
 
-/// Fixed pre-adoption palette. The rollback renderer keeps this contract; it
-/// is not a claim about the current Silvestris presentation.
-#[cfg(not(feature = "silvestris-ui"))]
-pub fn legacy() -> Palette {
-    Palette {
-        canvas: rgb(0x000000),
-        window: rgb(0x000000),
-        sidebar: rgb(0x1a1a1a),
-        inspector: rgb(0x1a1a1a),
-        content: rgb(0x1a1a1a),
-        action_hover: rgb(0x1f1f1f),
-        action_pressed: rgb(0x292929),
-        focus_ring: rgb(0x0095ff),
-        border: rgb(0x2e2e2e),
-        border_strong: rgb(0x454545),
-        text: rgb(0xededed),
-        text_secondary: rgb(0xa1a1a1),
-        text_muted: rgb(0x878787),
-        info: rgb(0x0095ff),
-        success: rgb(0x279447),
-        warning: rgb(0xd99327),
-        error: rgb(0xe34646),
-        primary_fill: rgb(0xededed),
-        primary_text: rgb(0x000000),
-        ui_size: 14.,
-        small_size: 11.,
-        mini_size: 10.5,
-        mono_size: 12.,
-        figure_size: 20.,
-        figure_line: 24.,
-        heading_weight: gpui::FontWeight::BOLD,
-        workspace_heading_weight: gpui::FontWeight::SEMIBOLD,
-        table_header_weight: gpui::FontWeight::NORMAL,
-        medium_weight: gpui::FontWeight::MEDIUM,
-        font: "Segoe UI",
-        mono: "Consolas",
-    }
-}
-
 pub fn palette(cx: &App) -> Palette {
-    #[cfg(not(feature = "silvestris-ui"))]
-    {
-        let _ = cx;
-        legacy()
-    }
-    #[cfg(feature = "silvestris-ui")]
-    {
-        use silvestris::ActiveTheme;
-        let mut palette = from_theme(cx.theme());
-        let scale = silvestris::scaling::effective(cx);
-        palette.ui_size = scale.font_length(palette.ui_size);
-        palette.small_size = scale.font_length(palette.small_size);
-        palette.mini_size = scale.font_length(palette.mini_size);
-        palette.mono_size = scale.font_length(palette.mono_size);
-        palette.figure_size = scale.font_length(palette.figure_size);
-        palette.figure_line = scale.font_length(palette.figure_line);
-        palette
-    }
+    use silvestris::ActiveTheme;
+    let mut palette = from_theme(cx.theme());
+    let scale = silvestris::scaling::effective(cx);
+    palette.ui_size = scale.font_length(palette.ui_size);
+    palette.small_size = scale.font_length(palette.small_size);
+    palette.mini_size = scale.font_length(palette.mini_size);
+    palette.mono_size = scale.font_length(palette.mono_size);
+    palette.figure_size = scale.font_length(palette.figure_size);
+    palette.figure_line = scale.font_length(palette.figure_line);
+    palette
 }
 
-#[cfg(feature = "silvestris-ui")]
 pub fn from_theme(theme: &silvestris::core::Theme) -> Palette {
     fn rgba(c: silvestris::core::color::Rgba8) -> Rgba {
         gpui::rgba(
@@ -162,7 +111,7 @@ pub fn from_theme(theme: &silvestris::core::Theme) -> Palette {
     }
 }
 
-#[cfg(all(test, feature = "silvestris-ui"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     fn luminance(c: Rgba) -> f32 {

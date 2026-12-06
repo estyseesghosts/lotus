@@ -1,10 +1,7 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
-use super::shared_commands::GlobalCommand;
 use super::*;
 use gpui::App;
-use silvestris::command::CommandButton;
-use silvestris::controls::Button;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
 use silvestris::shell::{Shell, ShellContent};
 
@@ -15,14 +12,6 @@ const SHELL_GEOMETRY: shared::ShellGeometry = shared::ShellGeometry {
     sidebar_rail: layout::SESSION_RAIL,
     ..shared::ShellGeometry::LOTUS_LEGACY
 };
-
-#[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
-static LOTUS_ART: std::sync::LazyLock<Arc<gpui::Image>> = std::sync::LazyLock::new(|| {
-    Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
-        include_bytes!("../../assets/lotus.png").to_vec(),
-    ))
-});
 
 fn legacy_plan(plan: &shared::ShellPlan) -> Plan {
     Plan {
@@ -150,89 +139,6 @@ impl LotusWindow {
             .into_any_element()
     }
 
-    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
-    pub(super) fn render_tile_status(
-        &self,
-        items: Vec<gauges::Gauge>,
-        vertical: bool,
-        tile: TilePlan,
-        cx: &App,
-    ) -> Div {
-        let metrics = Metrics::resolve(cx);
-        div()
-            .flex()
-            .items_center()
-            .when(vertical, |row| {
-                row.w(px(tile.width.max(0.0))).h(px(metrics.gauge_row))
-            })
-            .when(!vertical, |row| {
-                row.flex_col()
-                    .w(px(metrics.gauge_column))
-                    .h(px(tile.height.max(0.0)))
-            })
-            .children(items.into_iter().enumerate().map(|(index, gauge)| {
-                status_value(index, gauge, cx)
-                    .when(vertical, |item| item.flex_1())
-                    .when(!vertical, |item| item.w_full().flex_none())
-            }))
-    }
-
-    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
-    pub(super) fn render_empty_content_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let registry = self.shared_commands.registry.clone();
-        div()
-            .flex()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(8.0, cx))
-            .child(
-                Button::new("idle-load", "Load Content…")
-                    .disabled(
-                        !self
-                            .focused_summary()
-                            .is_some_and(|summary| summary.telemetry.state.is_active()),
-                    )
-                    .on_click(cx.listener(|view, event, window, cx| {
-                        view.open_inline_load(event, window, cx)
-                    })),
-            )
-            .child(CommandButton::new(
-                "idle-open-file",
-                GlobalCommand::Open.id(),
-                registry,
-            ))
-    }
-
-    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
-    pub(super) fn render_shared_disconnected(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = theme::palette(cx);
-        div().id("lotus-disconnected").flex().flex_1().min_h_0().items_center().justify_center()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(crate::ui_scale::ui_px(14.0, cx))
-                    .max_w(crate::ui_scale::ui_px(420.0, cx))
-                    .px(crate::ui_scale::ui_px(28.0, cx))
-                    .child(
-                        gpui::img(LOTUS_ART.clone())
-                            .size(crate::ui_scale::ui_px(144.0, cx))
-                            .object_fit(gpui::ObjectFit::Contain),
-                    )
-                    .child(
-                        div()
-                            .text_size(crate::ui_scale::font_px(20.0, cx))
-                            .font_weight(theme.workspace_heading_weight)
-                            .child("Welcome to Lotus"),
-                    )
-                .child(div().text_size(crate::ui_scale::font_px(13.0, cx)).text_color(theme.text_secondary).text_center()
-                    .child("Connect a host configuration to open your cards and run Nintendo 3DS sessions."))
-                .child(Button::new("empty-settings", "Open Settings").on_click(cx.listener(|view, _, _, cx| view.open_settings(crate::settings_window::Target::Global, cx))))
-                .child(div().text_size(crate::ui_scale::font_px(11.0, cx)).text_color(theme.text_secondary).text_center()
-                    .child(if self.startup_error.is_empty() { "Start Lotus with a host.json configuration to connect a workspace.".into() } else { format!("Could not connect: {}", self.startup_error) })))
-            .into_any_element()
-    }
-
     pub(crate) fn ui_theme(&self, cx: &App) -> silvestris::ThemeId {
         self.preferences.read(cx).ui().theme_id()
     }
@@ -251,7 +157,6 @@ impl LotusWindow {
     /// Persist a scale the framework applied outside the Settings section
     /// (View menu, keyboard chord). The pending document is replaced, so an
     /// earlier value cannot be written after this one.
-    #[cfg(feature = "silvestris-ui")]
     pub(super) fn adopt_runtime_scale(&mut self, cx: &mut Context<Self>) {
         let current = silvestris::scaling::preferences(cx);
         if self.preferences.read(cx).ui().scale == current {
@@ -420,11 +325,7 @@ impl LotusWindow {
             let owner = cx.entity();
             move |event, window, cx| {
                 owner.update(cx, |view, cx| {
-                    if event.keystroke.key == "escape" && view.menu != Menu::Closed {
-                        view.menu = Menu::Closed;
-                        cx.notify();
-                        true
-                    } else if event.keystroke.modifiers.control {
+                    if event.keystroke.modifiers.control {
                         if event.keystroke.key == "," {
                             view.open_settings(crate::settings_window::Target::Global, cx);
                         } else {

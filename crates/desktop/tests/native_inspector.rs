@@ -291,7 +291,6 @@ fn kernel_explorer_observes_thread_identity_and_native_deadlock() {
 }
 
 #[test]
-#[cfg(feature = "silvestris-ui")]
 #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
 fn timeline_preserves_event_loss_and_citrace_provenance() {
     use lotus_protocol::debug::EventCategory;
@@ -1447,7 +1446,6 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                     if view.rows.iter().any(|r| r.key == ".bytes[15]"))
             })
         });
-        #[cfg(feature = "silvestris-ui")]
         {
             *controller.inspection_selection.lock().unwrap() =
                 InspectionSelection::first_page(Panel::Commands);

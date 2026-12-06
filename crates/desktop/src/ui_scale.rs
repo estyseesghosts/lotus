@@ -2,20 +2,11 @@
 //!
 //! Interface lengths (gaps, paddings, control sizes) follow the UI percentage;
 //! explicit glyph sizes and absolute line heights follow the font percentage.
-//! Measured window and pointer coordinates never pass through here. The
-//! rollback renderer has one baseline scale, so both helpers are identity.
+//! Measured window and pointer coordinates never pass through here.
 use gpui::{px, App, Pixels};
 
 pub(crate) fn ui_length(value: f32, cx: &App) -> f32 {
-    #[cfg(feature = "silvestris-ui")]
-    {
-        silvestris::scaling::effective(cx).ui_length(value)
-    }
-    #[cfg(not(feature = "silvestris-ui"))]
-    {
-        let _ = cx;
-        value
-    }
+    silvestris::scaling::effective(cx).ui_length(value)
 }
 
 pub(crate) fn ui_px(value: f32, cx: &App) -> Pixels {
@@ -24,34 +15,18 @@ pub(crate) fn ui_px(value: f32, cx: &App) -> Pixels {
 
 /// A measured logical length back to the baseline units a preference stores.
 pub(crate) fn baseline_length(value: f32, cx: &App) -> f32 {
-    #[cfg(feature = "silvestris-ui")]
-    {
-        silvestris::scaling::effective(cx).baseline_length(value)
-    }
-    #[cfg(not(feature = "silvestris-ui"))]
-    {
-        let _ = cx;
-        value
-    }
+    silvestris::scaling::effective(cx).baseline_length(value)
 }
 
 pub(crate) fn font_length(value: f32, cx: &App) -> f32 {
-    #[cfg(feature = "silvestris-ui")]
-    {
-        silvestris::scaling::effective(cx).font_length(value)
-    }
-    #[cfg(not(feature = "silvestris-ui"))]
-    {
-        let _ = cx;
-        value
-    }
+    silvestris::scaling::effective(cx).font_length(value)
 }
 
 pub(crate) fn font_px(value: f32, cx: &App) -> Pixels {
     px(font_length(value, cx))
 }
 
-#[cfg(all(test, feature = "silvestris-ui"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};

@@ -9,8 +9,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, Bounds};
-#[cfg(not(feature = "silvestris-ui"))]
-use gpui::{TitlebarOptions, WindowBounds, WindowOptions};
 use lotus_desktop::desktop_controller::McpMode;
 use lotus_desktop::lotus_window::LotusWindow;
 use lotus_desktop::shared_host::{self, Blocked, HostState, RequestPolicy};
@@ -18,14 +16,11 @@ use lotus_session::host_resolve::{self, Backend, Launch, Locations};
 use lotus_session::root_lock::HostLock;
 use lotus_session::supervisor::{parse_asset_dir, HostConfig};
 
-const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host | --mcp-stdio] [host.json] [--data-dir DIR] [--backend CITnLO|AZAHAR] [--fixture FILE.3dsx] [--configure-only] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark (silvestris-ui)]";
+const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host | --mcp-stdio] [host.json] [--data-dir DIR] [--backend CITnLO|AZAHAR] [--fixture FILE.3dsx] [--configure-only] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark]";
 
 gpui::actions!(lotus, [QuitSharedHost]);
 
-#[cfg(feature = "silvestris-ui")]
 type InitialTheme = silvestris::ThemeId;
-#[cfg(not(feature = "silvestris-ui"))]
-type InitialTheme = ();
 
 fn main() {
     let mut mcp = McpMode::Off;
@@ -36,24 +31,15 @@ fn main() {
     let mut fixture = None;
     let mut configure_only = false;
     let mut asset_dirs = Vec::new();
-    #[cfg_attr(not(feature = "silvestris-ui"), allow(unused_mut))]
     let mut initial_theme: Option<InitialTheme> = None;
     let mut arguments = std::env::args_os().skip(1);
     while let Some(argument) = arguments.next() {
         if argument == "--theme" {
-            #[cfg(feature = "silvestris-ui")]
-            {
-                initial_theme = arguments.next().and_then(|value| {
-                    lotus_desktop::ui_framework::parse_theme(&value.to_string_lossy())
-                });
-                if initial_theme.is_none() {
-                    eprintln!("--theme expects a supported theme\n{USAGE}");
-                    std::process::exit(2);
-                }
-            }
-            #[cfg(not(feature = "silvestris-ui"))]
-            {
-                eprintln!("--theme requires a build with silvestris-ui");
+            initial_theme = arguments.next().and_then(|value| {
+                lotus_desktop::ui_framework::parse_theme(&value.to_string_lossy())
+            });
+            if initial_theme.is_none() {
+                eprintln!("--theme expects a supported theme\n{USAGE}");
                 std::process::exit(2);
             }
         } else if argument == "--data-dir" {
@@ -284,49 +270,28 @@ fn run_window(
     config: HostConfig,
     mcp: McpMode,
     host: Option<(std::path::PathBuf, RequestPolicy, HostLock)>,
-    #[cfg_attr(not(feature = "silvestris-ui"), allow(unused_variables))] initial_theme: Option<
-        InitialTheme,
-    >,
+    initial_theme: Option<InitialTheme>,
 ) {
     gpui_platform::application().run(move |cx: &mut App| {
         if mcp == McpMode::Shared {
             cx.bind_keys([gpui::KeyBinding::new("ctrl-shift-q", QuitSharedHost, None)]);
             cx.on_action(|_: &QuitSharedHost, cx| cx.quit());
         }
-        #[cfg(feature = "silvestris-ui")]
         if let Err(error) = lotus_desktop::ui_framework::initialize(initial_theme, cx) {
             eprintln!("cannot initialize Silvestris: {error}");
             cx.quit();
             return;
         }
         let bounds = Bounds::centered(None, gpui::size(gpui::px(1280.0), gpui::px(880.0)), cx);
-        let options = {
-            #[cfg(feature = "silvestris-ui")]
-            {
-                let mut options = silvestris::window_role::role_options(
-                    silvestris::window_role::WindowRole::Document,
-                    "LOTUS",
-                    bounds,
-                    cx,
-                );
-                // Role options use a generic minimum; Lotus's main window has
-                // a larger measured minimum that must survive role adoption.
-                options.window_min_size = Some(gpui::size(gpui::px(720.), gpui::px(560.)));
-                options
-            }
-            #[cfg(not(feature = "silvestris-ui"))]
-            {
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("LOTUS".into()),
-                        ..Default::default()
-                    }),
-                    window_min_size: Some(gpui::size(gpui::px(720.0), gpui::px(560.0))),
-                    ..Default::default()
-                }
-            }
-        };
+        let mut options = silvestris::window_role::role_options(
+            silvestris::window_role::WindowRole::Document,
+            "LOTUS",
+            bounds,
+            cx,
+        );
+        // Role options use a generic minimum; Lotus's main window has
+        // a larger measured minimum that must survive role adoption.
+        options.window_min_size = Some(gpui::size(gpui::px(720.), gpui::px(560.)));
         let (root, policy, ownership) = match host {
             Some((root, policy, ownership)) => (Some(root), Some(policy), Some(ownership)),
             None => (None, None, None),
@@ -335,10 +300,7 @@ fn run_window(
             Some(ownership) => cx.new(|cx| LotusWindow::new_host(config, ownership, window, cx)),
             None => cx.new(|cx| LotusWindow::new(Some(config), mcp, window, cx)),
         };
-        #[cfg(feature = "silvestris-ui")]
         let opened = silvestris::chrome::open_window(options, cx, build);
-        #[cfg(not(feature = "silvestris-ui"))]
-        let opened = cx.open_window(options, build);
         let handle = match opened {
             Ok(handle) => handle,
             Err(error) => {

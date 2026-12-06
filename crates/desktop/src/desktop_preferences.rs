@@ -13,20 +13,16 @@
 
 use std::path::PathBuf;
 
-#[cfg(feature = "silvestris-ui")]
 use gpui::AsyncApp;
 use gpui::{App, AppContext as _, Context, Entity, Global};
 
 use crate::preferences::{write_atomic, Preferences, Snapshot, Store};
 
-#[cfg(feature = "silvestris-ui")]
 use silvestris::persist_queue::{self, PersistQueue};
 
 pub struct DesktopPreferences {
     store: Store,
-    #[cfg(feature = "silvestris-ui")]
     queue: Option<PersistQueue>,
-    #[cfg(feature = "silvestris-ui")]
     notified: bool,
     last_error: Option<String>,
     dismissed: bool,
@@ -46,22 +42,16 @@ impl DesktopPreferences {
         cx: &mut App,
     ) -> Entity<Self> {
         let store = Store::load(path);
-        #[cfg(feature = "silvestris-ui")]
         let mut queue = store
             .path
             .is_some()
             .then(|| PersistQueue::new(move |snapshot: Snapshot| write(snapshot)));
-        #[cfg(not(feature = "silvestris-ui"))]
-        let _ = write;
-        #[cfg(feature = "silvestris-ui")]
         if let Some(queue) = queue.as_ref() {
             queue.register(cx);
         }
         cx.new(|_| Self {
             store,
-            #[cfg(feature = "silvestris-ui")]
             queue: queue.take(),
-            #[cfg(feature = "silvestris-ui")]
             notified: false,
             last_error: None,
             dismissed: false,
@@ -78,7 +68,6 @@ impl DesktopPreferences {
         &self.store.values
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[must_use]
     pub fn ui(&self) -> &crate::preferences::SharedUiPreferences {
         &self.store.ui
@@ -128,38 +117,24 @@ impl DesktopPreferences {
         true
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn ui_before(&self) -> Option<crate::preferences::SharedUiPreferences> {
         Some(self.store.ui.clone())
     }
 
-    #[cfg(not(feature = "silvestris-ui"))]
-    fn ui_before(&self) -> Option<()> {
-        None
-    }
-
     /// Publish the current document as the newest snapshot.
     fn schedule(&mut self, cx: &mut Context<Self>, key: &str) {
-        #[cfg(feature = "silvestris-ui")]
-        {
-            self.install_notify(cx);
-            let Some(queue) = self.queue.as_mut() else {
-                return;
-            };
-            match self.store.snapshot() {
-                Ok(Some(snapshot)) => queue.schedule(snapshot, cx),
-                Ok(None) => {}
-                Err(error) => self.report_error(error.to_string(), cx),
-            }
-            let _ = key;
+        self.install_notify(cx);
+        let Some(queue) = self.queue.as_mut() else {
+            return;
+        };
+        match self.store.snapshot() {
+            Ok(Some(snapshot)) => queue.schedule(snapshot, cx),
+            Ok(None) => {}
+            Err(error) => self.report_error(error.to_string(), cx),
         }
-        #[cfg(not(feature = "silvestris-ui"))]
-        {
-            let _ = (cx, key);
-        }
+        let _ = key;
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn install_notify(&mut self, cx: &mut Context<Self>) {
         if self.notified {
             return;
@@ -176,7 +151,6 @@ impl DesktopPreferences {
         self.notified = true;
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn write_finished(&mut self, result: &std::io::Result<()>, cx: &mut Context<Self>) {
         match result {
             Ok(()) => {
@@ -189,7 +163,6 @@ impl DesktopPreferences {
         }
     }
 
-    #[cfg(any(feature = "silvestris-ui", test))]
     fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
         if self.last_error.as_deref() != Some(message.as_str()) {
             self.last_error = Some(message);
@@ -202,32 +175,23 @@ impl DesktopPreferences {
     /// this after the UI has stopped changing preferences; the queue's lock
     /// serialises it with a background write already in flight.
     pub fn flush_now(&mut self, cx: &mut Context<Self>) -> std::io::Result<()> {
-        #[cfg(feature = "silvestris-ui")]
-        {
-            if let Some(queue) = self.queue.as_mut() {
-                if let Some(snapshot) = self.store.snapshot().map_err(std::io::Error::other)? {
-                    queue.schedule(snapshot, cx);
-                }
-                let result = queue.flush();
-                match &result {
-                    Ok(()) => {
-                        if self.last_error.take().is_some() {
-                            self.dismissed = false;
-                            cx.notify();
-                        }
-                    }
-                    Err(error) => self.report_error(error.to_string(), cx),
-                }
-                return result;
+        if let Some(queue) = self.queue.as_mut() {
+            if let Some(snapshot) = self.store.snapshot().map_err(std::io::Error::other)? {
+                queue.schedule(snapshot, cx);
             }
-            Ok(())
+            let result = queue.flush();
+            match &result {
+                Ok(()) => {
+                    if self.last_error.take().is_some() {
+                        self.dismissed = false;
+                        cx.notify();
+                    }
+                }
+                Err(error) => self.report_error(error.to_string(), cx),
+            }
+            return result;
         }
-        #[cfg(not(feature = "silvestris-ui"))]
-        {
-            let _ = cx;
-            self.store.save();
-            Ok(())
-        }
+        Ok(())
     }
 }
 
@@ -261,7 +225,6 @@ pub fn install_at(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferen
     install(path, cx)
 }
 
-#[cfg(feature = "silvestris-ui")]
 impl DesktopPreferences {
     /// Record the theme the application actually applied (including a CLI
     /// override) without scheduling a write. A real theme edit later persists
@@ -289,16 +252,13 @@ impl DesktopPreferences {
 pub fn flush_on_quit(cx: &mut App) {
     // A Settings field defers its value until submit or blur. Publish the
     // last typed value before the queues take their final snapshot.
-    #[cfg(feature = "silvestris-ui")]
     crate::settings_window::flush_pending(cx);
-    #[cfg(feature = "silvestris-ui")]
     persist_queue::run_flush_hooks(cx);
     if let Some(entity) = get(cx) {
         if let Err(error) = entity.update(cx, |prefs, cx| prefs.flush_now(cx)) {
             tracing::warn!(%error, "cannot flush desktop preferences on quit");
         }
     }
-    #[cfg(feature = "silvestris-ui")]
     if let Err(error) = persist_queue::flush_all(cx) {
         tracing::warn!(%error, "cannot flush queued preferences on quit");
     }
@@ -346,7 +306,6 @@ mod tests {
 
     /// The last drag value and the theme edit are both in the document when
     /// Quit flushes, even though no tick wrote synchronously.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn rapid_drag_then_theme_then_quit_writes_the_last_values() {
         let app = gpui::TestAppContext::single();
@@ -378,7 +337,6 @@ mod tests {
     /// last even when both edits are scheduled before the queue settles. The
     /// queue may drop the older snapshot entirely; it may never commit it
     /// after the newer one.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn a_controllable_writer_never_commits_an_older_snapshot_after_a_newer_one() {
         let app = gpui::TestAppContext::single();
@@ -453,7 +411,6 @@ mod tests {
     /// A failing write leaves the previously written file intact and surfaces
     /// an error; the next write repairs the document and clears the error.
     /// The injected writer belongs to the queue-backed Silvestris build.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn a_failed_write_keeps_the_last_file_and_retry_recovers() {
         let app = gpui::TestAppContext::single();

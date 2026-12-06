@@ -89,13 +89,10 @@ pub enum Panel {
     States,
     Timeline,
     Result,
-    #[cfg(feature = "silvestris-ui")]
     Commands,
-    #[cfg(feature = "silvestris-ui")]
     Gdb,
     Builds,
 }
-const SILVESTRIS_PANEL_COUNT: usize = 2 * cfg!(feature = "silvestris-ui") as usize;
 impl Panel {
     /// Stable preference IDs (handbook 19); independent of display/order/index.
     pub fn id(self) -> &'static str {
@@ -112,9 +109,7 @@ impl Panel {
             Self::States => "states",
             Self::Timeline => "timeline",
             Self::Result => "result",
-            #[cfg(feature = "silvestris-ui")]
             Self::Commands => "commands",
-            #[cfg(feature = "silvestris-ui")]
             Self::Gdb => "gdb",
             Self::Builds => "builds",
         }
@@ -123,7 +118,7 @@ impl Panel {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.id() == id)
     }
-    pub const ALL: [Self; 13 + SILVESTRIS_PANEL_COUNT] = [
+    pub const ALL: [Self; 15] = [
         Self::Cpu,
         Self::Threads,
         Self::Breakpoints,
@@ -136,16 +131,14 @@ impl Panel {
         Self::States,
         Self::Timeline,
         Self::Result,
-        #[cfg(feature = "silvestris-ui")]
         Self::Commands,
-        #[cfg(feature = "silvestris-ui")]
         Self::Gdb,
         Self::Builds,
     ];
     /// Order of the inspector's view pop-up: grouped as `group` lists them.
     /// Twelve views exceed a tab view's 2 to about 6 tabs, so the panel uses
     /// a pop-up menu at its top instead (HIG pp. 338, 341).
-    pub const MENU: [Self; 13 + SILVESTRIS_PANEL_COUNT] = [
+    pub const MENU: [Self; 15] = [
         Self::Cpu,
         Self::Threads,
         Self::Breakpoints,
@@ -158,9 +151,7 @@ impl Panel {
         Self::States,
         Self::Settings,
         Self::Result,
-        #[cfg(feature = "silvestris-ui")]
         Self::Commands,
-        #[cfg(feature = "silvestris-ui")]
         Self::Gdb,
         Self::Builds,
     ];
@@ -181,9 +172,7 @@ impl Panel {
             Self::States => "Snapshots",
             Self::Timeline => "Timeline",
             Self::Result => "Result",
-            #[cfg(feature = "silvestris-ui")]
             Self::Commands => "Commands",
-            #[cfg(feature = "silvestris-ui")]
             Self::Gdb => "GDB",
             Self::Builds => "Builds",
         }
@@ -200,14 +189,12 @@ impl Panel {
         Self::States,
     ];
     /// The rest, behind the rail's overflow menu, grouped by `group`.
-    pub const OVERFLOW: [Self; 6 + SILVESTRIS_PANEL_COUNT] = [
+    pub const OVERFLOW: [Self; 8] = [
         Self::Ipc,
         Self::Timeline,
         Self::Audio,
         Self::Settings,
-        #[cfg(feature = "silvestris-ui")]
         Self::Commands,
-        #[cfg(feature = "silvestris-ui")]
         Self::Gdb,
         Self::Builds,
         Self::Result,
@@ -219,7 +206,6 @@ impl Panel {
             Self::Gpu | Self::Audio => "MEDIA",
             Self::Logs | Self::Ipc | Self::Timeline => "TRACE",
             Self::States | Self::Settings | Self::Result | Self::Builds => "SESSION",
-            #[cfg(feature = "silvestris-ui")]
             Self::Commands | Self::Gdb => "SESSION",
         }
     }
@@ -238,9 +224,7 @@ impl Panel {
             Self::States => Icon::Snapshots,
             Self::Timeline => Icon::Timeline,
             Self::Result => Icon::Result,
-            #[cfg(feature = "silvestris-ui")]
             Self::Commands => Icon::Result,
-            #[cfg(feature = "silvestris-ui")]
             Self::Gdb => Icon::Breakpoints,
             Self::Builds => Icon::Result,
         }
@@ -259,7 +243,6 @@ impl Panel {
     /// Refreshed on a cadence while shown. The others (settings, memory map) are fetched when
     /// the view, the session or the paused frame changes.
     pub fn live(self) -> bool {
-        #[cfg(feature = "silvestris-ui")]
         if matches!(self, Self::Commands | Self::Gdb) {
             return false;
         }
@@ -285,16 +268,12 @@ impl Panel {
             },
             Self::Gpu => D::GpuDraws,
             Self::Audio => D::DspInspect,
-            #[cfg(feature = "silvestris-ui")]
             Self::States => D::Status,
-            #[cfg(not(feature = "silvestris-ui"))]
-            Self::States => D::States,
             Self::Builds => D::BuildStatus {
                 job: None,
                 log_from: 0,
             },
             Self::Result => return None,
-            #[cfg(feature = "silvestris-ui")]
             Self::Commands | Self::Gdb => return None,
         })
     }
@@ -362,7 +341,6 @@ pub(crate) fn memory_length(address: u32) -> u32 {
     MEMORY_PAGE_BYTES.min(4096 - address % 4096)
 }
 
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct MemoryRegion {
     pub process: u32,
@@ -371,7 +349,6 @@ pub(crate) struct MemoryRegion {
     pub permissions: u32,
 }
 
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct MemoryPage {
     pub address: u32,
@@ -379,7 +356,6 @@ pub(crate) struct MemoryPage {
     pub paused: bool,
 }
 
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone)]
 pub(crate) struct MemoryInspection {
     pub regions: Vec<MemoryRegion>,
@@ -388,7 +364,6 @@ pub(crate) struct MemoryInspection {
     pub error: Option<String>,
 }
 
-#[cfg(feature = "silvestris-ui")]
 impl MemoryInspection {
     fn from_value(value: &Value) -> Option<Self> {
         let regions = value["regions"].as_array()?;
@@ -434,7 +409,6 @@ impl PanelState {
         self.offset
     }
 
-    #[cfg(feature = "silvestris-ui")]
     pub(crate) fn set_memory_address(&mut self, address: Option<u32>) {
         self.offset = address.map_or(0, |address| u64::from(address) + 1);
     }
@@ -499,17 +473,12 @@ pub struct Inspection {
     pub draws: Option<Arc<Vec<DrawHeader>>>,
     pub draw_artifact: Option<DrawArtifact>,
     pub(crate) draw_textures: Vec<DrawTexture>,
-    #[cfg(feature = "silvestris-ui")]
     pub(crate) breakpoints: Option<Arc<BreakpointList>>,
-    #[cfg(feature = "silvestris-ui")]
     pub(crate) instruction_width: Option<u32>,
-    #[cfg(feature = "silvestris-ui")]
     pub(crate) arm11_cores: Option<u32>,
-    #[cfg(feature = "silvestris-ui")]
     pub(crate) memory: Option<MemoryInspection>,
 }
 
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct BreakpointList {
     pub(crate) breakpoints: Vec<BreakpointEntry>,
@@ -518,7 +487,6 @@ pub(crate) struct BreakpointList {
     pub(crate) maximum: Option<usize>,
 }
 
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct BreakpointEntry {
     pub(crate) id: u64,
@@ -529,7 +497,6 @@ pub(crate) struct BreakpointEntry {
     pub(crate) host_configuration: Option<BreakpointSettings>,
 }
 
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct BreakpointSettings {
     pub(crate) process: Option<u32>,
@@ -970,7 +937,6 @@ impl Inspection {
                 }
             }
         }
-        #[cfg(feature = "silvestris-ui")]
         let breakpoints = (panel == Panel::Breakpoints)
             .then(|| {
                 let entries = value["breakpoints"].as_array()?;
@@ -1187,17 +1153,13 @@ impl Inspection {
             draws: draw_headers,
             draw_artifact: None,
             draw_textures,
-            #[cfg(feature = "silvestris-ui")]
             breakpoints,
-            #[cfg(feature = "silvestris-ui")]
             memory: if panel == Panel::Memory {
                 MemoryInspection::from_value(value)
             } else {
                 None
             },
-            #[cfg(feature = "silvestris-ui")]
             arm11_cores: value["arm11_cores"].as_u64().map(|count| count as u32),
-            #[cfg(feature = "silvestris-ui")]
             instruction_width: value["disassembly"]["thumb"].as_bool().map(|thumb| {
                 if thumb {
                     2
@@ -1310,13 +1272,9 @@ impl Inspection {
             draws: None,
             draw_artifact: None,
             draw_textures: Vec::new(),
-            #[cfg(feature = "silvestris-ui")]
             breakpoints: None,
-            #[cfg(feature = "silvestris-ui")]
             instruction_width: None,
-            #[cfg(feature = "silvestris-ui")]
             arm11_cores: None,
-            #[cfg(feature = "silvestris-ui")]
             memory: None,
         }
     }
@@ -1354,13 +1312,9 @@ impl Inspection {
             draws: None,
             draw_artifact: None,
             draw_textures: Vec::new(),
-            #[cfg(feature = "silvestris-ui")]
             breakpoints: None,
-            #[cfg(feature = "silvestris-ui")]
             instruction_width: None,
-            #[cfg(feature = "silvestris-ui")]
             arm11_cores: None,
-            #[cfg(feature = "silvestris-ui")]
             memory: None,
         }
     }
@@ -1474,13 +1428,9 @@ impl Inspection {
             draws: None,
             draw_artifact: None,
             draw_textures: Vec::new(),
-            #[cfg(feature = "silvestris-ui")]
             breakpoints: None,
-            #[cfg(feature = "silvestris-ui")]
             instruction_width: None,
-            #[cfg(feature = "silvestris-ui")]
             arm11_cores: None,
-            #[cfg(feature = "silvestris-ui")]
             memory: None,
         })
     }

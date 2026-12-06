@@ -262,7 +262,7 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
     Toolbar::new("lotus-toolbar", "Lotus toolbar", registry, items).customizable(false)
 }
 
-#[cfg(all(test, feature = "silvestris-ui"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{size, VisualTestContext};
@@ -402,9 +402,8 @@ mod tests {
             cx.simulate_click(open_button.center(), gpui::Modifiers::default());
             draw(cx);
             cx.update(|_, cx| {
-                assert_eq!(
-                    view.read(cx).menu,
-                    Menu::Closed,
+                assert!(
+                    !view.read(cx).shared_commands.menu.read(cx).is_open(),
                     "{theme:?}: disabled Open changed application state"
                 );
             });

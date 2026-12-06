@@ -37,10 +37,7 @@ pub(crate) fn same_session_controls(a: &SessionSummary, b: &SessionSummary) -> b
 }
 
 pub(crate) fn same_primary_gauges(x: &Telemetry, y: &Telemetry) -> bool {
-    x.frames == y.frames
-        && x.fps == y.fps
-        && x.speed == y.speed
-        && (cfg!(feature = "silvestris-ui") || x.fps_history == y.fps_history)
+    x.frames == y.frames && x.fps == y.fps && x.speed == y.speed
 }
 
 pub(crate) fn same_detail_gauges(x: &Telemetry, y: &Telemetry) -> bool {

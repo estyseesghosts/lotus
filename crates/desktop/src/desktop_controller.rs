@@ -120,7 +120,6 @@ pub enum Command {
     OpenTrace {
         path: PathBuf,
     },
-    #[cfg(feature = "silvestris-ui")]
     ExportTrace {
         target: SessionTarget,
         uri: String,
@@ -1334,7 +1333,6 @@ impl Loops {
         command: &DebugCommand,
     ) -> io::Result<Value> {
         let mut value = self.dispatch_debug(target, command).await?;
-        #[cfg(feature = "silvestris-ui")]
         if matches!(panel, Panel::Timeline | Panel::Ipc) {
             let status = self.dispatch_debug(target, &DebugCommand::Status).await?;
             if !target.accepts_reply(&status) {
@@ -1354,7 +1352,6 @@ impl Loops {
                 };
             }
         }
-        #[cfg(feature = "silvestris-ui")]
         if panel == Panel::States {
             let paused = value["paused"] == true && value["state"] != "idle";
             for (key, command) in [
@@ -2158,7 +2155,6 @@ impl Loops {
             | Command::Gdb { .. } => {
                 unreachable!("dispatched by drain_commands")
             }
-            #[cfg(feature = "silvestris-ui")]
             Command::ExportTrace { target, uri, path } => {
                 let host = self.host.clone();
                 tokio::task::spawn_blocking(move || {

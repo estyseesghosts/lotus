@@ -42,7 +42,6 @@ pub struct Preferences {
     pub settings_bounds: Option<[f32; 4]>,
     /// View/chrome state for Lotus's File > Open (Open Content) panel. Keyed
     /// by purpose rather than shared with unrelated dialogs.
-    #[cfg(feature = "silvestris-ui")]
     pub open_content_panel: silvestris::file_panel::PanelState,
 }
 
@@ -59,7 +58,6 @@ impl Default for Preferences {
             split_axis: Axis::Auto,
             split_ratio: RATIO_DEFAULT,
             settings_bounds: None,
-            #[cfg(feature = "silvestris-ui")]
             open_content_panel: silvestris::file_panel::PanelState::default(),
         }
     }
@@ -74,13 +72,11 @@ pub struct Store {
     // Keep outside Preferences: these are not editable registry descriptors.
     // Known fields always come from the current typed values when saving.
     original: serde_json::Map<String, serde_json::Value>,
-    #[cfg(feature = "silvestris-ui")]
     pub ui: SharedUiPreferences,
 }
 
 /// Staged shell metadata, separate from the existing editable registry keys.
 /// Width/visibility still use the legacy keys so rollback keeps current layout.
-#[cfg(feature = "silvestris-ui")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharedUiPreferences {
@@ -100,7 +96,6 @@ pub struct SharedUiPreferences {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
-#[cfg(feature = "silvestris-ui")]
 impl Default for SharedUiPreferences {
     fn default() -> Self {
         Self {
@@ -116,7 +111,6 @@ impl Default for SharedUiPreferences {
     }
 }
 
-#[cfg(feature = "silvestris-ui")]
 impl SharedUiPreferences {
     pub fn theme_id(&self) -> silvestris::ThemeId {
         silvestris::ThemeId::new(self.theme_family, self.appearance)
@@ -158,7 +152,6 @@ impl Store {
                 path: None,
                 values: Preferences::default(),
                 original: Default::default(),
-                #[cfg(feature = "silvestris-ui")]
                 ui: Default::default(),
             };
         };
@@ -171,7 +164,6 @@ impl Store {
                         path: None,
                         values: Preferences::default(),
                         original: Default::default(),
-                        #[cfg(feature = "silvestris-ui")]
                         ui: Default::default(),
                     }
                 }
@@ -180,7 +172,6 @@ impl Store {
                 path: Some(path),
                 values: Preferences::default(),
                 original: Default::default(),
-                #[cfg(feature = "silvestris-ui")]
                 ui: Default::default(),
             },
             Err(error) => {
@@ -189,7 +180,6 @@ impl Store {
                     path: None,
                     values: Preferences::default(),
                     original: Default::default(),
-                    #[cfg(feature = "silvestris-ui")]
                     ui: Default::default(),
                 }
             }
@@ -198,7 +188,6 @@ impl Store {
 
     fn from_bytes(path: &Path, bytes: &[u8]) -> serde_json::Result<Self> {
         let (values, original) = Self::decode(bytes)?;
-        #[cfg(feature = "silvestris-ui")]
         let ui = if let Some(ui) = original.get("silvestris") {
             let ui: SharedUiPreferences = serde_json::from_value(ui.clone())?;
             if ui.schema_version != 1 {
@@ -219,7 +208,6 @@ impl Store {
             path: Some(path.to_path_buf()),
             values,
             original,
-            #[cfg(feature = "silvestris-ui")]
             ui,
         })
     }
@@ -240,7 +228,6 @@ impl Store {
             return Ok(None);
         };
         let mut document = self.original.clone();
-        #[cfg(feature = "silvestris-ui")]
         document.insert("silvestris".into(), serde_json::to_value(&self.ui)?);
         if let serde_json::Value::Object(known) = serde_json::to_value(&self.values)? {
             document.extend(known);
@@ -324,7 +311,6 @@ mod tests {
         dir
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn shell_migration_preserves_saved_dock_intent_and_legacy_layout() {
         let dir = test_directory("shell");
@@ -360,7 +346,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn aqua_light_fills_only_unsaved_theme_dimensions() {
         use silvestris::ThemeId;
@@ -395,7 +380,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn theme_dimensions_round_trip_without_changing_layout_or_future_fields() {
         let dir = test_directory("themes");
@@ -422,7 +406,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn window_control_side_defaults_right_and_round_trips_independently() {
         use silvestris::core::presentation::WindowControlSide;
@@ -444,7 +427,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn invalid_window_control_side_never_overwrites_the_file() {
         let dir = test_directory("window-side-invalid");
@@ -459,7 +441,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn unsupported_or_malformed_shell_metadata_is_preserved() {
         let dir = test_directory("shell-invalid");
@@ -563,13 +544,10 @@ mod tests {
         let defaults = serde_json::to_value(Preferences::default()).unwrap();
         let all_fields = defaults.as_object().unwrap();
         // Panel state is application-owned persistence, not a registry row.
-        #[cfg(feature = "silvestris-ui")]
         let fields: Vec<_> = all_fields
             .iter()
             .filter(|(key, _)| key.as_str() != "open_content_panel")
             .collect();
-        #[cfg(not(feature = "silvestris-ui"))]
-        let fields: Vec<_> = all_fields.iter().collect();
         let desktop: Vec<_> = Registry::builtin()
             .descriptors()
             .iter()
@@ -631,7 +609,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn missing_scale_defaults_to_baseline_follow_and_round_trips_independence() {
         use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
@@ -660,7 +637,6 @@ mod tests {
         std::fs::remove_dir(dir).unwrap();
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn an_out_of_range_scale_is_an_invalid_known_field() {
         let dir = test_directory("scale-invalid");

@@ -15,33 +15,23 @@
 
 use std::sync::Arc;
 
-#[cfg(not(feature = "silvestris-ui"))]
-use gpui::prelude::FluentBuilder;
 use gpui::{
     div, px, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, WeakEntity, Window,
     WindowHandle,
 };
-#[cfg(not(feature = "silvestris-ui"))]
-use gpui::{Stateful, StatefulInteractiveElement};
 use lotus_session::supervisor::{SettingChange, SettingStatus, SettingsTarget, Supervisor};
 use lotus_session::telemetry::Actor;
 pub use lotus_settings::SETTINGS_BOUNDS_KEY as BOUNDS_KEY;
 use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Scope};
 use serde_json::Value;
-#[cfg(feature = "silvestris-ui")]
 use silvestris::ActiveTheme;
 
-#[cfg(not(feature = "silvestris-ui"))]
-use crate::icons::{icon, Icon};
 use crate::lotus_window::{with_tooltip, LotusWindow};
 use crate::theme;
-#[cfg(not(feature = "silvestris-ui"))]
-use gpui::{TitlebarOptions, WindowBounds, WindowOptions};
 
 /// Apply and persist one scale edit from the Settings section. The section
 /// owns no copy: this is the consumer half of its change callback.
-#[cfg(feature = "silvestris-ui")]
 fn persist_scale(scale: silvestris::core::scale_preferences::ScalePreferences, cx: &mut App) {
     silvestris::scaling::set_preferences(scale, cx);
     if let Some(preferences) = crate::desktop_preferences::get(cx) {
@@ -54,17 +44,9 @@ fn persist_scale(scale: silvestris::core::scale_preferences::ScalePreferences, c
     }
 }
 
-#[cfg(feature = "silvestris-ui")]
 mod bindings;
-#[cfg(feature = "silvestris-ui")]
 mod controllers;
-#[cfg(feature = "silvestris-ui")]
 mod shared;
-
-#[cfg(not(feature = "silvestris-ui"))]
-const DEFAULT_SIZE: (f32, f32) = (860.0, 620.0);
-#[cfg(not(feature = "silvestris-ui"))]
-const MIN_SIZE: (f32, f32) = (640.0, 420.0);
 
 /// What the window edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +54,6 @@ pub enum Target {
     Global,
     /// One card's saved overrides; its primary may be stopped.
     Card(String),
-    #[cfg(feature = "silvestris-ui")]
     Secondary(String),
 }
 
@@ -81,7 +62,6 @@ impl Target {
         match self {
             Target::Global => Scope::Global,
             Target::Card(_) => Scope::Primary,
-            #[cfg(feature = "silvestris-ui")]
             Target::Secondary(_) => Scope::SecondaryRuntime,
         }
     }
@@ -90,18 +70,9 @@ impl Target {
         match self {
             Target::Global => SettingsTarget::Global,
             Target::Card(card) => SettingsTarget::Card { card: card.clone() },
-            #[cfg(feature = "silvestris-ui")]
             Target::Secondary(session) => SettingsTarget::Session {
                 session: session.clone(),
             },
-        }
-    }
-
-    #[cfg(not(feature = "silvestris-ui"))]
-    fn title(&self) -> String {
-        match self {
-            Target::Global => "Global".into(),
-            Target::Card(card) => format!("Primary: {card}"),
         }
     }
 
@@ -110,7 +81,6 @@ impl Target {
         match self {
             Target::Global => "global",
             Target::Card(_) => "card",
-            #[cfg(feature = "silvestris-ui")]
             Target::Secondary(_) => "runtime",
         }
     }
@@ -143,13 +113,8 @@ pub fn open(
     let saved = lotus
         .upgrade()
         .and_then(|view| bounds_from(&view.read(cx).preference(BOUNDS_KEY, cx)));
-    #[cfg(not(feature = "silvestris-ui"))]
-    let bounds = saved.unwrap_or_else(|| {
-        Bounds::centered(None, gpui::size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx)
-    });
     // HIG p. 244: preferences windows are not resizable; only the saved
     // origin is reused, and the pane sets the size (settings_window/shared.rs).
-    #[cfg(feature = "silvestris-ui")]
     let options = {
         let size = gpui::size(px(silvestris::preferences::WINDOW_WIDTH), px(480.0));
         let bounds = saved
@@ -162,16 +127,6 @@ pub fn open(
             cx,
         )
     };
-    #[cfg(not(feature = "silvestris-ui"))]
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("LOTUS Settings".into()),
-            ..Default::default()
-        }),
-        window_min_size: Some(gpui::size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
-        ..Default::default()
-    };
     let build = |window: &mut Window, cx: &mut App| {
         cx.new(|cx| {
             let view = SettingsWindow::new(lotus.clone(), host, control, target, window, cx);
@@ -183,10 +138,7 @@ pub fn open(
             view
         })
     };
-    #[cfg(feature = "silvestris-ui")]
     let opened = silvestris::chrome::open_window(options, cx, build);
-    #[cfg(not(feature = "silvestris-ui"))]
-    let opened = cx.open_window(options, build);
     match opened {
         Ok(handle) => {
             let _ = handle.update(cx, |view, window, cx| window.focus(&view.focus, cx));
@@ -198,7 +150,6 @@ pub fn open(
 
 /// Publish field text that changed but was never submitted or blurred. Quit
 /// calls this before the preferences queues flush.
-#[cfg(feature = "silvestris-ui")]
 pub fn flush_pending(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
@@ -245,10 +196,6 @@ fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
     }
     // The fixed Settings window restores only its origin; pane sizing can
     // legitimately produce bounds smaller than the legacy window minimum.
-    #[cfg(not(feature = "silvestris-ui"))]
-    if w < MIN_SIZE.0 || h < MIN_SIZE.1 {
-        return None;
-    }
     Some(Bounds::new(
         gpui::point(px(x), px(y)),
         gpui::size(px(w), px(h)),
@@ -271,28 +218,20 @@ pub struct SettingsWindow {
     /// Bumped per target switch, so a late report for the previous target is dropped.
     generation: u64,
     focus: FocusHandle,
-    #[cfg(feature = "silvestris-ui")]
     prefs: shared::PreferencesState,
     /// One host owns Settings navigation, measurement and scroll state. It is
     /// recreated only when the target's category set changes.
-    #[cfg(feature = "silvestris-ui")]
     preferences_host: gpui::Entity<silvestris::preferences::PreferencesHost>,
-    #[cfg(feature = "silvestris-ui")]
     controllers: controllers::Panel,
-    #[cfg(feature = "silvestris-ui")]
     presets: Vec<String>,
-    #[cfg(feature = "silvestris-ui")]
     binding_editor: bindings::Editor,
     /// One retained entity: rebuilding it per render would lose field focus
     /// and drag state. It reads the runtime scale every frame.
-    #[cfg(feature = "silvestris-ui")]
     scale_section: gpui::Entity<silvestris::preferences::ScaleSection>,
     /// Bridge from `WindowControlsSetting`'s callback, which has no `App`, to
     /// the Lotus setter. The callback never touches storage itself.
-    #[cfg(feature = "silvestris-ui")]
     control_side_tx:
         tokio::sync::mpsc::UnboundedSender<silvestris::core::presentation::WindowControlSide>,
-    #[cfg(feature = "silvestris-ui")]
     control_side_rx:
         tokio::sync::mpsc::UnboundedReceiver<silvestris::core::presentation::WindowControlSide>,
 }
@@ -329,7 +268,6 @@ impl SettingsWindow {
                                 view.assets_seen = assets;
                                 cx.notify();
                             }
-                            #[cfg(feature = "silvestris-ui")]
                             view.refresh_controllers(cx);
                         })
                         .is_err()
@@ -344,18 +282,14 @@ impl SettingsWindow {
             if window.is_window_active() {
                 view.refresh(cx);
             } else {
-                #[cfg(feature = "silvestris-ui")]
                 view.binding_window_deactivated(cx);
             }
         })
         .detach();
-        #[cfg(feature = "silvestris-ui")]
         let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
-        #[cfg(feature = "silvestris-ui")]
         let scale_section = cx.new(|cx| {
             silvestris::preferences::ScaleSection::new(window, cx).on_change(persist_scale)
         });
-        #[cfg(feature = "silvestris-ui")]
         let host_owner = cx.entity().downgrade();
         let mut view = Self {
             lotus,
@@ -370,25 +304,16 @@ impl SettingsWindow {
             error: None,
             generation: 0,
             focus: cx.focus_handle(),
-            #[cfg(feature = "silvestris-ui")]
             prefs: shared::PreferencesState::default(),
-            #[cfg(feature = "silvestris-ui")]
             preferences_host: cx
                 .new(|_| shared::make_preferences_host(host_owner, Vec::new(), 0.0)),
-            #[cfg(feature = "silvestris-ui")]
             controllers: controllers::Panel::default(),
-            #[cfg(feature = "silvestris-ui")]
             presets: Vec::new(),
-            #[cfg(feature = "silvestris-ui")]
             binding_editor: bindings::Editor::default(),
-            #[cfg(feature = "silvestris-ui")]
             scale_section,
-            #[cfg(feature = "silvestris-ui")]
             control_side_tx,
-            #[cfg(feature = "silvestris-ui")]
             control_side_rx,
         };
-        #[cfg(feature = "silvestris-ui")]
         {
             view.init_controllers(cx);
             view.refresh_controllers(cx);
@@ -403,14 +328,12 @@ impl SettingsWindow {
         view
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn drain_control_side(&mut self, cx: &mut Context<Self>) {
         while let Ok(side) = self.control_side_rx.try_recv() {
             self.apply_window_control_side(side, cx);
         }
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn apply_window_control_side(
         &mut self,
         side: silvestris::core::presentation::WindowControlSide,
@@ -424,7 +347,6 @@ impl SettingsWindow {
     fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.target != target {
             self.target = target;
-            #[cfg(feature = "silvestris-ui")]
             {
                 self.prefs.fields.clear();
                 self.prefs.field_errors.clear();
@@ -462,22 +384,16 @@ impl SettingsWindow {
         let loading = cx.background_spawn(async move {
             let report = host.settings(&target).await;
             let cards = host.cards();
-            #[cfg(feature = "silvestris-ui")]
             let presets = host
                 .input_presets()
                 .0
                 .into_iter()
                 .map(|preset| preset.name)
                 .collect();
-            #[cfg(feature = "silvestris-ui")]
             let layout = host
                 .input_layout_for(&target)
                 .ok()
                 .map(|(layout, _)| layout);
-            #[cfg(not(feature = "silvestris-ui"))]
-            let presets = ();
-            #[cfg(not(feature = "silvestris-ui"))]
-            let layout = ();
             (report, cards, presets, layout)
         });
         cx.spawn(async move |this, cx| {
@@ -499,7 +415,6 @@ impl SettingsWindow {
                 if let Ok(cards) = cards {
                     view.cards = cards;
                 }
-                #[cfg(feature = "silvestris-ui")]
                 {
                     view.presets = _presets;
                     view.binding_editor.layout = _layout;
@@ -512,7 +427,6 @@ impl SettingsWindow {
 
     /// Save (`Some`) or remove (`None`) one value at the current target.
     fn write(&mut self, descriptor: &Descriptor, value: Option<Value>, cx: &mut Context<Self>) {
-        #[cfg(feature = "silvestris-ui")]
         if matches!(descriptor.kind, Kind::Bindings { .. })
             && (self.binding_editor.pending.contains(&self.target)
                 || self.binding_editor.layout.is_none())
@@ -530,7 +444,6 @@ impl SettingsWindow {
                 return;
             }
         }
-        #[cfg(feature = "silvestris-ui")]
         if self.prefs.field_errors.remove(&descriptor.key).is_some() {
             cx.notify();
         }
@@ -555,7 +468,6 @@ impl SettingsWindow {
             host.set_setting(&target, &key, value, Actor::Desktop).await
         });
         let binding = matches!(descriptor.kind, Kind::Bindings { .. });
-        #[cfg(feature = "silvestris-ui")]
         if binding {
             self.binding_editor.pending.push(ui_target.clone());
             cx.notify();
@@ -563,7 +475,6 @@ impl SettingsWindow {
         self.track_write(ui_target, binding, saving, cx);
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn reset_card(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.target != target || !matches!(target, Target::Card(_)) || !self.saved_editable() {
             return;
@@ -588,14 +499,12 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let result = saving.await;
             let _ = this.update(cx, |view, cx| {
-                #[cfg(feature = "silvestris-ui")]
                 if _binding {
                     view.binding_editor
                         .pending
                         .retain(|target| target != &ui_target);
                 }
                 if view.target == ui_target {
-                    #[cfg(feature = "silvestris-ui")]
                     if _binding {
                         view.binding_editor.layout = None;
                     }
@@ -692,7 +601,6 @@ impl SettingsWindow {
         }
     }
 
-    #[cfg(feature = "silvestris-ui")]
     fn saved_editable(&self) -> bool {
         self.control && self.report.is_some() && !self.saved_read_only()
     }
@@ -701,7 +609,6 @@ impl SettingsWindow {
         let name = match self.target {
             Target::Global => "global.json",
             Target::Card(_) => "lotus-settings.json",
-            #[cfg(feature = "silvestris-ui")]
             Target::Secondary(_) => return false,
         };
         self.report
@@ -756,386 +663,12 @@ impl SettingsWindow {
             ))
         }
     }
-
-    #[cfg(not(feature = "silvestris-ui"))]
-    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        let mut nav = div()
-            .id("settings-nav")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(210.0))
-            .h_full()
-            .overflow_y_scroll()
-            .p_2()
-            .gap(px(2.0))
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.border)
-            .child(heading(theme, "SCOPE"));
-        let targets = std::iter::once(Target::Global)
-            .chain(self.cards.iter().cloned().map(Target::Card))
-            .collect::<Vec<_>>();
-        for target in targets {
-            let selected = target == self.target;
-            let label = target.title();
-            let id = SharedString::from(format!("scope-{label}"));
-            nav = nav.child(nav_item(theme, id, label, None, selected).on_click(
-                cx.listener(move |view, _: &ClickEvent, _, cx| view.set_target(target.clone(), cx)),
-            ));
-        }
-        nav = nav
-            .child(div().h(px(8.0)))
-            .child(heading(theme, "CATEGORY"));
-        for group in Group::ALL {
-            let count = self.rows(group).len();
-            if count == 0 {
-                continue;
-            }
-            let selected = group == self.group;
-            nav = nav.child(
-                nav_item(
-                    theme,
-                    SharedString::from(format!("group-{group:?}")),
-                    group.label().to_string(),
-                    Some(count.to_string()),
-                    selected,
-                )
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    view.group = group;
-                    cx.notify();
-                })),
-            );
-        }
-        nav
-    }
-
-    #[cfg(not(feature = "silvestris-ui"))]
-    fn render_row(
-        &self,
-        descriptor: &'static Descriptor,
-        cx: &mut Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let theme = theme::palette(cx);
-        let (value, source) = self.value(descriptor, cx);
-        let editable = self.editable(descriptor, &source);
-        let overridden = match descriptor.owner {
-            Owner::Desktop => value != descriptor.default,
-            _ => source == self.target.layer(),
-        };
-        let key = descriptor.key.clone();
-        let mut controls = div().flex().items_center().gap_1().flex_none();
-        match (&descriptor.kind, editable) {
-            (Kind::Boolean, Ok(())) => {
-                let on = value.as_bool().unwrap_or(false);
-                #[cfg(feature = "silvestris-ui")]
-                let toggle = silvestris::controls::Checkbox::new(
-                    SharedString::from(format!("toggle-{key}")),
-                    descriptor.label.clone(),
-                )
-                .checked(on)
-                .show_label(false)
-                .on_change(cx.listener(
-                    move |view, state: &silvestris::controls::CheckState, _, cx| {
-                        view.write(
-                            descriptor,
-                            Some(Value::Bool(*state == silvestris::controls::CheckState::On)),
-                            cx,
-                        );
-                    },
-                ));
-                #[cfg(not(feature = "silvestris-ui"))]
-                let toggle = toggle(theme, format!("toggle-{key}"), on).on_click(cx.listener(
-                    move |view, _: &ClickEvent, _, cx| {
-                        view.write(descriptor, Some(Value::Bool(!on)), cx);
-                    },
-                ));
-                controls = controls.child(toggle);
-            }
-            (kind, Ok(())) if choices(kind).is_some() => {
-                let options = choices(kind).unwrap_or_default();
-                let index = options.iter().position(|o| *o == value);
-                for (step, glyph, label) in [
-                    (-1isize, Icon::ChevronLeft, "Previous"),
-                    (1, Icon::ChevronRight, "Next"),
-                ] {
-                    let options = options.clone();
-                    controls = controls.child(
-                        small_button(theme, format!("{label}-{key}"), glyph, label).on_click(
-                            cx.listener(move |view, _: &ClickEvent, _, cx| {
-                                let len = options.len() as isize;
-                                let next = index.map_or(0, |i| (i as isize + step).rem_euclid(len));
-                                view.write(descriptor, Some(options[next as usize].clone()), cx);
-                            }),
-                        ),
-                    );
-                }
-                controls = controls.child(value_text(theme, choice_text(descriptor, &value)));
-            }
-            (kind, Ok(())) if stepper(kind).is_some() => {
-                let (step, min, max, integer) = stepper(kind).unwrap_or((1.0, None, None, true));
-                let current = value.as_f64().unwrap_or(0.0);
-                for (sign, glyph, label) in [
-                    (-1.0, Icon::ChevronDown, "Decrease"),
-                    (1.0, Icon::ChevronUp, "Increase"),
-                ] {
-                    controls = controls.child(
-                        small_button(theme, format!("{label}-{key}"), glyph, label).on_click(
-                            cx.listener(move |view, _: &ClickEvent, _, cx| {
-                                let mut next = current + sign * step;
-                                next = (next / step).round() * step;
-                                if let Some(min) = min {
-                                    next = next.max(min);
-                                }
-                                if let Some(max) = max {
-                                    next = next.min(max);
-                                }
-                                let next = if integer {
-                                    Value::from(next.round() as i64)
-                                } else {
-                                    // Keep two significant decimals of the step.
-                                    Value::from((next * 1e4).round() / 1e4)
-                                };
-                                view.write(descriptor, Some(next), cx);
-                            }),
-                        ),
-                    );
-                }
-                controls = controls.child(value_text(theme, display(&value)));
-            }
-            (_, Ok(())) => {
-                controls = controls.child(with_tooltip(
-                    div()
-                        .id(SharedString::from(format!("text-{key}")))
-                        .child(value_text(theme, display(&value))),
-                    "Text and list values are edited with ctr-cli or MCP for now (#54).",
-                ));
-            }
-            (_, Err(reason)) => {
-                #[cfg(feature = "silvestris-ui")]
-                let value = if descriptor.kind == Kind::Boolean {
-                    silvestris::controls::Checkbox::new(
-                        SharedString::from(format!("toggle-{key}")),
-                        descriptor.label.clone(),
-                    )
-                    .checked(value.as_bool().unwrap_or(false))
-                    .show_label(false)
-                    .disabled(true)
-                    .into_any_element()
-                } else {
-                    div()
-                        .opacity(0.6)
-                        .child(value_text(theme, display(&value)))
-                        .into_any_element()
-                };
-                #[cfg(not(feature = "silvestris-ui"))]
-                let value = div()
-                    .opacity(0.6)
-                    .child(value_text(theme, display(&value)))
-                    .into_any_element();
-                controls = controls.child(with_tooltip(
-                    div()
-                        .id(SharedString::from(format!("locked-{key}")))
-                        .child(value),
-                    reason,
-                ));
-            }
-        }
-        if overridden && editable.is_ok() {
-            #[cfg(feature = "silvestris-ui")]
-            let reset = silvestris::controls::Button::new(
-                SharedString::from(format!("reset-{key}")),
-                reset_label(&self.target, descriptor),
-            )
-            .size(silvestris::controls::ControlSize::Small)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.write(descriptor, None, cx);
-            }))
-            .into_any_element();
-            #[cfg(not(feature = "silvestris-ui"))]
-            let reset = small_button(
-                theme,
-                format!("reset-{key}"),
-                Icon::Reset,
-                reset_label(&self.target, descriptor),
-            )
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                view.write(descriptor, None, cx);
-            }))
-            .into_any_element();
-            controls = controls.child(reset);
-        }
-        div()
-            .id(SharedString::from(format!("row-{key}")))
-            .flex()
-            .items_center()
-            .gap_3()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().truncate().child(descriptor.label.clone()))
-                            .child(source_badge(theme, &source, overridden)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .child(descriptor.description.clone()),
-                    )
-                    .when_some(self.pending_note(&key), |row, note| {
-                        row.child(div().text_xs().text_color(theme.text_muted).child(note))
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .opacity(0.7)
-                            .child(descriptor.key.clone()),
-                    ),
-            )
-            .child(controls)
-    }
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "silvestris-ui")]
-        {
-            self.drain_control_side(cx);
-            self.render_preferences(_window, cx)
-        }
-        #[cfg(not(feature = "silvestris-ui"))]
-        self.render_legacy(cx)
-    }
-}
-
-impl SettingsWindow {
-    #[cfg(not(feature = "silvestris-ui"))]
-    fn render_legacy(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::palette(cx);
-        if self.rows(self.group).is_empty() {
-            if let Some(group) = Group::ALL.into_iter().find(|g| !self.rows(*g).is_empty()) {
-                self.group = group;
-            }
-        }
-        let rows: Vec<&'static Descriptor> = self.rows(self.group);
-        let mut list = div()
-            .id("settings-rows")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .overflow_y_scroll()
-            .px_4()
-            .pb_4();
-        for descriptor in rows {
-            list = list.child(self.render_row(descriptor, cx));
-        }
-        let note = match &self.target {
-            Target::Global => "Defaults for cards and new secondary sessions. Live settings update \
-                mounted cards that inherit the value. Other worker settings apply at the next start."
-                .to_string(),
-            Target::Card(card) => format!(
-                "Overrides for card {card}. Unset values inherit Global. Live settings update \
-                 the mounted worker. Other worker settings apply at the next start."
-            ),
-        };
-        let body = div()
-            .id("settings-root")
-            .track_focus(&self.focus)
-            .key_context("Settings")
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    closing(&view.lotus, window, cx);
-                    window.remove_window();
-                }
-            }))
-            .size_full()
-            .flex()
-            .bg(theme.window)
-            .text_color(theme.text)
-            .text_size(px(theme.ui_size))
-            .when(cfg!(feature = "silvestris-ui"), |root| root.font_family(theme.font))
-            .child(self.render_nav(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .px_4()
-                            .pt_4()
-                            .pb_2()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("{} · {}", self.group.label(), self.target.title())),
-                            )
-                            .child(div().text_xs().text_color(theme.text_muted).child(note))
-                            .when_some(self.error.clone(), |header, error| {
-                                header.child(
-                                    div().text_xs().text_color(theme.error).child(error),
-                                )
-                            })
-                            .when_some(
-                                (self.group == Group::Discord)
-                                    .then(|| {
-                                        self.lotus
-                                            .read_with(cx, |l, cx| l.presence_line(theme, cx))
-                                            .ok()
-                                            .flatten()
-                                    })
-                                    .flatten(),
-                                |header, (colour, text)| {
-                                    header.child(div().text_xs().text_color(colour).child(text))
-                                },
-                            )
-                            .when_some(
-                                (self.group == Group::McpAutomation)
-                                    .then(|| self.lotus.read_with(cx, |l, _| l.mcp_line()).ok())
-                                    .flatten(),
-                                |header, text| {
-                                    header.child(div().text_xs().text_color(theme.text_muted).child(text))
-                                },
-                            )
-                            .when(
-                                !self
-                                    .lotus
-                                    .read_with(cx, |l, cx| l.preferences_saved(cx))
-                                    .unwrap_or(true),
-                                |header| {
-                                    header.child(div().text_xs().text_color(theme.warning).child(
-                                        "desktop.json has no location or could not be read: preference changes are not saved and last until Lotus closes.",
-                                    ))
-                                },
-                            )
-                            .when(self.host.is_none(), |header| {
-                                header.child(div().text_xs().text_color(theme.warning).child(
-                                    "No host configuration: only desktop preferences can be changed.",
-                                ))
-                            }),
-                    )
-                    .child(list),
-            );
-        body.into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drain_control_side(cx);
+        self.render_preferences(window, cx)
     }
 }
 
@@ -1271,170 +804,16 @@ fn reset_label(target: &Target, descriptor: &Descriptor) -> &'static str {
         (_, Owner::Desktop) => "Reset to default",
         (Target::Global, _) => "Reset to default",
         (Target::Card(_), _) => "Reset to Global",
-        #[cfg(feature = "silvestris-ui")]
         (Target::Secondary(_), _) => "Use inherited binding",
     }
 }
 
-#[cfg(not(feature = "silvestris-ui"))]
-fn heading(theme: theme::Palette, text: &'static str) -> impl IntoElement {
-    div()
-        .px_2()
-        .pt_1()
-        .pb_1()
-        .text_size(px(10.5))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(theme.text_muted)
-        .child(text)
-}
-
-#[cfg(not(feature = "silvestris-ui"))]
-fn nav_item(
-    theme: theme::Palette,
-    id: SharedString,
-    label: String,
-    detail: Option<String>,
-    selected: bool,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .tab_index(0)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .h(px(28.0))
-        .px_2()
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.action_hover))
-        .focus_visible(|style| style.border_color(theme.focus_ring))
-        .when(selected, |item| item.bg(theme.action_pressed))
-        .child(div().truncate().child(label))
-        .when_some(detail, |item, detail| {
-            item.child(
-                div()
-                    .flex_none()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child(detail),
-            )
-        })
-}
-
-#[cfg(not(feature = "silvestris-ui"))]
-fn small_button(
-    theme: theme::Palette,
-    id: impl Into<SharedString>,
-    glyph: Icon,
-    description: impl Into<SharedString>,
-) -> Stateful<gpui::Div> {
-    let button = div()
-        .id(id.into())
-        .tab_index(0)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(24.0))
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.action_hover))
-        .focus_visible(|style| style.border_color(theme.focus_ring))
-        .child(icon(glyph, 12.0, theme.text_secondary));
-    with_tooltip(button, description)
-}
-
 /// A switch drawn as a shape with its state in text, so it is not colour alone.
-#[cfg(not(feature = "silvestris-ui"))]
-fn toggle(theme: theme::Palette, id: String, on: bool) -> Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id))
-        .tab_index(0)
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .h(px(24.0))
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.action_hover))
-        .focus_visible(|style| style.border_color(theme.focus_ring))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .w(px(26.0))
-                .h(px(14.0))
-                .p(px(2.0))
-                .rounded_full()
-                .bg(if on { theme.text } else { theme.border_strong })
-                .when(on, |track| track.justify_end())
-                .child(div().size(px(10.0)).rounded_full().bg(theme.window)),
-        )
-        .child(
-            div()
-                .w(px(24.0))
-                .text_xs()
-                .child(if on { "On" } else { "Off" }),
-        )
-}
-
-#[cfg(not(feature = "silvestris-ui"))]
-fn value_text(theme: theme::Palette, text: String) -> impl IntoElement {
-    div()
-        .min_w(px(56.0))
-        .max_w(px(220.0))
-        .truncate()
-        .text_xs()
-        .font_family(if cfg!(feature = "silvestris-ui") {
-            theme.mono
-        } else {
-            "monospace"
-        })
-        .text_color(theme.text_secondary)
-        .child(text)
-}
-
-#[cfg(not(feature = "silvestris-ui"))]
-fn source_badge(theme: theme::Palette, source: &str, overridden: bool) -> impl IntoElement {
-    let label = match source {
-        "default" => "default".to_string(),
-        "global" => "global".to_string(),
-        "card" => "card".to_string(),
-        "managed" => "managed".to_string(),
-        other => other.to_string(),
-    };
-    div()
-        .flex_none()
-        .px(px(5.0))
-        .rounded(px(4.0))
-        .border_1()
-        .border_color(if overridden { theme.info } else { theme.border })
-        .text_size(px(10.0))
-        .text_color(if overridden {
-            theme.info
-        } else {
-            theme.text_muted
-        })
-        .child(if overridden {
-            format!("set here · {label}")
-        } else {
-            format!("inherited · {label}")
-        })
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn shared_checkbox_writes_only_its_setting_and_read_only_boolean_cannot_activate() {
         use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -1522,10 +901,8 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "silvestris-ui")]
     /// The section's callback is the only write path: it applies the framework
     /// value and stores the same value, including independent text modes.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn scale_section_edits_persist_linked_and_independent_modes() {
         use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
@@ -1576,7 +953,6 @@ mod tests {
 
     /// A ScaleSection edit survives closing Settings and a fresh process: the
     /// serialized mode is independent, not just the two effective percentages.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn a_settings_scale_edit_restarts_in_the_same_linked_or_independent_mode() {
         use silvestris::core::scale_preferences::{FontScaleMode, ScalePercent, ScalePreferences};
@@ -1621,7 +997,6 @@ mod tests {
     /// Typing into a Settings field without pressing Enter or leaving it leaves
     /// the text dirty. Quit publishes it before the one writer flushes, so the
     /// last edit is not replaced by the previously committed value.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn a_dirty_settings_field_is_published_before_quit_flushes() {
         use gpui::{size, Focusable, Modifiers, TestAppContext, VisualTestContext};
@@ -1700,7 +1075,6 @@ mod tests {
 
     /// A card scope edits that card's saved overrides; the application-wide
     /// scale section stays on the Global target only.
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn the_scale_section_is_not_mounted_for_a_card_target() {
         use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
@@ -1741,7 +1115,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "silvestris-ui")]
     #[test]
     fn appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows() {
         use gpui::{size, Modifiers, TestAppContext, VisualTestContext};
@@ -1794,7 +1167,6 @@ mod tests {
             cx.update(|window, cx| {
                 assert_eq!(cx.theme().id, expected);
                 assert_eq!(main.read(cx).ui_theme(cx), expected);
-                #[cfg(feature = "silvestris-ui")]
                 assert_eq!(theme::palette(cx), theme::from_theme(cx.theme()));
                 assert_eq!(
                     window.focused(cx),
@@ -1861,10 +1233,8 @@ mod tests {
     #[test]
     fn saved_bounds_accept_the_fixed_overview_and_reject_invalid_geometry() {
         assert!(bounds_from(&serde_json::json!([10.0, 20.0, 900.0, 640.0])).is_some());
-        assert_eq!(
-            bounds_from(&serde_json::json!([10.0, 20.0, 668.0, 368.0])).is_some(),
-            cfg!(feature = "silvestris-ui"),
-        );
+        // The Silvestris Settings window accepts the compact overview size.
+        assert!(bounds_from(&serde_json::json!([10.0, 20.0, 668.0, 368.0])).is_some());
         assert!(bounds_from(&serde_json::json!([10.0, 20.0, 100.0, 0.0])).is_none());
         assert!(bounds_from(&serde_json::json!([1e100, 20.0, 900.0, 640.0])).is_none());
         assert!(bounds_from(&serde_json::json!(null)).is_none());
