@@ -124,6 +124,36 @@ def main():
         host.wait(timeout=10)
         processes.clear()
 
+        # An explicit document is authoritative: a custom worker outside the package is
+        # kept, explicit deny survives, and neither is rewritten by configure-only.
+        custom_worker = output / "custom-worker"
+        shutil.copy2(worker, custom_worker)
+        custom_worker.chmod(0o755)
+        custom = output / "custom.json"
+        custom_document = dict(document, worker=str(custom_worker), allow_control=False,
+                               profile={"graphics_api": 0})
+        custom.write_text(json.dumps(custom_document), encoding="utf-8")
+        before_custom = custom.read_bytes()
+        assert configure(moved_exe, data, "CITnLO", env) == config
+        printed = subprocess.run([str(moved_exe), "--configure-only", str(custom)],
+                                 capture_output=True, text=True, timeout=30, env=env)
+        assert printed.returncode == 0 and printed.stdout.strip() == str(custom), printed
+        assert custom.read_bytes() == before_custom
+        custom_storage = Path(custom_document["storage_root"])
+        host = subprocess.Popen([str(moved_exe), str(custom)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=env)
+        processes.append(host)
+        until("custom host ready", lambda: (state(custom_storage) or {}).get("pid") == host.pid
+              and state(custom_storage)["state"] == "ready")
+        policy = state(custom_storage)["policy"]
+        assert policy["worker"] == str(custom_worker), policy
+        assert policy["allow_control"] is False, policy
+        assert custom.read_bytes() == before_custom, "explicit configuration was rewritten"
+        host.kill()
+        host.wait(timeout=10)
+        processes.clear()
+
         # A package without runtimes and without a document names the missing path and
         # the remedy instead of falling back.
         empty = make_package(output / "empty-pkg", desktop, worker, backends=())

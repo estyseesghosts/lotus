@@ -81,9 +81,13 @@ considered live. See [23](23-local-mcp.md).
 - `tests/shared_desktop_lifecycle.py` holds the platform-neutral lifecycle
   assertions both acceptance tests call; window inspection and process control
   stay in the platform tests.
+- Seven `host_resolve` unit tests passed, including concurrent first starts
+  sharing one intact file, the Linux precedence table, launch-only fixtures,
+  moved-package re-resolution and intact malformed documents.
 - `tests/test_installed_launch.py` passed: first-run document creation, no
   rewrite on later starts, per-backend isolation, moved-installation worker
-  re-resolution, and intact refusal of malformed and unknown-field documents.
+  re-resolution, a custom worker and `allow_control=false` surviving untouched,
+  and intact refusal of malformed and unknown-field documents.
 - `tests/test_packaged_appdir.py` passed for the AppImage layout run as an
   unpacked AppDir: AppRun Desktop hosted, WindowedMCP bridged to the same PID,
   SharedDesktop activated then replaced after a kill, MCP stayed isolated, no

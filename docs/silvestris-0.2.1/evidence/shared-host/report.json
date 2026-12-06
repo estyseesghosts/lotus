@@ -49,7 +49,8 @@
       "malformed and unknown-field documents are refused intact",
       "the AppDir AppRun Desktop starts the host, WindowedMCP bridges to its PID, SharedDesktop activates or replaces it",
       "AppRun MCP runs isolated on its own data directory and answers initialize",
-      "no files are written inside the AppDir; a moved AppDir with a space in the path starts"
+      "no files are written inside the AppDir; a moved AppDir with a space in the path starts",
+      "an explicit custom worker outside the package and allow_control=false survive configure-only and launch"
     ]
   },
   "unit_tests": {
@@ -59,7 +60,19 @@
       "state round trip, dead owner is not live",
       "a zombie process is not live",
       "narrower or broader requests report the differing setting"
-    ]
+    ],
+    "host_resolve": {
+      "count": 7,
+      "names": [
+        "first run creates one durable file and later starts do not rewrite it",
+        "concurrent first starts share one intact file",
+        "linux precedence is override then environment then home",
+        "fixture and asset dir are launch only",
+        "moved package re-resolves a bundled worker but keeps a custom one",
+        "explicit document is authoritative and malformed is reported intact",
+        "unconfigured headless mode stays available and desktop errors name the worker"
+      ]
+    }
   },
   "checks": {
     "cargo_check_default": "pass",
