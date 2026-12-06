@@ -100,8 +100,10 @@ Windows and Linux.
 
 ## Limitations
 
-- Explicit Quit by keyboard was not automated on Linux (no `xdotool`); Quit is
-  covered by code inspection and the preference-flush unit tests.
+- Explicit Quit by keyboard and a simultaneous window gesture were not automated
+  on Linux (no `xdotool`/XTest binding); the Windows test drives the close and
+  Quit gestures, and Quit is covered by code inspection and the preference-flush
+  unit tests.
 - Wayland focus is requested through `xdg_activation`; the compositor may refuse
   without a recent input event. The test records visibility, not focus claims.
 - The Windows named-pipe and detached-spawn code has not been compiled here.
