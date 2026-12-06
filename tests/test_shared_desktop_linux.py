@@ -178,6 +178,12 @@ def main():
         until("ready after reacquisition", lambda: (state(storage) or {}).get("state") == "ready", 20)
         assert state(storage)["pid"] != host_pid
         assert live[-1].tool("lotus_status", {})["frontend_pid"] == state(storage)["pid"]
+        # Bridge-first then Desktop: the ordinary launch activates the bridge-started host.
+        duplicate = subprocess.run([desktop, config], capture_output=True, text=True, timeout=20)
+        assert duplicate.returncode == 0 and "activate" in duplicate.stderr, duplicate.stderr
+        assert state(storage)["pid"] == live[-1].tool("lotus_status", {})["frontend_pid"]
+        until("activation request consumed after reacquisition",
+              lambda: not (storage / "activate-request").exists(), 5)
 
         # An explicitly isolated stdio host owns the root without serving a shared
         # desktop; a new launch must say so promptly instead of timing out.

@@ -21,6 +21,7 @@
       "each bridge process has a different pid from the host",
       "a session created by one client is listed by another",
       "the live window consumes activate-request and runs its activation path",
+      "bridge-first then Desktop activates the bridge-started host",
       "investigations attach per connection without leaking selection",
       "a leased capture keeps its bytes across the losing launch",
       "a second ordinary launch exits 0 after writing activate-request",
