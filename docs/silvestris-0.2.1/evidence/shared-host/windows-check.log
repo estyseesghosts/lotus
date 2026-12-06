@@ -14,3 +14,7 @@ exit=0
     Checking lotus-desktop v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/desktop)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.10s
 exit=0
+# Recheck after the Settings approval/revocation background-executor change:
+    Checking lotus-desktop v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.25s
+exit=0

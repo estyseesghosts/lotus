@@ -11,7 +11,7 @@ cached and revocable.
 | Lotus base | `c4dce4936d4bd135bb0612143226faff8acec603` |
 | 4.1 root ownership | `0929083` |
 | 4.2 one resolver | `47e0e46`, build profile paths `7a8fd54` |
-| 4.3 durable assets | `8ae8257` |
+| 4.3 durable assets | `8ae8257`, approval threading `e1b27ed` |
 | 4.4/4.5 shared lifecycle | `eecc726` |
 | Linux and launch-mode acceptance | `36b11d2` |
 | X11 gesture acceptance | `977a297`, XTest fallback `b982b54` |
@@ -43,8 +43,10 @@ one serialized writer with atomic replacement; a failed write is reported and
 the handle is not shown as approved. `content/` is the application-owned
 directory. The enumerated catalog is cached behind a dirty generation and one
 bounded refresh worker, so filesystem scans never run on the controller loop or
-GPUI. Revocation stops future resolves immediately even if an older scan
-finishes later. See [24](24-desktop.md#content-approvals).
+GPUI; Settings runs approvals and revocations on the background executor too. A
+snapshot whose generation moved while the scan ran is discarded, so revocation
+stops future resolves immediately even if an older scan finishes later. See
+[24](24-desktop.md#content-approvals).
 
 **4.4/4.5 shared host.** `shared_host` holds portable lifecycle state, the
 versioned compatibility check and activation requests. Windows keeps its
@@ -78,9 +80,11 @@ considered live. See [23](23-local-mcp.md).
   and the next launch rebound it and became ready; an isolated `--mcp-stdio`
   owner was refused as busy in under 15 s with no host spawned.
 - `lotus-desktop --lib`: 192 passed, 0 failed, 1 ignored (with
-  `LOTUS_MOCK_NATIVE`). `lotus-session --lib`: 103 passed, including concurrent
-  approvals through one writer, durable revocation/re-add and intact refusal of
-  unknown or newer approval documents.
+  `LOTUS_MOCK_NATIVE`). `lotus-session --lib`: 105 passed, including concurrent
+  approvals through one writer, durable revocation/re-add, intact refusal of
+  unknown or newer approval documents, a stale scan snapshot that is not
+  published, and a stalled scan that does not block cached reads or refresh
+  requests and is retried after release.
 - `tests/shared_desktop_lifecycle.py` holds the platform-neutral lifecycle
   assertions both acceptance tests call; window inspection and process control
   stay in the platform tests.

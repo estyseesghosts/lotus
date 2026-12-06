@@ -3,7 +3,7 @@
   "platform": "linux",
   "kernel": "Linux 7.3.6-300.fc45.x86_64",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
-  "lotus_tip": "b982b54",
+  "lotus_tip": "e1b27ed",
   "silvestris_pin": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
   "desktop_features": [
     "wgi",
@@ -62,7 +62,7 @@
   },
   "unit_tests": {
     "lotus-desktop --lib": "192 passed, 0 failed, 1 ignored",
-    "lotus-session --lib": "103 passed, 0 failed",
+    "lotus-session --lib": "105 passed, 0 failed",
     "shared_host": [
       "state round trip, dead owner is not live",
       "a zombie process is not live",
@@ -132,7 +132,9 @@
       "local approvals are durable across hosts and revocable",
       "content directory and failed approval are reported",
       "a late-created directory is listed and becomes available",
-      "listing is cached and refresh picks up directory changes"
+      "listing is cached and refresh picks up directory changes",
+      "a snapshot taken before a newer request is not published",
+      "a stalled scan does not block cached reads or refresh requests and is retried"
     ]
   }
 }

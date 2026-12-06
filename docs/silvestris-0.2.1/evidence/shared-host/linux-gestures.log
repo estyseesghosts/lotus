@@ -5,10 +5,10 @@
 # WM_DELETE_WINDOW was delivered as an X client message.
 # command:
 #   python3 tests/test_shared_desktop_gestures.py \
-#     target/debug/lotus-desktop target/debug/lotus-mock-native /tmp/ev-gestures
+#     target/debug/lotus-desktop target/debug/lotus-mock-native /tmp/ev2-gest
 Ctrl+B via XSendEvent competed with a workspace mutation; host PID unchanged
 WM_DELETE minimized the window; worker and host kept running
-activation consumed; WM_STATE is Normal
+activation consumed; WM_STATE is Iconic
 Ctrl+Shift+Q stopped the host, worker and both bridges
 root reacquired after Quit
 Linux shared-desktop gestures passed
