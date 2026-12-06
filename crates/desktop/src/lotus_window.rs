@@ -8937,6 +8937,131 @@ mod tests {
             );
         });
 
+        // A capture stalled across a visible-set change must be dropped rather
+        // than published. Stop the other session while the first holds a late
+        // reply; the survivor resumes, and a replacement worker can rejoin.
+        let (a_pid, b_pid) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let pid = |session: &str| {
+                view.sessions
+                    .iter()
+                    .find(|row| row.info.id == session)
+                    .and_then(|row| row.telemetry.pid)
+                    .expect("worker pid")
+            };
+            (pid(&a), pid(&b))
+        });
+        assert_ne!(a_pid, b_pid);
+        std::fs::write(
+            base.join("store")
+                .join("scratch")
+                .join(&a)
+                .join("mock-stall-ms"),
+            "2500 capture",
+        )
+        .expect("stall");
+        wait(cx, "stalled capture in flight", &|_| {
+            host.frontend_metrics()["pending"]
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter().any(|row| {
+                        row["kind"] == "preview"
+                            && row["session"] == a.as_str()
+                            && row["age_ms"].as_f64().unwrap_or(0.0) > 500.0
+                    })
+                })
+        });
+        let stalled_sequence = cx.update(|_, cx| sequence(view.read(cx), &a));
+        let stale_before = host.frontend_metrics()["stale_dropped"]
+            .as_u64()
+            .unwrap_or(0);
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| view.send(Command::Stop(b.clone())));
+        });
+        wait(
+            cx,
+            "stopped session leaves the split",
+            &|view: &LotusWindow| {
+                let visible = view.workspace.layout.visible();
+                view.sessions.len() == 1 && visible.len() == 1 && visible[0] == a
+            },
+        );
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        wait(cx, "late stalled frame discarded", &|_| {
+            host.frontend_metrics()["stale_dropped"]
+                .as_u64()
+                .unwrap_or(0)
+                > stale_before
+        });
+        wait(cx, "surviving preview resumes", &|view: &LotusWindow| {
+            sequence(view, &a) > stalled_sequence
+        });
+
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.send(Command::Create {
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("demo".into()),
+                });
+            });
+        });
+        wait(cx, "replacement session", &|view: &LotusWindow| {
+            view.sessions.len() == 2 && view.pending == 0
+        });
+        let c = cx.update(|_, cx| {
+            view.read(cx)
+                .sessions
+                .iter()
+                .map(|row| row.info.id.clone())
+                .find(|id| id != &a && id != &b)
+                .expect("replacement id")
+        });
+        let c_pid = cx.update(|_, cx| {
+            view.read(cx)
+                .sessions
+                .iter()
+                .find(|row| row.info.id == c)
+                .and_then(|row| row.telemetry.pid)
+                .expect("replacement pid")
+        });
+        assert_ne!(c_pid, a_pid);
+        assert_ne!(c_pid, b_pid);
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| view.send(Command::Play(c.clone())));
+        });
+        let revision = host.workspace().snapshot.revision;
+        let retiled = host
+            .update_workspace(
+                &Operation::Tile {
+                    first: a.clone(),
+                    second: c.clone(),
+                    axis: Some(SessionAxis::Horizontal),
+                    ratio: Some(0.5),
+                    screens: None,
+                },
+                Some(revision),
+                Actor::Mcp,
+            )
+            .expect("retile replacement");
+        wait(cx, "replacement split", &|view: &LotusWindow| {
+            view.workspace.revision == retiled.revision
+        });
+        wait(
+            cx,
+            "replacement paints and previews",
+            &|view: &LotusWindow| {
+                sequence(view, &a) > 0
+                    && sequence(view, &c) > 0
+                    && view
+                        .consoles
+                        .borrow()
+                        .observations()
+                        .filter(|row| row.layout_revision == retiled.revision)
+                        .count()
+                        == 2
+            },
+        );
+
         // Untiling keeps both workers registered and advancing.
         let frames_before: BTreeMap<String, u64> = cx.update(|_, cx| {
             view.read(cx)

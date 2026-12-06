@@ -97,8 +97,11 @@ diagnostics cannot sustain a render loop.
   horizontal and vertical splits, 0.3 and 0.7 ratios, distinct per-console
   screens, `Auto`, the focus fallback at 300x300, recovery at 1280x880, held
   touch release, unchanged controller assignment/inspector target, hidden-pane
-  capture retirement and two-worker survival after untile. (**verified
-  compiled**, mock workers via `LOTUS_MOCK_NATIVE`.)
+  capture retirement and two-worker survival after untile. The same test stalls
+  one preview across a visible-set change, stops the other session, and asserts
+  the late frame is counted as `stale_dropped` rather than published, the
+  survivor resumes, and a replacement worker joins the split with its own pid.
+  (**verified compiled**, mock workers via `LOTUS_MOCK_NATIVE`.)
 - `cargo test -p lotus-desktop --tests`: all integration suites green, including
   `responsive_controller` (7) and `input_routing` (6).
 - `cargo test -p lotus-session --lib`: 88 passed; `workspace_ab`: 1 passed.
@@ -120,9 +123,8 @@ diagnostics cannot sustain a render loop.
 - The portable `--no-default-features --features wgi` renderer keeps the old
   split path; it is compiled but is not the shipping desktop and gets no new
   tests in this phase.
-- The exact 3.6 stall-one-worker/stop-the-other/reconnect window scenario is
-  covered by the existing session supervision tests and the controller's
-  generation predicate, not by one windowed script here.
+- The 3.6 stall/stop/replacement scenario is covered by the live mock-worker
+  window test, not by the windowed MCP script, which was not run here.
 - A single console keeps the shell's expandable telemetry panel; only split
   consoles carry gauge edges. Per-console empty and crashed states are text
   placeholders; loading and failure-report actions remain in the session list.
