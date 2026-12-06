@@ -1,0 +1,63 @@
+//! The published update model: inspection replacement and target retention.
+
+use crate::inspection;
+
+use super::Arc;
+use super::DebugRequest;
+use super::DebugStatus;
+use super::InspectionSnapshot;
+use super::Panel;
+use super::Update;
+
+impl Update {
+    // Recheck under the publication lock after the live-host/generation check.
+    pub(super) fn publish_inspection(&mut self, snapshot: InspectionSnapshot) -> bool {
+        if !inspection::snapshot_current(&snapshot, &self.inspected, &self.sessions) {
+            return false;
+        }
+        self.inspection = Some(snapshot);
+        true
+    }
+
+    /// A target/epoch transition invalidates cached data even before another
+    /// request completes. UI consumers also validate the provenance they hold.
+    pub(super) fn retain_current_inspection(&mut self) {
+        self.registers = self
+            .registers
+            .take()
+            .filter(|(target, _)| target.is_current(&self.inspected, &self.sessions));
+        self.inspection = self.inspection.take().filter(|snapshot| {
+            inspection::snapshot_current(snapshot, &self.inspected, &self.sessions)
+        });
+        if self.debug_requests.iter().any(|request| {
+            !matches!(request.status, DebugStatus::Expired)
+                && request.target.resolve(&self.sessions).is_none()
+        }) {
+            for request in Arc::make_mut(&mut self.debug_requests) {
+                if request.target.resolve(&self.sessions).is_none() {
+                    request.status = DebugStatus::Expired;
+                }
+            }
+        }
+    }
+
+    pub fn debug_requests(&self) -> impl DoubleEndedIterator<Item = &DebugRequest> {
+        self.debug_requests.iter()
+    }
+
+    pub fn debug_result(&self, panel: Panel) -> Option<&DebugRequest> {
+        if panel == Panel::Result
+            && self
+                .inspection
+                .as_ref()
+                .is_some_and(|item| item.target.is_none())
+        {
+            return None;
+        }
+        self.debug_requests().rev().find(|request| {
+            request.panel == panel
+                && request.target.is_current(&self.inspected, &self.sessions)
+                && !matches!(request.status, DebugStatus::Expired)
+        })
+    }
+}

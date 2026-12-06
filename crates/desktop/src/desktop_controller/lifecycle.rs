@@ -1,0 +1,231 @@
+//! Controller startup, the public handle and shutdown.
+
+use std::io;
+
+use std::sync::mpsc;
+
+use super::lock;
+use super::windowed_mcp;
+use super::Arc;
+use super::AtomicBool;
+use super::AtomicU64;
+use super::AtomicUsize;
+use super::Command;
+use super::Controllers;
+use super::DesktopController;
+use super::HostConfig;
+use super::InputRouting;
+use super::InspectionSelection;
+use super::Loops;
+use super::LotusServer;
+use super::McpMode;
+use super::Mutex;
+use super::Ordering;
+use super::Panel;
+use super::Presence;
+use super::Supervisor;
+use super::UiMetrics;
+use super::Update;
+use super::VisibleSet;
+
+impl DesktopController {
+    pub fn start(config: HostConfig, mcp: McpMode) -> io::Result<Self> {
+        Self::start_owned(config, mcp, None)
+    }
+
+    /// Start a controller that already owns its storage root. The launcher claims the root
+    /// before any store is opened, so a losing second launch never mutates the live host's
+    /// capture catalog.
+    pub fn start_owned(
+        config: HostConfig,
+        mcp: McpMode,
+        ownership: Option<lotus_session::root_lock::HostLock>,
+    ) -> io::Result<Self> {
+        let runtime = tokio::runtime::Runtime::new()?;
+        let endpoint = if mcp == McpMode::Shared {
+            Some(crate::shared_host::Endpoint::for_config(&config)?)
+        } else {
+            None
+        };
+        let host = Arc::new(match ownership {
+            Some(ownership) => Supervisor::new_owned(config, ownership)?,
+            None => Supervisor::new(config)?,
+        });
+        // The endpoint may only clear a stale socket/pipe while the root is ours, which the
+        // supervisor has just established.
+        let local = match endpoint {
+            Some(endpoint) => {
+                let _runtime = runtime.enter();
+                let listener = endpoint.listen(true)?;
+                Some((endpoint, listener))
+            }
+            None => None,
+        };
+        host.start_asset_refresh();
+        // A desktop host has a window; previews follow what its workspace shows. The window
+        // replaces these defaults with the saved ones.
+        host.enable_workspace(lotus_session::workspace::SplitDefaults::default());
+        let (sender, receiver) = mpsc::sync_channel::<Command>(32);
+        let latest = Arc::new(Mutex::new(Update {
+            max_sessions: host.max_sessions(),
+            control: host.allows_control(),
+            workspace: host.workspace().snapshot,
+            ..Update::default()
+        }));
+        let inspector = Arc::new(AtomicBool::new(false));
+        let inspection_selection =
+            Arc::new(Mutex::new(InspectionSelection::first_page(Panel::Cpu)));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let presence = Arc::new(Presence::start());
+        let ui = Arc::new(UiMetrics::default());
+        let preview_visible = Arc::new(AtomicBool::new(true));
+        let visible = Arc::new(Mutex::new(VisibleSet::default()));
+        let routing = InputRouting::new(host.clone());
+        let controllers = Controllers::start(routing.clone(), shutdown.clone());
+        let gdb = Arc::new(lotus_gdb::Manager::with_runtime(
+            host.clone(),
+            runtime.handle().clone(),
+        ));
+        let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
+        let handle = runtime.handle().clone();
+        let context = Loops {
+            controllers,
+            ui: ui.clone(),
+            presence: presence.clone(),
+            host: host.clone(),
+            gdb: gdb.clone(),
+            published: latest.clone(),
+            window_updates: window_updates_tx,
+            inspector: inspector.clone(),
+            inspection_selection: inspection_selection.clone(),
+            debug_sequence: Arc::default(),
+            active_debug: Arc::default(),
+            result_generation: Arc::default(),
+            shutdown: shutdown.clone(),
+            pending: Arc::new(AtomicUsize::new(0)),
+            selected: Arc::new(tokio::sync::watch::channel(String::new()).0),
+            reveal: Arc::new(AtomicBool::new(false)),
+            inspected: Arc::new(tokio::sync::watch::channel(String::new()).0),
+            generation: Arc::new(AtomicU64::new(0)),
+            in_flight: Arc::default(),
+            preview_sequence: Arc::default(),
+            preview_visible: preview_visible.clone(),
+            visible: visible.clone(),
+            metrics: Arc::default(),
+        };
+        let root = host.config().storage_root.clone();
+        let thread = std::thread::Builder::new()
+            .name("lotus-supervisor".into())
+            .spawn(move || {
+                runtime.block_on(context.run(receiver, mcp, local));
+            })?;
+        Ok(Self {
+            routing,
+            commands: sender,
+            latest,
+            window_updates,
+            inspector,
+            inspection_selection,
+            presence,
+            ui,
+            preview_visible,
+            visible,
+            host,
+            gdb,
+            runtime: handle,
+            shutdown,
+            thread: Some(thread),
+            root,
+            activation_seen: AtomicU64::new(0),
+        })
+    }
+
+    /// Keyboard, pointer and controller routing to sessions (lotus#61).
+    #[must_use]
+    pub fn input(&self) -> &Arc<InputRouting> {
+        &self.routing
+    }
+
+    /// The supervisor shared with MCP, for tests and embedding.
+    #[must_use]
+    pub fn host(&self) -> &Arc<Supervisor> {
+        &self.host
+    }
+
+    /// Canonical storage root this host owns.
+    #[must_use]
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// Consume an activation request from another launch. The window restores and focuses
+    /// itself on the next poll.
+    pub fn take_activation(&self) -> bool {
+        let mut seen = self.activation_seen.load(Ordering::Relaxed);
+        if crate::shared_host::take_activation(&self.root, &mut seen) {
+            self.activation_seen.store(seen, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+
+    /// The supervisor's runtime, for windows that await supervisor operations.
+    #[must_use]
+    pub fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
+    }
+
+    /// An embedded MCP server shares the window's GDB listeners and sessions.
+    #[must_use]
+    pub fn mcp_server(&self) -> LotusServer {
+        windowed_mcp(self.gdb.clone())
+    }
+
+    pub(crate) fn set_preview_visible(&self, visible: bool) {
+        self.preview_visible.store(visible, Ordering::Release);
+    }
+
+    pub(crate) fn preview_visible(&self) -> bool {
+        self.preview_visible.load(Ordering::Acquire)
+    }
+
+    /// The mounted workspace reports the consoles a layout actually drew. The
+    /// order is the public tile order; hidden fallback panes are absent. Before
+    /// the first report the loop keeps using the logical workspace.
+    pub(crate) fn set_visible_sessions(&self, sessions: Vec<String>) {
+        lock(&self.visible).update(sessions);
+    }
+
+    /// The measured visible set and the generation for request matching.
+    #[cfg(test)]
+    pub(crate) fn visible_sessions(&self) -> (Vec<String>, u64, bool) {
+        let measured = lock(&self.visible);
+        if measured.measured {
+            return (measured.sessions.clone(), measured.generation, true);
+        }
+        let generation = measured.generation;
+        drop(measured);
+        let logical = self
+            .host
+            .workspace()
+            .snapshot
+            .layout
+            .visible()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        (logical, generation, false)
+    }
+}
+
+impl Drop for DesktopController {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        // Sessions stopped and the runtime thread is gone. The root is still ours, so no
+        // successor can have published its own state under this path.
+        crate::shared_host::clear_state(&self.root);
+    }
+}

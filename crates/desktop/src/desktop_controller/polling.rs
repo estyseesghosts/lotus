@@ -1,0 +1,388 @@
+//! Inspector polling and cancellation. A result is applied only while its
+//! target, request generation and reply epoch still match the view.
+
+use std::io;
+
+use crate::inspection;
+
+use super::lock;
+use super::tick;
+use super::Arc;
+use super::CpuQuery;
+use super::DebugCommand;
+use super::Inspection;
+use super::InspectionSnapshot;
+use super::InspectorKeys;
+use super::Instant;
+use super::Loops;
+use super::Mutex;
+use super::Ordering;
+use super::Panel;
+use super::SessionState;
+use super::SessionTarget;
+use super::Value;
+use super::INSPECT_PERIOD;
+
+impl Loops {
+    /// Whether a result's target and request generation still match the view.
+    pub(super) fn current(&self, target: &SessionTarget, generation: u64) -> bool {
+        let current = *self.inspected.borrow() == target.id
+            && self.generation.load(Ordering::Acquire) == generation
+            && self
+                .host
+                .summary(&target.id)
+                .is_ok_and(|summary| target.resolve(std::slice::from_ref(&summary)).is_some());
+        if !current {
+            lock(&self.metrics).stale_dropped += 1;
+        }
+        current
+    }
+
+    pub(super) fn current_reply(
+        &self,
+        target: &SessionTarget,
+        generation: u64,
+        value: &Value,
+    ) -> bool {
+        if !target.accepts_reply(value) {
+            lock(&self.metrics).stale_dropped += 1;
+            return false;
+        }
+        self.current(target, generation)
+    }
+
+    /// Inspector data for the inspected session while the inspector is open. Live panels
+    /// refresh every 500 ms; on-change panels ([`Panel::live`]) only when the view or the
+    /// paused frame changes. Registers and inspection each run as their own task, one per
+    /// session at a time, so a worker stalled on the previous selection never delays the
+    /// new one (#45) and a slow worker never piles requests up.
+    pub(super) async fn inspector_loop(self) {
+        let state = Arc::new(Mutex::new(InspectorKeys {
+            registers: None,
+            inspection: None,
+            inspected_at: Instant::now(),
+            last_view: None,
+            cpu_model: None,
+        }));
+        let mut ticker = tick();
+        loop {
+            ticker.tick().await;
+            if !self.inspector.load(Ordering::Acquire) {
+                continue;
+            }
+            let selected = self.inspected.borrow().clone();
+            // New inspector polls yield to explicit commands on this worker.
+            if lock(&self.active_debug)
+                .values()
+                .any(|(target, _)| target.id == selected)
+            {
+                continue;
+            }
+            let generation = self.generation.load(Ordering::Acquire);
+            let Ok(summary) = self.host.summary(&selected) else {
+                continue;
+            };
+            let target = SessionTarget::from_summary(&summary);
+            let telemetry = &summary.telemetry;
+            let paused = telemetry.state == SessionState::Paused && !telemetry.playing;
+            let key = paused.then(|| (target.clone(), telemetry.frames));
+            let registers_due = {
+                let mut keys = lock(&state);
+                if key.is_none() {
+                    keys.registers = None;
+                }
+                key.is_some() && key != keys.registers
+            };
+            if registers_due && self.begin("registers", &selected) {
+                let (loops, state, selected, key) =
+                    (self.clone(), state.clone(), selected.clone(), key.clone());
+                let target = target.clone();
+                tokio::spawn(async move {
+                    let result = loops
+                        .timed("registers", &selected, loops.host.registers(&selected, 0))
+                        .await;
+                    if let Ok(value) = result {
+                        let mut update = lock(&loops.published);
+                        if loops.current_reply(&target, generation, &value)
+                            && target.is_current(&update.inspected, &update.sessions)
+                        {
+                            update.registers = Some((target, Arc::new(value)));
+                            lock(&state).registers = key;
+                        }
+                    }
+                });
+            }
+            let selection = lock(&self.inspection_selection).clone();
+            let panel = selection.panel;
+            let offset = selection.offset_for(&target);
+            let cpu = selection.cpu_for(&target);
+            let view_key = (target.clone(), selection, telemetry.frames);
+            let due = {
+                let keys = lock(&state);
+                match &keys.inspection {
+                    None => true,
+                    Some((old_target, old_selection, frame)) => {
+                        (old_target, old_selection) != (&target, &view_key.1)
+                            || if panel.live() {
+                                keys.inspected_at.elapsed() >= INSPECT_PERIOD
+                            } else {
+                                paused
+                                    && (*frame != view_key.2
+                                        || panel == Panel::Memory
+                                            && offset != 0
+                                            && keys.inspected_at.elapsed() >= INSPECT_PERIOD)
+                            }
+                    }
+                }
+            };
+            if !due {
+                continue;
+            }
+            let command = if panel == Panel::Cpu {
+                Some(DebugCommand::Registers { core: cpu.core })
+            } else {
+                panel.command(offset)
+            };
+            let Some(command) = command else {
+                let mut keys = lock(&state);
+                keys.inspection = Some(view_key);
+                keys.last_view = None;
+                continue;
+            };
+            if !self.begin("inspection", &selected) {
+                continue;
+            }
+            let (loops, state) = (self.clone(), state.clone());
+            tokio::spawn(async move {
+                let result: io::Result<Value> = loops
+                    .timed("inspection", &selected, async {
+                        let mut value =
+                            loops.inspect(&target, panel, offset, cpu, &command).await?;
+                        if panel == Panel::Cpu {
+                            let known = lock(&state)
+                                .cpu_model
+                                .as_ref()
+                                .filter(|(owner, _)| owner == &target)
+                                .map(|(_, count)| *count);
+                            let count = if let Some(count) = known {
+                                Some(count)
+                            } else {
+                                let profile = loops
+                                    .dispatch_debug(
+                                        &target,
+                                        &DebugCommand::SettingsGet {
+                                            name: "is_new_3ds".into(),
+                                        },
+                                    )
+                                    .await;
+                                profile
+                                    .ok()
+                                    .filter(|reply| target.accepts_reply(reply))
+                                    .and_then(|reply| {
+                                        // Both pinned workers use two or four ARM11 cores from this boot setting.
+                                        reply["value"].as_bool().map(|new| if new { 4 } else { 2 })
+                                    })
+                            };
+                            if let Some(count) = count {
+                                value["arm11_cores"] = count.into();
+                                lock(&state).cpu_model = Some((target.clone(), count));
+                            }
+                        }
+                        Ok(value)
+                    })
+                    .await;
+                let reply = match result {
+                    Ok(value) if loops.current_reply(&target, generation, &value) => Ok(value),
+                    Ok(_) => return,
+                    Err(error) => Err((error.kind(), error.to_string())),
+                };
+                let cached = {
+                    let keys = lock(&state);
+                    keys.inspection
+                        .as_ref()
+                        .filter(|(old_target, old_selection, _)| {
+                            old_target == &target && old_selection == &view_key.1
+                        })
+                        .and(keys.last_view.as_ref())
+                        .filter(|(previous, _)| previous == &reply)
+                        .map(|(_, view)| view.clone())
+                };
+                let view = cached.unwrap_or_else(|| {
+                    Arc::new(match &reply {
+                        Ok(value) => Inspection::from_value(value, panel),
+                        Err((kind, message)) => {
+                            Inspection::failed(io::Error::new(*kind, message.clone()))
+                        }
+                    })
+                });
+                let mut update = lock(&loops.published);
+                let current = lock(&loops.inspection_selection);
+                let already_published = update
+                    .inspection
+                    .as_ref()
+                    .is_some_and(|snapshot| Arc::ptr_eq(&snapshot.view, &view));
+                let mut keys = lock(&state);
+                keys.inspected_at = Instant::now();
+                if loops.current(&target, generation)
+                    && current.panel == panel
+                    && current.offset_for(&target) == offset
+                    && current.cpu_for(&target) == cpu
+                    && (already_published
+                        || update.publish_inspection(InspectionSnapshot {
+                            target: Some(target),
+                            panel,
+                            offset: Some(offset),
+                            cpu,
+                            view: view.clone(),
+                        }))
+                {
+                    keys.inspection = Some(view_key);
+                    keys.last_view = Some((reply, view));
+                    if !already_published {
+                        loops.wake_window();
+                    }
+                }
+            });
+        }
+    }
+
+    pub(super) async fn inspect(
+        &self,
+        target: &SessionTarget,
+        panel: Panel,
+        offset: u64,
+        cpu: CpuQuery,
+        command: &DebugCommand,
+    ) -> io::Result<Value> {
+        let mut value = self.dispatch_debug(target, command).await?;
+        if matches!(panel, Panel::Timeline | Panel::Ipc) {
+            let status = self.dispatch_debug(target, &DebugCommand::Status).await?;
+            if !target.accepts_reply(&status) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"));
+            }
+            value["subscriptions"] = status["events"].clone();
+            if panel == Panel::Timeline {
+                value["citrace"] = match self
+                    .dispatch_debug(target, &DebugCommand::CitraceStatus)
+                    .await
+                {
+                    Ok(reply) if target.accepts_reply(&reply) => reply,
+                    Ok(_) => {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
+                    }
+                    Err(error) => serde_json::json!({"error": error.to_string()}),
+                };
+            }
+        }
+        if panel == Panel::States {
+            let paused = value["paused"] == true && value["state"] != "idle";
+            for (key, command) in [
+                ("movie", DebugCommand::MovieStatus),
+                ("rewind", DebugCommand::RewindStatus),
+                ("checkpoints", DebugCommand::States),
+            ] {
+                if key == "checkpoints" && !paused {
+                    continue;
+                }
+                match self.dispatch_debug(target, &command).await {
+                    Ok(reply) if target.accepts_reply(&reply) => value[key] = reply,
+                    Ok(_) => {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
+                    }
+                    Err(error) => value[key] = serde_json::json!({"error": error.to_string()}),
+                }
+            }
+            value["rewind_policy"] = self.host.policy_status()["rewind"].clone();
+        }
+        if panel == Panel::Cpu {
+            let pc = value["registers"][15]
+                .as_u64()
+                .and_then(|pc| u32::try_from(pc).ok());
+            let location = cpu
+                .address
+                .or_else(|| pc.map(|pc| (pc, value["cpsr"].as_u64().unwrap_or(0) & 32 != 0)));
+            if let Some((address, thumb)) = location {
+                // Keep the automatic preview inside the guest page containing
+                // the PC. The neighboring page may not be mapped.
+                const PAGE_SIZE: u32 = 4096;
+                let command = DebugCommand::Disassemble {
+                    address,
+                    length: 64.min(PAGE_SIZE - address % PAGE_SIZE),
+                    thumb,
+                };
+                match self.dispatch_debug(target, &command).await {
+                    Ok(assembly) => value["disassembly"] = assembly,
+                    Err(error) => {
+                        value["disassembly_error"] = format!("0x{address:08x} · {error}").into();
+                    }
+                }
+            } else {
+                value["disassembly_error"] = "The worker did not return a program counter".into();
+            }
+            // The source around the shown code's DWARF line (#77), with the source
+            // breakpoints so the inspector can mark and toggle lines.
+            let source = &value["disassembly"]["source"];
+            let location = source["file"].as_str().map(str::to_owned).zip(
+                source["line"]
+                    .as_u64()
+                    .and_then(|line| u32::try_from(line).ok()),
+            );
+            if let Some((file, line)) = location {
+                let excerpt = DebugCommand::SourceExcerpt {
+                    file,
+                    line,
+                    context: 6,
+                };
+                for (key, command) in [
+                    ("source_excerpt", excerpt),
+                    ("source_breakpoints", DebugCommand::SourceBreakpoints),
+                ] {
+                    match self.dispatch_debug(target, &command).await {
+                        Ok(reply) if target.accepts_reply(&reply) => value[key] = reply,
+                        Ok(_) => {
+                            return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
+                        }
+                        Err(error) => value[format!("{key}_error")] = error.to_string().into(),
+                    }
+                }
+            }
+            // The stopped frame's DWARF variables (#78); the worker refuses while running.
+            if value["paused"] == true && !value["disassembly"]["source"].is_null() {
+                let command = DebugCommand::InspectVariable {
+                    core: cpu.core,
+                    frame: 0,
+                    name: None,
+                    depth: 1,
+                };
+                match self.dispatch_debug(target, &command).await {
+                    Ok(reply) if target.accepts_reply(&reply) => value["variables"] = reply,
+                    Ok(_) => {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
+                    }
+                    Err(error) => value["variables_error"] = error.to_string().into(),
+                }
+            }
+        }
+        if panel == Panel::Memory {
+            if let Some(address) = inspection::memory_address(offset) {
+                let command = DebugCommand::ReadMemory {
+                    address,
+                    length: inspection::memory_length(address),
+                };
+                match self.dispatch_debug(target, &command).await {
+                    Ok(bytes) if target.accepts_reply(&bytes) => value["memory_page"] = bytes,
+                    Ok(_) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::Interrupted,
+                            "Guest changed during memory read",
+                        ))
+                    }
+                    Err(error) => {
+                        value["memory_error"] = format!("0x{address:08x} · {error}").into()
+                    }
+                }
+            }
+        }
+        Ok(value)
+    }
+}
