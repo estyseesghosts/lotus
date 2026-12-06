@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "pid": 1193033,
+  "pid": 1198243,
   "state": "ready",
   "error": null,
   "storage_root": "/tmp/lotus-host-evidence/storage",
@@ -8,7 +8,9 @@
     "backend": "custom",
     "worker": "/home/terezi/workdir/nintendo-homebrew/lotus/target/debug/lotus-mock-native",
     "allow_control": true,
-    "assets": {},
+    "assets": {
+      "homebrew": "/tmp/lotus-host-evidence/fixture.3dsx"
+    },
     "asset_directories": {},
     "scenarios": {}
   }

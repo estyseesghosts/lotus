@@ -67,8 +67,9 @@ considered live. See [23](23-local-mcp.md).
 
 - `tests/test_shared_desktop_linux.py` passed: four concurrent stdio bridges
   reported one windowed host PID; a session created by one client was listed by
-  another; investigations attached per connection; a second ordinary launch
-  exited 0 after writing `activate-request`; `SIGKILL` left the socket on disk
+  another; investigations attached per connection; a leased capture kept its
+  bytes across the losing launch; a second ordinary launch exited 0 after
+  writing `activate-request`; `SIGKILL` left the socket on disk
   and the next launch rebound it and became ready; an isolated `--mcp-stdio`
   owner was refused as busy in under 15 s with no host spawned.
 - `lotus-desktop --lib`: 192 passed, 0 failed, 1 ignored (with

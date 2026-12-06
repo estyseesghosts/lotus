@@ -16,6 +16,7 @@
       "each bridge process has a different pid from the host",
       "a session created by one client is listed by another",
       "investigations attach per connection without leaking selection",
+      "a leased capture keeps its bytes across the losing launch",
       "a second ordinary launch exits 0 after writing activate-request",
       "SIGKILL leaves the socket on disk; the next launch rebinds it and becomes ready",
       "a root owned by an isolated --mcp-stdio host is refused as busy in under 15 s"

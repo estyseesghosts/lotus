@@ -80,9 +80,12 @@ def main():
     desktop, worker, output = (path.resolve() for path in (args.desktop, args.worker, args.output))
     output.mkdir(parents=True, exist_ok=False)
     storage = output / "storage"
+    fixture = output / "fixture.3dsx"
+    fixture.write_bytes(b"3DSX")
     config = output / "host.json"
     config.write_text(json.dumps({
         "worker": str(worker), "storage_root": str(storage),
+        "assets": {"homebrew": str(fixture)},
         "allow_control": True, "prefer_vulkan": False,
     }), encoding="utf-8")
     os.environ["LOTUS_DESKTOP_PREFERENCES"] = str(output / "desktop.json")
@@ -107,9 +110,11 @@ def main():
         def investigation(client, operation, **fields):
             return client.tool("lotus_investigation", {"operation": {"op": operation, **fields}})
 
+        live_row = next(row for row in live[1].tool("lotus_list_sessions", {})
+                        if row["id"] == session)
         details = {"title": "Shared host handoff", "sessions": [
-            {"session": session, "created_unix_ms": live[1].tool(
-                "lotus_list_sessions", {})[0]["created_unix_ms"], "epoch": 1},
+            {"session": session, "created_unix_ms": live_row["created_unix_ms"],
+             "epoch": live_row["telemetry"]["epoch"]},
         ]}
         first = investigation(live[0], "create", details=details)
         second = investigation(live[0], "create", details=dict(details, title="Parallel notes"))
@@ -118,12 +123,25 @@ def main():
         assert investigation(live[1], "detach")["detached"] == first["id"]
         assert investigation(live[2], "get")["id"] == second["id"]
 
+        # Lease a capture and keep its bytes: losing launches must not clear the catalog.
+        live[0].tool("lotus_load", {"session": session, "asset": "homebrew"})
+        live[0].tool("lotus_run_until", {"session": session, "frames": 1})
+        capture = live[0].tool("lotus_capture", {"session": session})
+        uri = capture["content"][0]["uri"]
+        name = uri.rsplit("/", 1)[-1]
+        (artifact,) = (storage / "artifacts").glob(f"{name}.*")
+        original = artifact.read_bytes()
+        assert original, "capture has bytes"
+
         # A second ordinary launch asks the live host to activate and exits successfully.
         duplicate = subprocess.run([desktop, config], capture_output=True, text=True, timeout=20)
         assert duplicate.returncode == 0, duplicate.stderr
         assert "activate" in duplicate.stderr, duplicate.stderr
         assert state(storage)["state"] == "ready"
         assert live[0].tool("lotus_status", {})["frontend_pid"] == host_pid
+        # The losing launch left the live host's leased capture untouched.
+        (artifact,) = (storage / "artifacts").glob(f"{name}.*")
+        assert artifact.read_bytes() == original
 
         # Disconnect one client without an orderly protocol shutdown; the host and worker
         # keep serving the rest.
