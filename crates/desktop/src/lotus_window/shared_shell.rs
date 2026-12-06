@@ -191,7 +191,7 @@ impl LotusWindow {
         cx.notify();
     }
     pub(super) fn shared_inspector_target(&self) -> Option<&str> {
-        let explicit = self.inspect_tile.as_deref().filter(|id| {
+        let explicit = self.selection.inspect_tile().filter(|id| {
             self.split()
                 && self.workspace.layout.visible().contains(id)
                 && self.sessions.iter().any(|s| s.info.id == *id)
@@ -199,8 +199,8 @@ impl LotusWindow {
         explicit.or_else(|| {
             self.sessions
                 .iter()
-                .any(|s| s.info.id == self.selected)
-                .then_some(self.selected.as_str())
+                .any(|s| s.info.id == self.selection.selected())
+                .then_some(self.selection.selected())
         })
     }
 
@@ -284,7 +284,7 @@ impl LotusWindow {
                         )
                     };
                     let inspector = plan.dock.or(plan.overlay).map(|span| {
-                        let ready = !target.is_empty() && target == view.inspected;
+                        let ready = !target.is_empty() && target == view.selection.inspected();
                         let selector = format!(
                             "lotus-inspector-{}-{target}",
                             if ready { "ready" } else { "waiting" }
@@ -644,7 +644,7 @@ mod tests {
                 let run = cx.debug_bounds("shared-run").unwrap();
                 cx.simulate_click(run.center(), Modifiers::default());
                 draw(cx);
-                cx.update(|_, cx| assert!(view.read(cx).keys.is_empty()));
+                cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
                 if width >= 1280. {
                     let inspector = cx.debug_bounds("shared-inspector").unwrap();
                     cx.simulate_click(inspector.center(), Modifiers::default());
@@ -987,7 +987,7 @@ mod tests {
             let mut view = LotusWindow::test_preview(window, cx);
             let mut loaded = session("loaded");
             loaded.info.asset = Some("fixture.3dsx".into());
-            view.selected = loaded.info.id.clone();
+            view.selection.select(&loaded.info.id);
             focus_single(&mut view, "loaded");
             view.sessions = Arc::new(vec![loaded]);
             view
@@ -1019,8 +1019,8 @@ mod tests {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.sessions = Arc::new(vec![session("a"), session("b")]);
-            view.selected = "a".into();
-            view.inspected = "a".into();
+            view.selection.select("a");
+            view.selection.publish_inspected("a");
             view.control = true;
             view.workspace.layout = Layout::Single {
                 session: "a".into(),
@@ -1045,7 +1045,7 @@ mod tests {
             "view pop-up replaces the rail"
         );
         cx.simulate_keystrokes("z");
-        cx.update(|_, cx| assert!(view.read(cx).keys.is_empty()));
+        cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
         let utility = cx
             .debug_bounds("inspector-utility")
             .expect("inspector utility button");
@@ -1089,7 +1089,7 @@ mod tests {
                     view.inspection_target().is_none(),
                     "do not act on previous target data"
                 );
-                view.inspected = "b".into(); // controller acknowledges the request
+                view.selection.publish_inspected("b"); // controller acknowledges the request
                 let target = view.inspection_target();
                 let b = target.clone().unwrap();
                 view.choose_inspection(Panel::Timeline);
@@ -1104,14 +1104,14 @@ mod tests {
                 assert_eq!(view.inspection_panel, Panel::Gpu);
                 view.choose_inspection(Panel::Timeline);
                 view.toggle_tile_inspector("a".into(), cx);
-                view.inspected = "a".into();
+                view.selection.publish_inspected("a");
                 let a = view.inspection_target().unwrap();
                 assert!(view.inspector_state.panel(&a, Panel::Gpu).is_none());
                 assert_eq!(view.inspection_offset(Some(&a), Panel::Timeline), 0);
                 view.change_inspection_page(&a, Panel::Timeline, 0, Some(128));
                 view.change_inspection_page(&b, Panel::Timeline, cursor, None);
                 view.toggle_tile_inspector("b".into(), cx);
-                view.inspected = "b".into();
+                view.selection.publish_inspected("b");
                 assert_eq!(view.inspection_offset(Some(&b), Panel::Timeline), cursor);
                 Arc::make_mut(&mut view.sessions)[1].telemetry.frames += 1;
                 view.inspector_state.retain(&view.sessions);
@@ -1240,16 +1240,16 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             assert!(!view.preferences.read(cx).values().inspector_open);
-            assert!(view.inspect_tile.is_none());
-            assert_eq!(view.selected, "a");
+            assert!(view.selection.inspect_tile().is_none());
+            assert_eq!(view.selection.selected(), "a");
             assert!(matches!(view.workspace.layout, Layout::Split { .. }));
-            assert!(view.keys.is_empty());
+            assert!(view.input.held_keys().is_empty());
         });
         let before = cx.update(|_, cx| {
             let view = view.read(cx);
             (
-                view.selected.clone(),
-                view.inspected.clone(),
+                view.selection.selected().to_string(),
+                view.selection.inspected().to_string(),
                 view.workspace.clone(),
                 view.inspection_panel,
                 view.shared_sources.read(cx).state().rows().to_vec(),
@@ -1272,8 +1272,8 @@ mod tests {
                 let view = view.read(cx);
                 assert_eq!(
                     (
-                        view.selected.clone(),
-                        view.inspected.clone(),
+                        view.selection.selected().to_string(),
+                        view.selection.inspected().to_string(),
                         view.workspace.clone(),
                         view.inspection_panel,
                         view.shared_sources.read(cx).state().rows().to_vec(),

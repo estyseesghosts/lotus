@@ -663,8 +663,8 @@ mod tests {
                 },
                 telemetry,
             }]);
-            view.selected = "fixture".into();
-            view.inspected = "fixture".into();
+            view.selection.select("fixture");
+            view.selection.publish_inspected("fixture");
             view.control = true;
             view.show_panel(Panel::Gpu, cx);
             view
@@ -692,7 +692,7 @@ mod tests {
             let mounted = view.read(cx);
             let form = mounted.gpu_capture.form.as_ref().unwrap();
             assert_eq!(form.last.read(cx).text(), "20");
-            assert!(mounted.keys.is_empty());
+            assert!(mounted.input.held_keys().is_empty());
             view.update(cx, |view, cx| {
                 Arc::make_mut(&mut view.sessions)[0].telemetry.epoch += 1;
                 cx.notify();

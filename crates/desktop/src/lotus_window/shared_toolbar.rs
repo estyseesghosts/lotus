@@ -355,8 +355,8 @@ mod tests {
                     },
                     telemetry,
                 };
-                view.selected = summary.info.id.clone();
-                view.inspected = summary.info.id.clone();
+                view.selection.select(&summary.info.id);
+                view.selection.publish_inspected(&summary.info.id);
                 view.sessions = std::sync::Arc::new(vec![summary]);
                 let mut workspace = Workspace::default();
                 workspace
@@ -506,8 +506,8 @@ mod tests {
                     },
                     telemetry: Telemetry::new(),
                 };
-                view.selected = summary.info.id.clone();
-                view.inspected = summary.info.id.clone();
+                view.selection.select(&summary.info.id);
+                view.selection.publish_inspected(&summary.info.id);
                 view.sessions = std::sync::Arc::new(vec![summary]);
                 let mut workspace = lotus_session::workspace::Workspace::default();
                 workspace
@@ -749,7 +749,7 @@ mod tests {
 
         // With the window's own focus handle, a game key reaches guest input.
         press(cx);
-        cx.update(|_, cx| assert!(view.read(cx).keys.contains("z")));
+        cx.update(|_, cx| assert!(view.read(cx).input.is_held("z")));
         cx.simulate_event(gpui::KeyUpEvent {
             keystroke: gpui::Keystroke::parse("z").expect("z keystroke"),
         });
@@ -762,7 +762,7 @@ mod tests {
         press(cx);
         cx.update(|_, cx| {
             assert!(
-                view.read(cx).keys.is_empty(),
+                view.read(cx).input.held_keys().is_empty(),
                 "focused toolbar control delivered a reserved guest key"
             );
         });
@@ -888,7 +888,7 @@ mod tests {
             cx.debug_bounds("menu-panel-1").is_none(),
             "Enter opened a second menu"
         );
-        cx.update(|_, cx| assert!(view.read(cx).keys.is_empty()));
+        cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
 
         let first = cx.debug_bounds("menu-panel-0").expect("first menu bounds");
         let actions = cx.debug_bounds("shared-actions").expect("Actions control");
@@ -930,7 +930,7 @@ mod tests {
             cx.debug_bounds("menu-panel-1").is_none(),
             "Space opened a second menu"
         );
-        cx.update(|_, cx| assert!(view.read(cx).keys.is_empty()));
+        cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
         cx.simulate_keystrokes("escape");
     }
 }

@@ -828,10 +828,12 @@ mod tests {
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         };
 
-        wait(cx, "session launch", &|view, _| !view.selected.is_empty());
+        wait(cx, "session launch", &|view, _| {
+            !view.selection.selected().is_empty()
+        });
         cx.update(|_, cx| {
             entity.update(cx, |view, _| {
-                view.send(Command::Pause(view.selected.clone()))
+                view.send(Command::Pause(view.selection.selected().to_string()))
             });
         });
         wait(cx, "paused disassembly", &|view, _| {

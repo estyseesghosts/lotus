@@ -268,8 +268,8 @@ mod tests {
             };
             let target = SessionTarget::from_summary(&summary);
             view.sessions = Arc::new(vec![summary]);
-            view.selected = "fixture".into();
-            view.inspected = "fixture".into();
+            view.selection.select("fixture");
+            view.selection.publish_inspected("fixture");
             view.control = true;
             view.gdb_panel.latest = Some((
                 target,

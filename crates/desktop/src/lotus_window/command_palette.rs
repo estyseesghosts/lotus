@@ -776,8 +776,8 @@ mod tests {
                 },
                 telemetry,
             }]);
-            view.selected = "fixture".into();
-            view.inspected = "fixture".into();
+            view.selection.select("fixture");
+            view.selection.publish_inspected("fixture");
             view.invoke_global(shared_commands::GlobalCommand::DebuggerCommands, window, cx);
             view
         });
@@ -854,7 +854,10 @@ mod tests {
                 }
             ));
             assert!(view.palette_block(&old_target, ready).is_none());
-            assert!(view.keys.is_empty(), "typing must not reach guest input");
+            assert!(
+                view.input.held_keys().is_empty(),
+                "typing must not reach guest input"
+            );
         });
         let raw_mode = cx.debug_bounds("palette-mode").unwrap();
         cx.simulate_click(raw_mode.center(), gpui::Modifiers::default());

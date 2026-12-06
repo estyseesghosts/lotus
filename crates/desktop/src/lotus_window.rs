@@ -97,9 +97,11 @@ mod event_timeline;
 mod file_panel_acceptance;
 mod gdb_panel;
 mod gpu_capture;
+mod input;
 mod kernel_panel;
 mod memory_panel;
 mod memory_search;
+mod selection;
 mod shared_commands;
 mod shared_navigation;
 mod shared_shell;
@@ -315,15 +317,12 @@ pub struct LotusWindow {
     assets: Arc<Vec<String>>,
     max_sessions: usize,
     control: bool,
-    selected: String,
+    /// Sidebar selection, inspector target and floating inspector owner.
+    selection: selection::Selection,
     /// What the window shows, as last published by the shared workspace (lotus#67).
     workspace: Snapshot,
     /// Displayed screens of each shown session (lotus#65).
     tiles: BTreeMap<String, TileView>,
-    /// Session the inspector targets, as published by the controller (lotus#71).
-    inspected: String,
-    /// Tile session whose floating inspector is open in a split; `None` when closed.
-    inspect_tile: Option<String>,
     /// Width of that floating inspector. Not saved: the single-view inspector width in
     /// preferences is never changed by a split.
     overlay_width: f32,
@@ -376,12 +375,8 @@ pub struct LotusWindow {
     /// Connected controllers and their assignments (lotus#62), refreshed with each update.
     controllers: crate::input_routing::Controllers,
     focus: FocusHandle,
-    /// Keyboard keys held (GPUI names), for [`Self::keyboard_target`], and pointer touch,
-    /// for the tile it started on; the router maps keys through that session's input layout
-    /// (lotus#63) and composes them with its controllers (lotus#61).
-    keys: std::collections::BTreeSet<String>,
-    touching: Option<(u16, u16)>,
-    touch_session: Option<String>,
+    /// Held game keys and the pointer touch stream; see [`input::InputState`].
+    input: input::InputState,
     /// The application's one `desktop.json` owner. Every window reads and
     /// mutates this entity instead of holding a private store clone.
     preferences: gpui::Entity<DesktopPreferences>,
@@ -577,11 +572,9 @@ impl LotusWindow {
             assets: Arc::default(),
             max_sessions: 0,
             control: false,
-            selected: String::new(),
+            selection: selection::Selection::default(),
             workspace: Snapshot::default(),
             tiles: BTreeMap::new(),
-            inspected: String::new(),
-            inspect_tile: None,
             overlay_width: layout::INSPECTOR_DEFAULT,
             overlay_drag: false,
             drop_target: None,
@@ -620,9 +613,7 @@ impl LotusWindow {
             artifacts: None,
             controllers: crate::input_routing::Controllers::default(),
             focus,
-            keys: std::collections::BTreeSet::new(),
-            touching: None,
-            touch_session: None,
+            input: input::InputState::default(),
             recent: if values.inspector_open {
                 Pane::Inspector
             } else {
@@ -763,12 +754,10 @@ impl LotusWindow {
                         .ids()
                         .session(*view)
                         .map(str::to_string);
-                    if hidden.as_deref() == self.touch_session.as_deref() {
-                        // Clear the pointer target too: a hidden pane must not
-                        // stay the destination for a drag that resumes later.
-                        self.touch_session = None;
-                        self.touching = None;
-                        self.publish_input();
+                    if let Some(hidden) = hidden {
+                        if self.input.forget_touch_session(&hidden) {
+                            self.publish_input();
+                        }
                     }
                 }
                 self.publish_visible_sessions();
@@ -966,7 +955,7 @@ impl LotusWindow {
             first_viewport,
             in_split,
             split_axis,
-            inspecting: self.inspect_tile.as_deref() == Some(session)
+            inspecting: self.selection.is_inspecting(session)
                 && self.preferences.read(cx).values().inspector_open,
             layout_revision: self.workspace.revision,
             epoch: tile.map_or(0, |tile| tile.epoch),
@@ -1357,7 +1346,7 @@ impl LotusWindow {
         point: Option<(u16, u16)>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(session) = self.touch_session.clone() {
+        if let Some(session) = self.input.touch_session().map(str::to_string) {
             self.touch_at(&session, point);
             cx.notify();
         }
@@ -1430,7 +1419,7 @@ impl LotusWindow {
             if state.open {
                 self.release_input();
             }
-            if !state.open && self.inspect_tile.take().is_some() {
+            if !state.open && self.selection.close_inspect_tile() {
                 self.send(Command::Inspect(None));
             }
         }
@@ -1473,15 +1462,15 @@ impl LotusWindow {
     /// Open (or, if already open for it, close) the floating inspector of a tile's
     /// session. Never selects it, so audio focus and the gauges' selection stay put.
     fn toggle_tile_inspector(&mut self, session: String, cx: &mut Context<Self>) {
-        let same = self.inspect_tile.as_deref() == Some(session.as_str())
+        let same = self.selection.is_inspecting(&session)
             && self.preferences.read(cx).values().inspector_open;
         let next = (!same).then_some(session);
-        self.inspect_tile.clone_from(&next);
+        self.selection.set_inspect_tile(next.clone());
         self.send(Command::Inspect(next));
         self.set_pane(
             Pane::Inspector,
             PaneState {
-                open: self.inspect_tile.is_some(),
+                open: self.selection.inspect_tile().is_some(),
                 ..self.pane(Pane::Inspector, cx)
             },
             cx,
@@ -1535,7 +1524,7 @@ impl LotusWindow {
     fn overlay_left(&self) -> bool {
         match &self.workspace.layout {
             Layout::Split { first, .. } => {
-                self.inspect_tile.as_deref() == Some(first.as_str())
+                self.selection.is_inspecting(&first)
                     && self.split_held.get().is_some_and(|plan| !plan.vertical)
             }
             _ => false,
@@ -1675,7 +1664,7 @@ impl LotusWindow {
                 || cards_changed
                 || workspace_changed
                 || self.control != update.control
-                || self.selected != update.selected
+                || self.selection.selected() != update.selected
                 || (sessions_changed
                     && self
                         .sessions
@@ -1697,7 +1686,7 @@ impl LotusWindow {
                 || (self.pending > 0) != (update.pending > 0)
                 || self.waiting != update.waiting
                 || self.artifacts != update.artifacts
-                || self.inspected != update.inspected
+                || self.selection.inspected() != update.inspected
                 || self.error != update.error
                 || !Arc::ptr_eq(&self.debug_history, &update.debug_requests);
             if sessions_changed && !structure_changed {
@@ -1708,8 +1697,8 @@ impl LotusWindow {
                     .zip(update.sessions.iter())
                     .any(|(old, new)| {
                         let id = old.info.id.as_str();
-                        let displayed =
-                            shown.contains(&id) || (!self.split() && id == self.selected);
+                        let displayed = shown.contains(&id)
+                            || (!self.split() && id == self.selection.selected());
                         let details = self.split() || self.gauges_expanded;
                         displayed
                             && (!gauges::same_primary_gauges(&old.telemetry, &new.telemetry)
@@ -1760,21 +1749,21 @@ impl LotusWindow {
                     }
                 }
             }
-            if update.inspected != self.inspected {
-                self.inspected.clone_from(&update.inspected);
+            if update.inspected != self.selection.inspected() {
+                self.selection.publish_inspected(&update.inspected);
                 if let Some(old) = self.surface_image.take() {
                     cx.drop_image(old, None);
                 }
             }
             // The controller clears the tile once it leaves the split or stops; a request
             // still in the queue keeps the local value until it is applied.
-            if update.inspect_tile.is_none() && self.inspect_tile.is_some() {
-                let requested = self.inspect_tile.as_ref();
+            if update.inspect_tile.is_none() && self.selection.inspect_tile().is_some() {
+                let requested = self.selection.inspect_tile().map(str::to_string);
                 let shown = self.workspace.layout.visible();
                 if !matches!(self.workspace.layout, Layout::Split { .. })
                     || !requested.is_some_and(|tile| shown.contains(&tile.as_str()))
                 {
-                    self.inspect_tile = None;
+                    self.selection.set_inspect_tile(None);
                     changed = true;
                 }
             }
@@ -1864,9 +1853,7 @@ impl LotusWindow {
         changed |= self.inspection.as_ref().map(|item| Arc::as_ptr(&item.view))
             != snapshot.as_ref().map(|item| Arc::as_ptr(&item.view));
         self.set_inspection(snapshot, cx);
-        if selected != self.selected {
-            self.selected = selected;
-        }
+        if self.selection.select(&selected) {}
         // Keyboard follows the selection outside a split and the focused tile inside one;
         // what it held is released when it moves.
         if self.keyboard_target() != target {
@@ -1891,9 +1878,11 @@ impl LotusWindow {
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
         }
         self.sync_inspection_selection();
-        if let Some(surface) =
-            surface.filter(|surface| surface.target.is_current(&self.inspected, &self.sessions))
-        {
+        if let Some(surface) = surface.filter(|surface| {
+            surface
+                .target
+                .is_current(self.selection.inspected(), &self.sessions)
+        }) {
             if let Some(old) = self.surface_image.take() {
                 cx.drop_image(old, None);
             }
@@ -1968,7 +1957,7 @@ impl LotusWindow {
             changed = true;
             ui.preview_installed(identity.sequence);
         }
-        if _navigation_changed || self.source_context.2 != self.selected {
+        if _navigation_changed || self.source_context.2 != self.selection.selected() {
             self.sync_shared_sources(cx);
         }
         {
@@ -1995,7 +1984,7 @@ impl LotusWindow {
     fn selected_summary(&self) -> Option<&SessionSummary> {
         self.sessions
             .iter()
-            .find(|summary| summary.info.id == self.selected)
+            .find(|summary| summary.info.id == self.selection.selected())
     }
 
     /// One read-only resolution of presentation focus, selection, row and inspector.
@@ -2003,8 +1992,8 @@ impl LotusWindow {
         targeting::Targeting::resolve(
             &self.workspace,
             &self.sessions,
-            &self.selected,
-            &self.inspected,
+            self.selection.selected(),
+            self.selection.inspected(),
             None,
         )
     }
@@ -2073,7 +2062,7 @@ impl LotusWindow {
 
     fn select(&mut self, id: String) {
         self.release_input();
-        self.selected = id.clone();
+        self.selection.select(&id);
         self.send(Command::Select(id));
     }
 
@@ -2168,18 +2157,18 @@ impl LotusWindow {
         };
         let keyboard = self.keyboard_target();
         let pointer = self
-            .touch_session
-            .clone()
+            .input
+            .touch_session()
+            .map(str::to_string)
             .filter(|id| self.sessions.iter().any(|s| s.info.id == *id))
             .or_else(|| keyboard.clone());
         let input = controller.input();
-        input.keyboard_keys(keyboard.as_deref(), self.keys.clone());
-        input.pointer(pointer.as_deref(), self.touching);
+        input.keyboard_keys(keyboard.as_deref(), self.input.held_keys().clone());
+        input.pointer(pointer.as_deref(), self.input.touching());
     }
 
     fn release_input(&mut self) {
-        self.keys.clear();
-        self.touching = None;
+        self.input.release_all();
         self.publish_input();
     }
 
@@ -2253,7 +2242,7 @@ impl LotusWindow {
             key if lotus_input::layout::reserved_key(key).is_some() => {}
             // A repeat can arrive after focus returns from Settings or another app.
             // Only a fresh press may start a game binding in this window.
-            key if !event.is_held || self.keys.contains(key) => self.button(key, true),
+            key if !event.is_held || self.input.is_held(key) => self.button(key, true),
             _ => {}
         }
     }
@@ -2261,9 +2250,9 @@ impl LotusWindow {
     /// A game key went down or up. Which 3DS input it means is the target session's layout.
     fn button(&mut self, key: &str, down: bool) {
         let changed = if down {
-            self.keys.insert(key.to_string())
+            self.input.press(key)
         } else {
-            self.keys.remove(key)
+            self.input.release_key(key)
         };
         if changed {
             self.publish_input();
@@ -2273,17 +2262,14 @@ impl LotusWindow {
     /// Touch already inverted through the drawn bottom screen. `None` means the
     /// pointer missed the console body; a held touch is lifted.
     fn touch_at(&mut self, session: &str, coordinate: Option<(u16, u16)>) {
-        if self.touch_session.as_deref() != Some(session) {
-            self.touching = None;
+        if self.input.hold_touch(session, coordinate) {
             self.publish_input();
-            self.touch_session = Some(session.to_string());
         }
-        self.touching = coordinate;
         self.publish_input();
     }
 
     fn release_touch(&mut self) {
-        self.touching = None;
+        self.input.release_touch();
         self.publish_input();
     }
 
@@ -2683,8 +2669,8 @@ impl LotusWindow {
         let selected = self
             .sessions
             .iter()
-            .any(|s| s.info.id == self.selected)
-            .then(|| self.selected.clone());
+            .any(|s| s.info.id == self.selection.selected())
+            .then(|| self.selection.selected().to_string());
         let occupant = selected.as_ref().and_then(|session| {
             listing
                 .pads
@@ -2948,9 +2934,9 @@ impl LotusWindow {
         self.registers = self
             .registers
             .take()
-            .filter(|(target, _)| target.is_current(&self.inspected, &self.sessions));
+            .filter(|(target, _)| target.is_current(self.selection.inspected(), &self.sessions));
         self.inspection = self.inspection.take().filter(|snapshot| {
-            inspection::snapshot_current(snapshot, &self.inspected, &self.sessions)
+            inspection::snapshot_current(snapshot, self.selection.inspected(), &self.sessions)
         });
         let local_trace = self
             .inspection
@@ -2960,7 +2946,7 @@ impl LotusWindow {
             || self
                 .surface_target
                 .as_ref()
-                .is_none_or(|target| !target.is_current(&self.inspected, &self.sessions))
+                .is_none_or(|target| !target.is_current(self.selection.inspected(), &self.sessions))
         {
             self.surface_target = None;
             if let Some(old) = self.surface_image.take() {
@@ -2970,12 +2956,12 @@ impl LotusWindow {
     }
 
     fn inspection_target(&self) -> Option<SessionTarget> {
-        if self.shared_inspector_target() != Some(self.inspected.as_str()) {
+        if self.shared_inspector_target() != Some(self.selection.inspected()) {
             return None;
         }
         self.sessions
             .iter()
-            .find(|s| s.info.id == self.inspected)
+            .find(|s| s.info.id == self.selection.inspected())
             .map(SessionTarget::from_summary)
     }
 
@@ -3024,7 +3010,7 @@ impl LotusWindow {
         self.persist_inspection_panel(cx);
         if self.split() {
             // The focused tile's floating inspector; the docked pane state stays as saved.
-            if self.inspect_tile.is_none() {
+            if self.selection.inspect_tile().is_none() {
                 if let Some(session) = self.keyboard_target() {
                     self.toggle_tile_inspector(session, cx);
                 }
@@ -4478,8 +4464,8 @@ mod tests {
             };
             let target = SessionTarget::from_summary(&session);
             view.sessions = Arc::new(vec![session]);
-            view.selected = target.id.clone();
-            view.inspected = target.id.clone();
+            view.selection.select(&target.id);
+            view.selection.publish_inspected(&target.id);
             view.show_panel(Panel::Gpu, cx);
             view.inspection = Some(InspectionSnapshot {
                 target: Some(target),
@@ -4813,8 +4799,8 @@ mod tests {
                 summary("a", 5, lotus_session::SessionState::Running),
                 summary("b", 9, lotus_session::SessionState::Paused),
             ]);
-            view.selected = "a".into();
-            view.inspected = "a".into();
+            view.selection.select("a");
+            view.selection.publish_inspected("a");
             view.control = true;
             let mut workspace = Workspace::default();
             workspace
@@ -4873,7 +4859,7 @@ mod tests {
                     view.keyboard_target(),
                     view.presented_summary()
                         .map(|summary| summary.info.id.clone()),
-                    view.selected.clone(),
+                    view.selection.selected().to_string(),
                     view.inspection_target().map(|target| target.id),
                     view.targeting().displayed,
                     view.focused_screens(),
@@ -5029,7 +5015,7 @@ mod tests {
         // B's arrangement differs from A's so the radio has something to follow.
         cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(b.clone()))));
         wait(cx, "B shown", &|view: &LotusWindow| {
-            view.selected == b && view.workspace.layout.visible() == [b.as_str()]
+            view.selection.selected() == b && view.workspace.layout.visible() == [b.as_str()]
         });
         cx.update(|_, cx| {
             view.update(cx, |view, _| {
@@ -5044,7 +5030,7 @@ mod tests {
         });
         cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(a.clone()))));
         wait(cx, "A shown again", &|view: &LotusWindow| {
-            view.selected == a && view.workspace.layout.visible() == [a.as_str()]
+            view.selection.selected() == a && view.workspace.layout.visible() == [a.as_str()]
         });
         // MCP single(B) with A still selected.
         cx.update(|_, cx| {
@@ -5092,7 +5078,7 @@ mod tests {
                     view.keyboard_target(),
                     presented.telemetry.epoch,
                     presented.telemetry.state,
-                    view.selected.clone(),
+                    view.selection.selected().to_string(),
                     checked,
                 )
             });
@@ -5522,10 +5508,10 @@ mod tests {
                 // A pointer held on the second console must be released when
                 // that pane stops being drawn.
                 view.touch_at(&b, Some((10, 10)));
-                assert_eq!(view.touch_session.as_deref(), Some(b.as_str()));
+                assert_eq!(view.input.touch_session(), Some(b.as_str()));
                 (
                     view.keyboard_target(),
-                    view.inspected.clone(),
+                    view.selection.inspected().to_string(),
                     view.controllers.clone(),
                 )
             })
@@ -5568,13 +5554,13 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             assert!(
-                view.touch_session.is_none(),
+                view.input.touch_session().is_none(),
                 "held touch released: touch={:?} vis={:?} hidden={:?}",
-                view.touch_session,
+                view.input.touch_session(),
                 view.console_visibility,
                 view.workspace.layout
             );
-            assert!(view.touching.is_none());
+            assert!(view.input.touching().is_none());
         });
         draw_and_poll(cx);
         let sequence = |view: &LotusWindow, session: &str| {
@@ -5626,7 +5612,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(view.keyboard_target(), focused_before);
-            assert_eq!(view.inspected, inspected_before);
+            assert_eq!(view.selection.inspected(), inspected_before);
             assert_eq!(view.controllers, controllers_before);
             assert_eq!(
                 view.controller

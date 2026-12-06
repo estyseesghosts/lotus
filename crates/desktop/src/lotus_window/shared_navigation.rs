@@ -147,11 +147,15 @@ impl LotusWindow {
             .cloned()
             .collect();
         self.source_branches = branches;
-        let context = (self.workspace.revision, self.control, self.selected.clone());
+        let context = (
+            self.workspace.revision,
+            self.control,
+            self.selection.selected().to_string(),
+        );
         let changed = self.navigation.nodes != navigation.nodes
             || self.navigation.targets != navigation.targets
             || self.source_context != context;
-        let selected = navigation.selected_row(&self.selected, &self.sessions);
+        let selected = navigation.selected_row(self.selection.selected(), &self.sessions);
         self.navigation = navigation;
         self.source_context = context;
         self.shared_sources.update(cx, |list, cx| {
@@ -616,7 +620,7 @@ mod tests {
                 "a",
                 SessionKind::Primary { card: "dev".into() },
             )]);
-            view.selected = "a".into();
+            view.selection.select("a");
             view.control = true;
             view
         });
@@ -860,7 +864,7 @@ mod tests {
                     },
                 ),
             ]);
-            view.selected = "primary".into();
+            view.selection.select("primary");
             view.sync_shared_sources(cx);
             view
         });
@@ -874,7 +878,7 @@ mod tests {
             Modifiers::default(),
         );
         draw(cx);
-        cx.update(|_, cx| assert_eq!(view.read(cx).selected, "copy"));
+        cx.update(|_, cx| assert_eq!(view.read(cx).selection.selected(), "copy"));
         let action = cx.debug_bounds("source-actions-session:copy").unwrap();
         cx.simulate_click(action.center(), Modifiers::default());
         draw(cx);
@@ -888,7 +892,7 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert!(
-                view.read(cx).keys.is_empty(),
+                view.read(cx).input.held_keys().is_empty(),
                 "navigation focus cannot press guest buttons"
             )
         });
@@ -903,7 +907,7 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert!(view.read(cx).shared_commands.menu.read(cx).is_open());
-            assert_eq!(view.read(cx).selected, "copy");
+            assert_eq!(view.read(cx).selection.selected(), "copy");
         });
         cx.simulate_keystrokes("escape");
         draw(cx);
@@ -942,7 +946,7 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert_eq!(
-                view.read(cx).selected,
+                view.read(cx).selection.selected(),
                 "copy",
                 "disclosure is independent of workspace selection"
             );
@@ -957,11 +961,11 @@ mod tests {
         });
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.selected = "primary".into(); // controller/MCP-owned snapshot change
-                view.keys.insert("sentinel".into());
+                view.selection.select("primary"); // controller/MCP-owned snapshot change
+                view.input.press("sentinel");
                 view.sync_shared_sources(cx);
                 assert!(
-                    view.keys.contains("sentinel"),
+                    view.input.is_held("sentinel"),
                     "model sync must not call the selection action"
                 );
             })
@@ -1007,7 +1011,7 @@ mod tests {
                     },
                 ),
             ]);
-            view.selected = "copy".into();
+            view.selection.select("copy");
             view.sync_shared_sources(cx);
             view
         });
@@ -1015,7 +1019,7 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             let view = view.read(cx);
-            assert_eq!(view.selected, "copy");
+            assert_eq!(view.selection.selected(), "copy");
             assert_eq!(
                 view.shared_sources.read(cx).state().selected(),
                 Some("session:copy")
@@ -1031,7 +1035,11 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             let view = view.read(cx);
-            assert_eq!(view.selected, "copy", "selection survives the rescale");
+            assert_eq!(
+                view.selection.selected(),
+                "copy",
+                "selection survives the rescale"
+            );
             assert_eq!(
                 view.shared_sources.read(cx).state().selected(),
                 Some("session:copy"),
@@ -1101,7 +1109,7 @@ mod tests {
             let mut view = LotusWindow::test_preview(window, cx);
             view.cards = Arc::new(vec!["dev".into()]);
             view.sessions = Arc::new(vec![running]);
-            view.selected = "a".into();
+            view.selection.select("a");
             view.control = true;
             view
         });
