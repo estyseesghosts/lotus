@@ -10,7 +10,6 @@ use super::*;
 pub(super) fn status(view: &LotusWindow, cx: &mut Context<LotusWindow>) -> BottomBar {
     let mcp = match view.mcp {
         McpLink::Attached => "MCP attached",
-        #[cfg(windows)]
         McpLink::Shared => "Shared MCP ready",
         McpLink::Closed => "MCP disconnected",
         McpLink::Off => "MCP off",

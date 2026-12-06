@@ -31,6 +31,7 @@ mod regression_window;
 pub mod screen_geometry;
 pub mod session_tree;
 pub mod settings_window;
+pub mod shared_host;
 pub mod theme;
 pub mod tiling;
 #[cfg(feature = "silvestris-ui")]
@@ -42,6 +43,8 @@ mod ui_scale;
 
 #[cfg(windows)]
 pub mod local_mcp;
+#[cfg(unix)]
+pub mod local_socket;
 #[cfg(feature = "silvestris-ui")]
 pub mod navigation;
 #[cfg(feature = "silvestris-ui")]

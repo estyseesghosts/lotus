@@ -35,6 +35,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
+sha2 = { workspace = true }
 discord-rich-presence = "=1.1.0"
 # Pinned exact Silvestris revision. See config/pins.toml [silvestris].
 silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false, features = ["preferences", "std-fs", "tiling", "inter", "source-code-pro", "geist-sans", "geist-mono"], optional = true }
@@ -44,6 +45,7 @@ silvestris-tiling-model = { git = "https://github.com/estyseesghosts/silvestris"
 # Without a backend gpui_linux runs headless and `run` returns at once (gpui_platform
 # Cargo.toml `wayland`/`x11` features; gpui_linux `current_platform`).
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 lotus-runner = { workspace = true }

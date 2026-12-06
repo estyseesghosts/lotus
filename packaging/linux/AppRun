@@ -7,7 +7,7 @@
 # first start and never rewritten, so captures and settings survive package replacement.
 # Nothing is written inside the AppImage.
 #
-#   LOTUS.AppImage [--backend CITnLO|AZAHAR] [--mode Desktop|MCP|WindowedMCP]
+#   LOTUS.AppImage [--backend CITnLO|AZAHAR] [--mode Desktop|MCP|WindowedMCP|SharedDesktop]
 #                  [--data-dir PATH] [--configure-only] [--import-preferences FILE] [game.3dsx]
 #   LOTUS.AppImage cli ARGS...        run ctr-cli
 set -euo pipefail
@@ -48,7 +48,7 @@ if [ $# -gt 0 ]; then
 fi
 
 case $backend in CITnLO|AZAHAR) ;; *) die "--backend must be CITnLO or AZAHAR" ;; esac
-case $mode in Desktop|MCP|WindowedMCP) ;; *) die "--mode must be Desktop, MCP or WindowedMCP" ;; esac
+case $mode in Desktop|MCP|WindowedMCP|SharedDesktop) ;; *) die "--mode must be Desktop, MCP, WindowedMCP or SharedDesktop" ;; esac
 
 if [ -n "$data_dir" ]; then
   root=$(absolute "$data_dir")
@@ -85,5 +85,6 @@ if [ -n "$configure_only" ]; then common+=(--configure-only); fi
 case $mode in
   MCP) exec "$here/usr/bin/lotus-mcp" "${common[@]}" ;;
   WindowedMCP) exec "$here/usr/bin/lotus-desktop" --mcp "${common[@]}" ;;
+  SharedDesktop) exec "$here/usr/bin/lotus-desktop" --mcp-host "${common[@]}" ;;
   *) exec "$here/usr/bin/lotus-desktop" "${common[@]}" ;;
 esac

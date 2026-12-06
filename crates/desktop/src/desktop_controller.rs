@@ -172,10 +172,20 @@ impl From<&SessionTarget> for lotus_gdb::Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpMode {
     Off,
+    /// Explicitly isolated: one stdio client, its own supervisor.
     Stdio,
-    #[cfg(windows)]
+    /// The shared desktop host: a window plus one local transport for many clients.
     Shared,
 }
+
+/// The platform transport listener a shared host serves.
+#[cfg(windows)]
+type LocalHost = (
+    crate::local_mcp::Endpoint,
+    tokio::net::windows::named_pipe::NamedPipeServer,
+);
+#[cfg(unix)]
+type LocalHost = (crate::local_socket::Endpoint, tokio::net::UnixListener);
 
 /// MCP link as shown in the window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -184,7 +194,6 @@ pub enum McpLink {
     Off,
     Attached,
     Closed,
-    #[cfg(windows)]
     Shared,
 }
 
@@ -409,6 +418,10 @@ pub struct DesktopController {
     runtime: tokio::runtime::Handle,
     shutdown: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Canonical storage root this host owns; lifecycle state and activation live here.
+    root: PathBuf,
+    /// Last activation nonce consumed from the root.
+    activation_seen: AtomicU64,
 }
 
 const TICK: Duration = Duration::from_millis(33);
@@ -482,17 +495,37 @@ struct InspectorKeys {
 
 impl DesktopController {
     pub fn start(config: HostConfig, mcp: McpMode) -> io::Result<Self> {
+        Self::start_owned(config, mcp, None)
+    }
+
+    /// Start a controller that already owns its storage root. The launcher claims the root
+    /// before any store is opened, so a losing second launch never mutates the live host's
+    /// capture catalog.
+    pub fn start_owned(
+        config: HostConfig,
+        mcp: McpMode,
+        ownership: Option<lotus_session::root_lock::HostLock>,
+    ) -> io::Result<Self> {
         let runtime = tokio::runtime::Runtime::new()?;
-        #[cfg(windows)]
-        let local = if mcp == McpMode::Shared {
-            let endpoint = crate::local_mcp::Endpoint::for_config(&config)?;
-            let _runtime = runtime.enter();
-            let listener = endpoint.listen(true)?;
-            Some((endpoint, listener))
+        let endpoint = if mcp == McpMode::Shared {
+            Some(crate::shared_host::Endpoint::for_config(&config)?)
         } else {
             None
         };
-        let host = Arc::new(Supervisor::new(config)?);
+        let host = Arc::new(match ownership {
+            Some(ownership) => Supervisor::new_owned(config, ownership)?,
+            None => Supervisor::new(config)?,
+        });
+        // The endpoint may only clear a stale socket/pipe while the root is ours, which the
+        // supervisor has just established.
+        let local = match endpoint {
+            Some(endpoint) => {
+                let _runtime = runtime.enter();
+                let listener = endpoint.listen(true)?;
+                Some((endpoint, listener))
+            }
+            None => None,
+        };
         host.start_asset_refresh();
         // A desktop host has a window; previews follow what its workspace shows. The window
         // replaces these defaults with the saved ones.
@@ -545,15 +578,11 @@ impl DesktopController {
             visible: visible.clone(),
             metrics: Arc::default(),
         };
+        let root = host.config().storage_root.clone();
         let thread = std::thread::Builder::new()
             .name("lotus-supervisor".into())
             .spawn(move || {
-                runtime.block_on(context.run(
-                    receiver,
-                    mcp,
-                    #[cfg(windows)]
-                    local,
-                ));
+                runtime.block_on(context.run(receiver, mcp, local));
             })?;
         Ok(Self {
             routing,
@@ -571,6 +600,8 @@ impl DesktopController {
             runtime: handle,
             shutdown,
             thread: Some(thread),
+            root,
+            activation_seen: AtomicU64::new(0),
         })
     }
 
@@ -584,6 +615,23 @@ impl DesktopController {
     #[must_use]
     pub fn host(&self) -> &Arc<Supervisor> {
         &self.host
+    }
+
+    /// Canonical storage root this host owns.
+    #[must_use]
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    /// Consume an activation request from another launch. The window restores and focuses
+    /// itself on the next poll.
+    pub fn take_activation(&self) -> bool {
+        let mut seen = self.activation_seen.load(Ordering::Relaxed);
+        if crate::shared_host::take_activation(&self.root, &mut seen) {
+            self.activation_seen.store(seen, Ordering::Relaxed);
+            return true;
+        }
+        false
     }
 
     /// The supervisor's runtime, for windows that await supervisor operations.
@@ -641,6 +689,9 @@ impl Drop for DesktopController {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        // Sessions stopped and the runtime thread is gone. The root is still ours, so no
+        // successor can have published its own state under this path.
+        crate::shared_host::clear_state(&self.root);
     }
 }
 
@@ -692,20 +743,11 @@ impl Loops {
 
     /// Samples supervisor state each tick without awaiting any worker. Preview, inspector polling
     /// and audio focus run as their own tasks; a slow worker delays only its own results.
-    async fn run(
-        self,
-        receiver: mpsc::Receiver<Command>,
-        mcp: McpMode,
-        #[cfg(windows)] local: Option<(
-            crate::local_mcp::Endpoint,
-            tokio::net::windows::named_pipe::NamedPipeServer,
-        )>,
-    ) {
+    async fn run(self, receiver: mpsc::Receiver<Command>, mcp: McpMode, local: Option<LocalHost>) {
         let mut background = Vec::new();
         if mcp == McpMode::Stdio {
             background.push(tokio::spawn(self.clone().serve_mcp()));
         }
-        #[cfg(windows)]
         if let Some((endpoint, listener)) = local {
             lock(&self.published).mcp = McpLink::Shared;
             let server = windowed_mcp(self.gdb.clone());
@@ -886,6 +928,15 @@ impl Loops {
             ticked_at = Some(now);
             ticker.tick().await;
         }
+        // Explicit quit: tell bridges this host is going away before sessions and the
+        // transport stop, so they report quitting instead of a missing host.
+        let config = self.host.config();
+        let _ = crate::shared_host::write_state(
+            &config.storage_root,
+            &crate::shared_host::RequestPolicy::of(config),
+            crate::shared_host::HostState::Quitting,
+            None,
+        );
         for (_, cancellation) in lock(&self.active_debug).values() {
             cancellation.cancel();
         }

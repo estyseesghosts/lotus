@@ -391,6 +391,8 @@ pub struct LotusWindow {
     controller: Option<DesktopController>,
     #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     startup_error: String,
+    /// This window's handle, so an activation request from another launch can restore it.
+    window_handle: gpui::AnyWindowHandle,
     sessions: Arc<Vec<SessionSummary>>,
     cards: Arc<Vec<String>>,
     assets: Arc<Vec<String>>,
@@ -506,6 +508,27 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(config, mcp, None, window, cx)
+    }
+
+    /// Open the shared host with storage ownership already claimed by the launcher.
+    pub fn new_host(
+        config: HostConfig,
+        ownership: lotus_session::root_lock::HostLock,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(Some(config), McpMode::Shared, Some(ownership), window, cx)
+    }
+
+    fn build(
+        config: Option<HostConfig>,
+        mcp: McpMode,
+        ownership: Option<lotus_session::root_lock::HostLock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let window_handle = window.window_handle();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // The Settings window belongs to this one; it never outlives it (lotus#53).
@@ -523,7 +546,6 @@ impl LotusWindow {
             crate::regression_window::close(cx);
             #[cfg(all(windows, feature = "silvestris-ui"))]
             crate::record_test_window::close(cx);
-            #[cfg(windows)]
             if mcp == McpMode::Shared {
                 _window.minimize_window();
                 return false;
@@ -555,12 +577,12 @@ impl LotusWindow {
             }
         })
         .detach();
-        let (controller, startup_error) = match config
-            .map(|config| DesktopController::start(config, mcp))
-            .transpose()
-        {
-            Ok(controller) => (controller, String::new()),
-            Err(error) => (None, error.to_string()),
+        let (controller, startup_error) = match config {
+            Some(config) => match DesktopController::start_owned(config, mcp, ownership) {
+                Ok(controller) => (Some(controller), String::new()),
+                Err(error) => (None, error.to_string()),
+            },
+            None => (None, String::new()),
         };
         if let Some(controller) = &controller {
             let mut updates = controller.window_updates.clone();
@@ -671,6 +693,7 @@ impl LotusWindow {
             consoles: std::rc::Rc::new(std::cell::RefCell::new(console::ConsoleViews::default())),
             controller,
             startup_error,
+            window_handle,
             sessions: Arc::default(),
             cards: Arc::default(),
             assets: Arc::default(),
@@ -1784,10 +1807,28 @@ impl LotusWindow {
             )
     }
 
+    /// Whether the controller (and thus the supervisor) started, not just the window.
+    #[must_use]
+    pub fn controller_started(&self) -> bool {
+        self.controller.is_some()
+    }
+
+    /// Cause when the controller failed to start; empty when it started.
+    #[must_use]
+    pub fn startup_error_text(&self) -> &str {
+        &self.startup_error
+    }
+
     fn poll(&mut self, cx: &mut Context<Self>) {
         let Some(controller) = &self.controller else {
             return;
         };
+        if controller.take_activation() {
+            let handle = self.window_handle;
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
         let ui = controller.ui.clone();
         let latest = controller.latest.clone();
         let preview_visible = controller.preview_visible();
@@ -3754,7 +3795,6 @@ impl LotusWindow {
         let theme = theme::palette(cx);
         let (colour, text) = match self.mcp {
             McpLink::Attached => (theme.success, "MCP attached"),
-            #[cfg(windows)]
             McpLink::Shared => (theme.success, "Shared MCP ready"),
             McpLink::Closed => (theme.warning, "MCP disconnected"),
             McpLink::Off => (theme.border_strong, "MCP off"),
@@ -7590,8 +7630,7 @@ pub(crate) fn hex_string(value: &Value) -> String {
 /// MCP transport is chosen when the desktop starts.
 pub(crate) fn mcp_line(link: McpLink) -> &'static str {
     match link {
-        #[cfg(windows)]
-        McpLink::Shared => "Local MCP clients share this window and its workers. Close minimizes to the taskbar. Use Quit Lotus or press Ctrl+Shift+Q to stop the host.",
+        McpLink::Shared => "Local MCP clients share this window and its workers. Close minimizes the window; the host keeps serving. Use Quit Lotus or press Ctrl+Shift+Q to stop the host.",
         McpLink::Attached => "MCP is serving this window over stdio; a client is attached.",
         McpLink::Closed => {
             "MCP stopped: the stdio client disconnected or the transport failed. Restart Lotus to serve it again."
