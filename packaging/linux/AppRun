@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # LOTUS AppImage entry point; the Linux counterpart of packaging/windows/launch.ps1.
 #
-# Data directory (host.json, sessions, desktop.json), first match wins (#105):
-#   --data-dir PATH; $LOTUS_DATA_DIR; $HOME/.local/lotus.
-# Nothing is written inside the AppImage. host.json is rewritten on every start, so
-# the worker path always points into the current mount, never a stale /tmp/.mount_*.
+# Configuration is resolved by the binaries (crates/session/src/host_resolve.rs), not here:
+# data root (--data-dir; $LOTUS_DATA_DIR; $HOME/.local/lotus), backend subdirectory,
+# sessions storage, and the bundled worker for this mount. host.json is created once by the
+# first start and never rewritten, so captures and settings survive package replacement.
+# Nothing is written inside the AppImage.
 #
 #   LOTUS.AppImage [--backend CITnLO|AZAHAR] [--mode Desktop|MCP|WindowedMCP]
 #                  [--data-dir PATH] [--configure-only] [--import-preferences FILE] [game.3dsx]
@@ -27,15 +28,6 @@ absolute() {
   esac
 }
 
-# JSON string literal; paths with control characters are refused.
-json() {
-  local s=$1
-  case $s in *[$'\001'-$'\037']*) die "path contains a control character: $s" ;; esac
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  printf '"%s"' "$s"
-}
-
 backend=CITnLO mode=Desktop data_dir= fixture= configure_only= import=
 while [ $# -gt 0 ]; do
   case $1 in
@@ -44,7 +36,7 @@ while [ $# -gt 0 ]; do
     --data-dir) data_dir=${2:?--data-dir needs a value}; shift 2 ;;
     --configure-only) configure_only=1; shift ;;
     --import-preferences) import=${2:?--import-preferences needs a file}; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) shift; break ;;
     -*) die "unknown option $1" ;;
     *) [ -z "$fixture" ] || die "only one .3dsx may be passed"; fixture=$1; shift ;;
@@ -68,32 +60,18 @@ else
 fi
 case $root/ in "$here"/*) die "data directory $root is inside the AppImage" ;; esac
 
-assets='{}'
 if [ -n "$fixture" ]; then
   [ -f "$fixture" ] || die "no such file: $fixture"
   case ${fixture,,} in *.3dsx) ;; *) die "select a .3dsx homebrew file" ;; esac
-  assets="{\"homebrew\": $(json "$(readlink -f "$fixture")")}"
+  fixture=$(readlink -f "$fixture")
 fi
-
-lower=${backend,,}
-data=$root/$lower
-mkdir -p "$data" || die "cannot create $data"
-config=$data/host.json
-{
-  printf '{\n'
-  printf '  "worker": %s,\n' "$(json "$here/runtimes/$lower/ctr-worker")"
-  printf '  "storage_root": %s,\n' "$(json "$data/sessions")"
-  printf '  "assets": %s,\n' "$assets"
-  printf '  "allow_control": true\n'
-  printf '}\n'
-} > "$config.tmp"
-mv -f "$config.tmp" "$config"
 
 if [ -n "$import" ]; then
   [ -f "$import" ] || die "no such file: $import"
   if [ -e "$root/desktop.json" ]; then
     die "$root/desktop.json exists; not overwriting it with $import"
   fi
+  mkdir -p "$root" || die "cannot create $root"
   cp -- "$import" "$root/desktop.json"
   echo "LOTUS: imported $import to $root/desktop.json" >&2
 fi
@@ -101,12 +79,11 @@ fi
 # Desktop preferences stay with the data unless the caller chose a file.
 export LOTUS_DESKTOP_PREFERENCES=${LOTUS_DESKTOP_PREFERENCES:-$root/desktop.json}
 
-if [ -n "$configure_only" ]; then
-  echo "$config"
-  exit 0
-fi
+common=(--data-dir "$root" --backend "$backend")
+if [ -n "$fixture" ]; then common+=(--fixture "$fixture"); fi
+if [ -n "$configure_only" ]; then common+=(--configure-only); fi
 case $mode in
-  MCP) exec "$here/usr/bin/lotus-mcp" "$config" ;;
-  WindowedMCP) exec "$here/usr/bin/lotus-desktop" --mcp "$config" ;;
-  *) exec "$here/usr/bin/lotus-desktop" "$config" ;;
+  MCP) exec "$here/usr/bin/lotus-mcp" "${common[@]}" ;;
+  WindowedMCP) exec "$here/usr/bin/lotus-desktop" --mcp "${common[@]}" ;;
+  *) exec "$here/usr/bin/lotus-desktop" "${common[@]}" ;;
 esac

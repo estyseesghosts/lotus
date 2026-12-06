@@ -100,7 +100,8 @@ def main():
             # Windows may expose Temp through RUNNER~1 while PowerShell expands
             # the same directory to runneradmin. Compare filesystem identity.
             assert Path(config["worker"]).samefile(worker)
-            assert Path(config["assets"]["homebrew"]).samefile(fixture)
+            # A fixture is a launch-only overlay; it must never enter the durable file.
+            assert "homebrew" not in config["assets"], config
             assert Path(config["storage_root"]).resolve().is_relative_to(root.resolve())
             subprocess.run([sys.executable, str(ROOT / "tests/test_native_protocol.py"), str(worker)],
                            cwd=temporary, env=environment, check=True, timeout=60)

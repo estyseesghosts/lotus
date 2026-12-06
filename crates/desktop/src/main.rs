@@ -2,14 +2,17 @@
 //!
 //! On Windows `--mcp` bridges stdio to a shared desktop. `--mcp-host`
 //! opens that desktop directly, and `--mcp-stdio` serves one client.
+//! With no `host.json` the launch resolver creates or reads the packaged
+//! configuration (`--data-dir`, `--backend`, `--fixture`).
 use gpui::{App, AppContext, Bounds};
 #[cfg(not(feature = "silvestris-ui"))]
 use gpui::{TitlebarOptions, WindowBounds, WindowOptions};
 use lotus_desktop::desktop_controller::McpMode;
 use lotus_desktop::lotus_window::LotusWindow;
-use lotus_session::supervisor::{parse_asset_dir, HostConfig};
+use lotus_session::host_resolve::{self, Backend, Launch, Locations};
+use lotus_session::supervisor::parse_asset_dir;
 
-const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host (Windows) | --mcp-stdio] [host.json] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark (silvestris-ui)]";
+const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host (Windows) | --mcp-stdio] [host.json] [--data-dir DIR] [--backend CITnLO|AZAHAR] [--fixture FILE.3dsx] [--configure-only] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark (silvestris-ui)]";
 
 #[cfg(windows)]
 gpui::actions!(lotus, [QuitSharedHost]);
@@ -19,6 +22,10 @@ fn main() {
     #[cfg(windows)]
     let mut bridge = false;
     let mut config_path = None;
+    let mut data_dir = None;
+    let mut backend = None;
+    let mut fixture = None;
+    let mut configure_only = false;
     let mut asset_dirs = Vec::new();
     #[cfg(feature = "silvestris-ui")]
     let mut initial_theme = None;
@@ -40,6 +47,36 @@ fn main() {
                 eprintln!("--theme requires a build with silvestris-ui");
                 std::process::exit(2);
             }
+        } else if argument == "--data-dir" {
+            data_dir = Some(
+                arguments
+                    .next()
+                    .ok_or_else(|| "--data-dir expects DIR".to_string())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|error| {
+                        eprintln!("{error}\n{USAGE}");
+                        std::process::exit(2);
+                    }),
+            );
+        } else if argument == "--backend" {
+            let value = arguments.next().unwrap_or_default();
+            backend = Backend::parse(&value.to_string_lossy()).or_else(|| {
+                eprintln!("--backend expects CITnLO or AZAHAR\n{USAGE}");
+                std::process::exit(2);
+            });
+        } else if argument == "--fixture" {
+            fixture = Some(
+                arguments
+                    .next()
+                    .ok_or_else(|| "--fixture expects FILE.3dsx".to_string())
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|error| {
+                        eprintln!("{error}\n{USAGE}");
+                        std::process::exit(2);
+                    }),
+            );
+        } else if argument == "--configure-only" {
+            configure_only = true;
         } else if argument == "--asset-dir" {
             let parsed = arguments
                 .next()
@@ -82,33 +119,35 @@ fn main() {
             std::process::exit(2);
         }
     }
-    let config = config_path.map(|path| {
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            eprintln!(
-                "cannot read host configuration {}: {error}",
-                path.to_string_lossy()
-            );
-            std::process::exit(2);
-        });
-        let mut config = serde_json::from_str::<HostConfig>(&text).unwrap_or_else(|error| {
-            eprintln!("invalid host configuration: {error}");
-            std::process::exit(2);
-        });
-        config.asset_directories.extend(asset_dirs.iter().cloned());
-        config
-    });
-    if config.is_none() && !asset_dirs.is_empty() {
-        eprintln!("--asset-dir needs a host.json\n{USAGE}");
+    let resolved = host_resolve::resolve(
+        Launch {
+            config: config_path.map(std::path::PathBuf::from),
+            data_dir,
+            backend,
+            fixture,
+            asset_dirs,
+        },
+        &Locations::from_process(),
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("LOTUS: {error}");
         std::process::exit(2);
+    });
+    if std::env::var_os("LOTUS_DESKTOP_PREFERENCES").is_none() {
+        std::env::set_var("LOTUS_DESKTOP_PREFERENCES", &resolved.desktop_preferences);
     }
+    if configure_only {
+        match &resolved.config_path {
+            Some(path) => println!("{}", path.display()),
+            None => eprintln!("LOTUS: no configuration file for this launch"),
+        }
+        return;
+    }
+    let config = resolved.config;
     #[cfg(windows)]
     let _host_lock = if mcp == McpMode::Shared || bridge {
-        let Some(config) = config.as_ref() else {
-            eprintln!("shared MCP needs a host.json");
-            std::process::exit(2);
-        };
-        let endpoint =
-            lotus_desktop::local_mcp::Endpoint::for_config(config).unwrap_or_else(shared_mcp_error);
+        let endpoint = lotus_desktop::local_mcp::Endpoint::for_config(&config)
+            .unwrap_or_else(shared_mcp_error);
         if bridge {
             let arguments: Vec<_> = std::env::args_os()
                 .skip(1)
@@ -175,7 +214,7 @@ fn main() {
             }
         };
         let build = |window: &mut gpui::Window, cx: &mut App| {
-            cx.new(|cx| LotusWindow::new(config, mcp, window, cx))
+            cx.new(|cx| LotusWindow::new(Some(config), mcp, window, cx))
         };
         #[cfg(feature = "silvestris-ui")]
         #[cfg_attr(not(windows), allow(unused_variables))]

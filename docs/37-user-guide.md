@@ -44,13 +44,15 @@ subscriptions, GPU capture levels and `state_hash` (feature matrix in
 
 **Upgrading**: extract the new release to a new folder and copy `data/` across,
 or keep data outside the release folder (below) so there is nothing to copy.
-**Moving**: move the whole folder; the launcher rewrites machine-specific paths
-on every start.
+**Moving**: move the whole folder. The launcher hands the data root and backend to
+the program; the program resolves the bundled worker of this copy, so a recorded
+worker path from an earlier location does not need rewriting.
 
 ### Launcher options
 
-`launch.ps1` (`packaging/windows/launch.ps1`) writes
-`<data>/<backend>/host.json` on every start, then runs one of the programs.
+`launch.ps1` (`packaging/windows/launch.ps1`) forwards the data directory,
+backend and fixture to the program. The program creates
+`<data>/<backend>/host.json` once, on first run, and reads it afterwards.
 Pass options to either `.cmd`, e.g. `LOTUS.cmd -Mode WindowedMCP game.3dsx`.
 
 | Option | Values | Effect |
@@ -60,12 +62,13 @@ Pass options to either `.cmd`, e.g. `LOTUS.cmd -Mode WindowedMCP game.3dsx`.
 | first argument | path to a `.3dsx` | approves it as asset `homebrew` |
 | `-DataDir` | path | use this data directory for this start only |
 | `-SetDataDir` | path | save this data directory in `%APPDATA%\LOTUS\lotus.json` and exit |
-| `-ConfigureOnly` | switch | write `host.json` and stop |
+| `-ConfigureOnly` | switch | create or check `host.json`, print its path and stop |
 
-Dragging a `.3dsx` onto a `.cmd` file is the same as passing it. The launcher
-always sets `allow_control: true`. It rewrites `host.json` each start, so
-**edit a copy** if you want custom settings and start the programs directly
-(section 5).
+Dragging a `.3dsx` onto a `.cmd` file is the same as passing it. A first run
+creates `host.json` with `allow_control: true` and no assets. Later starts
+never rewrite it: edits, approvals and `allow_control: false` persist. A
+`.3dsx` passed at launch is approved as `homebrew` for that launch only and is
+not saved into `host.json`.
 
 ### Data directory
 
@@ -95,16 +98,16 @@ data is not moved; copy the old `data\` contents there yourself.
 | `--mode` | `Desktop` (default), `MCP`, `WindowedMCP` | as `-Mode` above |
 | last argument | path to a `.3dsx` | approves it as asset `homebrew` |
 | `--data-dir` | path | data directory for this start |
-| `--configure-only` | | write `host.json`, print its path and stop |
+| `--configure-only` | | create or check `host.json`, print its path and stop |
 | `--import-preferences` | file | copy an old `desktop.json` (e.g. `~/.config/lotus/desktop.json`) into the data directory; refused if one exists |
 | `cli ARGS...` | | run `ctr-cli` |
 
 The data directory is the first of `--data-dir`, `$LOTUS_DATA_DIR` and
 `~/.local/lotus`; relative paths resolve against the current directory.
-Nothing is written inside the AppImage. `host.json` is rewritten on every
-start so its worker path follows the AppImage's current mount; moving or
-replacing the AppImage keeps all data. `LOTUS_DESKTOP_PREFERENCES`, if set,
-still wins over `<data>/desktop.json`.
+Nothing is written inside the AppImage. `host.json` is created once and never
+rewritten; its recorded bundled worker is re-resolved to the current mount, so
+moving or replacing the AppImage keeps all data. A custom worker path in
+`host.json` is kept. `LOTUS_DESKTOP_PREFERENCES`, if set, still wins over `<data>/desktop.json`.
 
 ## 3. Using the window
 

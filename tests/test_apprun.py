@@ -79,57 +79,61 @@ def main() -> int:
         default = home / ".local/lotus"
         config = default / "citnlo/host.json"
 
-        # Default: ~/.local/lotus, CITnLO, Desktop, started from another CWD.
+        def args_of(started):
+            return started["args"]
+
+        # Default: ~/.local/lotus, CITnLO, Desktop, started from another CWD. The launcher
+        # forwards resolution to the binary instead of writing host.json itself.
         started = launcher.start()
-        check(started == {"program": "lotus-desktop", "args": [str(config)],
-                          "prefs": str(default / "desktop.json")}, started)
-        host = json.loads(config.read_text())
-        check(host == {"worker": str(appdir / "runtimes/citnlo/ctr-worker"),
-                       "storage_root": str(default / "citnlo/sessions"),
-                       "assets": {}, "allow_control": True}, host)
+        check(started["program"] == "lotus-desktop"
+              and args_of(started) == ["--data-dir", str(default), "--backend", "CITnLO"],
+              started)
+        check(started["prefs"] == str(default / "desktop.json"), started)
+        check(not config.exists(), "the launcher must not write host.json")
 
         # Second backend is isolated; each mode reaches its program.
         started = launcher.start("--backend", "AZAHAR", "--mode", "MCP")
-        check(started == {"program": "lotus-mcp", "args": [str(default / "azahar/host.json")],
-                          "prefs": str(default / "desktop.json")}, started)
-        check(json.loads((default / "azahar/host.json").read_text())["worker"]
-              == str(appdir / "runtimes/azahar/ctr-worker"), "azahar worker")
+        check(started["program"] == "lotus-mcp"
+              and args_of(started) == ["--data-dir", str(default), "--backend", "AZAHAR"],
+              started)
         started = launcher.start("--mode", "WindowedMCP")
         check(started["program"] == "lotus-desktop"
-              and started["args"] == ["--mcp", str(config)], started)
+              and args_of(started) == ["--mcp", "--data-dir", str(default),
+                                       "--backend", "CITnLO"], started)
         started = launcher.start("cli", "settings", "show")
         check(started["program"] == "ctr-cli" and started["args"] == ["settings", "show"], started)
 
         # --data-dir beats LOTUS_DATA_DIR beats the default; relative paths are CWD-based.
         env_dir = base / "env data"
         started = launcher.start(env={"LOTUS_DATA_DIR": str(env_dir)})
-        check(started["args"] == [str(env_dir / "citnlo/host.json")], started)
+        check(args_of(started)[1] == str(env_dir), started)
         started = launcher.start("--data-dir", "rel data", env={"LOTUS_DATA_DIR": str(env_dir)})
-        check(started["args"] == [str(cwd / "rel data/citnlo/host.json")], started)
+        check(args_of(started)[1] == str(cwd / "rel data"), started)
         # A caller-supplied preferences file is kept.
         started = launcher.start(env={"LOTUS_DESKTOP_PREFERENCES": "/x/p.json"})
         check(started["prefs"] == "/x/p.json", started)
 
-        # A fixture whose name has spaces and quotes is approved by absolute path.
+        # A fixture whose name has spaces and quotes reaches the binary as an absolute path
+        # for this launch only.
         game = cwd / 'my "game".3dsx'
         game.write_bytes(b"3DSX")
-        launcher.run("--configure-only", game.name)
-        check(json.loads(config.read_text())["assets"] == {"homebrew": str(game)}, "fixture")
+        started = launcher.start("--configure-only", game.name)
+        check(args_of(started)[-3:] == ["--fixture", str(game), "--configure-only"], started)
         (cwd / "not-a-game.txt").write_text("x")
         launcher.run("not-a-game.txt", ok=False)
         launcher.run("--backend", "other", ok=False)
         launcher.run("--data-dir", str(appdir / "data"), ok=False)
         launcher.run("--configure-only", env={"HOME": ""}, ok=False)
 
-        # Moved AppImage: host.json follows the new mount and data survives.
+        # Moved AppImage: no durable file is rewritten, data survives, and the binary is
+        # pointed at the new mount through its data root and backend.
         card = default / "citnlo/sessions/cards/main/save.bin"
         card.parent.mkdir(parents=True)
         card.write_bytes(b"save")
         moved = base / "mnt2" / "Other"
         shutil.copytree(appdir, moved)
-        Launcher(moved, home, cwd).run("--configure-only")
-        check(json.loads(config.read_text())["worker"]
-              == str(moved / "runtimes/citnlo/ctr-worker"), "moved worker path")
+        started = Launcher(moved, home, cwd).start("--configure-only")
+        check(started["program"] == "lotus-desktop", started)
         check(card.read_bytes() == b"save", "card survived")
 
         # Opt-in preference import never overwrites.

@@ -58,7 +58,10 @@ is not a pass (see §5).
 
 Run headless with `lotus-mcp host.json`, windowed with `lotus-desktop host.json`,
 or windowed and agent-driven with `lotus-desktop --mcp host.json` (host config:
-[23](23-local-mcp.md); sessions: [30](30-sessions-and-interface.md)).
+[23](23-local-mcp.md); sessions: [30](30-sessions-and-interface.md)). Without a
+`host.json`, both programs resolve the packaged configuration from `--data-dir`,
+`--backend` and `--fixture`; the first run creates `<data>/<backend>/host.json`
+once and later starts read it ([37](37-user-guide.md)).
 
 ## 4. Native runtimes (AZAHAR and CITnLO)
 
