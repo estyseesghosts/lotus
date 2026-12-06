@@ -4,16 +4,15 @@
 
 Runs on the caller's X11/Wayland session. Proves one host per canonical storage root,
 concurrent stdio bridges, per-connection investigation selection, activation by a second
-ordinary launch, stale-socket recovery after an abrupt kill, and reacquisition.
-Window visibility is inspected with `xwininfo` when available; focus is not asserted
-because Wayland compositors may refuse activation without a recent input event.
+ordinary launch, stale-socket recovery after an abrupt kill, and reacquisition. Window
+and keyboard behavior is covered separately by `test_shared_desktop_gestures.py`, which
+needs X11.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -53,13 +52,6 @@ def until(description, predicate, timeout=20.0):
             return value
         time.sleep(0.05)
     raise AssertionError(f"timed out waiting for {description}")
-
-
-def visible_window(title):
-    if not shutil.which("xwininfo"):
-        return True
-    tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True)
-    return f'"{title}"' in tree.stdout
 
 
 def state(storage):
@@ -106,7 +98,6 @@ def main():
         finally:
             host_stderr.close()
         until("desktop-first host ready", lambda: (state(storage) or {}).get("state") == "ready", 20)
-        until("desktop-first window visible", lambda: visible_window("LOTUS"), 20)
         with ThreadPoolExecutor(max_workers=args.clients) as pool:
             futures = [pool.submit(connect, index) for index in range(args.clients)]
             for future in futures:
