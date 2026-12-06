@@ -230,3 +230,93 @@ pub fn is_content_name(name: &str) -> bool {
             .get(name.len() - 5..)
             .is_some_and(|extension| extension.eq_ignore_ascii_case(".3dsx"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    fn base(name: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir().join(format!(
+            "lotus-catalog-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn concurrent_approvals_all_survive_one_writer() {
+        let base = base("concurrent");
+        let catalog = Arc::new(AssetCatalog::open(&base).unwrap());
+        let mut files = Vec::new();
+        for index in 0..8 {
+            let file = base.join(format!("content{index}.3dsx"));
+            fs::write(&file, b"3DSX").unwrap();
+            files.push(file);
+        }
+        let threads: Vec<_> = files
+            .iter()
+            .cloned()
+            .map(|file| {
+                let catalog = catalog.clone();
+                std::thread::spawn(move || catalog.approve_file(&file))
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().expect("approval");
+        }
+        let reopened = AssetCatalog::open(&base).unwrap();
+        assert_eq!(reopened.assets().len(), files.len());
+        for file in files {
+            let canonical = file.canonicalize().unwrap();
+            assert!(reopened.assets().values().any(|known| *known == canonical));
+        }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn revocation_is_durable_and_readding_restores_the_same_handle() {
+        let base = base("revoke");
+        let file = base.join("demo.3dsx");
+        fs::write(&file, b"3DSX").unwrap();
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let handle = catalog.approve_file(&file).unwrap();
+        assert!(catalog.revoke(&handle).unwrap());
+        assert!(!catalog.revoke(&handle).unwrap());
+        let reopened = AssetCatalog::open(&base).unwrap();
+        assert!(reopened.assets().is_empty());
+        assert_eq!(reopened.approve_file(&file).unwrap(), handle);
+        let again = AssetCatalog::open(&base).unwrap();
+        assert!(again.assets().contains_key(&handle));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_newer_or_unknown_document_is_refused_intact() {
+        let base = base("intact");
+        let path = base.join("assets.json");
+        let text = br#"{"version": 1, "assets": {}, "directories": {}, "future": true}"#;
+        fs::write(&path, text).unwrap();
+        let error = AssetCatalog::open(&base)
+            .err()
+            .expect("unknown field refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("future"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), text);
+
+        fs::write(
+            &path,
+            br#"{"version": 99, "assets": {}, "directories": {}}"#,
+        )
+        .unwrap();
+        let before = fs::read(&path).unwrap();
+        let error = AssetCatalog::open(&base).err().expect("version refused");
+        assert!(error.to_string().contains("version 99"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_dir_all(base);
+    }
+}

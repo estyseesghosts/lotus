@@ -40,6 +40,41 @@ def main():
         "prefer_vulkan": False,
     }), encoding="utf-8")
 
+    # A failed startup (missing worker) must not poison the root.
+    broken = output / "broken.json"
+    broken.write_text(json.dumps({
+        "worker": str(output / "missing-worker"),
+        "storage_root": str(store),
+        "allow_control": True,
+    }), encoding="utf-8")
+    failed = subprocess.run([str(server), str(broken)], input=b"", capture_output=True,
+                            timeout=30)
+    assert failed.returncode != 0 and not failed.stdout, (failed.returncode, failed.stdout)
+
+    # Concurrent starts: exactly one process owns the root; the rest report busy.
+    concurrent = [subprocess.Popen([str(server), str(config)], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                  for _ in range(4)]
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if sum(process.poll() is None for process in concurrent) == 1:
+                break
+            time.sleep(0.05)
+        alive = [process for process in concurrent if process.poll() is None]
+        assert len(alive) == 1, [(process.pid, process.poll()) for process in concurrent]
+        losers = [process for process in concurrent if process not in alive]
+        for process in losers:
+            process.wait(timeout=10)
+            assert process.returncode != 0, "a losing concurrent start must fail"
+        alive[0].kill()
+        alive[0].wait(timeout=10)
+    finally:
+        for process in concurrent:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+
     first = Client(server, config, output / "first.jsonl",
                    stderr_path=output / "first.stderr")
     live = []
