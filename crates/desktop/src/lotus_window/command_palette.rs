@@ -1,9 +1,17 @@
 use gpui::{Entity, Subscription};
 use silvestris::controls::{ControlSize, PopUpButton, TextField, TextFieldEvent};
 
-use super::*;
+use super::{
+    div, px, relative, session_tree, small_button, theme, AnyElement, CompactButton, Context,
+    LotusWindow, Panel, SessionTarget, SharedString, Tone, Window, D,
+};
 use crate::debugger_palette::{self as palette, Field, Kind, Operation};
 use lotus_session::supervisor::debug_requires_control;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+};
 
 pub(super) struct CommandPalette {
     search: Entity<TextField>,
@@ -659,7 +667,7 @@ pub(super) fn exercise_guest_tools(
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     };
     let result = |cx: &mut gpui::VisualTestContext, operation: &str, key: &str, expected: &str| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         loop {
             let done = cx.update(|_, cx| {
                 entity.update(cx, |view, cx| {
@@ -671,7 +679,7 @@ pub(super) fn exercise_guest_tools(
                         return false;
                     }
                     match &request.status {
-                        DebugStatus::Finished { view, .. } => {
+                        crate::desktop_controller::DebugStatus::Finished { view, .. } => {
                             assert!(
                                 view.rows
                                     .iter()
@@ -681,7 +689,9 @@ pub(super) fn exercise_guest_tools(
                             );
                             true
                         }
-                        DebugStatus::Failed { message, .. } => panic!("{operation}: {message}"),
+                        crate::desktop_controller::DebugStatus::Failed { message, .. } => {
+                            panic!("{operation}: {message}")
+                        }
                         _ => false,
                     }
                 })
@@ -693,7 +703,7 @@ pub(super) fn exercise_guest_tools(
                 std::time::Instant::now() < deadline,
                 "{operation} timed out"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     };
     prepare(
@@ -749,6 +759,7 @@ pub(super) fn exercise_guest_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::{Focusable, TestAppContext};
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
 

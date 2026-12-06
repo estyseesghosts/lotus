@@ -7,11 +7,9 @@ use lotus_session::SessionState;
 use silvestris::command::Invocation;
 use silvestris::core::command::{CommandId, MenuEntry};
 
-use super::super::{LotusWindow, Panel, SessionTarget};
+use super::super::{LotusWindow, Panel};
 use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::McpMode;
-use crate::inspection::InspectorState;
-use crate::lotus_window::shared_commands::COMMAND_CONTEXT;
 
 fn session(id: &str, epoch: u64) -> SessionSummary {
     let mut telemetry = Telemetry::new();

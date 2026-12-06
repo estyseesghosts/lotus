@@ -808,8 +808,6 @@ fn reset_label(target: &Target, descriptor: &Descriptor) -> &'static str {
     }
 }
 
-/// A switch drawn as a shape with its state in text, so it is not colour alone.
-
 #[cfg(test)]
 mod tests {
     use super::*;

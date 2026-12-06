@@ -1,10 +1,9 @@
 //! Status values for the window-wide bottom bar. Computation of session,
 //! host, telemetry and MCP state remains Lotus-owned; Silvestris owns bar
 //! height, truncation, alignment and resize-grip clearance.
+use super::{gauges, theme, LotusWindow, McpLink};
 use gpui::{Context, Window};
 use silvestris::bottom_bar::{BottomBar, BottomBarItem, BottomBarStatus};
-
-use super::*;
 
 /// Build the compact status strip for one main window.
 pub(super) fn status(view: &LotusWindow, cx: &mut Context<LotusWindow>) -> BottomBar {

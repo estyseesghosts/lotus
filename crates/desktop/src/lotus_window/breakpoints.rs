@@ -1,8 +1,14 @@
-use super::*;
+use super::{
+    command_palette, div, px, small_button, theme, AnyElement, Context, DebugStatus, Div,
+    LotusWindow, Panel, SessionTarget, SharedString, Tone, Window, D,
+};
 use crate::inspection::{BreakpointEntry, BreakpointList, BreakpointSettings};
 use gpui::{App, Entity, Subscription};
 use lotus_protocol::debug::{BreakpointKind, Condition};
 use silvestris::controls::{ControlSize, PopUpButton, TextField};
+
+use gpui::prelude::FluentBuilder;
+use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled};
 
 const KINDS: [BreakpointKind; 4] = [
     BreakpointKind::Execute,
@@ -750,6 +756,7 @@ fn breakpoint_details(entry: &BreakpointEntry) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::Focusable;
     use std::time::Instant;
 
@@ -872,7 +879,9 @@ mod tests {
         click(cx, "cpu-open-address");
         cx.update(|_, cx| {
             let view = entity.read(cx);
-            let super::cpu_panel::CpuForm::Address { input, .. } = &view.cpu_forms[&target] else {
+            let crate::lotus_window::cpu_panel::CpuForm::Address { input, .. } =
+                &view.cpu_forms[&target]
+            else {
                 panic!("address form was not open");
             };
             let field = input.field.clone();
@@ -904,7 +913,7 @@ mod tests {
         click(cx, "cpu-register-0");
         cx.update(|_, cx| {
             let view = entity.read(cx);
-            let super::cpu_panel::CpuForm::Register {
+            let crate::lotus_window::cpu_panel::CpuForm::Register {
                 input,
                 core,
                 register,

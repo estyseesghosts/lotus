@@ -1524,7 +1524,7 @@ impl LotusWindow {
     fn overlay_left(&self) -> bool {
         match &self.workspace.layout {
             Layout::Split { first, .. } => {
-                self.selection.is_inspecting(&first)
+                self.selection.is_inspecting(first)
                     && self.split_held.get().is_some_and(|plan| !plan.vertical)
             }
             _ => false,
@@ -1853,7 +1853,7 @@ impl LotusWindow {
         changed |= self.inspection.as_ref().map(|item| Arc::as_ptr(&item.view))
             != snapshot.as_ref().map(|item| Arc::as_ptr(&item.view));
         self.set_inspection(snapshot, cx);
-        if self.selection.select(&selected) {}
+        self.selection.select(&selected);
         // Keyboard follows the selection outside a split and the focused tile inside one;
         // what it held is released when it moves.
         if self.keyboard_target() != target {
@@ -2002,9 +2002,6 @@ impl LotusWindow {
     fn focused_summary(&self) -> Option<&SessionSummary> {
         self.targeting().focused_summary(&self.sessions)
     }
-
-    /// A named console missing from the committed snapshot yields no target
-    /// rather than silently creating an unrelated one.
 
     /// What the single renderer shows: the focused tile, or the selection before the
     /// first committed workspace arrives.
@@ -2801,17 +2798,6 @@ impl LotusWindow {
 
     // ---- main ----------------------------------------------------------------
 
-    /// Session toolbar. Run/Pause and Step stay visible at every width; the
-    /// rest become icons, then move into the overflow menu
-    /// ([`layout::toolbar_density`]).
-
-    /// Everything the compact toolbar leaves out.
-
-    /// Floating inspector for one tile's session (lotus#71): the same panels and debug
-    /// commands as the docked inspector, aimed at [`Self::inspected`], over that tile's side
-    /// of the stage without shrinking either tile. Views, run/pause/step and close in its
-    /// header; resizable from its inner edge.
-
     /// Tells the supervisor what the split resolved to when it changes. Render-time, so it
     /// sends directly; a full queue is retried on the next frame.
     fn report_resolved(&self, resolved: workspace::Resolved) {
@@ -3022,10 +3008,6 @@ impl LotusWindow {
             self.open_pane(Pane::Inspector, cx);
         }
     }
-
-    /// The inspector rail: always visible at the window's right edge. Views
-    /// (navigation) at the top, execution quick actions separated at the
-    /// bottom. No Stop/Reset/trace commands here.
 
     /// Commands that belong to the selected view. `true` marks a command that
     /// replaces or rewinds guest state.
@@ -3803,8 +3785,6 @@ impl LotusWindow {
         Some(rows)
     }
 
-    /// Utilities that are not tied to the selected view.
-
     fn run_clipboard_command(
         &mut self,
         target: &Option<SessionTarget>,
@@ -3843,10 +3823,10 @@ impl LotusWindow {
                 cx.notify();
             }),
         );
-        return Some(
+        Some(
             silvestris::controls::notice::error_banner(self.error.clone(), dismiss, cx)
                 .into_any_element(),
-        );
+        )
     }
 }
 
@@ -4025,13 +4005,13 @@ impl Render for LotusWindow {
             .children(confirmation);
         // Silvestris commands.md: registry shortcuts dispatch at this responder
         // boundary, ahead of the root's key_down (and so guest input).
-        return silvestris::command::CommandScope::new(
+        silvestris::command::CommandScope::new(
             "lotus-commands",
             shared_commands::COMMAND_CONTEXT,
             self.shared_commands.registry.clone(),
         )
         .child(root)
-        .into_any_element();
+        .into_any_element()
     }
 }
 
@@ -4192,8 +4172,6 @@ fn section_label(theme: theme::Palette, text: &'static str, cx: &App) -> impl In
         .child(text)
 }
 
-/// Bordered (or filled, for `Primary`) control; keyboard focusable.
-
 fn workspace_button(
     theme: theme::Palette,
     id: impl Into<SharedString>,
@@ -4208,7 +4186,7 @@ fn workspace_button(
 type CompactButton = silvestris::controls::Button;
 
 fn compact_tooltip(button: CompactButton, text: impl Into<SharedString>) -> CompactButton {
-    return button.tooltip(text);
+    button.tooltip(text)
 }
 
 fn small_button(
@@ -4225,17 +4203,6 @@ fn small_button(
         .disabled(!enabled)
 }
 
-/// Square icon control for the condensed toolbar.
-
-/// Toolbar action: labelled at full width, otherwise an icon with a tooltip.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Explicit palette added to the legacy toolbar composer; shared command migration is tracked in #133."
-)]
-
-/// Inspector rail entry. The current view gets a surface, a stronger icon and
-/// a bar on the outer edge, so it does not depend on colour alone.
-
 /// Small text tooltip; GPUI tooltips are views.
 pub(crate) use silvestris::controls::tooltip::attach as with_tooltip;
 
@@ -4251,8 +4218,6 @@ fn icon_button(
         .icon(move |ink| icon(glyph, 12.0, ink))
         .tooltip(description)
 }
-
-/// Menu row with a check box drawn as a shape, so state is not colour alone.
 
 fn empty_state(
     _: theme::Palette,

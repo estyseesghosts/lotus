@@ -1,9 +1,14 @@
-use super::*;
+use super::{
+    command_palette, div, px, small_button, theme, AnyElement, Command, Context, LotusWindow,
+    Panel, SessionTarget, Tone, Window,
+};
 use crate::desktop_controller::{GdbAction, GdbFeedback, Update};
 use gpui::{Entity, Subscription};
 use lotus_gdb::{State, Status};
 use silvestris::controls::TextField;
 use std::io::ErrorKind;
+
+use gpui::{IntoElement, ParentElement, Styled};
 
 #[derive(Default)]
 pub(super) struct GdbPanel {
@@ -238,6 +243,7 @@ fn parse_port(raw: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::TestAppContext;
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
 

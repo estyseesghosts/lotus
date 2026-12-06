@@ -1,8 +1,13 @@
-use super::*;
+use super::{
+    command_palette, div, px, small_button, theme, AnyElement, BTreeSet, Context, DebugRequest,
+    DebugStatus, GpuCapture, LotusWindow, Panel, SessionTarget, SharedString, Tone, Window, D,
+};
 use crate::{desktop_controller::Update, inspection::GpuActivity};
 use gpui::{Entity, Subscription};
 use lotus_protocol::capabilities::feature::GPU_CAPTURE_LEVELS;
 use silvestris::controls::{CheckState, Checkbox, ControlSize, PopUpButton, TextField};
+
+use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled};
 
 const MODES: [Mode; 5] = [
     Mode(Some(GpuCapture::Counters)),
@@ -609,6 +614,7 @@ impl LotusWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::{Focusable, TestAppContext};
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
 

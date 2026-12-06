@@ -1,7 +1,13 @@
-use super::*;
+use super::{
+    breakpoints, div, inspection, px, small_button, theme, Command, Context, Div,
+    InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, SharedString, Tone, Value,
+    D,
+};
 use breakpoints::Input;
 use lotus_protocol::{capabilities::feature, debug::EventCategory};
 use silvestris::controls::{ControlSize, PopUpButton};
+
+use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled};
 
 const CATEGORIES: [(&str, &str, EventCategory); 6] = [
     ("stopped", "Stops", EventCategory::Stopped),

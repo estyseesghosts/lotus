@@ -1,9 +1,15 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
-use super::*;
+use super::{
+    div, gauges, layout, px, session_tree, shared_status, shared_toolbar, small_button, theme,
+    tile_message, AnyElement, Context, Div, LotusWindow, Metrics, Pane, PaneState, Plan,
+    SessionSummary, Stateful, Tone, Window,
+};
 use gpui::App;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
 use silvestris::shell::{Shell, ShellContent};
+
+use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
 
 pub(super) const TELEMETRY_DETAILS_HEIGHT: f32 = 64.0;
 
@@ -386,6 +392,7 @@ pub(super) fn status_value(index: usize, gauge: gauges::Gauge, cx: &App) -> Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
     use image::{Frame, RgbaImage};
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};

@@ -10,7 +10,7 @@ use silvestris::toolbar::{Toolbar, ToolbarItem};
 use crate::toolbar_artwork as art;
 
 use super::shared_commands::{GlobalCommand, SessionCommand};
-use super::*;
+use super::LotusWindow;
 
 /// The four toolbar groups, in the exact order Lotus requires in both themes.
 /// A group is one measured slot: Silvestris overflows it atomically and keeps
@@ -265,6 +265,7 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::{size, VisualTestContext};
 
     const ALL: [&str; 11] = [

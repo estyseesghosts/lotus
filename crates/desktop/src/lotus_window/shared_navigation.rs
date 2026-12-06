@@ -1,6 +1,5 @@
 //! Staged source-list composition. The generic list owns navigation input;
 //! Lotus retains worker/card actions and the original SessionDrag payload.
-use super::*;
 use crate::command_glyph::CommandGlyph;
 use crate::navigation::{Navigation, SessionTarget, Target as NavigationTarget};
 use silvestris::controls::{Button, ButtonStyle, ControlSize, SourceList, SourceListEvent};
@@ -8,7 +7,16 @@ use silvestris::core::source_list::SourceRow;
 use silvestris::icons::{GeistCommandIcon, PictorialImage, PictorialState};
 use silvestris::ThemeFamily;
 
+use super::{
+    div, px, session_tree, state_dot, theme, AnyElement, App, ClickEvent, Command, Context,
+    LotusWindow, MouseButton, Operation, SessionKind, SessionSummary, SharedString, Window,
+};
 use crate::toolbar_artwork as art;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+};
 
 /// Nominal row-art size in baseline units. The runtime UI scale resolves it
 /// once per row; the 22 px row-action hit target keeps its own bounds.
@@ -553,6 +561,7 @@ impl LotusWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
     fn summary(id: &str, kind: SessionKind) -> SessionSummary {
@@ -581,7 +590,7 @@ mod tests {
     /// guest is actively producing frames; text badges remain authoritative.
     #[test]
     fn status_artwork_covers_every_session_state_and_offline_cards() {
-        use StatusArtwork::*;
+        use super::StatusArtwork::*;
         assert_eq!(StatusArtwork::for_summary(None), PowerOff);
         for (state, expected) in [
             (SessionState::Created, PowerOnAmber),

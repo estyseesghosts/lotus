@@ -1,8 +1,13 @@
-use super::*;
+use super::{
+    breakpoints, div, px, small_button, theme, Context, Div, InspectionSnapshot, LotusWindow,
+    Panel, SessionState, SessionTarget, Tone, Value, Window, D,
+};
 use breakpoints::Input;
 use gpui::App;
 use lotus_protocol::capabilities::feature;
 use lotus_session::settings_store::DebugDefaults;
+
+use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement, Styled};
 
 pub(super) struct SnapshotForm {
     capacity: Input,
@@ -369,6 +374,7 @@ impl LotusWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::*;
 
     #[test]
     fn rewind_form_prefers_active_config_then_saved_defaults() {

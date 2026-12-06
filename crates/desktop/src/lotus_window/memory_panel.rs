@@ -1,6 +1,12 @@
-use super::*;
+use super::{
+    breakpoints, div, inspection, px, small_button, theme, Arc, Command, Context, DebugStatus, Div,
+    InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, Tone, D,
+};
 use breakpoints::Input;
 use inspection::{MemoryInspection, MemoryPage, MEMORY_PAGE_BYTES};
+
+use gpui::prelude::FluentBuilder;
+use gpui::{InteractiveElement, ParentElement, StatefulInteractiveElement, Styled};
 
 #[derive(Default)]
 pub(super) struct MemoryPanel {

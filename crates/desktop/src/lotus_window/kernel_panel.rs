@@ -1,6 +1,13 @@
-use super::*;
+use super::{
+    breakpoints, div, hex_string, inspection, px, small_button, theme, Command, Context,
+    DebugRequest, DebugStatus, Div, InspectionSnapshot, LotusWindow, Panel, SessionState,
+    SessionTarget, Tone, Value, D,
+};
 use crate::desktop_controller::DebugAction;
 use breakpoints::Input;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled};
 
 #[derive(Default)]
 pub(super) struct KernelPanel {

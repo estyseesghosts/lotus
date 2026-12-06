@@ -3209,7 +3209,6 @@ dependencies = [
  "gpui_platform",
  "image",
  "libc",
- "lotus-accuracy",
  "lotus-debugger",
  "lotus-gdb",
  "lotus-hardware",
