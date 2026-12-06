@@ -100,6 +100,10 @@ def main() -> int:
         check(started["program"] == "lotus-desktop"
               and args_of(started) == ["--mcp", "--data-dir", str(default),
                                        "--backend", "CITnLO"], started)
+        started = launcher.start("--mode", "SharedDesktop")
+        check(started["program"] == "lotus-desktop"
+              and args_of(started) == ["--mcp-host", "--data-dir", str(default),
+                                       "--backend", "CITnLO"], started)
         started = launcher.start("cli", "settings", "show")
         check(started["program"] == "ctr-cli" and started["args"] == ["settings", "show"], started)
 

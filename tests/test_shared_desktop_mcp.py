@@ -134,9 +134,12 @@ def main():
             until("Investigation window opens from the shared host", lambda: investigation_windows())
             assert len(investigation_windows()) == 1
 
-        # A direct desktop launch joins the same singleton instead of opening a second window.
+        # A direct desktop launch joins the same singleton and asks it to activate instead
+        # of opening a second window or disturbing the running workers.
+        duplicate = subprocess.run([desktop, config], capture_output=True, timeout=8)
+        assert duplicate.returncode == 0 and b"activate" in duplicate.stderr, duplicate.stderr
         duplicate = subprocess.run([desktop, "--mcp-host", config], capture_output=True, timeout=8)
-        assert duplicate.returncode == 0 and b"already has a shared desktop" in duplicate.stderr
+        assert duplicate.returncode == 0 and b"activate" in duplicate.stderr, duplicate.stderr
 
         read_only = output / "read-only.json"
         read_only.write_text(json.dumps(dict(json.loads(config.read_text()), allow_control=False)))

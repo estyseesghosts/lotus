@@ -47,8 +47,10 @@ def visible_window(install, cwd, env):
     """Start the moved AppImage through AppRun on the caller's X server."""
     display = {key: os.environ[key] for key in ("DISPLAY", "XAUTHORITY") if key in os.environ}
     check("DISPLAY" in display, "run the desktop check with xvfb-run")
+    # SharedDesktop is the persistent host: the same lifecycle an installed Electron-style
+    # desktop uses, not a one-client stdio bridge.
     with tempfile.TemporaryFile() as errors, subprocess.Popen(
-        [str(install), "--mode", "WindowedMCP"], cwd=cwd, env=env | display,
+        [str(install), "--mode", "SharedDesktop"], cwd=cwd, env=env | display,
         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors,
     ) as desktop:
         try:
