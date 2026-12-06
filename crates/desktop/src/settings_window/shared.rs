@@ -557,13 +557,23 @@ impl SettingsWindow {
                     .child(div().flex_1().child(handle.clone()))
                     .child(Button::new(id, "Remove").on_click(cx.listener(
                         move |view, _: &ClickEvent, _, cx| {
-                            if let Some(host) = &view.host {
-                                view.prefs.asset_error = host
-                                    .revoke_asset(&target)
-                                    .err()
-                                    .map(|error| error.to_string());
-                            }
-                            cx.notify();
+                            let Some(host) = view.host.clone() else {
+                                return;
+                            };
+                            let target = target.clone();
+                            // Revocation rewrites assets.json and rescans; run it off GPUI.
+                            cx.spawn(async move |view, cx| {
+                                let result = cx
+                                    .background_executor()
+                                    .spawn(async move { host.revoke_asset(&target) })
+                                    .await;
+                                let _ = view.update(cx, |view, cx| {
+                                    view.prefs.asset_error =
+                                        result.err().map(|error| error.to_string());
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
                         },
                     ))),
             ));
@@ -619,11 +629,18 @@ impl SettingsWindow {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let result = if directory {
-                host.approve_asset_directory(&path)
-            } else {
-                host.approve_local_asset(&path)
-            };
+            // The durable write and the catalog rescan touch the filesystem; keep them
+            // off GPUI so a slow or unavailable directory cannot stall the window.
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if directory {
+                        host.approve_asset_directory(&path)
+                    } else {
+                        host.approve_local_asset(&path)
+                    }
+                })
+                .await;
             let _ = this.update(cx, |view, cx| {
                 view.prefs.asset_error = result.err().map(|error| error.to_string());
                 cx.notify();

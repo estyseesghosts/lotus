@@ -3938,6 +3938,15 @@ impl AssetIndex {
         *lock(&self.snapshot) = snapshot;
     }
 
+    /// Publish only if no request arrived while the snapshot was being taken.
+    fn publish_if_current(&self, snapshot: AssetSnapshot, generation: u64) -> bool {
+        if self.dirty.load(Ordering::Acquire) != generation {
+            return false;
+        }
+        self.publish(snapshot, generation);
+        true
+    }
+
     /// Start the periodic refresh thread unless one is running already.
     fn start(&self, host: std::sync::Weak<Supervisor>) {
         let mut worker = lock(&self.worker);
@@ -3955,9 +3964,7 @@ impl AssetIndex {
                     let Some(host) = host.upgrade() else { break };
                     let generation = host.asset_index.dirty.load(Ordering::Acquire);
                     let snapshot = scan_assets(&host.config, &host.catalog, &host.builds);
-                    if host.asset_index.dirty.load(Ordering::Acquire) == generation {
-                        host.asset_index.publish(snapshot, generation);
-                    }
+                    host.asset_index.publish_if_current(snapshot, generation);
                 }
             });
         *worker = spawned.ok();
@@ -3973,11 +3980,18 @@ impl Drop for AssetIndex {
     }
 }
 
+#[cfg(test)]
+static SCAN_HOOK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
 fn scan_assets(
     config: &HostConfig,
     catalog: &crate::asset_catalog::AssetCatalog,
     builds: &crate::build::Builds,
 ) -> AssetSnapshot {
+    #[cfg(test)]
+    if let Some(hook) = lock(&SCAN_HOOK).take() {
+        hook();
+    }
     let mut handles: Vec<String> = config.assets.keys().cloned().collect();
     let mut unavailable = BTreeMap::new();
     let mut directories: Vec<(String, PathBuf)> = config
@@ -4255,6 +4269,66 @@ mod tests {
         // The refresh worker is not running in this test; a rescan publishes directly.
         host.rescan_assets();
         assert!(host.assets().contains(&"builds/late.3dsx".to_string()));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_result_taken_before_a_new_request_is_not_published() {
+        let index = AssetIndex::new(AssetSnapshot {
+            handles: vec!["before".into()],
+            ..AssetSnapshot::default()
+        });
+        let generation = index.dirty.load(Ordering::Acquire);
+        index.request();
+        let stale = AssetSnapshot {
+            handles: vec!["stale".into()],
+            ..AssetSnapshot::default()
+        };
+        assert!(!index.publish_if_current(stale, generation));
+        assert_eq!(lock(&index.snapshot).handles, vec!["before".to_string()]);
+        let fresh_generation = index.dirty.load(Ordering::Acquire);
+        let fresh = AssetSnapshot {
+            handles: vec!["fresh".into()],
+            ..AssetSnapshot::default()
+        };
+        assert!(index.publish_if_current(fresh, fresh_generation));
+        assert_eq!(lock(&index.snapshot).handles, vec!["fresh".to_string()]);
+    }
+
+    #[test]
+    fn a_stalled_scan_does_not_block_reads_and_is_retried() {
+        let (base, host) = host("stalled", true);
+        let host = Arc::new(host);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *lock(&SCAN_HOOK) = Some(Box::new(move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        }));
+        host.start_asset_refresh();
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("scan started");
+        // Cached reads and refresh requests return while the scan is blocked.
+        let started = Instant::now();
+        assert!(host.assets().contains(&"builds/demo.3dsx".to_string()));
+        host.refresh_assets();
+        host.refresh_assets();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "a read waited on the stalled scan: {:?}",
+            started.elapsed()
+        );
+        // The blocked result is stale by the time it finishes; a coalesced scan runs
+        // again and publishes the file created meanwhile.
+        fs::write(base.join("content/late.3dsx"), b"3DSX").expect("late output");
+        release_tx.send(()).expect("release the scan");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !host.assets().contains(&"builds/late.3dsx".to_string()) {
+            assert!(Instant::now() < deadline, "refresh never published");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(host);
         let _ = fs::remove_dir_all(base);
     }
 
