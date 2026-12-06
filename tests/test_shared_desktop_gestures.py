@@ -3,7 +3,12 @@
     python3 tests/test_shared_desktop_gestures.py <lotus-desktop> <worker> <output-dir>
 
 Requires a real X11 display (`DISPLAY`, libX11, libXtst and `xprop`). The host is
-started with `WAYLAND_DISPLAY` removed so its window is reachable by XTest.
+started with `WAYLAND_DISPLAY` removed so its window is an X11 window.
+
+Chords go through XTest when the server delivers it; some XWayland sessions
+accept `XTestFakeKeyEvent` but route nothing, so the helper then sends a
+window-directed `KeyPress`/`KeyRelease` with the same modifier state. The run
+prints which mechanism was used.
 
 Checks an explicit Ctrl+Shift+Q quit while bridges hold stdin open, a WM_DELETE
 close that minimizes without stopping the host, activation of the minimized host
@@ -149,10 +154,22 @@ def main():
         before = {"revision": revision}
 
         # Ctrl+B toggles the saved Sessions pane on the window's UI thread while the
-        # second client commits a workspace change through the same host.
-        def gesture():
+        # second client commits a workspace change through the same host. XTest is
+        # preferred; some XWayland sessions accept XTestFakeKeyEvent but deliver
+        # nothing, so fall back to a window-directed KeyPress event.
+        mechanism = "xtest" if display.xtest_delivers() else "XSendEvent"
+
+        def send_chord(*keysyms):
+            if mechanism == "xtest":
+                display.chord(*keysyms)
+            else:
+                display.send_event_chord(window, *keysyms)
+
+        if mechanism == "xtest":
             display.focus(window)
-            display.chord(x11_input.CONTROL_L, ord("b"))
+
+        def gesture():
+            send_chord(x11_input.CONTROL_L, ord("b"))
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(gesture)
@@ -170,7 +187,8 @@ def main():
         for client in clients:
             assert client.tool("lotus_status", {})["frontend_pid"] == host_pid
         assert process_alive(host_pid)
-        print("Ctrl+B competed with a workspace mutation; host PID unchanged", flush=True)
+        print(f"Ctrl+B via {mechanism} competed with a workspace mutation; "
+              "host PID unchanged", flush=True)
 
         clients[0].tool("lotus_load", {"session": sessions[0], "asset": "homebrew"})
         clients[0].tool("lotus_run_until", {"session": sessions[0], "frames": 1})
@@ -199,9 +217,9 @@ def main():
         print(f"activation consumed; WM_STATE is {wm_state(window)}", flush=True)
 
         # Explicit Quit with both bridges holding stdin open: the host stops accepting,
-        # the worker exits and the bridges reach EOF cleanly.
-        display.focus(window)
-        display.chord(x11_input.CONTROL_L, x11_input.SHIFT_L, ord("q"))
+        # the worker exits and the bridges reach EOF cleanly. The window is iconic, so
+        # deliver the chord to the window rather than through focus.
+        display.send_event_chord(window, x11_input.CONTROL_L, x11_input.SHIFT_L, ord("q"))
         until("host exited after Ctrl+Shift+Q", lambda: not process_alive(host_pid), 15)
         host_process.wait(timeout=10)
         until("worker exited after Quit", lambda: not process_alive(worker_pid), 15)

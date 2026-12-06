@@ -25,6 +25,8 @@ X11.XFetchName.restype = ctypes.c_int
 X11.XFetchName.argtypes = [ctypes.c_void_p, Window, ctypes.POINTER(ctypes.c_char_p)]
 X11.XFree.argtypes = [ctypes.c_void_p]
 X11.XSetInputFocus.argtypes = [ctypes.c_void_p, Window, ctypes.c_int, ctypes.c_ulong]
+X11.XGetInputFocus.restype = ctypes.c_int
+X11.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(Window), ctypes.POINTER(ctypes.c_int)]
 X11.XRaiseWindow.argtypes = [ctypes.c_void_p, Window]
 X11.XKeysymToKeycode.restype = ctypes.c_ubyte
 X11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, KeySym]
@@ -34,6 +36,20 @@ X11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
 X11.XSendEvent.restype = ctypes.c_int
 X11.XSendEvent.argtypes = [ctypes.c_void_p, Window, ctypes.c_int, ctypes.c_long,
                            ctypes.c_void_p]
+X11.XCreateSimpleWindow.restype = Window
+X11.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, Window, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_uint, ctypes.c_uint, ctypes.c_uint,
+                                    ctypes.c_ulong, ctypes.c_ulong]
+X11.XSelectInput.argtypes = [ctypes.c_void_p, Window, ctypes.c_long]
+X11.XMapWindow.argtypes = [ctypes.c_void_p, Window]
+X11.XDestroyWindow.argtypes = [ctypes.c_void_p, Window]
+X11.XGrabKeyboard.restype = ctypes.c_int
+X11.XGrabKeyboard.argtypes = [ctypes.c_void_p, Window, ctypes.c_int, ctypes.c_int,
+                              ctypes.c_int, ctypes.c_ulong]
+X11.XUngrabKeyboard.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+X11.XPending.restype = ctypes.c_int
+X11.XPending.argtypes = [ctypes.c_void_p]
+X11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 XTST.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
 
 CONTROL_L = 0xFFE3
@@ -54,8 +70,43 @@ class ClientMessage(ctypes.Structure):
     ]
 
 
+class KeyEvent(ctypes.Structure):
+    """`XKeyEvent`, used for XSendEvent when XTest injection is unavailable."""
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", Window),
+        ("root", Window),
+        ("subwindow", Window),
+        ("time", ctypes.c_ulong),
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("x_root", ctypes.c_int),
+        ("y_root", ctypes.c_int),
+        ("state", ctypes.c_uint),
+        ("keycode", ctypes.c_uint),
+        ("same_screen", ctypes.c_int),
+    ]
+
+
 class Event(ctypes.Union):
-    _fields_ = [("client", ClientMessage), ("pad", ctypes.c_long * 24)]
+    _fields_ = [("client", ClientMessage), ("key", KeyEvent), ("pad", ctypes.c_long * 24)]
+
+
+MODIFIER_MASKS = {
+    0xFFE1: 1,   # Shift_L
+    0xFFE2: 1,   # Shift_R
+    0xFFE3: 4,   # Control_L
+    0xFFE4: 4,   # Control_R
+    0xFFE7: 8,   # Meta_L
+    0xFFE8: 8,   # Meta_R
+    0xFFE9: 8,   # Alt_L
+    0xFFEA: 8,   # Alt_R
+    0xFFEB: 64,  # Super_L
+    0xFFEC: 64,  # Super_R
+}
 
 
 class Display:
@@ -64,6 +115,7 @@ class Display:
         if not self.display:
             raise RuntimeError("cannot open the X display")
         self.root = X11.XDefaultRootWindow(self.display)
+        self._xtest = None
 
     def windows(self):
         root, parent = Window(), Window()
@@ -98,11 +150,23 @@ class Display:
             time.sleep(0.05)
         return None
 
-    def focus(self, window):
-        X11.XRaiseWindow(self.display, window)
-        X11.XSetInputFocus(self.display, window, 1, 0)  # RevertToPointerRoot
-        X11.XFlush(self.display)
-        time.sleep(0.05)
+    def focus(self, window, timeout=2.0):
+        """Make `window` the input focus and wait until the server agrees."""
+        deadline = time.monotonic() + timeout
+        focused = Window()
+        revert = ctypes.c_int()
+        while True:
+            X11.XRaiseWindow(self.display, window)
+            X11.XSetInputFocus(self.display, window, 1, 0)  # RevertToPointerRoot
+            X11.XFlush(self.display)
+            X11.XGetInputFocus(self.display, ctypes.byref(focused), ctypes.byref(revert))
+            if focused.value == window:
+                time.sleep(0.1)  # let the toolkit process FocusIn before the chord
+                return
+            if time.monotonic() > deadline:
+                raise AssertionError(
+                    f"XSetInputFocus left focus on {focused.value:#x}, not {window:#x}")
+            time.sleep(0.05)
 
     def key(self, keysym, pressed):
         code = X11.XKeysymToKeycode(self.display, KeySym(keysym))
@@ -114,6 +178,76 @@ class Display:
             self.key(keysym, True)
         for keysym in reversed(keysyms):
             self.key(keysym, False)
+
+    def xtest_delivers(self):
+        """Probe XTest on a private window; some XWayland sessions drop it.
+
+        The result is cached. A grabbed, selected window receives an injected
+        key if the server still routes XTest events.
+        """
+        if self._xtest is not None:
+            return self._xtest
+        window = X11.XCreateSimpleWindow(self.display, self.root, 0, 0, 1, 1, 0, 0, 0)
+        try:
+            X11.XSelectInput(self.display, window, 1)  # KeyPressMask
+            X11.XMapWindow(self.display, window)
+            X11.XFlush(self.display)
+            if X11.XGrabKeyboard(self.display, window, 0, 1, 1, 0) != 0:
+                self._xtest = False
+                return False
+            self.key(ord("a"), True)
+            self.key(ord("a"), False)
+            time.sleep(0.2)
+            self._xtest = X11.XPending(self.display) > 0
+            event = Event()
+            while X11.XPending(self.display):
+                X11.XNextEvent(self.display, ctypes.byref(event))
+            return self._xtest
+        finally:
+            X11.XUngrabKeyboard(self.display, 0)
+            X11.XDestroyWindow(self.display, window)
+            X11.XFlush(self.display)
+
+    def send_event_chord(self, window, *keysyms):
+        """Deliver the chord as a `KeyPress`/`KeyRelease` XSendEvent.
+
+        `state` carries the modifier mask, matching what a toolkit reads from a
+        real XTest or hardware event.
+        """
+        state = 0
+        key = None
+        for keysym in keysyms:
+            mask = MODIFIER_MASKS.get(keysym)
+            if mask is None:
+                key = keysym
+            else:
+                state |= mask
+        if key is None:
+            raise ValueError("chord has no non-modifier key")
+        keycode = X11.XKeysymToKeycode(self.display, KeySym(key))
+        for kind in (2, 3):  # KeyPress, KeyRelease
+            event = Event()
+            event.key.type = kind
+            event.key.send_event = 1
+            event.key.display = self.display
+            event.key.window = window
+            event.key.root = self.root
+            event.key.state = state
+            event.key.keycode = keycode
+            event.key.same_screen = 1
+            if not X11.XSendEvent(self.display, window, 0, 0, ctypes.byref(event)):
+                raise AssertionError(f"XSendEvent refused the chord at {window:#x}")
+            X11.XFlush(self.display)
+            time.sleep(0.03)
+
+    def press(self, window, *keysyms):
+        """Send a chord through XTest, or XSendEvent when XTest is not routed."""
+        if self.xtest_delivers():
+            self.focus(window)
+            self.chord(*keysyms)
+            return "xtest"
+        self.send_event_chord(window, *keysyms)
+        return "XSendEvent"
 
     def close(self, window):
         """Deliver the window manager's close request (WM_DELETE_WINDOW)."""
