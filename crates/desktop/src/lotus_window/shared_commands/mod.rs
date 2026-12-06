@@ -15,12 +15,11 @@ pub(in crate::lotus_window) use descriptors::{GlobalCommand, SessionCommand};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 use silvestris::command::CommandRegistry;
-use silvestris::controls::ConfirmationFocus;
 use silvestris::core::command::CommandDescriptor;
 use silvestris::core::command::MenuModel;
 use silvestris::menu::PopupMenu;
 
-use super::{Panel, SessionTarget};
+use super::SessionTarget;
 use crate::lotus_window::LotusWindow;
 
 /// Key context of the main window's command scope. Silvestris adds its own
@@ -38,24 +37,6 @@ pub(super) struct SharedCommands {
     pub(super) anchor: gpui::Point<gpui::Pixels>,
     pub(super) bound: bool,
     pub(super) native_menu_state: Vec<CommandDescriptor>,
-    pub(super) confirmation: Option<PendingConfirmation>,
-}
-
-pub(super) enum ConfirmationAction {
-    Session(SessionCommand),
-    Debug {
-        panel: Panel,
-        command: Box<lotus_protocol::debug::DebugCommand>,
-        label: &'static str,
-        warning: &'static str,
-    },
-}
-
-pub(super) struct PendingConfirmation {
-    pub(super) command: ConfirmationAction,
-    pub(super) target: SessionTarget,
-    pub(super) focus: ConfirmationFocus,
-    pub(super) previous_focus: Option<gpui::FocusHandle>,
 }
 
 impl SharedCommands {
@@ -106,11 +87,6 @@ impl SharedCommands {
             anchor: gpui::Point::default(),
             bound: false,
             native_menu_state: Vec::new(),
-            confirmation: None,
         }
-    }
-
-    pub(in crate::lotus_window) fn has_confirmation(&self) -> bool {
-        self.confirmation.is_some()
     }
 }

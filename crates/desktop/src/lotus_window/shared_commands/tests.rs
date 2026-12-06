@@ -138,14 +138,14 @@ fn destructive_commands_use_a_keyboard_modal_sheet() {
     draw(cx);
     cx.update(|_, cx| {
         let state = view.read(cx);
-        assert!(state.shared_commands.confirmation.is_some());
+        assert!(state.modals.confirmation.is_some());
         assert!(state.input.held_keys().is_empty());
         assert!(!state.preferences.read(cx).values().inspector_open);
     });
     cx.simulate_keystrokes("escape");
     draw(cx);
     cx.update(|window, cx| {
-        assert!(view.read(cx).shared_commands.confirmation.is_none());
+        assert!(view.read(cx).modals.confirmation.is_none());
         assert_eq!(window.focused(cx), before);
     });
 }
@@ -490,4 +490,108 @@ fn an_open_inactive_window_follows_a_scale_change_without_writing() {
             "both windows own the same preferences entity"
         );
     });
+}
+
+/// A modal names one session at the time it opens. Moving the sidebar
+/// selection never retargets it, and a guest reset replaces the session
+/// identity it captured, so accepting afterwards cannot act on the new guest.
+#[test]
+fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epoch() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+    });
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut view = LotusWindow::test_preview(window, cx);
+        view.sessions = Arc::new(vec![session("a", 1), session("b", 1)]);
+        view.selection.select("a");
+        focus_single(&mut view, "a");
+        view.control = true;
+        view
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        let state = view.read(cx);
+        let reset = state.session_command_id(SessionCommand::Reset);
+        let registry = state.shared_commands.registry.clone();
+        assert_eq!(
+            silvestris::command::dispatch(&registry, None, &reset, window, cx),
+            Invocation::Dispatched
+        );
+    });
+    draw(cx);
+    cx.update(|_, cx| {
+        let state = view.read(cx);
+        let pending = state.modals.confirmation.as_ref().expect("pending");
+        assert_eq!(pending.target.id, "a");
+        assert_eq!(pending.target.epoch, 1);
+        view.update(cx, |view, cx| {
+            view.selection.select("b");
+            cx.notify();
+        });
+    });
+    draw(cx);
+    cx.update(|_, cx| {
+        let state = view.read(cx);
+        assert_eq!(state.selection.selected(), "b");
+        assert_eq!(
+            state.modals.confirmation.as_ref().unwrap().target.id,
+            "a",
+            "moving the selection retargeted the confirmation"
+        );
+    });
+
+    // The reset creates a new guest epoch. The sheet still resolves, but the
+    // captured target no longer matches and accepting dispatches nothing.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.sessions = Arc::new(vec![session("a", 2), session("b", 1)]);
+            cx.notify();
+        });
+    });
+    draw(cx);
+    cx.update(|_, cx| {
+        let state = view.read(cx);
+        let pending = state.modals.confirmation.as_ref().expect("still pending");
+        assert!(pending.target.resolve(&state.sessions).is_none());
+    });
+    let accept = cx.debug_bounds("sheet-accept").expect("accept button");
+    cx.simulate_click(accept.center(), Modifiers::default());
+    draw(cx);
+    cx.update(|_, cx| assert!(!view.read(cx).has_confirmation()));
+}
+
+/// The inspector opens from the toolbar button and from the Ctrl-I chord; both
+/// surfaces toggle the same persisted pane state exactly once.
+#[test]
+fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| {
+        silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+    });
+    let (view, cx) = app.add_window_view(|window, cx| {
+        let mut view = LotusWindow::test_preview(window, cx);
+        view.sessions = Arc::new(vec![session("a", 1)]);
+        view.selection.select("a");
+        focus_single(&mut view, "a");
+        view.control = true;
+        view
+    });
+    cx.simulate_resize(gpui::size(px(1280.), px(880.)));
+    draw(cx);
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).preferences.read(cx).values().inspector_open)
+    };
+    let before = open(cx);
+
+    let button = cx
+        .debug_bounds("shared-inspector")
+        .expect("Inspector button");
+    cx.simulate_click(button.center(), Modifiers::default());
+    draw(cx);
+    assert_ne!(open(cx), before, "the toolbar did not toggle the inspector");
+
+    cx.simulate_keystrokes("ctrl-i");
+    draw(cx);
+    assert_eq!(open(cx), before, "the chord did not toggle it back");
 }

@@ -514,18 +514,7 @@ mod tests {
 
     #[test]
     fn mounted_secondary_bindings_capture_and_reset_without_saving_a_card_override() {
-        let worker = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
-            || {
-                std::env::current_exe()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
-            },
-            std::path::PathBuf::from,
-        );
+        let worker = crate::mock_native_worker();
         let storage =
             std::env::temp_dir().join(format!("lotus-bind-ui-{}", SessionUuid::generate()));
         std::fs::create_dir_all(storage.join("cards/dev")).unwrap();

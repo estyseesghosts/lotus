@@ -197,18 +197,7 @@ mod tests {
 
     #[test]
     fn mounted_controls_pair_identical_pads_to_two_sessions() {
-        let worker = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
-            || {
-                std::env::current_exe()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
-            },
-            std::path::PathBuf::from,
-        );
+        let worker = crate::mock_native_worker();
         let storage =
             std::env::temp_dir().join(format!("lotus-pad-ui-{}", SessionUuid::generate()));
         std::fs::create_dir_all(&storage).unwrap();

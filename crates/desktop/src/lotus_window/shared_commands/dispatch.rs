@@ -4,13 +4,13 @@
 
 use gpui::{px, ClickEvent, Context, Window};
 use lotus_protocol::debug::DebugCommand as D;
-use silvestris::controls::ConfirmationSheet;
 use silvestris::core::command::CommandId;
 use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
 use silvestris::ActiveTheme;
 
-use super::{ConfirmationAction, GlobalCommand, PendingConfirmation, SessionCommand};
+use super::super::modal::{ConfirmationAction, PendingConfirmation};
+use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::{Command, OpenTarget};
 use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
@@ -32,7 +32,7 @@ impl LotusWindow {
         // A confirmation sheet owns the keyboard until it closes. Silvestris's
         // modal routing is not wired for this Lotus-owned confirmation yet, so
         // keep the consumer-side guard at command dispatch.
-        if self.shared_commands.confirmation.is_some() {
+        if self.modals.confirmation.is_some() {
             return;
         }
         if !command.descriptor(self, cx).enabled {
@@ -127,7 +127,7 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.shared_commands.confirmation.is_some() {
+        if self.modals.confirmation.is_some() {
             return;
         }
         if !command.descriptor(self, target).enabled {
@@ -239,7 +239,7 @@ impl LotusWindow {
     ) {
         if !self.control
             || target.resolve(&self.sessions).is_none()
-            || self.shared_commands.confirmation.is_some()
+            || self.modals.confirmation.is_some()
         {
             return;
         }
@@ -247,7 +247,7 @@ impl LotusWindow {
         let focus = ConfirmationFocus::new(cx);
         let previous_focus = window.focused(cx);
         focus.focus_cancel(window, cx);
-        self.shared_commands.confirmation = Some(PendingConfirmation {
+        self.modals.confirmation = Some(PendingConfirmation {
             command,
             target,
             focus,
@@ -255,84 +255,6 @@ impl LotusWindow {
         });
         self.shared_sources.update(cx, |_, cx| cx.notify());
         cx.notify();
-    }
-
-    pub(in crate::lotus_window) fn has_confirmation(&self) -> bool {
-        self.shared_commands.confirmation.is_some()
-    }
-
-    pub(in crate::lotus_window) fn render_confirmation(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<ConfirmationSheet> {
-        let pending = self.shared_commands.confirmation.as_ref()?;
-        let summary = pending.target.resolve(&self.sessions);
-        let name = summary
-            .map(|summary| session_tree::session_label(&summary.info))
-            .unwrap_or_else(|| pending.target.id.clone());
-        let (title, message, action) = match &pending.command {
-            ConfirmationAction::Session(SessionCommand::Reset) => (
-                format!("Reset {name}?"),
-                "The current guest restarts.",
-                "Reset",
-            ),
-            ConfirmationAction::Session(SessionCommand::Stop)
-                if summary.is_some_and(|summary| {
-                    matches!(summary.info.kind, SessionKind::Primary { .. })
-                }) =>
-            {
-                (
-                    format!("Stop {name}?"),
-                    "The session closes and its card is kept.",
-                    "Stop",
-                )
-            }
-            ConfirmationAction::Session(SessionCommand::Stop) => (
-                format!("Stop {name}?"),
-                "The session closes and its temporary card is discarded.",
-                "Stop",
-            ),
-            ConfirmationAction::Debug { label, warning, .. } => {
-                (format!("{label} on {name}?"), *warning, *label)
-            }
-            _ => return None,
-        };
-        let owner = cx.weak_entity();
-        Some(ConfirmationSheet::new(
-            title,
-            message,
-            action,
-            pending.focus.clone(),
-            move |accepted, window, cx| {
-                let _ = owner.update(cx, |view, cx| {
-                    let Some(pending) = view.shared_commands.confirmation.take() else {
-                        return;
-                    };
-                    view.shared_sources.update(cx, |_, cx| cx.notify());
-                    if let Some(focus) = pending.previous_focus {
-                        window.focus(&focus, cx);
-                    } else {
-                        window.blur(cx);
-                    }
-                    if accepted && view.control && pending.target.resolve(&view.sessions).is_some()
-                    {
-                        match pending.command {
-                            ConfirmationAction::Session(SessionCommand::Stop) => {
-                                view.send(Command::Stop(pending.target.id))
-                            }
-                            ConfirmationAction::Session(SessionCommand::Reset) => {
-                                view.send(Command::Reset(pending.target.id))
-                            }
-                            ConfirmationAction::Debug { panel, command, .. } => {
-                                view.debug_command(&Some(pending.target), panel, *command);
-                            }
-                            _ => {}
-                        }
-                    }
-                    cx.notify();
-                });
-            },
-        ))
     }
 
     pub(in crate::lotus_window) fn clear_popup_commands(&mut self, cx: &mut Context<Self>) {

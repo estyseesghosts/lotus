@@ -10,26 +10,8 @@ use lotus_desktop::desktop_controller::{Command, DebugStatus, DesktopController,
 use lotus_protocol::envelope::SessionUuid;
 use lotus_session::supervisor::{HostConfig, SessionKind};
 
-fn mock_worker() -> PathBuf {
-    // target/<profile>/deps/<test>.exe -> target/<profile>/lotus-mock-native.exe
-    let path = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
-        || {
-            std::env::current_exe()
-                .expect("test executable")
-                .parent()
-                .and_then(std::path::Path::parent)
-                .expect("profile directory")
-                .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
-        },
-        PathBuf::from,
-    );
-    assert!(
-        path.is_file(),
-        "{} missing: run `cargo build -p lotus-session` or set LOTUS_MOCK_NATIVE",
-        path.display()
-    );
-    path
-}
+mod common;
+use common::mock_worker;
 
 fn wait(controller: &DesktopController, what: &str, predicate: impl Fn(&Update) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);

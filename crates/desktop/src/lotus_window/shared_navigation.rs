@@ -677,18 +677,7 @@ mod tests {
         use lotus_session::telemetry::Actor;
         use std::time::Instant;
 
-        let worker = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
-            || {
-                std::env::current_exe()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
-            },
-            std::path::PathBuf::from,
-        );
+        let worker = crate::mock_native_worker();
         let directory =
             std::env::temp_dir().join(format!("lotus-drag-{}", SessionUuid::generate()));
         std::fs::create_dir_all(&directory).unwrap();

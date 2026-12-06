@@ -43,3 +43,24 @@ pub mod local_mcp;
 pub mod local_socket;
 pub mod navigation;
 pub mod workspace_bridge;
+
+/// Path to the mock worker the CI bootstrap builds. The toolchain may place a
+/// unit-test executable under `target/debug/build/.../out`, so falling back to
+/// the workspace profile directory is required as well as `LOTUS_MOCK_NATIVE`.
+#[cfg(test)]
+pub(crate) fn mock_native_worker() -> std::path::PathBuf {
+    let name = format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX);
+    if let Some(value) = std::env::var_os("LOTUS_MOCK_NATIVE") {
+        return std::path::PathBuf::from(value);
+    }
+    let beside = std::env::current_exe().ok().and_then(|exe| {
+        exe.parent()
+            .and_then(std::path::Path::parent)
+            .map(|dir| dir.join(&name))
+    });
+    beside.filter(|path| path.is_file()).unwrap_or_else(|| {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/debug")
+            .join(name)
+    })
+}

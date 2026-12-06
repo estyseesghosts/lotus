@@ -3,7 +3,7 @@
 //! `inputs.jsonl`) and the scripted controller backend. Found like
 //! `responsive_controller.rs`: next to the profile directory or at `LOTUS_MOCK_NATIVE`.
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,25 +17,8 @@ use lotus_session::native_session::InputState;
 use lotus_session::supervisor::{HostConfig, SessionKind, SettingsTarget, Supervisor};
 use lotus_session::telemetry::Actor;
 
-fn mock_worker() -> PathBuf {
-    let path = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
-        || {
-            std::env::current_exe()
-                .expect("test executable")
-                .parent()
-                .and_then(Path::parent)
-                .expect("profile directory")
-                .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
-        },
-        PathBuf::from,
-    );
-    assert!(
-        path.is_file(),
-        "{} missing: run `cargo build -p lotus-session` or set LOTUS_MOCK_NATIVE",
-        path.display()
-    );
-    path
-}
+mod common;
+use common::mock_worker;
 
 /// Buttons and circle pad of every input the worker accepted.
 fn inputs(root: &Path) -> Vec<(u64, serde_json::Value)> {
@@ -959,6 +942,62 @@ fn keyboard_follows_the_focused_session_through_a_reorder() {
         !buttons(&root(b))[before_b..].contains(&u64::from(bits::A)),
         "the key reached B"
     );
+
+    runtime.block_on(host.close());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A key held while keyboard focus moves must be released to the worker that
+/// accepted the press, and the new target stays neutral until a fresh press.
+/// The trace shows both halves: A returns to zero, B never reports the key.
+#[test]
+fn moving_keyboard_focus_releases_the_key_to_the_worker_that_received_it() {
+    let base = std::env::temp_dir().join(format!("lotus-route-move-{}", SessionUuid::generate()));
+    std::fs::create_dir_all(&base).expect("base");
+    let content = base.join("demo.3dsx");
+    std::fs::write(&content, b"3DSX").expect("content");
+    let mut config = HostConfig::new(mock_worker(), base.join("store"));
+    config.allow_control = true;
+    config.assets = BTreeMap::from([("demo".into(), content)]);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let host = Arc::new(Supervisor::new(config).expect("host"));
+    let ids: Vec<String> = (0..2)
+        .map(|_| {
+            runtime.block_on(async {
+                let info = host
+                    .create(
+                        SessionKind::Secondary { parent: None },
+                        Some("demo"),
+                        Actor::Host,
+                    )
+                    .await
+                    .expect("create");
+                host.run(&info.id, Actor::Host).await.expect("run");
+                info.id
+            })
+        })
+        .collect();
+    let (a, b) = (ids[0].as_str(), ids[1].as_str());
+    let store = base.join("store").canonicalize().expect("store");
+    let root = |id: &str| store.join("scratch").join(id);
+    let routing = InputRouting::new(host.clone());
+
+    routing.keyboard_keys(Some(a), ["z".to_string()].into());
+    until("Z presses A", || {
+        buttons(&root(a)).last() == Some(&u64::from(bits::A))
+    });
+    // Focus moves while Z is still down. The press must not follow it, and A
+    // must see the release.
+    routing.keyboard_keys(Some(b), ["z".to_string()].into());
+    until("A released", || buttons(&root(a)).last() == Some(&0));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !buttons(&root(b))
+            .iter()
+            .any(|state| state & u64::from(bits::A) != 0),
+        "the held key followed the keyboard target into B"
+    );
+    routing.keyboard_keys(Some(b), Default::default());
 
     runtime.block_on(host.close());
     let _ = std::fs::remove_dir_all(&base);

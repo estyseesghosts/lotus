@@ -4,7 +4,7 @@
 //! The recording operations are the ones the desktop Record Test window and MCP
 //! `lotus_record_test` both call (`lotus_mcp::server::record_test_operation`).
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,25 +17,8 @@ use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
 use lotus_session::telemetry::Actor;
 use lotus_session::test_recording::{InputSource, TestRecording};
 
-fn mock_worker() -> PathBuf {
-    let path = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
-        || {
-            std::env::current_exe()
-                .expect("test executable")
-                .parent()
-                .and_then(Path::parent)
-                .expect("profile directory")
-                .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
-        },
-        PathBuf::from,
-    );
-    assert!(
-        path.is_file(),
-        "{} missing: run `cargo build -p lotus-session` or set LOTUS_MOCK_NATIVE",
-        path.display()
-    );
-    path
-}
+mod common;
+use common::mock_worker;
 
 /// Buttons of every input the mock worker accepted.
 fn buttons(root: &Path) -> Vec<u64> {
