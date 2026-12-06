@@ -15,6 +15,7 @@ cached and revocable.
 | 4.4/4.5 shared lifecycle | `eecc726` |
 | Linux and launch-mode acceptance | `36b11d2` |
 | X11 gesture acceptance | `977a297`, XTest fallback `b982b54` |
+| AppImage packaging gate | `ea740f1` |
 | Silvestris target | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
 | Rust | `1.100.0` (`0ef1bc3`) |
 | Desktop features | default `wgi`, `silvestris-ui`; the `xinput` no-Silvestris build also checks |
@@ -105,6 +106,18 @@ considered live. See [23](23-local-mcp.md).
   SharedDesktop activated then replaced after a kill, MCP stayed isolated, no
   file was written in the package, and a moved directory with a space in its
   path started.
+- The real artifact was assembled: `scripts/build-azahar.sh` built AZAHAR at
+  `7b45415d…` and CITnLO at `64883d29…`; `scripts/package-linux.py` produced
+  `LOTUS-v0.1.4-linux-x86_64.AppImage` (59,177,464 bytes, sha256
+  `47bd3b0f…`) with appimagetool 1.9.1 and type2-runtime 20251108, both
+  hash-matched to the script pins. `tests/test_appimage.py` passed on it:
+  manifest and per-file hashes, worker pins and identities, library closure,
+  the AppRun Desktop window, `ctr-cli --help`, MCP `initialize`, both workers'
+  `--self-test` and native protocol runs, a moved path with spaces, an isolated
+  `HOME`, and no writes outside the data directory, CWD or extraction.
+  The build host was Fedora 45 (glibc 2.44), so the manifest records
+  `minimum_glibc` 2.44 rather than the documented Ubuntu 24.04 baseline of
+  2.39.
 - `tests/test_host_ownership.py` passed with concurrent starts (four processes,
   one owner), a failed startup, an alias of the root, capture survival and
   reacquisition.
@@ -130,6 +143,8 @@ considered live. See [23](23-local-mcp.md).
 
 Evidence: [acceptance log](silvestris-0.2.1/evidence/shared-host/linux-acceptance.log),
 [X11 gestures](silvestris-0.2.1/evidence/shared-host/linux-gestures.log),
+[AppImage](silvestris-0.2.1/evidence/shared-host/appimage.log),
+[AppImage manifest](silvestris-0.2.1/evidence/shared-host/appimage-release-manifest.json),
 [Windows cross-check](silvestris-0.2.1/evidence/shared-host/windows-check.log),
 [state document](silvestris-0.2.1/evidence/shared-host/host-state.json),
 [backend launch](silvestris-0.2.1/evidence/shared-host/backend-launch.log),
@@ -159,8 +174,8 @@ must run that test and `test_appimage.py` on Windows and Linux.
   XWayland session, so the recorded gesture used window-directed key events
   rather than the server's input device path.
 - The Windows build is cross-compiled, not run: pipe permissions, detached
-  spawn, close and activation behavior are unexecuted here.
-- The AppImage *artifact* was not built: `package-linux.py` requires native
-  AZAHAR and CITnLO worker build directories, and no Linux worker build exists
-  in this checkout. Its AppDir layout, AppRun modes and moved-directory behavior
-  were run directly through `test_packaged_appdir.py`.
+  spawn, close and activation behavior are unexecuted here. Phase 5 requires a
+  Windows host or VM for `tests/test_shared_desktop_mcp.py`.
+- The accepted AppImage was built on Fedora 45 against glibc 2.44, not on the
+  documented Ubuntu 24.04 release baseline (glibc 2.39); the manifest records
+  the higher floor. Release publication still needs the baseline build.

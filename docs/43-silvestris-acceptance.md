@@ -90,13 +90,13 @@ For the Linux AppImage gate, the two pinned packaging tools were downloaded
 and hash-verified against `scripts/package-linux.py::TOOLS`:
 `appimagetool-x86_64.AppImage` sha256 `ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0`
 and `runtime-x86_64` sha256 `2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d`.
-Assembly itself is blocked here: `package-linux.py` requires two native
-`ctr-worker` builds whose manifests match the exact Azahar integration
-(`7b45415d…`) and experimental (`64883d29…`) pins, and no Linux worker build
-exists in this checkout (the only prebuilt worker is a Windows CITnLO build
-from an older commit). Building those C++ backends requires the full native
-toolchain and clean pinned sources, which is outside this environment. macOS
-native caption behaviour likewise cannot be exercised on this Windows host.
+Assembly itself was blocked on this Windows host: `package-linux.py` requires
+two native `ctr-worker` builds whose manifests match the exact Azahar
+integration (`7b45415d…`) and experimental (`64883d29…`) pins, and no Linux
+worker build existed in this checkout (the only prebuilt worker was a Windows
+CITnLO build from an older commit). Phase 4 later built both backends on the
+Linux host and assembled the AppImage. macOS native caption behaviour likewise
+could not be exercised on this Windows host.
 
 The Windows package gate was attempted end to end. A release build of
 `lotus-desktop`, `lotus-mcp` and `ctr-cli` succeeded, metadata was generated
@@ -108,15 +108,19 @@ documents and only system DLL imports. This gate exposed a real regression
 from the migration: `package_silvestris.py` still required all ten Lotus
 `prefs/*.svg` files inside the executable even though generic settings
 categories now use upstream artwork. The check now requires only the assets
-the portable build still embeds (`lotus.png`, `sessions.svg`, `debugging.svg`)
-and keeps the remaining SVGs for the rollback renderer.
+the portable build still embeds (`sessions.svg`, `debugging.svg`); `lotus.png`
+remains the AppDir icon and a rollback-renderer asset. The shared-shell
+migration later made the legacy render path dead in a `silvestris-ui` build, so
+`lotus.png` is not embedded there; phase 4 corrected that assertion in
+`ea740f1`.
 
-Full portable assembly is blocked by native prerequisites: `assemble` requires
-`ctr-worker` builds whose manifests match the exact Azahar integration
-(`7b45415d…`) and experimental (`64883d29…`) commits. The only prebuilt native
-worker in this checkout is a Windows CITnLO build from `a3994c1d…`, which the
-script correctly rejects; clean builds of both backends are documented as a
-35–45 minute native step and are outside this Rust migration environment.
+Full portable assembly was blocked at phase 3 by native prerequisites:
+`assemble` requires `ctr-worker` builds whose manifests match the exact Azahar
+integration (`7b45415d…`) and experimental (`64883d29…`) commits, and this
+checkout had no Linux worker build. Phase 4 built both pinned workers on the
+Linux host and assembled and accepted the real AppImage; see
+[51](51-silvestris-0.2.1-shared-host-and-assets.md) and
+[the AppImage evidence](silvestris-0.2.1/evidence/shared-host/appimage.log).
 The source archive is generated from the clean checkout by
 `scripts/archive-source.py` and was verified to contain the pinned fonts and
 notices.

@@ -3,7 +3,7 @@
   "platform": "linux",
   "kernel": "Linux 7.3.6-300.fc45.x86_64",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
-  "lotus_tip": "e1b27ed",
+  "lotus_tip": "ea740f1",
   "silvestris_pin": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
   "desktop_features": [
     "wgi",
@@ -59,6 +59,36 @@
     "fixes": {
       "build_profile_paths": "7a8fd54 keeps output/elf/map/sources relative; the resolver had made them absolute and build::validate refused startup"
     }
+  },
+  "appimage": {
+    "artifact": "LOTUS-v0.1.4-linux-x86_64.AppImage",
+    "bytes": 59177464,
+    "sha256": "47bd3b0f93954f8287324a579862bd82e1de401e0fb8c39b66645f433ad007db",
+    "source": "4d78d0c4c5171f28af659b57eaaed604afddd99b",
+    "workers": {
+      "azahar": "7b45415de5b95c8fd4f7f1835f5d8a1f98b70a65 (integration)",
+      "citnlo": "64883d2940e01a4fc0a636274511dd6239598616 (experimental)"
+    },
+    "packaging_tools": {
+      "appimagetool": "1.9.1 sha256 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
+      "runtime": "20251108 sha256 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    },
+    "minimum_glibc": "2.44 (Fedora 45 local build; documented release baseline is 2.39 on Ubuntu 24.04)",
+    "command": "python3 tests/test_appimage.py build/appimage/LOTUS-v0.1.4-linux-x86_64.AppImage",
+    "result": "passed",
+    "checks": [
+      "name, checksum file and executable bit",
+      "extracted release-manifest version/target and every file sha256",
+      "both worker source pins and backend identities",
+      "worker build manifests and executable permissions",
+      "no unresolved shared libraries for every bundled binary",
+      "AppRun SharedDesktop opens the LOTUS window on X11",
+      "ctr-cli --help and MCP initialize through AppRun",
+      "both real workers pass --self-test and the native protocol test",
+      "moved AppImage path with spaces, foreign CWD and isolated HOME",
+      "no writes outside the data directory, CWD, extraction and worker scratch"
+    ],
+    "packaging_fixes": "ea740f1 stopped requiring the non-embedded lotus.png and checks the four staged font families instead of a fixed count"
   },
   "unit_tests": {
     "lotus-desktop --lib": "192 passed, 0 failed, 1 ignored",
@@ -120,7 +150,7 @@
     "raising the minimized X11 window after _NET_ACTIVE_WINDOW (the mutter XWayland session kept it Iconic; request consumption was asserted)",
     "XTest input-device routing (this XWayland session accepted the requests but delivered no events; window-directed key events were used instead)",
     "Wayland focus grant (compositor may refuse activation without a recent input event)",
-    "real AppImage assembly (package-linux.py needs native AZAHAR and CITnLO worker builds absent from this checkout)"
+    "the AppImage release baseline (built and accepted on Fedora 45 glibc 2.44; the documented Ubuntu 24.04/glibc 2.39 build was not reproduced)"
   ],
   "assets": {
     "crate_tests": [

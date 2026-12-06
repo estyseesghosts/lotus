@@ -1,0 +1,19 @@
+# Linux 7.3.6-300.fc45.x86_64 (glibc 2.44), rustc 1.100.0 (Fedora)
+# Native workers built from the pinned fork with scripts/build-azahar.sh:
+#   AZAHAR integration 7b45415de5b95c8fd4f7f1835f5d8a1f98b70a65
+#   CITnLO experimental 64883d2940e01a4fc0a636274511dd6239598616
+# Packaging tools downloaded and hash-verified against scripts/package-linux.py::TOOLS:
+#   appimagetool 1.9.1 sha256 ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+#   type2-runtime 20251108 sha256 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+# command:
+#   cargo build --release -p lotus-desktop -p lotus-mcp -p lotus-cli
+#   cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu > build/metadata.json
+#   python3 scripts/package-linux.py --rust target/release --metadata build/metadata.json \
+#     --azahar <integration-build> --citnlo <experimental-build> --azahar-source <pinned-fork> \
+#     --version 0.1.4 --output build/appimage --appimagetool <tool> --runtime <runtime>
+# artifact: LOTUS-v0.1.4-linux-x86_64.AppImage
+# sha256 47bd3b0f93954f8287324a579862bd82e1de401e0fb8c39b66645f433ad007db
+# source 4d78d0c4c5171f28af659b57eaaed604afddd99b, minimum glibc 2.44 (Fedora 45 local build)
+# command:
+#   PATH=<xwininfo-root>/usr/bin:$PATH python3 tests/test_appimage.py build/appimage/LOTUS-v0.1.4-linux-x86_64.AppImage
+AppImage acceptance (LOTUS-v0.1.4-linux-x86_64.AppImage): passed
