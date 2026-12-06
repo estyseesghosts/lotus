@@ -1,0 +1,6 @@
+$ python3 tests/test_installed_launch.py target/debug/lotus-desktop target/debug/lotus-mock-native <dir>
+Installed launch and configuration resolution: passed
+$ python3 tests/test_packaged_appdir.py target/debug/lotus-desktop target/debug/lotus-mcp target/debug/lotus-mock-native <dir>
+Packaged AppDir lifecycle: passed
+$ python3 tests/test_host_ownership.py target/debug/lotus-mcp target/debug/lotus-mock-native <dir>
+Storage ownership: refused second host, lotus://artifact/0400000000000000483b9a533b98ee18 intact at pid 1205267, reacquired after kill: passed

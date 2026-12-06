@@ -3,9 +3,12 @@
   "platform": "linux",
   "kernel": "Linux 7.3.6-300.fc45.x86_64",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
-  "lotus_tip": "36b11d28c7343869208713c9dbb9707c222b1b9b",
+  "lotus_tip": "b9d9f2d",
   "silvestris_pin": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
-  "desktop_features": ["wgi", "silvestris-ui"],
+  "desktop_features": [
+    "wgi",
+    "silvestris-ui"
+  ],
   "acceptance": {
     "command": "python3 tests/test_shared_desktop_linux.py target/debug/lotus-desktop target/debug/lotus-mock-native <dir>",
     "result": "passed",
@@ -24,9 +27,34 @@
       "a root owned by an isolated --mcp-stdio host is refused as busy in under 15 s"
     ]
   },
+  "ownership": {
+    "command": "python3 tests/test_host_ownership.py target/debug/lotus-mcp target/debug/lotus-mock-native <dir>",
+    "result": "passed",
+    "checks": [
+      "a missing worker fails startup without poisoning the root",
+      "four concurrent starts leave exactly one owner and three non-zero exits",
+      "an alias spelling of the root is refused before clearing the live artifact",
+      "the live capture and MCP resource remain readable",
+      "the root is reacquired after the owner is killed"
+    ]
+  },
+  "installed_and_packaged": {
+    "command": "python3 tests/test_installed_launch.py ...; python3 tests/test_packaged_appdir.py ...",
+    "result": "both passed",
+    "checks": [
+      "first direct start creates <data>/<backend>/host.json once; later starts do not rewrite it",
+      "citnlo and azahar have distinct documents, workers and session roots",
+      "moving the package re-resolves the bundled worker without rewriting host.json",
+      "a package without runtimes names the missing runtimes path and the reinstall remedy",
+      "malformed and unknown-field documents are refused intact",
+      "the AppDir AppRun Desktop starts the host, WindowedMCP bridges to its PID, SharedDesktop activates or replaces it",
+      "AppRun MCP runs isolated on its own data directory and answers initialize",
+      "no files are written inside the AppDir; a moved AppDir with a space in the path starts"
+    ]
+  },
   "unit_tests": {
     "lotus-desktop --lib": "192 passed, 0 failed, 1 ignored",
-    "lotus-session --lib": "100 passed, 0 failed",
+    "lotus-session --lib": "103 passed, 0 failed",
     "shared_host": [
       "state round trip, dead owner is not live",
       "a zombie process is not live",
@@ -47,5 +75,18 @@
     "Windows shared-host acceptance (no Windows target or toolchain in this environment)",
     "Linux explicit Quit by keyboard (no xdotool in this environment)",
     "Wayland focus grant (compositor may refuse activation without a recent input event)"
-  ]
+  ],
+  "assets": {
+    "crate_tests": [
+      "concurrent approvals all survive one writer",
+      "revocation is durable and re-adding restores the same handle",
+      "a newer or unknown approval document is refused intact"
+    ],
+    "supervisor_tests": [
+      "local approvals are durable across hosts and revocable",
+      "content directory and failed approval are reported",
+      "a late-created directory is listed and becomes available",
+      "listing is cached and refresh picks up directory changes"
+    ]
+  }
 }

@@ -75,10 +75,23 @@ considered live. See [23](23-local-mcp.md).
   and the next launch rebound it and became ready; an isolated `--mcp-stdio`
   owner was refused as busy in under 15 s with no host spawned.
 - `lotus-desktop --lib`: 192 passed, 0 failed, 1 ignored (with
-  `LOTUS_MOCK_NATIVE`). `lotus-session --lib`: 100 passed.
+  `LOTUS_MOCK_NATIVE`). `lotus-session --lib`: 103 passed, including concurrent
+  approvals through one writer, durable revocation/re-add and intact refusal of
+  unknown or newer approval documents.
 - `tests/shared_desktop_lifecycle.py` holds the platform-neutral lifecycle
   assertions both acceptance tests call; window inspection and process control
   stay in the platform tests.
+- `tests/test_installed_launch.py` passed: first-run document creation, no
+  rewrite on later starts, per-backend isolation, moved-installation worker
+  re-resolution, and intact refusal of malformed and unknown-field documents.
+- `tests/test_packaged_appdir.py` passed for the AppImage layout run as an
+  unpacked AppDir: AppRun Desktop hosted, WindowedMCP bridged to the same PID,
+  SharedDesktop activated then replaced after a kill, MCP stayed isolated, no
+  file was written in the package, and a moved directory with a space in its
+  path started.
+- `tests/test_host_ownership.py` passed with concurrent starts (four processes,
+  one owner), a failed startup, an alias of the root, capture survival and
+  reacquisition.
 - X11-only (`WAYLAND_DISPLAY` unset) and Wayland-only (`DISPLAY` unset) hosts
   both reached `ready`.
 - `cargo check` for the default and `--no-default-features --features xinput`
@@ -88,6 +101,7 @@ considered live. See [23](23-local-mcp.md).
 Evidence: [acceptance log](silvestris-0.2.1/evidence/shared-host/linux-acceptance.log),
 [state document](silvestris-0.2.1/evidence/shared-host/host-state.json),
 [backend launch](silvestris-0.2.1/evidence/shared-host/backend-launch.log),
+[installed and packaged](silvestris-0.2.1/evidence/shared-host/installed-and-packaged.log),
 [report](silvestris-0.2.1/evidence/shared-host/report.json).
 
 **Source inspected, not executed here:** Windows. No Windows target or toolchain
@@ -107,3 +121,6 @@ Windows and Linux.
 - Wayland focus is requested through `xdg_activation`; the compositor may refuse
   without a recent input event. The test records visibility, not focus claims.
 - The Windows named-pipe and detached-spawn code has not been compiled here.
+- The AppImage *artifact* was not built (`test_appimage.py`); its AppDir layout,
+  AppRun modes and moved-directory behavior were run directly through
+  `test_packaged_appdir.py`.
