@@ -171,14 +171,20 @@ fn prepare_host(config: &HostConfig) -> (std::path::PathBuf, RequestPolicy, Host
     loop {
         if let Some(document) = shared_host::live_state(&root) {
             match shared_host::check_compatible(&document, &policy, &root) {
-                Ok(()) => activate_and_exit(&root),
+                Ok(()) => {
+                    if endpoint.probe() {
+                        activate_and_exit(&root);
+                    }
+                    // A recycled PID can name a process that never served this root.
+                    // Fall through to the ownership test instead of activating nothing.
+                }
                 Err(Blocked::Starting) => {
                     // A live host is still creating its controller and window.
                     shared_host::await_ready(&root, &policy).unwrap_or_else(|error| {
                         eprintln!("LOTUS: {error}");
                         std::process::exit(1);
                     });
-                    activate_and_exit(&root);
+                    continue;
                 }
                 Err(Blocked::Quitting) => {
                     // The previous host is stopping; wait for it to release the root.

@@ -79,6 +79,12 @@ impl Endpoint {
         &self.root
     }
 
+    /// Whether a live host currently accepts on this endpoint.
+    #[must_use]
+    pub fn probe(&self) -> bool {
+        self.connect().ok().flatten().is_some()
+    }
+
     fn connect(&self) -> io::Result<Option<NamedPipeClient>> {
         match ClientOptions::new().open(&self.name) {
             Ok(pipe) => Ok(Some(pipe)),

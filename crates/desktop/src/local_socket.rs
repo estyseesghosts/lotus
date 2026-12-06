@@ -58,6 +58,14 @@ impl Endpoint {
         runtime_directory().join(format!("{}-{}.sock", self.name, shared_host::state_uid()))
     }
 
+    /// Whether a live host currently accepts on this endpoint. A recorded state is not
+    /// proof by itself: a recycled PID can leave a document naming a process that never
+    /// served this root.
+    #[must_use]
+    pub fn probe(&self) -> bool {
+        std::os::unix::net::UnixStream::connect(self.socket_path()).is_ok()
+    }
+
     /// Bind the per-user socket. A stale path may only be removed by a process that owns
     /// the root, because the ownership lock proves no live host can be using it.
     pub fn listen(&self, first: bool) -> io::Result<UnixListener> {
