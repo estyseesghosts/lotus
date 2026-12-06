@@ -125,13 +125,42 @@ def main():
         processes.clear()
 
         # An explicit document is authoritative: a custom worker outside the package is
-        # kept, explicit deny survives, and neither is rewritten by configure-only.
+        # kept, explicit deny survives, and every durable policy field is preserved.
         custom_worker = output / "custom-worker"
         shutil.copy2(worker, custom_worker)
         custom_worker.chmod(0o755)
+        asset = output / "fixture.3dsx"
+        asset.write_bytes(b"3DSX")
+        asset_dir = output / "approved-assets"
+        asset_dir.mkdir()
+        (asset_dir / "dir.3dsx").write_bytes(b"3DSX")
+        scenario = output / "scenario.json"
+        scenario.write_text("{}", encoding="utf-8")
+        sources = output / "sources"
+        sources.mkdir()
+        build_root = output / "project"
+        build_root.mkdir()
         custom = output / "custom.json"
-        custom_document = dict(document, worker=str(custom_worker), allow_control=False,
-                               profile={"graphics_api": 0})
+        custom_document = dict(
+            document, worker=str(custom_worker), allow_control=False,
+            profile={"graphics_api": 0},
+            assets={"homebrew": str(asset)},
+            asset_directories={"approved": str(asset_dir)},
+            scenarios={"demo": str(scenario)},
+            source_roots={"src": {"path": str(sources)}},
+            build_profiles={"demo": {
+                "root": str(build_root),
+                "tool": {"kind": "make", "program": shutil.which("make") or "/bin/sh",
+                         "targets": ["all"]},
+                "output": "demo.3dsx",
+            }},
+            max_sessions=3,
+            workers={"alt": str(custom_worker)},
+            prefer_vulkan=False,
+            shader_seed=True,
+            artifacts={"max_count": 7, "max_bytes": 1048576, "lease_seconds": 5},
+            policy={"workload": "batch", "snapshot_slots": 1},
+        )
         custom.write_text(json.dumps(custom_document), encoding="utf-8")
         before_custom = custom.read_bytes()
         assert configure(moved_exe, data, "CITnLO", env) == config
@@ -149,6 +178,10 @@ def main():
         policy = state(custom_storage)["policy"]
         assert policy["worker"] == str(custom_worker), policy
         assert policy["allow_control"] is False, policy
+        assert policy["backend"] == "custom", policy
+        assert policy["assets"] == {"homebrew": str(asset)}, policy
+        assert policy["asset_directories"] == {"approved": str(asset_dir)}, policy
+        assert policy["scenarios"] == {"demo": str(scenario)}, policy
         assert custom.read_bytes() == before_custom, "explicit configuration was rewritten"
         host.kill()
         host.wait(timeout=10)
