@@ -529,7 +529,11 @@ pub struct Supervisor {
     workspace_available: AtomicBool,
     /// Host-lifetime ownership of the canonical storage root. Held until this host, and with
     /// it every session, is gone; stores and worker roots are only touched after it is taken.
-    ownership: crate::root_lock::HostLock,
+    /// [`Supervisor::close`] drops it, so a restarted host may open the same root while the
+    /// closing frontend still holds this value.
+    ownership: Mutex<Option<crate::root_lock::HostLock>>,
+    /// The lock path, kept for [`Supervisor::ownership_path`] after the guard is released.
+    ownership_path: PathBuf,
 }
 
 impl Supervisor {
@@ -587,6 +591,7 @@ impl Supervisor {
             Some(ownership) => ownership,
             None => crate::root_lock::HostLock::acquire(&config.storage_root)?,
         };
+        let ownership_path = ownership.path().to_path_buf();
         for (name, profile) in &mut config.build_profiles {
             *profile = crate::build::validate(name, profile)?;
             if let Some(sources) = &profile.sources {
@@ -639,14 +644,15 @@ impl Supervisor {
             workspace_available: AtomicBool::new(false),
             settings_edits: tokio::sync::Mutex::new(()),
             settings_revision: AtomicU64::new(0),
-            ownership,
+            ownership: Mutex::new(Some(ownership)),
+            ownership_path,
         })
     }
 
-    /// Path of the root-ownership lock this host holds.
+    /// Path of the root-ownership lock this host held or holds.
     #[must_use]
     pub fn ownership_path(&self) -> &Path {
-        self.ownership.path()
+        &self.ownership_path
     }
 
     #[must_use]
@@ -1936,6 +1942,9 @@ impl Supervisor {
             ));
         }
         self.builds.close().await;
+        // Sessions and builds are gone; release the root now so a restarted host can claim
+        // it while the closing frontend still holds this value.
+        drop(lock(&self.ownership).take());
         outcomes
     }
 
@@ -2749,6 +2758,20 @@ mod tests {
         );
         drop(first);
         let _reacquired = Supervisor::new(config).expect("released on drop");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn close_releases_the_root_before_the_host_value_drops() {
+        let base =
+            std::env::temp_dir().join(format!("lotus-host-close-{}", SessionUuid::generate()));
+        let store = base.join("store");
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
+        let host = Arc::new(Supervisor::new(config.clone()).expect("first host"));
+        host.close().await;
+        let restarted = Supervisor::new(config).expect("close released the root");
+        drop(restarted);
+        drop(host);
         let _ = fs::remove_dir_all(base);
     }
 
