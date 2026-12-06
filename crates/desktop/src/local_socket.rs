@@ -21,6 +21,9 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::shared_host::{self, RequestPolicy};
 
+/// Matches the Windows transport's bound on concurrent bridges.
+const MAX_CLIENTS: usize = 64;
+
 #[derive(Debug, Clone)]
 pub struct Endpoint {
     root: PathBuf,
@@ -95,6 +98,9 @@ impl Endpoint {
     ) -> io::Result<()> {
         let mut clients = tokio::task::JoinSet::new();
         loop {
+            while clients.len() >= MAX_CLIENTS {
+                clients.join_next().await;
+            }
             let (stream, _) = listener.accept().await?;
             // The directory and mode already restrict access; refuse a peer the kernel
             // reports as another user rather than trusting the path alone.
