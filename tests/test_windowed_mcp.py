@@ -136,6 +136,14 @@ def main():
                 if len(ids) == 2 and not workspace_state["resolved"]:
                     return False
                 return all(tile["preview"] and tile["preview"]["epoch"] == tile["summary_epoch"]
+                           # The paint record must describe the committed layout,
+                           # a real element rectangle and the screens it drew.
+                           and tile.get("committed_layout_revision") == revision
+                           and tile.get("observed_epoch") == tile["summary_epoch"]
+                           and tile.get("painted") == [True, True]
+                           and tile.get("painted_screens") in ("stacked", "side_by_side")
+                           and (tile.get("measured") or {}).get("width", 0) > 0
+                           and (tile.get("measured") or {}).get("height", 0) > 0
                            and (after is None or (
                                tile["preview"]["worker_sequence"] >
                                after[tile["session"]]["preview"]["worker_sequence"]

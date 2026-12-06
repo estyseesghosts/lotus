@@ -3226,6 +3226,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "silvestris",
+ "silvestris-tiling-model",
  "tokio",
  "tracing",
  "windows 0.62.2",

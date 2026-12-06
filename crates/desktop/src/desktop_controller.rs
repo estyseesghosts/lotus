@@ -195,6 +195,37 @@ pub struct Preview {
     pub frames: Vec<Frame>,
 }
 
+/// A refused `WorkspaceAt`, reported so the bridge can drop its pending
+/// proposal and restore the acknowledged projection. The sequence lets the
+/// window ignore the same failure on later polls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceRejection {
+    pub sequence: u64,
+    pub message: String,
+}
+
+/// What the mounted workspace reports as actually drawn. Until the first
+/// measured layout, previews follow the committed logical workspace so the
+/// first capture does not wait for a frame. `generation` changes whenever the
+/// set changes, so a late worker reply can be matched to its request.
+#[derive(Debug, Clone, Default)]
+struct VisibleSet {
+    sessions: Vec<String>,
+    generation: u64,
+    measured: bool,
+}
+
+impl VisibleSet {
+    fn update(&mut self, sessions: Vec<String>) {
+        if self.measured && self.sessions == sessions {
+            return;
+        }
+        self.sessions = sessions;
+        self.generation += 1;
+        self.measured = true;
+    }
+}
+
 #[derive(Debug)]
 pub struct DebugImage {
     pub target: SessionTarget,
@@ -284,6 +315,9 @@ pub struct Update {
     /// once that session leaves the split, stops or the split ends (lotus#71).
     pub inspect_tile: Option<String>,
     pub workspace: lotus_session::workspace::Snapshot,
+    /// The most recent refused workspace transaction, if the window has not
+    /// restored its projection yet.
+    pub workspace_rejection: Option<WorkspaceRejection>,
     /// Newest preview of each session the workspace shows, replaced whole per session.
     /// Sessions no longer shown are removed. Independent per session (lotus#65).
     pub previews: BTreeMap<String, Preview>,
@@ -368,6 +402,7 @@ pub struct DesktopController {
     /// Window-side counters, published as `frontend_metrics.ui` (lotus#74).
     pub ui: Arc<UiMetrics>,
     preview_visible: Arc<AtomicBool>,
+    visible: Arc<Mutex<VisibleSet>>,
     routing: Arc<InputRouting>,
     host: Arc<Supervisor>,
     gdb: Arc<lotus_gdb::Manager>,
@@ -475,6 +510,7 @@ impl DesktopController {
         let presence = Arc::new(Presence::start());
         let ui = Arc::new(UiMetrics::default());
         let preview_visible = Arc::new(AtomicBool::new(true));
+        let visible = Arc::new(Mutex::new(VisibleSet::default()));
         let routing = InputRouting::new(host.clone());
         let controllers = Controllers::start(routing.clone(), shutdown.clone());
         let gdb = Arc::new(lotus_gdb::Manager::with_runtime(
@@ -505,6 +541,7 @@ impl DesktopController {
             in_flight: Arc::default(),
             preview_sequence: Arc::default(),
             preview_visible: preview_visible.clone(),
+            visible: visible.clone(),
             metrics: Arc::default(),
         };
         let thread = std::thread::Builder::new()
@@ -527,6 +564,7 @@ impl DesktopController {
             presence,
             ui,
             preview_visible,
+            visible,
             host,
             gdb,
             runtime: handle,
@@ -565,6 +603,34 @@ impl DesktopController {
 
     pub(crate) fn preview_visible(&self) -> bool {
         self.preview_visible.load(Ordering::Acquire)
+    }
+
+    /// The mounted workspace reports the consoles a layout actually drew. The
+    /// order is the public tile order; hidden fallback panes are absent. Before
+    /// the first report the loop keeps using the logical workspace.
+    pub(crate) fn set_visible_sessions(&self, sessions: Vec<String>) {
+        lock(&self.visible).update(sessions);
+    }
+
+    /// The measured visible set and the generation for request matching.
+    #[cfg(test)]
+    pub(crate) fn visible_sessions(&self) -> (Vec<String>, u64, bool) {
+        let measured = lock(&self.visible);
+        if measured.measured {
+            return (measured.sessions.clone(), measured.generation, true);
+        }
+        let generation = measured.generation;
+        drop(measured);
+        let logical = self
+            .host
+            .workspace()
+            .snapshot
+            .layout
+            .visible()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        (logical, generation, false)
     }
 }
 
@@ -610,6 +676,8 @@ struct Loops {
     /// Sequence of published previews.
     preview_sequence: Arc<AtomicU64>,
     preview_visible: Arc<AtomicBool>,
+    /// Views the mounted workspace measured as actually drawn.
+    visible: Arc<Mutex<VisibleSet>>,
     metrics: Arc<Mutex<LoopMetrics>>,
     ui: Arc<UiMetrics>,
 }
@@ -912,28 +980,52 @@ impl Loops {
         self.current(target, generation)
     }
 
-    /// Sessions the workspace shows now, in tile order.
-    fn visible(&self) -> Vec<String> {
+    /// Whether a finished preview still matches the request that asked for it.
+    /// The visible generation catches a layout change, the session check catches
+    /// a pane that stopped being drawn and the epoch check catches replacement
+    /// content. Any mismatch is late and must not reach the window.
+    fn preview_is_current(
+        requested_generation: u64,
+        session: &str,
+        current: &(Vec<String>, u64),
+        newer_epoch: bool,
+    ) -> bool {
+        !newer_epoch
+            && requested_generation == current.1
+            && current.0.iter().any(|current| current == session)
+    }
+
+    /// The measured visible set, or the logical workspace before the first
+    /// layout reported one, with the generation of that set.
+    fn visible_state(&self) -> (Vec<String>, u64) {
+        let measured = lock(&self.visible);
+        if measured.measured {
+            return (measured.sessions.clone(), measured.generation);
+        }
+        let generation = measured.generation;
+        drop(measured);
         let snapshot = self.host.workspace().snapshot;
-        snapshot
+        let sessions = snapshot
             .layout
             .visible()
             .into_iter()
             .map(str::to_string)
-            .collect()
+            .collect();
+        (sessions, generation)
     }
 
-    /// Live screens of every session the workspace shows (lotus#65). Each request runs in
-    /// its own task, at most one per session (#45): a stalled worker keeps its own exchange,
-    /// which is never cancelled (dropping it would leave its reply on the pipe), and never
-    /// delays another tile's. Results for a session no longer shown, or for an older epoch,
-    /// are discarded. No new requests are issued while the window is hidden.
+    /// Live screens of every session actually drawn (lotus#65, lotus#74). Each
+    /// request runs in its own task, at most one per session (#45): a stalled
+    /// worker keeps its own exchange, which is never cancelled (dropping it would
+    /// leave its reply on the pipe), and never delays another tile's. A result is
+    /// published only if its workspace generation, session and epoch still match
+    /// the request. No new requests are issued while the window is hidden.
     async fn preview_loop(self) {
         let mut previewed: Vec<String> = Vec::new();
         let mut ticker = tick();
         loop {
             ticker.tick().await;
-            let visible = self.visible();
+            let (visible, generation) = self.visible_state();
             for session in &visible {
                 if !previewed.contains(session) {
                     // The window drops a tile's images when it stops being shown.
@@ -966,7 +1058,8 @@ impl Loops {
                         .host
                         .summary(&session)
                         .is_ok_and(|summary| summary.telemetry.epoch > epoch);
-                    if newer_epoch || !loops.visible().contains(&session) {
+                    let current = loops.visible_state();
+                    if !Loops::preview_is_current(generation, &session, &current, newer_epoch) {
                         lock(&loops.metrics).stale_dropped += 1;
                         return;
                     }
@@ -2072,7 +2165,21 @@ impl Loops {
                 lock(&self.published).workspace = snapshot;
             }
             Command::WorkspaceAt(operation, revision) => {
-                let snapshot = host.update_workspace(&operation, Some(revision), actor)?;
+                let snapshot = match host.update_workspace(&operation, Some(revision), actor) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        let mut update = lock(&self.published);
+                        let sequence = update
+                            .workspace_rejection
+                            .as_ref()
+                            .map_or(1, |rejection| rejection.sequence + 1);
+                        update.workspace_rejection = Some(WorkspaceRejection {
+                            sequence,
+                            message: error.to_string(),
+                        });
+                        return Err(error);
+                    }
+                };
                 let mut update = lock(&self.published);
                 if let lotus_session::workspace::Layout::Single { session, .. } = &snapshot.layout {
                     // A desktop drop returning to single view also selects the remaining
@@ -2265,5 +2372,33 @@ mod tests {
         assert!(update.inspection.as_ref().unwrap().target.is_none());
         assert_eq!(update.inspection.as_ref().unwrap().view.rows.len(), 1);
         assert!(update.debug_result(Panel::Gpu).is_none());
+    }
+
+    #[test]
+    fn late_previews_are_rejected_by_generation_session_and_epoch() {
+        let visible = (vec!["a".to_string(), "b".to_string()], 7);
+        assert!(Loops::preview_is_current(7, "a", &visible, false));
+        assert!(Loops::preview_is_current(7, "b", &visible, false));
+        // A newer layout moved the half-open.
+        assert!(!Loops::preview_is_current(6, "a", &visible, false));
+        // The pane stopped being drawn.
+        assert!(!Loops::preview_is_current(7, "c", &visible, false));
+        // Replacement content advanced the epoch.
+        assert!(!Loops::preview_is_current(7, "a", &visible, true));
+    }
+
+    #[test]
+    fn visible_set_generation_changes_only_with_the_set() {
+        let mut visible = VisibleSet::default();
+        visible.update(vec!["a".to_string()]);
+        assert_eq!(visible.generation, 1);
+        assert!(visible.measured);
+        visible.update(vec!["a".to_string()]);
+        assert_eq!(visible.generation, 1);
+        visible.update(vec!["b".to_string()]);
+        assert_eq!(visible.generation, 2);
+        visible.update(Vec::new());
+        assert_eq!(visible.generation, 3);
+        assert!(visible.sessions.is_empty());
     }
 }

@@ -16,6 +16,7 @@ const SHELL_GEOMETRY: shared::ShellGeometry = shared::ShellGeometry {
     ..shared::ShellGeometry::LOTUS_LEGACY
 };
 
+#[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
 static LOTUS_ART: std::sync::LazyLock<Arc<gpui::Image>> = std::sync::LazyLock::new(|| {
     Arc::new(gpui::Image::from_bytes(
         gpui::ImageFormat::Png,
@@ -149,6 +150,7 @@ impl LotusWindow {
             .into_any_element()
     }
 
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     pub(super) fn render_tile_status(
         &self,
         items: Vec<gauges::Gauge>,
@@ -175,6 +177,7 @@ impl LotusWindow {
             }))
     }
 
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     pub(super) fn render_empty_content_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let registry = self.shared_commands.registry.clone();
         div()
@@ -199,6 +202,7 @@ impl LotusWindow {
             ))
     }
 
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     pub(super) fn render_shared_disconnected(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme::palette(cx);
         div().id("lotus-disconnected").flex().flex_1().min_h_0().items_center().justify_center()
@@ -467,7 +471,7 @@ impl LotusWindow {
     }
 }
 
-fn status_value(index: usize, gauge: gauges::Gauge, cx: &App) -> Stateful<Div> {
+pub(super) fn status_value(index: usize, gauge: gauges::Gauge, cx: &App) -> Stateful<Div> {
     silvestris::controls::status::value(
         (gauge.label, index),
         gauge.label,

@@ -50,10 +50,17 @@ refresh-task polls started/completed and the heartbeat age, previews installed
 and the newest installed sequence (compare `published_preview_sequence`), GPUI
 render calls and age, and activation/deactivation counts. They are atomics in
 `ui_metrics.rs`, readable over MCP whether or not the window still refreshes. A
-bounded `rendered_workspace` snapshot reports the workspace revision and each
-tile's session, gauge snapshot epoch and guest frame count, plus its installed
-preview epoch, controller sequence and worker sequence. This records the inputs
-to GPUI rendering. The OS compositor has its own presentation stage.
+bounded `rendered_workspace` snapshot is recorded at each console element's
+paint boundary, not synthesised from the logical split tree. It reports the
+committed layout revision and each painted console's session, observed content
+epoch, guest frame count, installed preview identity (epoch, controller and
+worker sequence), requested and painted screen arrangement, guest scale, actual
+bounds and which screen images were drawn. A console that a layout does not draw
+has no record; visibility loss also clears it. The window forwards
+`WorkspaceEvent::Visibility` to the capture scheduler, so a hidden pane stops
+requesting previews while the other keeps advancing. Painting only writes the
+shared record and never notifies, so diagnostics cannot feed the next frame. The
+OS compositor has its own presentation stage.
 
 A poisoned shared-state mutex is recovered, logged and counted
 (`polls_recovered`) instead of leaving the window stale; the poll used to

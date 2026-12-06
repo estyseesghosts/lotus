@@ -68,6 +68,7 @@ pub(crate) fn same_session_rows(a: &[SessionSummary], b: &[SessionSummary]) -> b
 }
 
 /// One gauge: label, headline figure and a detail line.
+#[derive(Clone)]
 pub struct Gauge {
     pub label: &'static str,
     pub value: String,

@@ -83,9 +83,11 @@ To observe two owned sessions in one window, create and run each through
 `{"operation":{"op":"tile","first":"<A>","second":"<B>","axis":"auto"}}`.
 Use the returned revision for `expected_revision` on changes. Check
 `lotus_status.workspace.resolved` for the resolved orientation and
-`frontend_metrics.ui.rendered_workspace` for the revision and per-tile
-preview and gauge counters that GPUI rendered. Sample twice to confirm both
-tiles advance. `untile` with `keep` returns to one visible session and both
+`frontend_metrics.ui.rendered_workspace` for the revision and each console's
+paint-boundary record: preview identity, requested and painted screens, measured
+bounds and which images were drawn. Sample twice to confirm both tiles advance.
+A pane that the solver hides disappears from the record and stops requesting
+previews until it is shown again. `untile` with `keep` returns to one visible session and both
 workers remain available to MCP. See [workspace actions and shortcuts](30-sessions-and-interface.md#workspace-67).
 
 Worker features (#42). A native worker lists the optional control features it

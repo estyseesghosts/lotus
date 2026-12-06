@@ -260,9 +260,21 @@ impl LotusWindow {
             .source_session(&row.id)
             .and_then(|target| target.resolve(&self.sessions))
             .filter(|summary| summary.info.asset.is_some() && summary.telemetry.state.is_active())
-            .map(|summary| self.session_drag(&summary.info.id, Source::Row));
+            .and_then(|summary| self.console_drag(&summary.info.id, false, cx));
         div()
             .id(SharedString::from(format!("source-drag-{id}")))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _: &gpui::MouseDownEvent, _, cx| {
+                    view.begin_console_gesture(crate::workspace_bridge::GestureKind::Row, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| {
+                    view.finish_console_gesture(crate::workspace_bridge::GestureKind::Row, cx);
+                }),
+            )
             .child(element)
             .when(!actions.is_empty(), |el| {
                 el.on_mouse_down(
@@ -302,8 +314,8 @@ impl LotusWindow {
                 )
             })
             .when_some(drag, |el, drag| {
-                el.on_drag(drag, |drag: &SessionDrag, _, _, cx| {
-                    cx.new(|_| DragGhost(drag.label.clone().into()))
+                el.on_drag(drag, |drag: &silvestris::tiling::TileDrag, _, _, cx| {
+                    cx.new(|_| silvestris::tiling::TileGhost::new(drag.title.clone()))
                 })
             })
             .into_any_element()
@@ -652,13 +664,18 @@ mod tests {
         use lotus_session::telemetry::Actor;
         use std::time::Instant;
 
-        let worker = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX));
+        let worker = std::env::var_os("LOTUS_MOCK_NATIVE").map_or_else(
+            || {
+                std::env::current_exe()
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+                    .join(format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX))
+            },
+            std::path::PathBuf::from,
+        );
         let directory =
             std::env::temp_dir().join(format!("lotus-drag-{}", SessionUuid::generate()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -763,7 +780,7 @@ mod tests {
         let selector = format!("source-row-session:{copy}").leak();
         let source = cx.debug_bounds(selector).unwrap();
         let start = point(source.left() + px(70.), source.center().y);
-        let stage = cx.debug_bounds("drop-stage").unwrap();
+        let stage = cx.debug_bounds("tiled-workspace-1").unwrap();
         let right = point(stage.right() - px(15.), stage.center().y);
         let mods = Modifiers::default();
         cx.simulate_mouse_down(start, MouseButton::Left, mods);
@@ -772,10 +789,20 @@ mod tests {
         cx.simulate_mouse_move(right, MouseButton::Left, mods);
         draw(cx);
         cx.update(|_, cx| {
-            assert_eq!(
-                view.read(cx).drop_target,
-                Some((Target::Edge(tiling::Edge::Right), (0.5, 0.0, 0.5, 1.0)))
-            );
+            let tiled = view.read(cx).tiled.clone().expect("mounted workspace");
+            let tiled = tiled.read(cx);
+            let preview = tiled.drop_preview().expect("the edge shows a preview");
+            match preview.zone {
+                silvestris::tiling::model::DropZone::Edge(
+                    _,
+                    silvestris::tiling::model::Edge::Right,
+                ) => {}
+                zone => panic!("expected the right edge, got {zone:?}"),
+            }
+            assert!(matches!(
+                preview.outcome,
+                silvestris::tiling::DropOutcome::Accepted(_)
+            ));
         });
         cx.simulate_mouse_up(right, MouseButton::Left, mods);
         wait(cx, &|view| {

@@ -52,6 +52,14 @@ impl ViewIds {
     pub fn existing(&self, session: &str) -> Option<ViewInstanceId> {
         self.by_session.get(session).copied()
     }
+
+    /// Allocate views for source rows before they are drawn. Candidate drags
+    /// must arrive with an id the projection already knows.
+    pub fn views<'a>(&mut self, sessions: impl IntoIterator<Item = &'a str>) {
+        for session in sessions {
+            self.view(session);
+        }
+    }
 }
 
 /// Why a controller could not be built from a snapshot.
@@ -66,9 +74,14 @@ pub enum ProjectionError {
 }
 
 /// Builds a widget controller that projects exactly `snapshot`.
+///
+/// A public `Auto` split has no committed orientation. The widget still needs
+/// one, so the bridge draws the measured choice while the public snapshot keeps
+/// `Auto`; `measured_axis` is that choice, refreshed from the mounted bounds.
 pub fn project(
     snapshot: &Snapshot,
     ids: &mut ViewIds,
+    measured_axis: Axis,
 ) -> Result<WorkspaceController, ProjectionError> {
     let spec = match &snapshot.layout {
         Layout::Empty => None,
@@ -88,9 +101,10 @@ pub fn project(
             let axis = match axis {
                 Axis::Horizontal => SplitAxis::Columns,
                 Axis::Vertical => SplitAxis::Rows,
-                // A public Auto keeps its measured orientation on the wire; the
-                // projection only needs a legal starting tree.
-                Axis::Auto => SplitAxis::Columns,
+                Axis::Auto => match measured_axis {
+                    Axis::Vertical => SplitAxis::Rows,
+                    Axis::Auto | Axis::Horizontal => SplitAxis::Columns,
+                },
             };
             Some(NodeSpec::split(
                 axis,
@@ -224,6 +238,9 @@ pub struct WorkspaceBridge {
     ids: ViewIds,
     pending: Option<Proposal>,
     interactions: InteractionSidecar,
+    /// The measured orientation drawn for a public `Auto` axis. Never
+    /// published: an `Auto` snapshot stays `Auto` after a resize.
+    measured_axis: Axis,
 }
 
 impl WorkspaceBridge {
@@ -243,6 +260,15 @@ impl WorkspaceBridge {
     }
 
     #[must_use]
+    pub fn ids(&self) -> &ViewIds {
+        &self.ids
+    }
+
+    pub fn ids_mut(&mut self) -> &mut ViewIds {
+        &mut self.ids
+    }
+
+    #[must_use]
     pub fn interactions(&self) -> &InteractionSidecar {
         &self.interactions
     }
@@ -251,9 +277,21 @@ impl WorkspaceBridge {
         &mut self.interactions
     }
 
+    /// The orientation last measured for a public `Auto` axis.
+    #[must_use]
+    pub fn measured_axis(&self) -> Axis {
+        self.measured_axis
+    }
+
+    /// Record the orientation Auto resolved to. The caller reconciles the
+    /// widget when this changes; the public snapshot is untouched.
+    pub fn set_measured_axis(&mut self, axis: Axis) {
+        self.measured_axis = axis;
+    }
+
     /// Builds the projection for the current acknowledgement.
     pub fn controller(&mut self) -> Result<WorkspaceController, ProjectionError> {
-        project(&self.acknowledged, &mut self.ids)
+        project(&self.acknowledged, &mut self.ids, self.measured_axis)
     }
 
     /// Installs a newer authoritative projection. The model ack and public revision
@@ -856,6 +894,7 @@ mod tests {
                 focused_viewport: Viewport::First,
             },
             &mut bridge.ids,
+            Axis::Horizontal,
         )
         .expect("the local projection is legal");
         bridge
@@ -1241,5 +1280,130 @@ mod widget_tests {
         );
         assert_eq!(cx.read(|cx| ratio_of(workspace.read(cx))), 0.5);
         assert_eq!(bridge.borrow().acknowledged().revision, 16);
+    }
+    fn drop_geometry(
+        local: &WorkspaceController,
+        width: f32,
+        height: f32,
+    ) -> silvestris::tiling::model::Geometry {
+        use silvestris::tiling::model::{
+            solve, Extent, GeometryContext, LayoutMetrics, ViewMinimums,
+        };
+        solve(
+            local.workspace(),
+            local.policy(),
+            &GeometryContext {
+                viewport: Extent::new(width, height),
+                metrics: LayoutMetrics {
+                    divider: 1.0,
+                    hit: 5.0,
+                    strip: 0.0,
+                    padding: 0.0,
+                    scale: 1.0,
+                },
+                minimums: ViewMinimums::uniform(Extent::new(1.0, 1.0)),
+            },
+        )
+        .expect("the context is valid")
+    }
+
+    #[test]
+    fn row_drop_cases_map_to_public_operations() {
+        use silvestris::tiling::model::{drop_operation, zone_at, DropZone, Edge, Rejection};
+
+        // Empty workspace: a candidate becomes the only placement.
+        let mut bridge = WorkspaceBridge::default();
+        let mut local = bridge.controller().expect("empty projects");
+        let added = bridge.ids_mut().view("c");
+        let geometry = drop_geometry(&local, 1000.0, 700.0);
+        assert_eq!(
+            zone_at(local.workspace(), &geometry, 500.0, 350.0),
+            Some(DropZone::Empty)
+        );
+        let operation = drop_operation(local.workspace(), local.policy(), added, DropZone::Empty)
+            .expect("empty accepts");
+        let revision = local.workspace().revision();
+        local.apply(operation, revision).expect("insert");
+        assert_eq!(
+            translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new()),
+            Some(Operation::Single {
+                session: "c".to_string()
+            })
+        );
+
+        // A single console: the indicated edge puts the new session first.
+        let mut bridge = WorkspaceBridge::default();
+        let single = Snapshot {
+            revision: 3,
+            layout: Layout::Single {
+                session: "a".to_string(),
+                screens: ScreenLayout::Stacked,
+            },
+            focused_viewport: Viewport::First,
+        };
+        bridge.acknowledge(single, 3);
+        let mut local = bridge.controller().expect("single projects");
+        let added = bridge.ids_mut().view("c");
+        let geometry = drop_geometry(&local, 1000.0, 700.0);
+        let zone = zone_at(local.workspace(), &geometry, 4.0, 350.0).expect("left edge");
+        assert_eq!(
+            zone,
+            DropZone::Edge(local.workspace().groups().next().unwrap().id(), Edge::Left)
+        );
+        let operation =
+            drop_operation(local.workspace(), local.policy(), added, zone).expect("split");
+        let revision = local.workspace().revision();
+        local.apply(operation, revision).expect("split applies");
+        assert_eq!(
+            translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new()),
+            Some(Operation::Tile {
+                first: "c".to_string(),
+                second: "a".to_string(),
+                axis: Some(Axis::Horizontal),
+                ratio: Some(0.5),
+                screens: Some([ScreenLayout::Auto, ScreenLayout::Auto]),
+            })
+        );
+
+        // A full split: the centre replaces the member under the pointer and
+        // keeps the other placement, axis and ratio.
+        let mut bridge = WorkspaceBridge::default();
+        let split = super::tests::split_snapshot("a", "b", 0.3, 8);
+        bridge.acknowledge(split, 8);
+        let mut local = bridge.controller().expect("split projects");
+        let added = bridge.ids_mut().view("c");
+        let geometry = drop_geometry(&local, 1000.0, 700.0);
+        let zone = zone_at(local.workspace(), &geometry, 750.0, 350.0).expect("right member");
+        assert!(matches!(zone, DropZone::Center(_)));
+        let operation =
+            drop_operation(local.workspace(), local.policy(), added, zone).expect("replace");
+        let revision = local.workspace().revision();
+        local.apply(operation, revision).expect("replace applies");
+        assert_eq!(
+            translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new()),
+            Some(Operation::Tile {
+                first: "a".to_string(),
+                second: "c".to_string(),
+                axis: Some(Axis::Horizontal),
+                ratio: Some(0.3),
+                screens: Some([ScreenLayout::Auto, ScreenLayout::Auto]),
+            })
+        );
+
+        // An edge on a full split previews a third group, which the two-pane
+        // policy refuses; the preview and the release both reject it.
+        let mut local = bridge.controller().expect("split projects");
+        let added = bridge.ids_mut().view("d");
+        let geometry = drop_geometry(&local, 1000.0, 700.0);
+        let zone = zone_at(local.workspace(), &geometry, 4.0, 350.0).expect("left edge");
+        assert!(matches!(zone, DropZone::Edge(_, Edge::Left)));
+        let operation =
+            drop_operation(local.workspace(), local.policy(), added, zone).expect("split op");
+        let revision = local.workspace().revision();
+        assert!(matches!(
+            local.apply(operation, revision),
+            Err(Rejection::Policy(_))
+        ));
+        assert_eq!(local.workspace().groups().count(), 2);
     }
 }

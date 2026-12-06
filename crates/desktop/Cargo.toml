@@ -38,6 +38,7 @@ tokio = { workspace = true }
 discord-rich-presence = "=1.1.0"
 # Pinned exact Silvestris revision. See config/pins.toml [silvestris].
 silvestris = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false, features = ["preferences", "std-fs", "tiling", "inter", "source-code-pro", "geist-sans", "geist-mono"], optional = true }
+silvestris-tiling-model = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without a backend gpui_linux runs headless and `run` returns at once (gpui_platform

@@ -46,7 +46,9 @@ use crate::session_tree;
 use crate::session_tree::TreeNode;
 use crate::theme;
 use crate::tiling::{self, DividerDrag, SessionDrag, Source, Target};
-use crate::ui_metrics::{PreviewIdentity, RenderedTile};
+use crate::ui_metrics::PreviewIdentity;
+#[cfg(not(feature = "silvestris-ui"))]
+use crate::ui_metrics::RenderedTile;
 use lotus_protocol::debug::{DebugCommand as D, GpuCapture};
 
 /// Adapts Lotus's existing preference owner to Silvestris's panel-state store.
@@ -99,6 +101,9 @@ mod builds_panel;
 #[cfg(feature = "silvestris-ui")]
 mod command_palette;
 #[cfg(feature = "silvestris-ui")]
+mod console;
+mod console_policy;
+#[cfg(feature = "silvestris-ui")]
 mod cpu_panel;
 #[cfg(feature = "silvestris-ui")]
 mod event_timeline;
@@ -130,6 +135,7 @@ mod targeting;
 
 const TOOLBAR_HEIGHT: f32 = 52.0;
 // Silvestris measures its content below the frame's unified toolbar.
+#[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
 fn workspace_toolbar_height() -> f32 {
     if cfg!(feature = "silvestris-ui") {
         0.0
@@ -368,7 +374,22 @@ pub struct LotusWindow {
     source_branches: std::collections::BTreeSet<String>,
     #[cfg(feature = "silvestris-ui")]
     source_context: (u64, bool, String),
+    /// Public-revision authority for the tiled workspace and its gestures.
+    #[cfg(feature = "silvestris-ui")]
+    workspace_bridge: crate::workspace_bridge::WorkspaceBridge,
+    /// The one framework workspace mounted for empty, single and split states.
+    #[cfg(feature = "silvestris-ui")]
+    tiled: Option<gpui::Entity<silvestris::tiling::TiledWorkspace>>,
+    #[cfg(feature = "silvestris-ui")]
+    _tiled_events: Option<gpui::Subscription>,
+    /// A newer acknowledgement has not yet reached the mounted widget.
+    #[cfg(feature = "silvestris-ui")]
+    tiled_stale: bool,
+    /// Console entities by stable view. Only placed sessions have one.
+    #[cfg(feature = "silvestris-ui")]
+    consoles: std::rc::Rc<std::cell::RefCell<console::ConsoleViews>>,
     controller: Option<DesktopController>,
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     startup_error: String,
     sessions: Arc<Vec<SessionSummary>>,
     cards: Arc<Vec<String>>,
@@ -395,6 +416,24 @@ pub struct LotusWindow {
     ratio_drag: Option<f32>,
     /// Last split plan, so `Auto` holds its choice near a crossover (lotus#69).
     split_held: Cell<Option<SplitPlan>>,
+    #[cfg(feature = "silvestris-ui")]
+    /// A placed framework drag is over the sidebar; release untiles it.
+    tile_over_sidebar: bool,
+    /// Views the mounted workspace last reported as actually drawn. Tracked by
+    /// stable view identity so a visibility event from an older projection can
+    /// be filtered against the current one.
+    #[cfg(feature = "silvestris-ui")]
+    console_visibility: BTreeMap<silvestris::tiling::model::ViewInstanceId, bool>,
+    /// At least one layout has reported visibility, so the controller may stop
+    /// falling back to the logical workspace for its first capture.
+    #[cfg(feature = "silvestris-ui")]
+    visibility_measured: bool,
+    /// An external commit arrived during direct manipulation; the next render
+    /// stops the framework drag before it can release against the old tree.
+    #[cfg(feature = "silvestris-ui")]
+    cancel_active_drag: bool,
+    /// Last workspace rejection already applied to the bridge.
+    workspace_rejection_seen: u64,
     /// Last resolved layout handed to the supervisor, to report only changes.
     resolved_sent: Cell<Option<workspace::Resolved>>,
     registers: Option<(SessionTarget, Arc<Value>)>,
@@ -509,6 +548,8 @@ impl LotusWindow {
                 controller.set_preview_visible(visibility.is_visible());
             }
             if visibility.is_visible() {
+                #[cfg(feature = "silvestris-ui")]
+                view.publish_visible_sessions();
                 view.poll(cx);
                 cx.notify();
             }
@@ -618,6 +659,16 @@ impl LotusWindow {
             source_branches: std::collections::BTreeSet::new(),
             #[cfg(feature = "silvestris-ui")]
             source_context: (0, false, String::new()),
+            #[cfg(feature = "silvestris-ui")]
+            workspace_bridge: crate::workspace_bridge::WorkspaceBridge::default(),
+            #[cfg(feature = "silvestris-ui")]
+            tiled: None,
+            #[cfg(feature = "silvestris-ui")]
+            _tiled_events: None,
+            #[cfg(feature = "silvestris-ui")]
+            tiled_stale: false,
+            #[cfg(feature = "silvestris-ui")]
+            consoles: std::rc::Rc::new(std::cell::RefCell::new(console::ConsoleViews::default())),
             controller,
             startup_error,
             sessions: Arc::default(),
@@ -635,6 +686,15 @@ impl LotusWindow {
             drop_target: None,
             ratio_drag: None,
             split_held: Cell::new(None),
+            #[cfg(feature = "silvestris-ui")]
+            tile_over_sidebar: false,
+            #[cfg(feature = "silvestris-ui")]
+            console_visibility: BTreeMap::new(),
+            #[cfg(feature = "silvestris-ui")]
+            visibility_measured: false,
+            #[cfg(feature = "silvestris-ui")]
+            cancel_active_drag: false,
+            workspace_rejection_seen: 0,
             resolved_sent: Cell::new(None),
             registers: None,
             inspection: None,
@@ -692,6 +752,795 @@ impl LotusWindow {
             menu: Menu::Closed,
             zoom: Zoom::Fit,
         }
+    }
+
+    /// The one framework workspace, created on first draw. Its controller is a
+    /// projection of the acknowledged public snapshot, never a second authority.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn tiled_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<silvestris::tiling::TiledWorkspace> {
+        if let Some(tiled) = &self.tiled {
+            return tiled.clone();
+        }
+        let controller = self.workspace_bridge.controller().unwrap_or_else(|_| {
+            crate::workspace_bridge::project(
+                &Snapshot::default(),
+                &mut crate::workspace_bridge::ViewIds::default(),
+                Axis::Horizontal,
+            )
+            .expect("the empty projection is valid")
+        });
+        let provider = console::ConsoleProvider::new(cx.weak_entity(), self.consoles.clone());
+        let tiled =
+            cx.new(|cx| silvestris::tiling::TiledWorkspace::new(controller, provider, window, cx));
+        self._tiled_events = Some(cx.subscribe(&tiled, |view, tiled, event, cx| {
+            view.console_workspace_event(&tiled, event, cx);
+        }));
+        self.tiled = Some(tiled.clone());
+        tiled
+    }
+
+    /// Lotus's own empty workspace: the framework never invents a session.
+    #[cfg(feature = "silvestris-ui")]
+    fn render_empty_workspace(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = theme::palette(cx);
+        let mut state = empty_state(
+            theme,
+            "No sessions",
+            "A primary session keeps a persistent SD card. A secondary is a disposable copy, discarded when it stops.".to_string(),
+        );
+        if self.control {
+            let fresh = session_tree::next_card_name(&self.cards);
+            let primary = self.cards.first().cloned().unwrap_or(fresh);
+            state = state.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .mt_2()
+                    .child(
+                        workspace_button(
+                            theme,
+                            "empty-primary",
+                            "New primary",
+                            Tone::Primary,
+                            true,
+                        )
+                        .on_click(cx.listener(
+                            move |view, _: &ClickEvent, _, _| {
+                                view.create(
+                                    SessionKind::Primary {
+                                        card: primary.clone(),
+                                    },
+                                    None,
+                                );
+                            },
+                        )),
+                    )
+                    .child(
+                        workspace_button(
+                            theme,
+                            "empty-secondary",
+                            "New secondary",
+                            Tone::Plain,
+                            true,
+                        )
+                        .on_click(cx.listener(
+                            |view, _: &ClickEvent, _, _| {
+                                view.create(SessionKind::Secondary { parent: None }, None);
+                            },
+                        )),
+                    ),
+            );
+        }
+        state.into_any_element()
+    }
+
+    /// Install the newest acknowledgement into the mounted framework workspace.
+    /// `TiledWorkspace::set_controller` can move focus, so this runs after layout
+    /// input has been read and restores any focus that was outside the workspace.
+    #[cfg(feature = "silvestris-ui")]
+    fn reconcile_tiled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tiled) = self.tiled.clone() else {
+            return;
+        };
+        if self.cancel_active_drag {
+            self.cancel_active_drag = false;
+            cx.stop_active_drag(window);
+        }
+        let mut bridge = std::mem::take(&mut self.workspace_bridge);
+        let result = tiled.update(cx, |workspace, cx| bridge.reconcile(workspace, window, cx));
+        self.workspace_bridge = bridge;
+        if result.is_err() {
+            // A malformed acknowledgement is not a reason to hide the last
+            // good layout. The next valid revision replaces it.
+            self.error = "workspace projection rejected".to_string();
+        }
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    fn console_workspace_event(
+        &mut self,
+        _tiled: &gpui::Entity<silvestris::tiling::TiledWorkspace>,
+        event: &silvestris::tiling::WorkspaceEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            silvestris::tiling::WorkspaceEvent::Changed(_) => {}
+            silvestris::tiling::WorkspaceEvent::Visibility { view, visible } => {
+                // The widget reports what a layout actually drew. A stale event
+                // from an older projection is filtered when publishing, because
+                // only views still in the committed layout contribute.
+                self.console_visibility.insert(*view, *visible);
+                self.visibility_measured = true;
+                self.consoles.borrow_mut().set_visible(*view, *visible);
+                if !visible {
+                    // A pointer held on a pane that stopped being drawn must
+                    // not keep sending touch to an invisible console.
+                    let hidden = self
+                        .workspace_bridge
+                        .ids()
+                        .session(*view)
+                        .map(str::to_string);
+                    if hidden.as_deref() == self.touch_session.as_deref() {
+                        // Clear the pointer target too: a hidden pane must not
+                        // stay the destination for a drag that resumes later.
+                        self.touch_session = None;
+                        self.touching = None;
+                        self.publish_input();
+                    }
+                }
+                self.publish_visible_sessions();
+                return;
+            }
+            _ => return,
+        }
+        let Some(tiled) = self.tiled.clone() else {
+            return;
+        };
+        let screens: BTreeMap<String, workspace::ScreenLayout> = self
+            .workspace
+            .layout
+            .visible()
+            .into_iter()
+            .filter_map(|session| {
+                self.workspace
+                    .layout
+                    .screens_of(session)
+                    .map(|screens| (session.to_string(), screens))
+            })
+            .collect();
+        let gesture = self.workspace_bridge.interactions().active().cloned();
+        let proposal = tiled.read(cx).controller();
+        let proposal = match self.workspace_bridge.propose(proposal, &screens, gesture) {
+            Ok(proposal) => proposal,
+            Err(_) => return,
+        };
+        self.send(Command::WorkspaceAt(proposal.operation, proposal.base));
+    }
+
+    /// Send the workspace's measured visible set to the capture scheduler. Every
+    /// view is filtered through the current committed layout, so a visibility
+    /// event left over from a newer workspace projection cannot revive a pane
+    /// that is no longer placed.
+    #[cfg(feature = "silvestris-ui")]
+    fn publish_visible_sessions(&self) {
+        let Some(controller) = &self.controller else {
+            return;
+        };
+        let sessions: Vec<String> = self
+            .workspace
+            .layout
+            .visible()
+            .into_iter()
+            .filter(|session| {
+                let Some(view) = self.workspace_bridge.ids().existing(session) else {
+                    return !self.visibility_measured;
+                };
+                self.console_visibility.get(&view).copied().unwrap_or(false)
+            })
+            .map(str::to_string)
+            .collect();
+        // Before the first measured layout, keep the controller's logical
+        // fallback: the first capture must not wait for an existing frame.
+        if self.visibility_measured || sessions.len() != self.workspace.layout.visible().len() {
+            controller.set_visible_sessions(sessions);
+        }
+    }
+
+    /// Borrow the public view id of a session for framework drags.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn drag_view(
+        &self,
+        session: &str,
+    ) -> Option<silvestris::tiling::model::ViewInstanceId> {
+        self.workspace_bridge.ids().existing(session)
+    }
+
+    /// A framework drag for a sidebar row (unplaced) or a console header
+    /// (placed). The placed variant names the widget's own revision; the
+    /// public revision remains in the interaction sidecar.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn console_drag(
+        &self,
+        session: &str,
+        placed: bool,
+        cx: &App,
+    ) -> Option<silvestris::tiling::TileDrag> {
+        let view = self.drag_view(session)?;
+        let title = SharedString::from(format!(
+            "{} {}",
+            self.session_name(session),
+            session_tree::short_id(session)
+        ));
+        let mut drag = silvestris::tiling::TileDrag::candidate(view, title);
+        if placed {
+            let revision = self.tiled.as_ref().map_or(0, |tiled| {
+                tiled.read(cx).controller().workspace().revision().0
+            });
+            drag.source = Some((
+                silvestris::tiling::model::WorkspaceId(1),
+                silvestris::tiling::model::Revision(revision),
+            ));
+        }
+        Some(drag)
+    }
+
+    /// A placed console returned to the sidebar by dragging its header there.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn drop_console_on_sidebar(
+        &mut self,
+        drag: &silvestris::tiling::TileDrag,
+        cx: &mut Context<Self>,
+    ) {
+        self.tile_over_sidebar = false;
+        if drag.source.is_none() {
+            return;
+        }
+        let Some(session) = self
+            .workspace_bridge
+            .ids()
+            .session(drag.view)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let Some(viewport) = self.viewport_of(&session) else {
+            return;
+        };
+        let revision = self.workspace_bridge.acknowledged().revision;
+        let Ok(gesture) = self.workspace_bridge.interactions_mut().finish(revision) else {
+            return;
+        };
+        if gesture.kind != crate::workspace_bridge::GestureKind::Header {
+            return;
+        }
+        let keep = match (viewport, &self.workspace.layout) {
+            (Viewport::First, Layout::Split { second, .. }) => Some(second.clone()),
+            (Viewport::Second, Layout::Split { first, .. }) => Some(first.clone()),
+            _ => return,
+        };
+        self.send(Command::WorkspaceAt(
+            Operation::Untile { keep },
+            gesture.revision,
+        ));
+        cx.notify();
+    }
+
+    /// Allocate stable view ids before the source rows are built. A row drag is
+    /// only meaningful if the workspace can name the view it carries.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn prepare_console_views(&mut self, _cx: &App) {
+        let sessions: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|summary| summary.telemetry.state.is_active())
+            .map(|summary| summary.info.id.clone())
+            .collect();
+        self.workspace_bridge
+            .ids_mut()
+            .views(sessions.iter().map(String::as_str));
+    }
+
+    /// Presentation input for one console. Cheap to build: handles are shared,
+    /// labels and gauge values are the only owned data.
+    #[cfg(feature = "silvestris-ui")]
+    fn console_data(&self, session: &str, cx: &App) -> console::ConsoleData {
+        let summary = self.sessions.iter().find(|row| row.info.id == session);
+        let state = match summary.map(|row| &row.telemetry.state) {
+            Some(SessionState::Running) => console::ConsoleState::Running,
+            Some(SessionState::Paused) => console::ConsoleState::Paused,
+            Some(SessionState::Crashed) => console::ConsoleState::Crashed,
+            Some(SessionState::Stopped | SessionState::Created | SessionState::Idle) | None => {
+                console::ConsoleState::Ended
+            }
+        };
+        let (first_viewport, in_split, split_axis) = match &self.workspace.layout {
+            Layout::Split { first, axis, .. } => (first == session, true, *axis),
+            Layout::Single { .. } => (true, false, Axis::Horizontal),
+            Layout::Empty => (false, false, Axis::Horizontal),
+        };
+        let view = self.workspace_bridge.ids().existing(session);
+        let tile = self.tiles.get(session);
+        let measured_axis = self.workspace_bridge.measured_axis();
+        console::ConsoleData {
+            session: session.to_string(),
+            title: SharedString::from(summary.map_or_else(
+                || session.to_string(),
+                |row| {
+                    format!(
+                        "{} {}",
+                        self.session_name(&row.info.id),
+                        session_tree::short_id(&row.info.id)
+                    )
+                },
+            )),
+            images: tile.map_or_else(Vec::new, |tile| tile.images.clone()),
+            screens: self
+                .workspace
+                .layout
+                .screens_of(session)
+                .unwrap_or_default(),
+            zoom: match self.zoom {
+                Zoom::Fit => console::ConsoleZoom::Fit,
+                Zoom::Native => console::ConsoleZoom::Native,
+                Zoom::Double => console::ConsoleZoom::Double,
+            },
+            state,
+            focused: self.workspace.focused_session() == Some(session),
+            first_viewport,
+            in_split,
+            split_axis,
+            inspecting: self.inspect_tile.as_deref() == Some(session)
+                && self.preferences.read(cx).values().inspector_open,
+            layout_revision: self.workspace.revision,
+            epoch: tile.map_or(0, |tile| tile.epoch),
+            preview: tile.and_then(|tile| tile.preview),
+            drag: view.and_then(|_| self.console_drag(session, true, cx)),
+            empty: match summary {
+                Some(row) if row.telemetry.state == SessionState::Crashed => {
+                    let known = row
+                        .telemetry
+                        .failure
+                        .as_ref()
+                        .is_some_and(|failure| failure["renderer"] == true);
+                    console::ConsoleEmpty::Crashed {
+                        message: row.telemetry.last_error.clone(),
+                        known,
+                    }
+                }
+                Some(row) if row.info.asset.is_none() => console::ConsoleEmpty::NoContent,
+                _ => console::ConsoleEmpty::None,
+            },
+            measured_axis,
+            gauges: self.tile_gauges(session, theme::palette(cx)),
+        }
+    }
+
+    /// The compact gauge strip of one session, in its own console only.
+    #[cfg(feature = "silvestris-ui")]
+    fn tile_gauges(&self, session: &str, theme: theme::Palette) -> Vec<crate::gauges::Gauge> {
+        let summary = self.sessions.iter().find(|row| row.info.id == session);
+        let mut items = Vec::new();
+        match summary {
+            None => items.push(crate::gauges::Gauge {
+                label: "STATE",
+                value: "ended".into(),
+                colour: theme.text_muted,
+                detail: "the session is no longer registered".into(),
+            }),
+            Some(summary) => {
+                items.push(crate::gauges::Gauge {
+                    label: "STATE",
+                    value: state_name(summary).into(),
+                    colour: state_colour(theme, summary),
+                    detail: session_tree::session_label(&summary.info).to_string(),
+                });
+                let [fps, speed, frame, rest @ ..] =
+                    crate::gauges::gauges(theme, &summary.telemetry);
+                let more = rest
+                    .iter()
+                    .map(|gauge| format!("{}: {} · {}", gauge.label, gauge.value, gauge.detail))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                items.extend([
+                    fps,
+                    speed,
+                    crate::gauges::Gauge {
+                        detail: format!("{}\n{more}", frame.detail),
+                        ..frame
+                    },
+                ]);
+            }
+        }
+        let paired = pairing(&self.controllers, session);
+        if paired.is_empty() {
+            items.push(crate::gauges::Gauge {
+                label: "PAD",
+                value: "none".into(),
+                colour: theme.text_muted,
+                detail: "No controller is assigned to this session".into(),
+            });
+        }
+        let target = self.session_name(session);
+        for pad in paired {
+            items.push(crate::gauges::Gauge {
+                label: "PAD",
+                value: pad.name.clone(),
+                colour: if pad.connected {
+                    theme.success
+                } else {
+                    theme.warning
+                },
+                detail: match &pad.device {
+                    Some(device) => format!("{} · {device} → {target}", pad.name),
+                    None => format!(
+                        "{} → {target}: disconnected; the assignment returns when it reconnects",
+                        pad.name
+                    ),
+                },
+            });
+        }
+        items
+    }
+
+    /// Push current frames, focus, gauges and screen arrangements into console
+    /// entities, and stage input for views the provider has not created yet.
+    /// The provider must not borrow this window during render, so everything it
+    /// needs is prepared here.
+    #[cfg(feature = "silvestris-ui")]
+    fn sync_consoles(&mut self, cx: &mut Context<Self>) {
+        let visible: Vec<String> = self
+            .workspace
+            .layout
+            .visible()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let staged: Vec<_> = visible
+            .iter()
+            .filter_map(|session| {
+                let view = self.workspace_bridge.ids().existing(session)?;
+                Some((view, self.console_data(session, cx)))
+            })
+            .collect();
+        {
+            let mut views = self.consoles.borrow_mut();
+            for (view, data) in &staged {
+                views.stage(*view, data.clone());
+            }
+        }
+        let entities: Vec<_> = staged
+            .iter()
+            .filter_map(|(view, data)| Some((self.consoles.borrow().get(*view)?, data.clone())))
+            .collect();
+        for (view, data) in entities {
+            view.update(cx, |view, cx| {
+                // The parent still owns the canonical handles; dropping the
+                // console's old clone is not an atlas release.
+                drop(view.present(data, cx));
+            });
+        }
+        let keep: Vec<_> = visible
+            .iter()
+            .filter_map(|session| self.workspace_bridge.ids().existing(session))
+            .collect();
+        self.consoles.borrow_mut().retain(|view| {
+            let retained = keep.contains(&view);
+            if !retained {
+                self.console_visibility.remove(&view);
+            }
+            retained
+        });
+    }
+
+    /// A console click already focuses its view inside the widget; the model's
+    /// `Select` becomes the public `FocusViewport` through the bridge. Sending
+    /// a second focus operation here would race that proposal.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn focus_console(&mut self, _session: &str, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    /// Choose the orientation drawn for a public `Auto` axis from the workspace
+    /// bounds the framework actually laid out. The public snapshot keeps
+    /// `Auto`; this only changes the projection.
+    #[cfg(feature = "silvestris-ui")]
+    fn refresh_auto_axis(&mut self, cx: &App) {
+        let Layout::Split {
+            axis: Axis::Auto,
+            ratio,
+            screens,
+            ..
+        } = self.workspace.layout
+        else {
+            return;
+        };
+        let Some(tiled) = self.tiled.as_ref() else {
+            return;
+        };
+        let Some(Ok(geometry)) = tiled.read(cx).geometry() else {
+            return;
+        };
+        let area = geometry
+            .dividers
+            .first()
+            .map(|divider| divider.area)
+            .or_else(|| {
+                geometry
+                    .groups
+                    .iter()
+                    .map(|group| group.bounds)
+                    .reduce(|a, b| {
+                        let x = a.x.min(b.x);
+                        let y = a.y.min(b.y);
+                        let right = a.right().max(b.right());
+                        let bottom = a.bottom().max(b.bottom());
+                        silvestris::tiling::model::Rect::new(x, y, right - x, bottom - y)
+                    })
+            });
+        let Some(area) = area else {
+            return;
+        };
+        let plan = split_plan(
+            area.width,
+            area.height,
+            Axis::Auto,
+            ratio,
+            screens,
+            self.split_held.get(),
+            Metrics::resolve(cx),
+        );
+        self.split_held.set(Some(plan));
+        let measured = if plan.vertical {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        };
+        if self.workspace_bridge.measured_axis() != measured {
+            self.workspace_bridge.set_measured_axis(measured);
+            self.tiled_stale = true;
+        }
+    }
+
+    /// Publish what each console actually painted. Records come from the
+    /// console element boundary, are filtered to the committed revision and
+    /// current visibility, and are read once per poll: painting never notifies.
+    #[cfg(feature = "silvestris-ui")]
+    fn publish_render_observations(&mut self, cx: &App) {
+        let Some(controller) = &self.controller else {
+            return;
+        };
+        let revision = self.workspace.revision;
+        let visible: Vec<String> = self
+            .workspace
+            .layout
+            .visible()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let observations: Vec<console::PaintObservation> = {
+            let views = self.consoles.borrow();
+            views
+                .observations()
+                .filter(|observation| {
+                    observation.layout_revision == revision
+                        && self
+                            .tiles
+                            .get(&observation.session)
+                            .is_none_or(|tile| observation.epoch >= tile.epoch)
+                        && visible.contains(&observation.session)
+                        && self
+                            .workspace_bridge
+                            .ids()
+                            .existing(&observation.session)
+                            .is_none_or(|view| {
+                                self.console_visibility.get(&view).copied().unwrap_or(true)
+                            })
+                })
+                .cloned()
+                .collect()
+        };
+        let by_session: BTreeMap<String, console::PaintObservation> = observations
+            .into_iter()
+            .map(|observation| (observation.session.clone(), observation))
+            .collect();
+        let tiles: Vec<crate::ui_metrics::RenderedTile> = visible
+            .iter()
+            .filter_map(|session| {
+                let observation = by_session.get(session)?;
+                let summary = self.sessions.iter().find(|row| row.info.id == *session);
+                Some(crate::ui_metrics::RenderedTile {
+                    session: session.clone(),
+                    summary_epoch: summary.map_or(0, |row| row.telemetry.epoch),
+                    observed_epoch: observation.epoch,
+                    guest_frames: summary.map_or(0, |row| row.telemetry.frames),
+                    preview: observation.preview,
+                    committed_layout_revision: observation.layout_revision,
+                    requested_screens: screens_name(observation.requested_screens).to_string(),
+                    painted_screens: Some(screens_name(observation.painted_screens).to_string()),
+                    scale: observation.scale,
+                    measured: Some(observation.bounds),
+                    painted: observation.painted,
+                    paints: observation.paints,
+                })
+            })
+            .collect();
+        controller.ui.rendered(revision, tiles);
+
+        // Resolved reports the same bounds the consoles painted for a split.
+        if let Layout::Split { first, second, .. } = &self.workspace.layout {
+            let screens = |session: &str| {
+                by_session
+                    .get(session)
+                    .map(|observation| observation.painted_screens)
+            };
+            let scale =
+                |session: &str| by_session.get(session).map(|observation| observation.scale);
+            if let (
+                Some(first_screens),
+                Some(second_screens),
+                Some(first_scale),
+                Some(second_scale),
+            ) = (screens(first), screens(second), scale(first), scale(second))
+            {
+                let axis = self
+                    .tiled
+                    .as_ref()
+                    .and_then(|tiled| {
+                        tiled
+                            .read(cx)
+                            .controller()
+                            .workspace()
+                            .splits()
+                            .next()
+                            .map(|split| split.axis())
+                    })
+                    .map_or(Axis::Horizontal, |axis| match axis {
+                        silvestris::tiling::model::SplitAxis::Columns => Axis::Horizontal,
+                        silvestris::tiling::model::SplitAxis::Rows => Axis::Vertical,
+                    });
+                self.report_resolved(workspace::Resolved {
+                    revision,
+                    axis,
+                    screens: [first_screens, second_screens],
+                    scale: [first_scale, second_scale],
+                });
+            }
+        }
+    }
+
+    /// Stash Lotus's empty workspace for the provider, which cannot borrow this
+    /// window while the widget renders.
+    #[cfg(feature = "silvestris-ui")]
+    fn stash_empty_workspace(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.workspace.layout, Layout::Empty) && self.tiled.is_some() {
+            let empty = self.render_empty_workspace(cx);
+            self.consoles.borrow_mut().stash_empty(empty);
+        }
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    fn viewport_of(&self, session: &str) -> Option<Viewport> {
+        match &self.workspace.layout {
+            Layout::Single { session: shown, .. } if shown == session => Some(Viewport::First),
+            Layout::Split { first, second, .. } if first == session => Some(Viewport::First),
+            Layout::Split { second, .. } if second == session => Some(Viewport::Second),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn set_console_screens(
+        &mut self,
+        session: &str,
+        screens: workspace::ScreenLayout,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(viewport) = self.viewport_of(session) else {
+            return;
+        };
+        self.send(Command::WorkspaceAt(
+            Operation::SetScreenLayout { viewport, screens },
+            self.workspace.revision,
+        ));
+        cx.notify();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn set_console_axis(&mut self, axis: Axis, cx: &mut Context<Self>) {
+        // Keyboard and header actions carry the revision they were invoked at.
+        self.send(Command::WorkspaceAt(
+            Operation::SetAxis { axis },
+            self.workspace.revision,
+        ));
+        cx.notify();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn untile_console(&mut self, session: &str, cx: &mut Context<Self>) {
+        let keep = match &self.workspace.layout {
+            Layout::Split { first, second, .. } if first == session => Some(second.clone()),
+            Layout::Split { first, second, .. } if second == session => Some(first.clone()),
+            _ => None,
+        };
+        self.send(Command::WorkspaceAt(
+            Operation::Untile { keep },
+            self.workspace.revision,
+        ));
+        cx.notify();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn touch_console(
+        &mut self,
+        session: &str,
+        point: Option<(u16, u16)>,
+        cx: &mut Context<Self>,
+    ) {
+        // A slot the widget committed locally but the supervisor has not
+        // acknowledged is not an input target.
+        if !self.workspace_bridge.accepts_input(session) {
+            return;
+        }
+        self.touch_at(session, point);
+        cx.notify();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn drag_console_touch(
+        &mut self,
+        _session: &str,
+        point: Option<(u16, u16)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = self.touch_session.clone() {
+            self.touch_at(&session, point);
+            cx.notify();
+        }
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn release_console_touch(&mut self, cx: &mut Context<Self>) {
+        self.release_touch();
+        cx.notify();
+    }
+
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn begin_console_gesture(
+        &mut self,
+        kind: crate::workspace_bridge::GestureKind,
+        cx: &mut Context<Self>,
+    ) {
+        let revision = self.workspace_bridge.acknowledged().revision;
+        let _ = self
+            .workspace_bridge
+            .interactions_mut()
+            .begin(kind, revision);
+        cx.notify();
+    }
+
+    /// End a gesture that produced no widget commit, such as a click on a
+    /// header. A proposal already handed to the supervisor keeps its sidecar
+    /// until the acknowledgement clears it.
+    #[cfg(feature = "silvestris-ui")]
+    pub(super) fn finish_console_gesture(
+        &mut self,
+        kind: crate::workspace_bridge::GestureKind,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace_bridge.pending().is_none()
+            && self
+                .workspace_bridge
+                .interactions()
+                .active()
+                .is_some_and(|gesture| gesture.kind == kind)
+        {
+            self.workspace_bridge.interactions_mut().cancel();
+        }
+        cx.notify();
     }
 
     fn publish_presence(&self, cx: &App) {
@@ -1037,6 +1886,36 @@ impl LotusWindow {
             #[cfg(feature = "silvestris-ui")]
             self.gpu_capture.refresh(&update);
 
+            #[cfg(feature = "silvestris-ui")]
+            {
+                // The public snapshot is the only workspace authority. A widget
+                // gesture stays a local projection until this acknowledgement.
+                let admission = self
+                    .workspace_bridge
+                    .acknowledge(update.workspace.clone(), update.workspace.revision);
+                self.workspace
+                    .clone_from(self.workspace_bridge.acknowledged());
+                if matches!(admission, crate::workspace_bridge::Admission::Applied) {
+                    self.tiled_stale = true;
+                    self.cancel_active_drag = true;
+                }
+                // A refused WorkspaceAt means the widget committed a tree the
+                // supervisor would not accept. Drop that proposal, clear the
+                // gesture and put the acknowledged projection back.
+                if let Some(rejection) = &update.workspace_rejection {
+                    if rejection.sequence > self.workspace_rejection_seen {
+                        self.workspace_rejection_seen = rejection.sequence;
+                        self.error = rejection.message.clone();
+                        if self.workspace_bridge.reject().is_ok() {
+                            self.workspace
+                                .clone_from(self.workspace_bridge.acknowledged());
+                            self.tiled_stale = true;
+                            self.cancel_active_drag = true;
+                        }
+                    }
+                }
+            }
+            #[cfg(not(feature = "silvestris-ui"))]
             self.workspace.clone_from(&update.workspace);
             if update.inspected != self.inspected {
                 self.inspected.clone_from(&update.inspected);
@@ -1225,6 +2104,10 @@ impl LotusWindow {
                 drop_images(std::mem::take(&mut tile.images), cx);
                 tile.epoch = summary.telemetry.epoch;
                 tile.preview = None;
+                #[cfg(feature = "silvestris-ui")]
+                if let Some(view) = self.workspace_bridge.ids().existing(&summary.info.id) {
+                    self.consoles.borrow_mut().clear_observation(view);
+                }
             }
         }
         for (session, preview) in previews {
@@ -1259,6 +2142,13 @@ impl LotusWindow {
         #[cfg(feature = "silvestris-ui")]
         if _navigation_changed || self.source_context.2 != self.selected {
             self.sync_shared_sources(cx);
+        }
+        #[cfg(feature = "silvestris-ui")]
+        {
+            if !self.tiled_stale {
+                self.refresh_auto_axis(cx);
+            }
+            self.publish_render_observations(cx);
         }
         ui.poll_completed();
         if changed && preview_visible {
@@ -1477,6 +2367,7 @@ impl LotusWindow {
     }
 
     /// Put the full local failure report (with log tails) on the clipboard. Local only.
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn copy_failure_report(&mut self, session: String, cx: &mut Context<Self>) {
         let Some(controller) = &self.controller else {
             return;
@@ -1620,24 +2511,32 @@ impl LotusWindow {
 
     /// Touch on `session`'s bottom screen. A touch starting on another tile first lifts
     /// the one held on the previous tile.
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn touch(&mut self, session: &str, x: f32, y: f32) {
-        if self.touch_session.as_deref() != Some(session) {
-            self.touching = None;
-            self.publish_input();
-            self.touch_session = Some(session.to_string());
-        }
         let coordinate = self.tiles.get(session).and_then(|tile| {
             tile.touch
                 .lock()
                 .ok()
                 .and_then(|rect| rect.as_ref().and_then(|rect| rect.map_logical(x, y)))
         });
+        self.touch_at(session, coordinate);
+    }
+
+    /// Touch already inverted through the drawn bottom screen. `None` means the
+    /// pointer missed the console body; a held touch is lifted.
+    fn touch_at(&mut self, session: &str, coordinate: Option<(u16, u16)>) {
+        if self.touch_session.as_deref() != Some(session) {
+            self.touching = None;
+            self.publish_input();
+            self.touch_session = Some(session.to_string());
+        }
         self.touching = coordinate;
         self.publish_input();
     }
 
     /// Give keyboard input to a tile of the split. Takes effect when the workspace
     /// publishes the change; [`Self::poll`] then releases what the previous tile held.
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn focus_viewport(&mut self, viewport: Viewport) {
         if self.workspace.focused_viewport != viewport {
             self.send(Command::Workspace(Operation::FocusViewport { viewport }));
@@ -2071,6 +2970,7 @@ impl LotusWindow {
         (vertical, ratio)
     }
 
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn session_drag(&self, session: &str, source: Source) -> SessionDrag {
         SessionDrag {
             session: session.to_string(),
@@ -2103,6 +3003,7 @@ impl LotusWindow {
     }
 
     /// Track a session drag over the stage: the target under the pointer and its preview.
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn drag_over_stage(&mut self, event: &DragMoveEvent<SessionDrag>, cx: &mut Context<Self>) {
         let (bounds, at) = (event.bounds, event.event.position);
         let target = if bounds.contains(&at) {
@@ -2209,11 +3110,14 @@ impl LotusWindow {
             },
             _ => return false,
         };
-        self.send(Command::Workspace(operation));
+        // Keyboard actions commit against the revision they were invoked at;
+        // a newer layout is never overwritten by a stale key.
+        self.send(Command::WorkspaceAt(operation, self.workspace.revision));
         true
     }
 
     /// The stage as a drop target for sessions and the divider, with the snap preview.
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn render_drop_stage(&self, stage: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
         let preview = self
@@ -2285,7 +3189,7 @@ impl LotusWindow {
         let active = self
             .drop_target
             .is_some_and(|(target, _)| target == Target::Sidebar);
-        div()
+        let root = div()
             .id("drop-sidebar")
             .relative()
             .flex()
@@ -2300,23 +3204,44 @@ impl LotusWindow {
             .on_drop(cx.listener(|view, drag: &SessionDrag, _, cx| {
                 view.drop_session(drag);
                 cx.notify();
-            }))
-            .when(active, |sidebar| {
-                sidebar.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(crate::ui_scale::ui_px(8.0, cx))
-                        .border_2()
-                        .border_color(theme.info)
-                        .bg(theme.info.opacity(0.12))
-                        .text_color(theme.text)
-                        .child("Return to sidebar (keeps running)"),
-                )
-            })
+            }));
+        #[cfg(feature = "silvestris-ui")]
+        let root = root
+            .on_drag_move(cx.listener(
+                |view, event: &DragMoveEvent<silvestris::tiling::TileDrag>, _, cx| {
+                    let hover = event.bounds.contains(&event.event.position)
+                        && event.drag(cx).source.is_some();
+                    if view.tile_over_sidebar != hover {
+                        view.tile_over_sidebar = hover;
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_drop(
+                cx.listener(|view, drag: &silvestris::tiling::TileDrag, _, cx| {
+                    view.drop_console_on_sidebar(drag, cx);
+                }),
+            );
+        #[cfg(not(feature = "silvestris-ui"))]
+        let highlight = active;
+        #[cfg(feature = "silvestris-ui")]
+        let highlight = active || self.tile_over_sidebar;
+        root.when(highlight, |sidebar| {
+            sidebar.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(crate::ui_scale::ui_px(8.0, cx))
+                    .border_2()
+                    .border_color(theme.info)
+                    .bg(theme.info.opacity(0.12))
+                    .text_color(theme.text)
+                    .child("Return to sidebar (keeps running)"),
+            )
+        })
     }
 
     #[cfg(not(feature = "silvestris-ui"))]
@@ -3271,6 +4196,7 @@ impl LotusWindow {
         list
     }
 
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     fn render_stage(
         &self,
         plan: &Plan,
@@ -5679,6 +6605,70 @@ impl LotusWindow {
 }
 
 impl LotusWindow {
+    /// The mounted shared workspace. Console entities, drags and dividers all
+    /// live here; this function only sizes the stage and captures the public
+    /// revision before a divider gesture.
+    #[cfg(feature = "silvestris-ui")]
+    fn render_workspace(
+        &mut self,
+        plan: &Plan,
+        _viewport_height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tiled = self.tiled_workspace(window, cx);
+        // A single console keeps the shell's expandable telemetry panel; a split
+        // gives each console its own gauge edge instead.
+        let split = matches!(self.workspace.layout, Layout::Split { .. });
+        let loaded = self
+            .selected_summary()
+            .filter(|summary| summary.info.asset.is_some() && !split)
+            .cloned();
+        let gauges = loaded
+            .filter(|_| self.gauges_expanded)
+            .map(|summary| self.render_telemetry_details(&summary, cx));
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(plan.main.max(0.0)))
+            .min_w_0()
+            .h_full()
+            .children(self.render_error(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    // Capture the public revision on pointer-down. The
+                    // framework divider drag only knows its own revision.
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|view, _: &gpui::MouseDownEvent, _, cx| {
+                            view.begin_console_gesture(
+                                crate::workspace_bridge::GestureKind::Divider,
+                                cx,
+                            );
+                        }),
+                    )
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.finish_console_gesture(
+                                crate::workspace_bridge::GestureKind::Divider,
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(tiled),
+            )
+            .children(gauges)
+            .into_any_element()
+    }
+
+    /// The portable renderer without Silvestris. It keeps the old split plan
+    /// until the shared workspace replaces it on every platform.
+    #[cfg(not(feature = "silvestris-ui"))]
     fn render_workspace(
         &mut self,
         plan: &Plan,
@@ -5686,9 +6676,6 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        #[cfg(feature = "silvestris-ui")]
-        let metrics = Metrics::resolve(cx);
-        #[cfg(not(feature = "silvestris-ui"))]
         let mode = layout::gauge_mode(plan.main, viewport_height, self.gauges_expanded);
         // A split shows each console's gauges beside its own tile instead (lotus#70).
         let split = matches!(self.workspace.layout, Layout::Split { .. });
@@ -5696,34 +6683,18 @@ impl LotusWindow {
             .selected_summary()
             .filter(|summary| summary.info.asset.is_some() && !split)
             .cloned();
-        #[cfg(not(feature = "silvestris-ui"))]
         let gauge_height = if loaded.is_some() {
             layout::gauge_height(mode, plan.main)
         } else {
             0.0
         };
-        #[cfg(feature = "silvestris-ui")]
-        let gauge_height = if loaded.is_some() && self.gauges_expanded {
-            metrics.telemetry_details
-        } else {
-            0.0
-        };
         let stage = self.render_stage(plan, gauge_height, viewport_height, window, cx);
-        #[cfg(not(feature = "silvestris-ui"))]
         let gauges = loaded.map(|summary| self.render_gauges(mode, plan.main, &summary, cx));
-        #[cfg(feature = "silvestris-ui")]
-        let gauges = loaded
-            .filter(|_| self.gauges_expanded)
-            .map(|summary| self.render_telemetry_details(&summary, cx));
-        #[cfg(not(feature = "silvestris-ui"))]
         let (legacy_toolbar, legacy_load, legacy_actions) = (
             Some(self.render_toolbar(layout::toolbar_density(plan.main), cx)),
             (self.menu == Menu::Load).then(|| self.render_load_menu(cx)),
             (self.menu == Menu::Toolbar).then(|| self.render_toolbar_menu(cx)),
         );
-        #[cfg(feature = "silvestris-ui")]
-        let (legacy_toolbar, legacy_load, legacy_actions): (Option<gpui::Empty>, _, _) =
-            (None, None::<gpui::Empty>, None::<gpui::Empty>);
         div()
             .relative()
             .flex()
@@ -5745,6 +6716,22 @@ impl LotusWindow {
 impl Render for LotusWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
+        #[cfg(feature = "silvestris-ui")]
+        {
+            let _ = self.tiled_workspace(_window, cx);
+            // Stage presentation before a reconcile can create console
+            // entities: the provider may not borrow this window to ask.
+            self.prepare_console_views(cx);
+            self.sync_consoles(cx);
+            self.stash_empty_workspace(cx);
+            if self.tiled_stale && self.tiled.is_some() {
+                self.tiled_stale = false;
+                self.reconcile_tiled(_window, cx);
+            }
+        }
+        // The shared workspace reports from console paint observations in
+        // `poll`; the legacy renderer still synthesises them here.
+        #[cfg(not(feature = "silvestris-ui"))]
         if let Some(controller) = &self.controller {
             let tiles = self
                 .workspace
@@ -5756,8 +6743,28 @@ impl Render for LotusWindow {
                     Some(RenderedTile {
                         session: session.to_owned(),
                         summary_epoch: summary.telemetry.epoch,
+                        observed_epoch: summary.telemetry.epoch,
                         guest_frames: summary.telemetry.frames,
                         preview: self.tiles.get(session).and_then(|tile| tile.preview),
+                        committed_layout_revision: self.workspace.revision,
+                        requested_screens: screens_name(
+                            self.workspace
+                                .layout
+                                .screens_of(session)
+                                .unwrap_or_default(),
+                        )
+                        .to_string(),
+                        painted_screens: Some(
+                            match self.screens_of(session) {
+                                ScreenLayout::SideBySide => "side_by_side",
+                                ScreenLayout::Stacked => "stacked",
+                            }
+                            .to_string(),
+                        ),
+                        scale: 0.0,
+                        measured: None,
+                        painted: [false, false],
+                        paints: 0,
                     })
                 })
                 .collect();
@@ -5767,6 +6774,10 @@ impl Render for LotusWindow {
             // A drag released outside every drop target, or cancelled.
             self.drop_target = None;
             self.ratio_drag = None;
+            #[cfg(feature = "silvestris-ui")]
+            {
+                self.tile_over_sidebar = false;
+            }
         }
         #[cfg(not(feature = "silvestris-ui"))]
         let content = {
@@ -5924,6 +6935,7 @@ struct TileView {
     images: Vec<Arc<RenderImage>>,
     epoch: u64,
     preview: Option<PreviewIdentity>,
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     touch: Arc<Mutex<Option<TouchTransform>>>,
 }
 
@@ -5951,21 +6963,7 @@ fn tile_message(theme: theme::Palette, text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// Outer size, screen arrangement and fit scale of one tile.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct TilePlan {
-    width: f32,
-    height: f32,
-    screens: ScreenLayout,
-    scale: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct SplitPlan {
-    /// First tile above the second rather than left of it.
-    vertical: bool,
-    tiles: [TilePlan; 2],
-}
+pub(crate) use console_policy::{SplitPlan, TilePlan};
 
 #[cfg(test)]
 impl SplitPlan {
@@ -5985,24 +6983,6 @@ fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
         }
 }
 
-/// An `Auto` choice changes only once the alternative is this much larger, so a resize
-/// or divider drag around the crossover does not flip the layout back and forth.
-const AUTO_HYSTERESIS: f32 = 0.05;
-
-/// `candidate` replaces `held` only when its score beats `held`'s by [`AUTO_HYSTERESIS`].
-fn keep_held<T>(held: Option<(T, f32)>, best: (T, f32)) -> T {
-    match held {
-        Some((held, score)) if score * (1.0 + AUTO_HYSTERESIS) >= best.1 => held,
-        _ => best.0,
-    }
-}
-
-/// Tile sizes for a split of `width` x `height` (lotus#69). `ratio` is the first tile's
-/// share of the split axis. An explicit axis or screen arrangement is kept. `Auto` takes
-/// the option with the larger screen scale for the smaller tile, preferring left/right and
-/// stacked screens on a tie, and keeps `held` (the previous plan) unless the other option
-/// is [`AUTO_HYSTERESIS`] larger. An even split shows both consoles at one common scale;
-/// a moved divider gives each tile its own fit. Sizes are never negative.
 fn split_plan(
     width: f32,
     height: f32,
@@ -6012,95 +6992,15 @@ fn split_plan(
     held: Option<SplitPlan>,
     metrics: Metrics,
 ) -> SplitPlan {
-    let (width, height) = (width.max(0.0), height.max(0.0));
-    let plan = |vertical: bool| {
-        let along = (if vertical { height } else { width } - metrics.tile_gap).max(0.0);
-        // Each slot gives its outer edge to that console's gauges (lotus#70).
-        let sizes = [along * ratio, along * (1.0 - ratio)]
-            .map(|slot| (slot - gauge_edge(vertical, metrics)).max(0.0));
-        let mut tiles = [0, 1].map(|index| {
-            let (w, h) = if vertical {
-                (width, sizes[index])
-            } else {
-                (sizes[index], height)
-            };
-            let held = held
-                .filter(|held| held.vertical == vertical)
-                .map(|held| held.tiles[index].screens);
-            tile_plan(w, h, screens[index], held, metrics)
-        });
-        if !vertical {
-            // Same height on both sides keeps the row aligned.
-            tiles[1].height = tiles[0].height;
-        }
-        if (ratio - 0.5).abs() < 1e-3 {
-            let common = tiles[0].scale.min(tiles[1].scale);
-            for tile in &mut tiles {
-                tile.scale = common;
-            }
-        }
-        SplitPlan { vertical, tiles }
-    };
-    let smaller = |plan: &SplitPlan| plan.tiles[0].scale.min(plan.tiles[1].scale);
-    match axis {
-        Axis::Horizontal => plan(false),
-        Axis::Vertical => plan(true),
-        Axis::Auto => {
-            let (side, stacked) = (plan(false), plan(true));
-            let best = if smaller(&stacked) > smaller(&side) {
-                stacked
-            } else {
-                side
-            };
-            let held = held.map(|held| {
-                let again = if held.vertical { stacked } else { side };
-                (again, smaller(&again))
-            });
-            keep_held(held, (best, smaller(&best)))
-        }
-    }
-}
-
-fn tile_plan(
-    width: f32,
-    height: f32,
-    screens: workspace::ScreenLayout,
-    held: Option<ScreenLayout>,
-    metrics: Metrics,
-) -> TilePlan {
-    let inner = (
-        (width - 2.0 * metrics.screen_gap).max(0.0),
-        (height - metrics.tile_header - 2.0 * metrics.screen_gap).max(0.0),
-    );
-    let fit = |layout| TilePlan {
-        width,
-        height,
-        screens: layout,
-        scale: fit_scale(layout, inner.0, inner.1, metrics),
-    };
-    match screens {
-        workspace::ScreenLayout::Stacked => fit(ScreenLayout::Stacked),
-        workspace::ScreenLayout::SideBySide => fit(ScreenLayout::SideBySide),
-        workspace::ScreenLayout::Auto => {
-            let (stacked, side) = (fit(ScreenLayout::Stacked), fit(ScreenLayout::SideBySide));
-            let best = if side.scale > stacked.scale {
-                side
-            } else {
-                stacked
-            };
-            let held = held.map(|layout| {
-                let again = fit(layout);
-                (again, again.scale)
-            });
-            keep_held(held, (best, best.scale))
-        }
-    }
+    console_policy::split_plan(width, height, axis, ratio, screens, held, metrics)
 }
 
 fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) -> f32 {
-    // `f32::min` ignores NaN, so reject non-finite space before comparing axes.
-    if !width.is_finite() || !height.is_finite() {
-        return 1.0;
+    // Zero and non-finite content has no drawable or touchable console. Positive
+    // space is never floored: a small console may clip rather than lie about
+    // the pixels it covers.
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return 0.0;
     }
     let (needed_width, needed_height) = match layout {
         ScreenLayout::Stacked => (400.0, 480.0),
@@ -6118,9 +7018,9 @@ fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) ->
     };
     let scale = ((width - gap_width) / needed_width).min((height - gap_height) / needed_height);
     if scale.is_finite() {
-        scale.max(0.5)
+        scale.max(0.0)
     } else {
-        1.0
+        0.0
     }
 }
 
@@ -6159,6 +7059,15 @@ fn pairing(controllers: &crate::input_routing::Controllers, session: &str) -> Ve
 
 fn state_name(summary: &SessionSummary) -> &'static str {
     session_tree::session_status(summary)
+}
+
+/// The wire spelling of a committed or painted screen arrangement.
+fn screens_name(screens: workspace::ScreenLayout) -> &'static str {
+    match screens {
+        workspace::ScreenLayout::Auto => "auto",
+        workspace::ScreenLayout::Stacked => "stacked",
+        workspace::ScreenLayout::SideBySide => "side_by_side",
+    }
 }
 
 fn state_colour(theme: theme::Palette, summary: &SessionSummary) -> Rgba {
@@ -6423,6 +7332,7 @@ fn rail_button(
 }
 
 /// What follows the pointer during a drag: the session's name, or nothing for the divider.
+#[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
 struct DragGhost(SharedString);
 
 impl Render for DragGhost {
@@ -6900,13 +7810,18 @@ mod tests {
     }
 
     #[test]
-    fn fit_uses_the_tighter_axis_and_never_collapses() {
+    fn fit_uses_the_tighter_axis_and_has_no_positive_floor() {
         let stacked = fit_scale(ScreenLayout::Stacked, 800.0, 480.0 + SCREEN_GAP);
         assert!((stacked - 1.0).abs() < 1e-6, "height bound: {stacked}");
         let side = fit_scale(ScreenLayout::SideBySide, 1440.0 + SCREEN_GAP, 1000.0);
         assert!((side - 2.0).abs() < 1e-6, "width bound: {side}");
-        assert_eq!(fit_scale(ScreenLayout::Stacked, 10.0, 10.0), 0.5);
-        assert_eq!(fit_scale(ScreenLayout::Stacked, f32::NAN, 10.0), 1.0);
+        // Positive space may produce a scale below the old floor; it must never
+        // lie that the screens fit.
+        assert!((fit_scale(ScreenLayout::Stacked, 10.0, 100.0) - 10.0 / 400.0).abs() < 1e-6);
+        assert_eq!(fit_scale(ScreenLayout::Stacked, 10.0, 10.0), 0.0);
+        assert_eq!(fit_scale(ScreenLayout::Stacked, 0.0, 10.0), 0.0);
+        assert_eq!(fit_scale(ScreenLayout::Stacked, f32::NAN, 10.0), 0.0);
+        assert_eq!(fit_scale(ScreenLayout::Stacked, 10.0, f32::INFINITY), 0.0);
     }
 
     #[test]
@@ -6935,7 +7850,8 @@ mod tests {
         assert!(tiny
             .tiles
             .iter()
-            .all(|t| t.scale >= 0.5 && t.scale.is_finite()));
+            .all(|t| t.scale >= 0.0 && t.scale.is_finite()));
+        assert!(tiny.tiles.iter().all(|t| t.scale == 0.0));
     }
 
     /// Content area for window sizes in logical pixels, after the 2 x 24 content padding
@@ -6985,9 +7901,10 @@ mod tests {
                         assert!(along + gauges + TILE_GAP <= room + 1e-3, "{case}");
                         for tile in plan.tiles {
                             assert!(tile.width >= 0.0 && tile.height >= 0.0, "{case}");
-                            assert!(tile.scale.is_finite() && tile.scale >= 0.5, "{case}");
-                            // Above the 0.5 floor, both screens fit inside the tile body.
-                            if tile.scale > 0.5 {
+                            assert!(tile.scale.is_finite() && tile.scale >= 0.0, "{case}");
+                            // Positive space is never floored: both screens fit
+                            // inside the tile body when it is drawable.
+                            if tile.scale > 0.0 {
                                 let (w, h) = screens_size(tile.screens, tile.scale);
                                 let body = tile.height - TILE_HEADER - 2.0 * SCREEN_GAP;
                                 assert!(w <= tile.width - 2.0 * SCREEN_GAP + 1e-3, "{case}");
@@ -7004,7 +7921,7 @@ mod tests {
         let (width, height) = WINDOWS[0];
         let auto = [workspace::ScreenLayout::Auto; 2];
         let minimum = split_plan(width, height, Axis::Auto, 0.5, auto, None);
-        assert!(minimum.tiles[0].scale > 0.5, "minimum window: {minimum:?}");
+        assert!(minimum.tiles[0].scale > 0.0, "minimum window: {minimum:?}");
     }
 
     #[test]
@@ -7046,8 +7963,8 @@ mod tests {
         let (falling, _) = sweep((700..=2600).rev().map(|w| w as f32).collect(), end);
         assert!(!rising.is_empty(), "the sweep crosses a threshold");
         assert_eq!(rising.len(), falling.len(), "{rising:?} {falling:?}");
-        // Above the 0.5 floor (both options tie there and the held one stays), each
-        // crossover flips once per direction, later going up than coming down.
+        // Each crossover flips once per direction, later going up than
+        // coming down.
         for (up, down) in rising.iter().zip(falling.iter().rev()) {
             assert!(up > down, "no hysteresis band: {rising:?} {falling:?}");
         }
@@ -7508,7 +8425,577 @@ mod tests {
             let shown = tile.images[0].as_bytes(0).expect("B top pixels");
             assert_eq!(Some(shown[0]), b_pixel, "the stage shows B's pixels");
         });
+        // The rendered console boundary reports B, not the selected A.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| view.poll(cx));
+        });
+        let rendered = cx.update(|_, cx| {
+            view.read(cx)
+                .controller
+                .as_ref()
+                .expect("controller")
+                .ui
+                .snapshot()["rendered_workspace"]
+                .clone()
+        });
+        assert_eq!(
+            rendered["revision"],
+            cx.update(|_, cx| view.read(cx).workspace.revision)
+        );
+        let rows = rendered["tiles"].as_array().expect("painted tiles");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["session"], b);
+        assert_eq!(rows[0]["observed_epoch"], b_epoch);
+        assert_ne!(rows[0]["session"], a, "selection did not paint A");
         drop(view);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The mounted shared workspace across both axes, Auto, per-console screen
+    /// arrangements, unequal and equal ratios, a shrink to the focus fallback
+    /// and recovery on grow. Two real workers stay registered throughout.
+    #[test]
+    fn tiled_workspace_keeps_layouts_screens_and_two_workers() {
+        use gpui::{px, size, TestAppContext};
+        use lotus_protocol::envelope::SessionUuid;
+        use lotus_session::supervisor::SessionKind;
+        use lotus_session::telemetry::Actor;
+        use lotus_session::workspace::{
+            Axis as SessionAxis, Layout as SessionLayout, Operation, ScreenLayout as SessionScreens,
+        };
+        use std::time::{Duration, Instant};
+
+        let worker = {
+            let beside = std::env::current_exe()
+                .expect("test exe")
+                .parent()
+                .and_then(|deps| deps.parent())
+                .map(|debug| debug.join("lotus-mock-native"));
+            beside.filter(|path| path.exists()).unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/debug/lotus-mock-native")
+            })
+        };
+        let base =
+            std::env::temp_dir().join(format!("lotus-window-tiling-{}", SessionUuid::generate()));
+        std::fs::create_dir_all(&base).expect("base");
+        let asset = base.join("demo.3dsx");
+        std::fs::write(&asset, b"3DSX").expect("asset");
+        let mut config = HostConfig::new(worker, base.join("store"));
+        config.allow_control = true;
+        config.assets.insert("demo".into(), asset);
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
+            view.preferences = crate::desktop_preferences::install(None, cx);
+            view.controller
+                .as_ref()
+                .expect("controller")
+                .set_preview_visible(true);
+            for _ in 0..2 {
+                view.send(Command::Create {
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("demo".into()),
+                });
+            }
+            view
+        });
+        cx.simulate_resize(size(px(1280.), px(880.)));
+
+        let wait =
+            |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&LotusWindow) -> bool| {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let done = cx.update(|_, cx| {
+                        view.update(cx, |view, cx| {
+                            view.poll(cx);
+                            cx.notify();
+                            assert!(
+                                Instant::now() < deadline,
+                                "deadline waiting for {what}: {:?}",
+                                view.error
+                            );
+                            ready(view)
+                        })
+                    });
+                    // A poll only publishes state; the paint observation appears
+                    // after a real layout.
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    if done {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+
+        let draw_and_poll = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.poll(cx);
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+            });
+        };
+
+        wait(cx, "two sessions", &|view: &LotusWindow| {
+            view.sessions.len() == 2 && view.pending == 0
+        });
+        let (a, b) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
+            (ids[0].clone(), ids[1].clone())
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.send(Command::Play(a.clone()));
+                view.send(Command::Play(b.clone()));
+            })
+        });
+        wait(cx, "both playing", &|view: &LotusWindow| {
+            view.sessions
+                .iter()
+                .all(|s| s.telemetry.state == lotus_session::SessionState::Running)
+        });
+        let pids: Vec<u32> = cx.update(|_, cx| {
+            view.read(cx)
+                .sessions
+                .iter()
+                .filter_map(|s| s.telemetry.pid)
+                .collect()
+        });
+        assert_eq!(pids.len(), 2, "two worker processes: {pids:?}");
+
+        let host = cx.update(|_, cx| {
+            view.read(cx)
+                .controller
+                .as_ref()
+                .expect("controller")
+                .host()
+                .clone()
+        });
+        let single = host
+            .update_workspace(&Operation::Single { session: a.clone() }, None, Actor::Mcp)
+            .expect("single");
+        wait(cx, "single", &|view: &LotusWindow| {
+            view.workspace.revision == single.revision
+        });
+
+        // Horizontal at an uneven ratio with distinct per-console screens.
+        let tiled = host
+            .update_workspace(
+                &Operation::Tile {
+                    first: a.clone(),
+                    second: b.clone(),
+                    axis: Some(SessionAxis::Horizontal),
+                    ratio: Some(0.3),
+                    screens: Some([SessionScreens::Stacked, SessionScreens::SideBySide]),
+                },
+                Some(single.revision),
+                Actor::Mcp,
+            )
+            .expect("horizontal tile");
+        wait(cx, "horizontal tile", &|view: &LotusWindow| {
+            view.workspace.revision == tiled.revision
+        });
+        wait(cx, "both consoles painted", &|view: &LotusWindow| {
+            view.consoles.borrow().observations().count() == 2
+        });
+        let (axis, ratio, tiles) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let tiled = view.tiled.clone().expect("mounted workspace");
+            let controller = tiled.read(cx).controller();
+            let split = controller.workspace().splits().next().expect("a split");
+            let groups = controller.workspace().groups().count();
+            let observations: Vec<_> = view
+                .consoles
+                .borrow()
+                .observations()
+                .map(|row| {
+                    (
+                        row.session.clone(),
+                        row.requested_screens,
+                        row.painted_screens,
+                        row.scale,
+                    )
+                })
+                .collect();
+            (split.axis(), split.ratio().get(), (groups, observations))
+        });
+        assert_eq!(
+            axis,
+            silvestris::tiling::model::SplitAxis::Columns,
+            "horizontal means columns"
+        );
+        assert!((ratio - 0.3).abs() < 1e-3, "ratio {ratio}");
+        let (groups, observations) = tiles;
+        assert_eq!(groups, 2);
+        let painted = |session: &str| {
+            observations
+                .iter()
+                .find(|row| row.0 == session)
+                .map(|row| (row.2, row.3))
+                .expect("painted console")
+        };
+        assert_eq!(
+            painted(&a).0,
+            SessionScreens::Stacked,
+            "first console keeps its own arrangement"
+        );
+        assert_eq!(
+            painted(&b).0,
+            SessionScreens::SideBySide,
+            "second console keeps its own arrangement"
+        );
+        wait(cx, "both previews installed", &|view: &LotusWindow| {
+            view.tiles
+                .get(&a)
+                .is_some_and(|tile| tile.preview.is_some())
+                && view
+                    .tiles
+                    .get(&b)
+                    .is_some_and(|tile| tile.preview.is_some())
+        });
+        draw_and_poll(cx);
+        // The measured render record comes from the console paint boundary,
+        // not the logical split tree.
+        let rendered = cx.update(|_, cx| {
+            view.read(cx)
+                .controller
+                .as_ref()
+                .expect("controller")
+                .ui
+                .snapshot()["rendered_workspace"]
+                .clone()
+        });
+        assert_eq!(rendered["revision"], tiled.revision);
+        let rows = rendered["tiles"].as_array().expect("painted tiles");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["session"], a);
+        assert_eq!(rows[1]["session"], b);
+        for row in rows {
+            assert!(row["measured"]["width"].as_f64().unwrap_or(0.0) > 0.0);
+            assert!(row["measured"]["height"].as_f64().unwrap_or(0.0) > 0.0);
+            assert_eq!(row["painted"], serde_json::json!([true, true]));
+            assert_eq!(row["committed_layout_revision"], tiled.revision);
+            assert!(matches!(
+                row["painted_screens"].as_str(),
+                Some("stacked" | "side_by_side")
+            ));
+        }
+        wait(cx, "measured report", &|_| {
+            host.workspace().resolved.is_some()
+        });
+        // The measured report matches the public split and per-console screens.
+        let status = host.workspace();
+        let resolved = status.resolved.expect("a measured split");
+        assert_eq!(resolved.revision, tiled.revision);
+        assert_eq!(resolved.axis, SessionAxis::Horizontal);
+        assert_eq!(
+            resolved.screens,
+            [SessionScreens::Stacked, SessionScreens::SideBySide]
+        );
+
+        // Vertical keeps each session's screens and its worker.
+        let vertical = host
+            .update_workspace(
+                &Operation::SetAxis {
+                    axis: SessionAxis::Vertical,
+                },
+                Some(tiled.revision),
+                Actor::Mcp,
+            )
+            .expect("vertical");
+        wait(cx, "vertical", &|view: &LotusWindow| {
+            view.workspace.revision == vertical.revision
+        });
+        draw_and_poll(cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let tiled = view.tiled.clone().expect("mounted workspace");
+            let axis = tiled
+                .read(cx)
+                .controller()
+                .workspace()
+                .splits()
+                .next()
+                .expect("a split")
+                .axis();
+            assert_eq!(axis, silvestris::tiling::model::SplitAxis::Rows);
+            let observations: Vec<_> = view
+                .consoles
+                .borrow()
+                .observations()
+                .map(|row| (row.session.clone(), row.painted_screens))
+                .collect();
+            assert!(observations.contains(&(a.clone(), SessionScreens::Stacked)));
+            assert!(observations.contains(&(b.clone(), SessionScreens::SideBySide)));
+        });
+
+        // Swap exchanges placements, keeps screens by session and inverts 0.3.
+        let swapped = host
+            .update_workspace(&Operation::Swap, Some(vertical.revision), Actor::Mcp)
+            .expect("swap");
+        wait(cx, "swap", &|view: &LotusWindow| {
+            view.workspace.revision == swapped.revision
+        });
+        draw_and_poll(cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let tiled = view.tiled.clone().expect("mounted workspace");
+            let controller = tiled.read(cx).controller();
+            let workspace = controller.workspace();
+            let groups: Vec<Vec<String>> = workspace
+                .groups()
+                .map(|group| {
+                    group
+                        .tabs()
+                        .iter()
+                        .filter_map(|id| {
+                            view.workspace_bridge.ids().session(*id).map(str::to_string)
+                        })
+                        .collect()
+                })
+                .collect();
+            assert_eq!(groups.len(), 2);
+            let split = workspace.splits().next().expect("a split");
+            assert!((split.ratio().get() - 0.7).abs() < 1e-3);
+        });
+        assert_eq!(
+            host.workspace().snapshot.layout.screens_of(&a),
+            Some(SessionScreens::Stacked)
+        );
+        assert_eq!(
+            host.workspace().snapshot.layout.screens_of(&b),
+            Some(SessionScreens::SideBySide)
+        );
+
+        // Auto keeps the public axis while the window draws a measured one.
+        let auto = host
+            .update_workspace(
+                &Operation::SetAxis {
+                    axis: SessionAxis::Auto,
+                },
+                Some(swapped.revision),
+                Actor::Mcp,
+            )
+            .expect("auto");
+        wait(cx, "auto", &|view: &LotusWindow| {
+            view.workspace.revision == auto.revision
+        });
+        draw_and_poll(cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(matches!(
+                view.workspace.layout,
+                SessionLayout::Split {
+                    axis: SessionAxis::Auto,
+                    ..
+                }
+            ));
+            assert_ne!(
+                view.workspace_bridge.measured_axis(),
+                SessionAxis::Auto,
+                "Auto is drawn as a concrete orientation"
+            );
+            assert_eq!(
+                host.workspace().snapshot.layout,
+                view.workspace.layout,
+                "measuring Auto never changes the public arrangement"
+            );
+        });
+
+        // Shrink below both consoles' minimums: the model keeps the split and
+        // shows the focused pane; the hidden console stops painting.
+        let (focused_before, inspected_before, controllers_before) = cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                // A pointer held on the second console must be released when
+                // that pane stops being drawn.
+                view.touch_at(&b, Some((10, 10)));
+                assert_eq!(view.touch_session.as_deref(), Some(b.as_str()));
+                (
+                    view.keyboard_target(),
+                    view.inspected.clone(),
+                    view.controllers.clone(),
+                )
+            })
+        });
+        cx.simulate_resize(size(px(300.), px(300.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        wait(cx, "focus fallback", &|view: &LotusWindow| {
+            view.controller
+                .as_ref()
+                .is_some_and(|controller| controller.visible_sessions().0.len() == 1)
+        });
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let tiled = view.tiled.clone().expect("mounted workspace");
+            let geometry = tiled
+                .read(cx)
+                .geometry()
+                .and_then(Result::ok)
+                .expect("geometry");
+            assert!(
+                !geometry.hidden.is_empty()
+                    || matches!(
+                        geometry.mode,
+                        silvestris::tiling::model::LayoutMode::Focused(_)
+                    ),
+                "{:?}",
+                geometry.mode
+            );
+        });
+        assert!(matches!(
+            host.workspace().snapshot.layout,
+            SessionLayout::Split { .. }
+        ));
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).keyboard_target()),
+            focused_before,
+            "a hidden pane is still placed and keeps focus"
+        );
+        // The pointer held on the hidden console is lifted.
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(
+                view.touch_session.is_none(),
+                "held touch released: touch={:?} vis={:?} hidden={:?}",
+                view.touch_session,
+                view.console_visibility,
+                view.workspace.layout
+            );
+            assert!(view.touching.is_none());
+        });
+        draw_and_poll(cx);
+        let sequence = |view: &LotusWindow, session: &str| {
+            view.tiles
+                .get(session)
+                .and_then(|tile| tile.preview)
+                .map(|preview| preview.sequence)
+                .unwrap_or(0)
+        };
+        let hidden_sequences = cx.update(|_, cx| {
+            let view = view.read(cx);
+            (sequence(view, &a), sequence(view, &b))
+        });
+        // While hidden, the second console stops receiving captures; the
+        // visible one keeps advancing. A late reply from before the hide is
+        // discarded by its visible generation.
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(100));
+            draw_and_poll(cx);
+        }
+        let (visible_after, hidden_after) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            (sequence(view, &a), sequence(view, &b))
+        });
+        assert!(
+            visible_after > hidden_sequences.0,
+            "the visible preview keeps advancing"
+        );
+        assert_eq!(
+            hidden_after, hidden_sequences.1,
+            "the hidden console receives no new preview"
+        );
+
+        // Grow: both consoles paint again at the committed revision.
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        wait(cx, "both consoles recovered", &|view: &LotusWindow| {
+            let revision = view.workspace.revision;
+            view.consoles
+                .borrow()
+                .observations()
+                .filter(|row| row.layout_revision == revision)
+                .count()
+                == 2
+        });
+        wait(cx, "visible previews restored", &|view: &LotusWindow| {
+            sequence(view, &a) > visible_after && sequence(view, &b) > hidden_after
+        });
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.keyboard_target(), focused_before);
+            assert_eq!(view.inspected, inspected_before);
+            assert_eq!(view.controllers, controllers_before);
+            assert_eq!(
+                view.controller
+                    .as_ref()
+                    .expect("controller")
+                    .visible_sessions()
+                    .0
+                    .len(),
+                2
+            );
+        });
+
+        // Untiling keeps both workers registered and advancing.
+        let frames_before: BTreeMap<String, u64> = cx.update(|_, cx| {
+            view.read(cx)
+                .sessions
+                .iter()
+                .map(|s| (s.info.id.clone(), s.telemetry.frames))
+                .collect()
+        });
+        let untiled = host
+            .update_workspace(
+                &Operation::Untile {
+                    keep: Some(a.clone()),
+                },
+                Some(host.workspace().snapshot.revision),
+                Actor::Mcp,
+            )
+            .expect("untile");
+        wait(cx, "untile", &|view: &LotusWindow| {
+            view.workspace.revision == untiled.revision
+        });
+        wait(cx, "both workers still run", &|view: &LotusWindow| {
+            view.sessions.len() == 2
+                && view.sessions.iter().all(|s| {
+                    s.telemetry.state == lotus_session::SessionState::Running
+                        && s.telemetry.frames > *frames_before.get(&s.info.id).unwrap_or(&0)
+                })
+        });
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).workspace.layout.visible().len()),
+            1
+        );
+
+        drop(view);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The shared workspace still shows Lotus's own empty state and its create
+    /// actions; the provider does not invent a session.
+    #[test]
+    fn empty_shared_workspace_keeps_lotus_create_actions() {
+        use gpui::{px, size, TestAppContext};
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (_view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.control = true;
+            view
+        });
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("tile-empty").is_some(), "empty placeholder");
+        assert!(
+            cx.debug_bounds("empty-primary").is_some(),
+            "Lotus's create action stays inside the empty workspace"
+        );
     }
 }

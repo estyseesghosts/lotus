@@ -17,12 +17,42 @@ pub(crate) struct PreviewIdentity {
     pub worker_sequence: u64,
 }
 
+/// Bounds of a console as actually laid out and painted, in logical pixels.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub(crate) struct RenderedBounds {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// One console observed at its element boundary, not derived from the logical
+/// workspace tree. A tile that was never drawn has no observation and is absent
+/// from [`RenderedWorkspace::tiles`].
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct RenderedTile {
     pub session: String,
+    /// Telemetry the console's session had when the frame was painted.
     pub summary_epoch: u64,
+    /// Content epoch observed at the console boundary.
+    pub observed_epoch: u64,
     pub guest_frames: u64,
+    /// Native worker frame identity delivered to GPUI (`None` before a frame).
     pub preview: Option<PreviewIdentity>,
+    /// Committed public workspace revision the paint was for.
+    pub committed_layout_revision: u64,
+    /// Requested arrangement, which may still be `auto`.
+    pub requested_screens: String,
+    /// Arrangement actually drawn after `auto` was resolved, if drawable.
+    pub painted_screens: Option<String>,
+    /// Host pixels per guest pixel after Fit/Native/Double.
+    pub scale: f32,
+    /// Actual bounds from the paint callback.
+    pub measured: Option<RenderedBounds>,
+    /// Whether the top and bottom screen image were drawn.
+    pub painted: [bool; 2],
+    /// Frames this console took part in, so a stale record is visible.
+    pub paints: u64,
 }
 
 #[derive(Clone, serde::Serialize)]

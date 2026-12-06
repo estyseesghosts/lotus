@@ -1025,6 +1025,7 @@ impl LotusWindow {
     /// Load Content: the host's approved assets, then Open… (replaces the
     /// legacy load popover). Each asset is a command scoped to `target`, so a
     /// menu left open across a reset cannot load into the new guest.
+    #[cfg_attr(feature = "silvestris-ui", allow(dead_code))]
     pub(super) fn open_inline_load(
         &mut self,
         event: &ClickEvent,
