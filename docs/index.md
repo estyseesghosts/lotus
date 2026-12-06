@@ -120,6 +120,7 @@ Opt-in native tests: [21, reproduction](21-native-control.md).
 | Implementation records | [18](18-control-pipes.md) pipes · [19](19-screen-spike.md) screen spike · [21](21-native-control.md) native control · [22](22-scenario-runner.md) scenarios · [23](23-local-mcp.md) MCP · [24](24-desktop.md) desktop · [25](25-wave-status.md) wave status · [26](26-portable-release.md) portable release · [27](27-build-and-run.md) build and run · [28](28-delivery-retrospective.md) retrospective · [30](30-sessions-and-interface.md) sessions and interface · [31](31-wave-3-progress.md) Wave 3 evidence · [32](32-debugger-command-parity.md) debugger command parity · [33](33-wave-3-retrospective.md) Wave 3 retrospective · [34](34-performance-and-issue-triage.md) performance and issue triage · [35](35-release-notes.md) release notes |
 | Desktop debugger | [39](39-desktop-debugger-coverage.md) GUI and MCP coverage · [40](40-desktop-debugger-acceptance.md) acceptance evidence |
 | UI staging | [38](38-silvestris-adoption.md) opt-in adapter and rollout gates |
+| Silvestris 0.2.1 | [48](48-silvestris-0.2.1-release-and-toolbar.md) release/toolbar · [49](49-silvestris-0.2.1-appearance-scaling.md) appearance · [50](50-silvestris-0.2.1-workspace-console-targeting.md) workspace · [51](51-silvestris-0.2.1-shared-host-and-assets.md) shared host and assets |
 
 ## Documentation rules
 

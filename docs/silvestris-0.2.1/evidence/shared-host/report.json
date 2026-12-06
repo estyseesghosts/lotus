@@ -1,0 +1,48 @@
+{
+  "phase": "4.5",
+  "platform": "linux",
+  "kernel": "Linux 7.3.6-300.fc45.x86_64",
+  "rustc": "1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
+  "lotus_tip": "36b11d28c7343869208713c9dbb9707c222b1b9b",
+  "silvestris_pin": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
+  "desktop_features": ["wgi", "silvestris-ui"],
+  "acceptance": {
+    "command": "python3 tests/test_shared_desktop_linux.py target/debug/lotus-desktop target/debug/lotus-mock-native <dir>",
+    "result": "passed",
+    "concurrent_bridges": 4,
+    "shared_host_pids": 1,
+    "checks": [
+      "every lotus_status reports frontend=windowed and the same frontend_pid",
+      "each bridge process has a different pid from the host",
+      "a session created by one client is listed by another",
+      "investigations attach per connection without leaking selection",
+      "a second ordinary launch exits 0 after writing activate-request",
+      "SIGKILL leaves the socket on disk; the next launch rebinds it and becomes ready",
+      "a root owned by an isolated --mcp-stdio host is refused as busy in under 15 s"
+    ]
+  },
+  "unit_tests": {
+    "lotus-desktop --lib": "192 passed, 0 failed, 1 ignored",
+    "lotus-session --lib": "100 passed, 0 failed",
+    "shared_host": [
+      "state round trip, dead owner is not live",
+      "a zombie process is not live",
+      "narrower or broader requests report the differing setting"
+    ]
+  },
+  "checks": {
+    "cargo_check_default": "pass",
+    "cargo_check_no_default_features_xinput": "pass",
+    "cargo_clippy_lib_bins": "pass (pre-existing unused lotus-accuracy warning)",
+    "cargo_fmt_check": "clean"
+  },
+  "backends": {
+    "x11_only": "host reached ready with WAYLAND_DISPLAY unset",
+    "wayland_only": "host reached ready with DISPLAY unset"
+  },
+  "not_run": [
+    "Windows shared-host acceptance (no Windows target or toolchain in this environment)",
+    "Linux explicit Quit by keyboard (no xdotool in this environment)",
+    "Wayland focus grant (compositor may refuse activation without a recent input event)"
+  ]
+}

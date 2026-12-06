@@ -1,0 +1,101 @@
+# Silvestris 0.2.1 phase 4: shared host and assets
+
+Final report for phase 4. Installed and client-first launches now share one
+supervisor per storage root on Windows and Linux; content approvals are durable,
+cached and revocable.
+
+## Revisions
+
+| Item | Revision |
+| --- | --- |
+| Lotus base | `c4dce4936d4bd135bb0612143226faff8acec603` |
+| 4.1 root ownership | `0929083` |
+| 4.2 one resolver | `47e0e46` |
+| 4.3 durable assets | `8ae8257` |
+| 4.4/4.5 shared lifecycle | `eecc726` |
+| Linux and launch-mode acceptance | `36b11d2` |
+| Silvestris target | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
+| Rust | `1.100.0` (`0ef1bc3`) |
+| Desktop features | default `wgi`, `silvestris-ui`; the `xinput` no-Silvestris build also checks |
+
+## What changed
+
+**4.1 ownership.** Every `Supervisor` constructor takes one `host.lock` inside
+the canonical storage root before opening cards, artifacts, settings, catalog or
+worker roots. `ArtifactStore::open` deletes files of an expired catalog, which
+is only safe once the root is owned. A second host on the same root — including
+another spelling of it — fails `ResourceBusy` before mutation. The guard is held
+until every session stops; the launcher's spawn coordination is a separate lock
+that cannot mutate storage. See [10](10-multi-instance-and-storage.md).
+
+**4.2 installed configuration.** `session::host_resolve` is the one resolver for
+the AppRun/launch.ps1 scripts, both binaries, configure-only and headless MCP.
+It preserves the Windows and Linux precedence tables, writes `host.json` once
+atomically, never rewrites it on a normal read, re-resolves a bundled worker for
+the current package, and layers fixtures for one launch only. Scripts forward
+arguments instead of generating JSON.
+
+**4.3 assets.** `assets.json` records local file and directory approvals through
+one serialized writer with atomic replacement; a failed write is reported and
+the handle is not shown as approved. `content/` is the application-owned
+directory. The enumerated catalog is cached behind a dirty generation and one
+bounded refresh worker, so filesystem scans never run on the controller loop or
+GPUI. Revocation stops future resolves immediately even if an older scan
+finishes later. See [24](24-desktop.md#content-approvals).
+
+**4.4/4.5 shared host.** `shared_host` holds portable lifecycle state, the
+versioned compatibility check and activation requests. Windows keeps its
+logon-SID named pipe (remote clients rejected) in `local_mcp`; Linux adds a
+`0600` Unix socket in the user's private runtime directory in `local_socket`.
+Ordinary and packaged Desktop launches start the host or ask a live one to
+activate; `--mcp` is a stdio bridge on both systems; `--mcp-stdio` and
+standalone `lotus-mcp` remain explicitly isolated. Closing the shared window
+minimizes it and the host keeps serving; Quit records `quitting`, stops the
+transport and sessions, flushes preferences and releases the root.
+
+Endpoint discovery is the canonical root plus the local user. Backend, worker,
+`allow_control` and configured asset/scenario handles are compared through a
+versioned `host-state.json` before attaching, so a narrower request never
+inherits broader authority and later catalog approvals do not rename the
+endpoint. A root owned by a non-desktop host reports busy in about two seconds
+instead of waiting out the startup timeout; unreaped zombie hosts are not
+considered live. See [23](23-local-mcp.md).
+
+## Verification
+
+**Verified on Linux** (`Linux 7.3.6`, `rustc 1.100.0`, real X11 session):
+
+- `tests/test_shared_desktop_linux.py` passed: four concurrent stdio bridges
+  reported one windowed host PID; a session created by one client was listed by
+  another; investigations attached per connection; a second ordinary launch
+  exited 0 after writing `activate-request`; `SIGKILL` left the socket on disk
+  and the next launch rebound it and became ready; an isolated `--mcp-stdio`
+  owner was refused as busy in under 15 s with no host spawned.
+- `lotus-desktop --lib`: 192 passed, 0 failed, 1 ignored (with
+  `LOTUS_MOCK_NATIVE`). `lotus-session --lib`: 100 passed.
+- X11-only (`WAYLAND_DISPLAY` unset) and Wayland-only (`DISPLAY` unset) hosts
+  both reached `ready`.
+- `cargo check` for the default and `--no-default-features --features xinput`
+  builds; `cargo clippy -p lotus-desktop --lib --bins` (one pre-existing unused
+  dependency); `cargo fmt --check` clean.
+
+Evidence: [acceptance log](silvestris-0.2.1/evidence/shared-host/linux-acceptance.log),
+[state document](silvestris-0.2.1/evidence/shared-host/host-state.json),
+[backend launch](silvestris-0.2.1/evidence/shared-host/backend-launch.log),
+[report](silvestris-0.2.1/evidence/shared-host/report.json).
+
+**Source inspected, not executed here:** Windows. No Windows target or toolchain
+is installed in this environment. The Windows leaf, pipe security, detached
+spawn and activation path were reviewed against the existing
+`tests/test_shared_desktop_mcp.py`, which now expects the second launch to
+activate and covers 50 clients, worker/host PIDs, hide/activate, config
+mismatch and disconnect. Phase 5 must run that test and `test_appimage.py` on
+Windows and Linux.
+
+## Limitations
+
+- Explicit Quit by keyboard was not automated on Linux (no `xdotool`); Quit is
+  covered by code inspection and the preference-flush unit tests.
+- Wayland focus is requested through `xdg_activation`; the compositor may refuse
+  without a recent input event. The test records visibility, not focus claims.
+- The Windows named-pipe and detached-spawn code has not been compiled here.

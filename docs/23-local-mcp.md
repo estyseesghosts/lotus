@@ -1,8 +1,10 @@
 # Local MCP adapter
 
 `lotus-mcp [host-config.json]` serves stdio in an isolated headless host.
-On Windows, `lotus-desktop --mcp host-config.json` connects stdio to one
-desktop and its existing sessions. Session kinds, cards and the full tool
+`lotus-desktop --mcp host-config.json` connects stdio to the one shared desktop
+for that storage root on Windows and Linux, starting it when necessary.
+`--mcp-stdio` stays explicitly isolated with its own supervisor and one client.
+Session kinds, cards and the full tool
 list are in [30](30-sessions-and-interface.md). An unconfigured headless server can
 report status but cannot spawn workers or read files. Host configuration fixes
 the executable, root, approved asset handles and control permission:
@@ -43,14 +45,35 @@ PID after verified termination. The reusable `worker.lock` file is an OS-lock
 sentinel: its existence never means a worker is alive. Shutdown reports the
 number of closed sessions, and each one that did not stop cleanly, on stderr.
 
-The Windows bridge starts the desktop if needed. The desktop holds a storage
-root lock and accepts up to 64 connections through a named pipe scoped to the
-current Windows logon and host configuration. Closing the shared window
-minimizes it to the taskbar. **Quit Lotus** ends sessions and disconnects the
-bridges. The Windows test ran 50 simultaneous connections on CITnLO and
-checked the host and worker PIDs before and after close and reconnect.
-See [transport](../crates/desktop/src/local_mcp.rs) and
-[acceptance](../tests/test_shared_desktop_mcp.py).
+The bridge starts the desktop if needed. The desktop owns the canonical storage
+root through `host.lock` before opening any store, and is located by the root
+plus the local user: a current-user named pipe on Windows (scoped by its DACL to
+the logon SID, remote clients rejected) and a mode-0700 Unix-domain socket in
+the user's private runtime directory on Linux. All connections share one
+supervisor; each has its own investigation selection (`for_connection`). Closing
+the shared window minimizes it and the host keeps serving. **Quit Lotus**
+(Windows and Linux `Ctrl+Shift+Q`) stops accepting clients, reports `quitting`
+in `host-state.json`, closes sessions and disconnects the bridges.
+
+A small `host-state.json` carries `starting|ready|failed|quitting`, the host PID
+and a versioned request policy: backend, worker, `allow_control`, and the
+configured asset/scenario handles. A client compares that policy before
+attaching, so an explicitly narrower request never inherits broader authority,
+and a host-approved catalog update does not rename the endpoint or pin a bridge.
+A live desktop receiving a second ordinary launch writes `activate-request` and
+exits; the host restores and focuses its window through the compositor's
+activation mechanism. A root owned by a headless host without desktop state is
+reported as busy instead of waiting out the startup timeout.
+
+The Windows test ran 50 simultaneous connections on CITnLO and checked the host
+and worker PIDs before and after close and reconnect. The Linux test runs
+concurrent bridges, separate investigations, activation, a stale socket after
+`SIGKILL` and reacquisition.
+See [portable lifecycle](../crates/desktop/src/shared_host.rs),
+[Windows transport](../crates/desktop/src/local_mcp.rs),
+[Linux transport](../crates/desktop/src/local_socket.rs),
+[Windows acceptance](../tests/test_shared_desktop_mcp.py) and
+[Linux acceptance](../tests/test_shared_desktop_linux.py).
 
 `shader_seed` (default false) seeds new worker roots' shader caches from the
 last clean stop of the same worker binary ([30](30-sessions-and-interface.md#startup-cost-30)).

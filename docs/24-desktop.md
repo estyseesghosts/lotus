@@ -91,20 +91,26 @@ from it, and a late result for it is dropped (`stale_dropped`). In the window th
 latest pair replaces that tile's previous one, and replaced images are dropped
 from GPUI's sprite atlas. Previews come from the worker's shared-memory ring and fall back to
 `capture` on workers without it ([21](21-native-control.md#ownership-and-budgets)).
-There is no frame history. With `--mcp` the same runtime serves
-MCP on stdio over the same supervisor.
+There is no frame history. The shared host also serves MCP over one local
+transport while the same runtime drives the window.
 
-Launch: `lotus-desktop [--mcp] host.json` ([23](23-local-mcp.md) host config).
-Without a configuration the window explains how to start one. Desktop loads
+Launch: `lotus-desktop [host.json]` starts the shared host or asks a running one
+to activate (`--mcp-host`, and the launcher's `SharedDesktop`, are compatible
+aliases). `--mcp` is a stdio bridge to the shared host on Windows and Linux;
+`--mcp-stdio` is the explicitly isolated single-client mode. Without a
+configuration the window explains how to start one. Desktop loads
 start running; MCP loads stay paused. Click/drag the bottom screen for touch;
 focus loss, deactivation, selection and layout changes release input. Touch maps
 through the bottom image's actual layout rectangle; simulated 1.25x/2x DPI
 inversion tests cover native corners (`screen_geometry`).
 
-Worker failures clear displayed pixels and show a crashed state; other workers
-continue in their processes. Closing the window stops every session (3 s
-deadline each, job termination as fallback), discarding secondary data; an
-already pending native exchange can take up to its 30 s deadline.
+Closing the shared window minimizes it: sessions and the transport keep running,
+and a later launch restores it through the compositor's activation mechanism.
+**Quit Lotus** (`Ctrl+Shift+Q`) stops accepting clients, records `quitting`,
+flushes preferences, stops every session (3 s deadline each, job termination as
+fallback) and releases the storage root; an already pending native exchange can
+take up to its 30 s deadline. Worker failures clear displayed pixels and show a
+crashed state; other workers continue in their processes.
 
 **Verified emulator**: `native_controller` (primary/secondary, concurrency,
 crash isolation, shared MCP, persistence; see [30](30-sessions-and-interface.md)).
@@ -114,8 +120,9 @@ rail selection, Step, session rows) reach the window; working set held
 at ~96.6 MB over 20 s of continuous preview replacement. Actual two-DPI
 interaction, host audio and other platforms remain unverified.
 
-Source: `desktop::{desktop_controller, lotus_window, layout, icons,
-preferences, presence, session_tree, gauges, theme, screen_geometry}`, `session::supervisor`. Primary GPUI APIs at its pinned
+Source: `desktop::{desktop_controller, lotus_window, shared_host, local_mcp,
+local_socket, layout, icons, preferences, presence, session_tree, gauges, theme,
+screen_geometry}`, `session::supervisor`. Primary GPUI APIs at its pinned
 source: `elements/{img,canvas,div}.rs`, `assets.rs` (`RenderImage` BGRA),
 `app.rs` (`drop_image`, `prompt_for_paths`), `app/context.rs` (activation/focus).
 Rollback: run headless (`lotus-mcp`, `ctr-cli`); no GUI is required.
