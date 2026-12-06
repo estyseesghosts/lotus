@@ -6,6 +6,7 @@
 //! worker failure take down the application or a sibling instance.
 
 pub mod artifacts;
+pub mod asset_catalog;
 mod assets;
 mod build;
 pub mod card_store;

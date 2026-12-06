@@ -493,6 +493,7 @@ impl DesktopController {
             None
         };
         let host = Arc::new(Supervisor::new(config)?);
+        host.start_asset_refresh();
         // A desktop host has a window; previews follow what its workspace shows. The window
         // replaces these defaults with the saved ones.
         host.enable_workspace(lotus_session::workspace::SplitDefaults::default());

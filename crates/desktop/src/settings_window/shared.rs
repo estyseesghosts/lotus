@@ -186,6 +186,8 @@ pub(super) struct PreferencesState {
     pub(super) dirty: std::collections::HashSet<String>,
     search: Option<Entity<TextField>>,
     pub(super) reset_card: Option<Target>,
+    /// Last local-approval failure, shown with the asset list.
+    pub(super) asset_error: Option<String>,
     pane_scroll: gpui::ScrollHandle,
     reveal: Option<&'static Descriptor>,
 }
@@ -396,7 +398,7 @@ impl SettingsWindow {
                     )
                     .child(
                         div()
-                            .text_size(crate::ui_scale::font_px(theme.type_.size_small, cx))
+                            .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
                             .text_color(silvestris::convert::hsla(theme.colors.text_secondary))
                             .child(format!("{} · {}", setting.group.label(), setting.subgroup)),
                     )
@@ -487,6 +489,149 @@ impl SettingsWindow {
         self.render_pane(group, window, cx)
     }
 
+    /// Local content approvals, the application content folder and directory errors. Host
+    /// wide, so it is shown only for Global scope; edits are local file-dialog actions.
+    fn assets_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.target != Target::Global {
+            return None;
+        }
+        let host = self.host.clone()?;
+        let theme = theme::palette(cx);
+        let (files, folders) = host.local_approvals();
+        let unavailable = host.unavailable_asset_directories();
+        let mut rows: Vec<FormRow> = Vec::new();
+        rows.push(FormRow::new(
+            "Content folder",
+            div()
+                .flex()
+                .items_center()
+                .gap(crate::ui_scale::ui_px(8.0, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                        .text_color(theme.text_secondary)
+                        .child(host.content_directory().display().to_string()),
+                )
+                .child(
+                    Button::new("assets-refresh", "Refresh").on_click(cx.listener(
+                        |view, _: &ClickEvent, _, cx| {
+                            if let Some(host) = &view.host {
+                                host.refresh_assets();
+                            }
+                            cx.notify();
+                        },
+                    )),
+                ),
+        ));
+        rows.push(FormRow::new(
+            "Approve",
+            div()
+                .flex()
+                .items_center()
+                .gap(crate::ui_scale::ui_px(8.0, cx))
+                .child(
+                    Button::new("assets-add-file", "Add File…").on_click(
+                        cx.listener(|view, _: &ClickEvent, _, cx| view.add_asset(false, cx)),
+                    ),
+                )
+                .child(
+                    Button::new("assets-add-folder", "Add Folder…").on_click(
+                        cx.listener(|view, _: &ClickEvent, _, cx| view.add_asset(true, cx)),
+                    ),
+                ),
+        ));
+        for (handle, _) in files.iter().chain(folders.iter()) {
+            let id = SharedString::from(format!("assets-remove-{handle}"));
+            let target = handle.clone();
+            rows.push(FormRow::new(
+                if files.contains_key(handle) {
+                    "File"
+                } else {
+                    "Folder"
+                },
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
+                    .child(div().flex_1().child(handle.clone()))
+                    .child(Button::new(id, "Remove").on_click(cx.listener(
+                        move |view, _: &ClickEvent, _, cx| {
+                            if let Some(host) = &view.host {
+                                view.prefs.asset_error = host
+                                    .revoke_asset(&target)
+                                    .err()
+                                    .map(|error| error.to_string());
+                            }
+                            cx.notify();
+                        },
+                    ))),
+            ));
+        }
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(crate::ui_scale::ui_px(8.0, cx))
+            .child(
+                div()
+                    .font_weight(theme.heading_weight)
+                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                    .child("Content"),
+            )
+            .child(Form::new(LABEL_WIDTH).separators(true).rows(rows));
+        for (handle, error) in unavailable {
+            section = section.child(
+                div()
+                    .text_color(theme.warning)
+                    .child(format!("{handle} is unavailable: {error}")),
+            );
+        }
+        if let Some(error) = &self.prefs.asset_error {
+            section = section.child(
+                div()
+                    .text_color(theme.error)
+                    .child(format!("Could not save the approval: {error}")),
+            );
+        }
+        Some(section.into_any_element())
+    }
+
+    /// Approve a file or directory chosen in the system picker. Runs off the render path;
+    /// a failed durable write is reported instead of showing the handle as approved.
+    fn add_asset(&mut self, directory: bool, cx: &mut Context<Self>) {
+        let Some(host) = self.host.clone() else {
+            return;
+        };
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: !directory,
+            directories: directory,
+            multiple: false,
+            prompt: Some(if directory {
+                "Approve a folder (its direct .3dsx files become assets)".into()
+            } else {
+                "Approve homebrew (.3dsx)".into()
+            }),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let result = if directory {
+                host.approve_asset_directory(&path)
+            } else {
+                host.approve_local_asset(&path)
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.prefs.asset_error = result.err().map(|error| error.to_string());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn subgroups(&self, group: Group) -> Vec<&'static str> {
         let mut out: Vec<&'static str> = Vec::new();
         for d in self.rows(group) {
@@ -518,7 +663,6 @@ impl SettingsWindow {
             .into_iter()
             .filter(|d| !tabbed || d.subgroup == tab)
             .collect();
-        let theme = cx.theme().clone();
         let mut body = div()
             .flex()
             .flex_col()
@@ -534,6 +678,11 @@ impl SettingsWindow {
                         .layout(FormRowLayout::Stacked),
                 ),
             );
+        }
+        if group == Group::SessionsStorage {
+            if let Some(section) = self.assets_section(cx) {
+                body = body.child(section);
+            }
         }
         if group == Group::Controls {
             if tab == "Bindings" {
@@ -554,7 +703,7 @@ impl SettingsWindow {
                     div()
                         .pt(crate::ui_scale::ui_px(4.0, cx))
                         .font_weight(theme::palette(cx).heading_weight)
-                        .text_size(crate::ui_scale::font_px(theme.type_.size_small, cx))
+                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
                         .child(subgroup_label(descriptor.subgroup)),
                 );
             }
@@ -618,7 +767,7 @@ impl SettingsWindow {
         let theme = cx.theme().clone();
         let note = |text: String, color| {
             div()
-                .text_size(crate::ui_scale::font_px(theme.type_.size_small, cx))
+                .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
                 .text_color(silvestris::convert::hsla(color))
                 .child(text)
                 .into_any_element()
@@ -1725,7 +1874,13 @@ mod tests {
             serde_json::from_str::<HostConfig>(&std::fs::read_to_string(&path).unwrap()).unwrap()
         };
         let host = Arc::new(Supervisor::new(parse()).unwrap());
-        let headless = LotusServer::configured(parse(), Default::default()).unwrap();
+        // One storage root has one owning host; the headless server is a second frontend
+        // over that host, exactly as a shared desktop serves its bridges.
+        let headless = LotusServer::shared(
+            host.clone(),
+            lotus_mcp::server::Frontend::Headless,
+            Default::default(),
+        );
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let tool = |result: rmcp::model::CallToolResult| -> Value {
             let text = serde_json::to_value(&result.content[0]).unwrap()["text"]

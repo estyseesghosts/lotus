@@ -489,8 +489,10 @@ pub struct Supervisor {
     cards: CardStore,
     registry: Mutex<Registry>,
     artifacts: Mutex<ArtifactStore>,
-    /// Content approved interactively by the desktop user.
-    local_assets: Mutex<BTreeMap<String, PathBuf>>,
+    /// Content approved interactively by the desktop user, durable per storage root.
+    catalog: crate::asset_catalog::AssetCatalog,
+    /// Cached enumerated catalog and directory errors, refreshed off the frontend loop.
+    asset_index: AssetIndex,
     builds: Arc<crate::build::Builds>,
     focus_request: Mutex<Option<String>>,
     /// Session holding exclusive audio focus, by the latest request.
@@ -599,6 +601,7 @@ impl Supervisor {
                 .join(SessionUuid::generate().to_string()),
         ));
         let cards = CardStore::open(&config.storage_root)?;
+        let catalog = crate::asset_catalog::AssetCatalog::open(&config.storage_root)?;
         let artifacts = ArtifactStore::open(
             config.storage_root.join("artifacts"),
             config.artifacts.clone(),
@@ -607,6 +610,7 @@ impl Supervisor {
         let policy = config.policy.clone();
         let settings =
             crate::settings_store::SettingsStore::new(&config.storage_root, &config.profile)?;
+        let asset_index = AssetIndex::new(scan_assets(&config, &catalog, &builds));
         Ok(Self {
             settings,
             investigations: crate::investigation::InvestigationStore::new(&config.storage_root),
@@ -614,7 +618,8 @@ impl Supervisor {
             cards,
             registry: Mutex::default(),
             artifacts: Mutex::new(artifacts),
-            local_assets: Mutex::default(),
+            asset_index,
+            catalog,
             builds,
             focus_request: Mutex::default(),
             audio_focus: Mutex::default(),
@@ -881,43 +886,71 @@ impl Supervisor {
         lock(&self.registry).mounted.clone()
     }
 
-    /// Approved content handles: configured, directory-listed and desktop-approved.
+    /// Approved content handles: configured, directory-listed, locally approved, in the
+    /// application content directory, and build results. Reads the cached snapshot.
     #[must_use]
     pub fn assets(&self) -> Vec<String> {
-        let mut handles: Vec<String> = self.config.assets.keys().cloned().collect();
-        for (handle, directory) in &self.config.asset_directories {
-            let Ok(entries) = directory.canonicalize().and_then(fs::read_dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if is_content_name(&name) && entry.path().is_file() {
-                    handles.push(format!("{handle}/{name}"));
-                }
-            }
-        }
-        handles.extend(lock(&self.local_assets).keys().cloned());
-        handles.extend(self.builds.assets());
-        handles.sort();
-        handles.dedup();
-        handles
+        lock(&self.asset_index.snapshot).handles.clone()
     }
 
-    /// Configured asset directories that cannot be listed now, with the reason.
+    /// Configured and user-approved asset directories that cannot be listed now.
     #[must_use]
     pub fn unavailable_asset_directories(&self) -> BTreeMap<String, String> {
-        self.config
-            .asset_directories
-            .iter()
-            .filter_map(|(handle, directory)| {
-                let error = match directory.canonicalize() {
-                    Ok(path) if path.is_dir() => return None,
-                    Ok(_) => "not a directory".to_string(),
-                    Err(error) => error.to_string(),
-                };
-                Some((handle.clone(), format!("{}: {error}", directory.display())))
-            })
-            .collect()
+        lock(&self.asset_index.snapshot).unavailable.clone()
+    }
+
+    /// The application-owned content directory (`<storage_root>/content`).
+    #[must_use]
+    pub fn content_directory(&self) -> &Path {
+        self.catalog.content()
+    }
+
+    /// Local approvals for Settings: files and directories, by handle.
+    #[must_use]
+    pub fn local_approvals(&self) -> (BTreeMap<String, PathBuf>, BTreeMap<String, PathBuf>) {
+        (self.catalog.assets(), self.catalog.directories())
+    }
+
+    /// Request a rescan from the refresh worker. Coalesces with a scan in flight.
+    pub fn refresh_assets(&self) {
+        self.asset_index.request();
+    }
+
+    /// Scan now on the calling thread and publish the result. Used where no refresh worker
+    /// runs (tests and short-lived hosts) and by tests to observe directory changes.
+    pub fn rescan_assets(&self) {
+        let snapshot = scan_assets(&self.config, &self.catalog, &self.builds);
+        let generation = self.asset_index.dirty.load(Ordering::Acquire);
+        self.asset_index.publish(snapshot, generation);
+    }
+
+    /// Start the bounded refresh worker. No-op if one is already running.
+    pub fn start_asset_refresh(self: &Arc<Self>) {
+        self.asset_index.start(Arc::downgrade(self));
+    }
+
+    /// Approve a file chosen by the local desktop user. Never reachable from MCP. The
+    /// approval is durable before it becomes usable.
+    pub fn approve_local_asset(&self, path: &Path) -> io::Result<String> {
+        let handle = self.catalog.approve_file(path)?;
+        self.rescan_assets();
+        Ok(handle)
+    }
+
+    /// Approve a directory whose direct `.3dsx` children become `<handle>/<file>`.
+    pub fn approve_asset_directory(&self, path: &Path) -> io::Result<String> {
+        let handle = self.catalog.approve_directory(path)?;
+        self.rescan_assets();
+        Ok(handle)
+    }
+
+    /// Revoke a local approval. Configuration handles are not revocable here.
+    pub fn revoke_asset(&self, handle: &str) -> io::Result<bool> {
+        let revoked = self.catalog.revoke(handle)?;
+        if revoked {
+            self.rescan_assets();
+        }
+        Ok(revoked)
     }
 
     /// Full local failure report of a session's worker, including log tails. For the local
@@ -929,34 +962,6 @@ impl Supervisor {
             .failure()
             .map(|report| serde_json::to_string_pretty(report).map_err(io::Error::other))
             .transpose()
-    }
-
-    /// Approve a file chosen by the local desktop user. Never reachable from MCP.
-    pub fn approve_local_asset(&self, path: &Path) -> io::Result<String> {
-        let path = path.canonicalize()?;
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| is_content_name(name))
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "content must be a .3dsx file")
-            })?;
-        let mut assets = lock(&self.local_assets);
-        let known = assets
-            .iter()
-            .find(|(_, known)| **known == path)
-            .map(|(handle, _)| handle.clone());
-        if let Some(handle) = known {
-            return Ok(handle);
-        }
-        let mut handle = format!("local/{name}");
-        let mut suffix = 2;
-        while assets.contains_key(&handle) || self.config.assets.contains_key(&handle) {
-            handle = format!("local/{suffix}-{name}");
-            suffix += 1;
-        }
-        assets.insert(handle.clone(), path);
-        Ok(handle)
     }
 
     /// Spawn a worker for `kind`, optionally loading approved content paused.
@@ -3755,23 +3760,31 @@ impl Supervisor {
     }
 
     fn resolve_asset(&self, handle: &str) -> io::Result<PathBuf> {
+        // Authorization is rechecked here on every use, never taken from the cached
+        // listing: a revocation applies even if an older scan is still finishing.
         if let Some(path) = self.builds.resolve(handle) {
             return Ok(path);
         }
         if let Some(path) = self.config.assets.get(handle) {
             return Ok(path.clone());
         }
-        if let Some(path) = lock(&self.local_assets).get(handle) {
+        if let Some(path) = self.catalog.assets().get(handle) {
             return Ok(path.clone());
         }
-        if let Some((directory, name)) = handle.split_once('/') {
+        if let Some((directory, name)) = handle.rsplit_once('/') {
             if let Some(root) = self.config.asset_directories.get(directory) {
-                if is_content_name(name) && !name.contains(['/', '\\']) && name != ".." {
-                    let root = root.canonicalize()?;
-                    let path = root.join(name).canonicalize()?;
-                    if path.parent() == Some(root.as_path()) && path.is_file() {
-                        return Ok(path);
-                    }
+                if let Some(path) = immediate_child(root, name)? {
+                    return Ok(path);
+                }
+            }
+            if let Some(root) = self.catalog.directories().get(directory) {
+                if let Some(path) = immediate_child(root, name)? {
+                    return Ok(path);
+                }
+            }
+            if directory == "content" {
+                if let Some(path) = immediate_child(self.catalog.content(), name)? {
+                    return Ok(path);
                 }
             }
         }
@@ -3884,6 +3897,157 @@ async fn pause_if_running(native: &mut NativeSession) -> io::Result<()> {
     Ok(())
 }
 
+/// Cached listing of every approved content handle and the directories that failed.
+#[derive(Clone, Default)]
+struct AssetSnapshot {
+    handles: Vec<String>,
+    unavailable: BTreeMap<String, String>,
+    generation: u64,
+}
+
+/// One scan in flight at a time. Requests bump a generation; a result older than the
+/// current generation is discarded instead of publishing a revoked handle.
+struct AssetIndex {
+    snapshot: Mutex<AssetSnapshot>,
+    dirty: AtomicU64,
+    wake: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
+    worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl AssetIndex {
+    fn new(snapshot: AssetSnapshot) -> Self {
+        Self {
+            snapshot: Mutex::new(snapshot),
+            dirty: AtomicU64::new(0),
+            wake: Mutex::new(None),
+            worker: Mutex::new(None),
+        }
+    }
+
+    fn request(&self) {
+        self.dirty.fetch_add(1, Ordering::AcqRel);
+        if let Some(wake) = &*lock(&self.wake) {
+            // A full channel already means a scan is pending; it will observe the new
+            // generation when it runs.
+            let _ = wake.try_send(());
+        }
+    }
+
+    fn publish(&self, mut snapshot: AssetSnapshot, generation: u64) {
+        snapshot.generation = generation;
+        *lock(&self.snapshot) = snapshot;
+    }
+
+    /// Start the periodic refresh thread unless one is running already.
+    fn start(&self, host: std::sync::Weak<Supervisor>) {
+        let mut worker = lock(&self.worker);
+        if worker.is_some() {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        *lock(&self.wake) = Some(sender);
+        let spawned = std::thread::Builder::new()
+            .name("lotus-assets".into())
+            .spawn(move || {
+                while let Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    receiver.recv_timeout(Duration::from_secs(2))
+                {
+                    let Some(host) = host.upgrade() else { break };
+                    let generation = host.asset_index.dirty.load(Ordering::Acquire);
+                    let snapshot = scan_assets(&host.config, &host.catalog, &host.builds);
+                    if host.asset_index.dirty.load(Ordering::Acquire) == generation {
+                        host.asset_index.publish(snapshot, generation);
+                    }
+                }
+            });
+        *worker = spawned.ok();
+    }
+}
+
+impl Drop for AssetIndex {
+    fn drop(&mut self) {
+        *lock(&self.wake) = None;
+        if let Some(worker) = lock(&self.worker).take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn scan_assets(
+    config: &HostConfig,
+    catalog: &crate::asset_catalog::AssetCatalog,
+    builds: &crate::build::Builds,
+) -> AssetSnapshot {
+    let mut handles: Vec<String> = config.assets.keys().cloned().collect();
+    let mut unavailable = BTreeMap::new();
+    let mut directories: Vec<(String, PathBuf)> = config
+        .asset_directories
+        .iter()
+        .map(|(handle, path)| (handle.clone(), path.clone()))
+        .collect();
+    directories.extend(catalog.directories());
+    for (handle, directory) in directories {
+        match list_content(&directory) {
+            Ok(names) => {
+                handles.extend(names.into_iter().map(|name| format!("{handle}/{name}")));
+            }
+            Err(error) => {
+                unavailable.insert(handle, error);
+            }
+        }
+    }
+    handles.extend(catalog.assets().keys().cloned());
+    if let Ok(names) = list_content(catalog.content()) {
+        handles.extend(names.into_iter().map(|name| format!("content/{name}")));
+    }
+    handles.extend(builds.assets());
+    handles.sort();
+    handles.dedup();
+    AssetSnapshot {
+        handles,
+        unavailable,
+        generation: 0,
+    }
+}
+
+/// `.3dsx` files directly inside `directory`, or why it cannot be listed now.
+fn list_content(directory: &Path) -> Result<Vec<String>, String> {
+    let root = directory
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    if !root.is_dir() {
+        return Err(format!("{}: not a directory", directory.display()));
+    }
+    let mut names = Vec::new();
+    let entries =
+        fs::read_dir(&root).map_err(|error| format!("{}: {error}", directory.display()))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_content_name(&name) && entry.path().is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Canonical path of `name` directly inside `root`, or `None` when it is absent, not a
+/// file, a link leaving the root, or a nested name.
+fn immediate_child(root: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    if !name.contains(['/', '\\']) && name != ".." && is_content_name(name) {
+        let Ok(root) = root.canonicalize() else {
+            return Ok(None);
+        };
+        let Ok(path) = root.join(name).canonicalize() else {
+            return Ok(None);
+        };
+        if path.parent() == Some(root.as_path()) && path.is_file() {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
 fn is_content_name(name: &str) -> bool {
     name.len() > ".3dsx".len()
         && name
@@ -3988,6 +4152,7 @@ mod tests {
         assert!(host.resolve_asset("late/demo.3dsx").is_err());
         fs::create_dir_all(&late).expect("late dir");
         fs::write(late.join("demo.3dsx"), b"3DSX").expect("content");
+        host.rescan_assets(); // the refresh worker also does this periodically
         assert_eq!(host.assets(), vec!["late/demo.3dsx".to_string()]);
         assert!(host.resolve_asset("late/demo.3dsx").is_ok());
         assert!(host.unavailable_asset_directories().is_empty());
@@ -4017,6 +4182,79 @@ mod tests {
             .approve_local_asset(&base.join("content/notes.txt"))
             .is_err());
         assert!(host.resolve_asset(&first).is_ok());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn local_approvals_are_durable_across_hosts_and_revocable() {
+        let (base, host) = host("durable", true);
+        let store = base.join("store");
+        let builds = base.join("builds");
+        fs::create_dir_all(&builds).expect("builds");
+        fs::write(builds.join("artifact.3dsx"), b"3DSX").expect("output");
+        let file = host
+            .approve_local_asset(&base.join("content/demo.3dsx"))
+            .expect("file");
+        let handle = host.approve_asset_directory(&builds).expect("directory");
+        assert_eq!(handle, "dir/builds");
+        assert!(host
+            .assets()
+            .contains(&"dir/builds/artifact.3dsx".to_string()));
+        assert!(host.resolve_asset("dir/builds/artifact.3dsx").is_ok());
+        assert!(host.local_approvals().0.contains_key(&file));
+        drop(host);
+
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
+        let host = Supervisor::new(config).expect("restart");
+        assert!(host.assets().contains(&file));
+        assert!(host
+            .assets()
+            .contains(&"dir/builds/artifact.3dsx".to_string()));
+        // Revocation excludes future resolves before the next scan sees it.
+        assert!(host.revoke_asset("dir/builds").unwrap());
+        assert!(host.resolve_asset("dir/builds/artifact.3dsx").is_err());
+        host.rescan_assets();
+        assert!(!host
+            .assets()
+            .contains(&"dir/builds/artifact.3dsx".to_string()));
+        assert!(host.revoke_asset(&file).unwrap());
+        assert!(host.resolve_asset(&file).is_err());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn content_directory_and_failed_approval_are_reported() {
+        let (base, host) = host("content", true);
+        let content = host.content_directory().to_path_buf();
+        fs::write(content.join("dropped.3dsx"), b"3DSX").expect("content file");
+        host.rescan_assets();
+        assert!(host.assets().contains(&"content/dropped.3dsx".to_string()));
+        assert!(host.resolve_asset("content/dropped.3dsx").is_ok());
+        // A file that cannot be recorded in the catalog is not made usable either.
+        let catalog = base.join("store/assets.json");
+        fs::create_dir_all(&catalog).expect("block the catalog");
+        let error = host
+            .approve_local_asset(&base.join("content/demo.3dsx"))
+            .expect_err("durability failure");
+        assert_ne!(error.kind(), io::ErrorKind::NotFound);
+        assert!(!host
+            .assets()
+            .iter()
+            .any(|handle| handle == "local/demo.3dsx"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn listing_is_cached_and_refresh_picks_up_directory_changes() {
+        let (base, host) = host("cached", true);
+        let directory = base.join("content");
+        fs::write(directory.join("late.3dsx"), b"3DSX").expect("late output");
+        // No filesystem scan happens on read: the earlier snapshot is served.
+        assert_eq!(host.assets(), vec!["builds/demo.3dsx".to_string()]);
+        host.refresh_assets();
+        // The refresh worker is not running in this test; a rescan publishes directly.
+        host.rescan_assets();
+        assert!(host.assets().contains(&"builds/late.3dsx".to_string()));
         let _ = fs::remove_dir_all(base);
     }
 

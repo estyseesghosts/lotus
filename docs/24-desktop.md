@@ -205,6 +205,20 @@ once every 100 ms. Session rows, card and asset catalogs, and debugger history
 share immutable snapshots. Identical inspector replies reuse the parsed view
 for that target and query.
 
+### Content approvals
+
+Settings → Storage → Content lists the handles the host can load. Four sources stay
+distinct: `host.json` handles, configured directories, local approvals, and build
+results; the application content folder `<storage_root>/content` adds
+`content/<file>` for dropped-in files. "Add File…" and "Add Folder…" approve a
+path through the system picker; "Remove" revokes it. Approvals are stored in
+`<storage_root>/assets.json` by one serialized writer with atomic replacement,
+so they survive restart and are not lost to a concurrent write. A failed write is
+reported and the handle is not shown as approved. Handles keep their spelling and
+a revoked approval stops resolving immediately. The enumerated listing is cached
+and refreshed by one bounded worker (on approval, every two seconds, or on
+Refresh); the controller's 1 s loop and GPUI never scan the filesystem.
+
 **Verified emulator** on Windows 11 with the debug desktop, owned
 `t03.3dsx` and Release AZAHAR `5ecbd982a9159fb910f81d8e19fbfbe04facf363`
 (Ninja, MinGW, worker and Vulkan compiled in, Qt and SDL2 off, software

@@ -264,6 +264,8 @@ pub struct SettingsWindow {
     /// `Supervisor::settings` for `target`; `None` until loaded or without a host.
     report: Option<Value>,
     report_error: Option<String>,
+    /// Last asset listing shown, so a refresh from the host's scan worker redraws once.
+    assets_seen: Vec<String>,
     cards: Vec<String>,
     error: Option<String>,
     /// Bumped per target switch, so a late report for the previous target is dropped.
@@ -317,10 +319,15 @@ impl SettingsWindow {
                     let now = host.settings_revision();
                     let changed = now != seen;
                     seen = now;
+                    let assets = host.assets();
                     if this
                         .update(cx, |view, cx| {
                             if changed {
                                 view.refresh(cx);
+                            }
+                            if view.assets_seen != assets {
+                                view.assets_seen = assets;
+                                cx.notify();
                             }
                             #[cfg(feature = "silvestris-ui")]
                             view.refresh_controllers(cx);
@@ -358,6 +365,7 @@ impl SettingsWindow {
             group: Group::General,
             report: None,
             report_error: None,
+            assets_seen: Vec::new(),
             cards: Vec::new(),
             error: None,
             generation: 0,

@@ -87,11 +87,9 @@ impl LotusServer {
         config: HostConfig,
         scenarios: BTreeMap<String, PathBuf>,
     ) -> io::Result<Self> {
-        Ok(Self::shared(
-            Arc::new(Supervisor::new(config)?),
-            Frontend::Headless,
-            scenarios,
-        ))
+        let host = Arc::new(Supervisor::new(config)?);
+        host.start_asset_refresh();
+        Ok(Self::shared(host, Frontend::Headless, scenarios))
     }
 
     /// Server over a supervisor another frontend also drives.
@@ -101,6 +99,7 @@ impl LotusServer {
         frontend: Frontend,
         scenarios: BTreeMap<String, PathBuf>,
     ) -> Self {
+        host.start_asset_refresh();
         let gdb = Arc::new(lotus_gdb::Manager::new(host));
         Self::with_gdb(gdb, frontend, scenarios)
     }
