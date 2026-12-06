@@ -78,16 +78,23 @@ class Display:
             if children:
                 X11.XFree(children)
 
+    def titled(self, title):
+        """Every top-level window whose WM_NAME is exactly `title`."""
+        matches = []
+        for window in self.windows():
+            name = ctypes.c_char_p()
+            if X11.XFetchName(self.display, window, ctypes.byref(name)) and name.value:
+                if name.value.decode("utf-8", "replace") == title:
+                    matches.append(window)
+                X11.XFree(name)
+        return matches
+
     def find(self, title, timeout=10.0):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            for window in self.windows():
-                name = ctypes.c_char_p()
-                if X11.XFetchName(self.display, window, ctypes.byref(name)) and name.value:
-                    if title.lower() in name.value.decode("utf-8", "replace").lower():
-                        X11.XFree(name)
-                        return window
-                    X11.XFree(name)
+            matches = self.titled(title)
+            if matches:
+                return matches[0]
             time.sleep(0.05)
         return None
 

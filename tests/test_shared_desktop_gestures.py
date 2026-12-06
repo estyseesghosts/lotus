@@ -50,6 +50,18 @@ def state(storage):
         return None
 
 
+def owned_window(display, host_pid):
+    """The `LOTUS` window this host owns, ignoring any other desktop's window."""
+    def look():
+        for window in display.titled("LOTUS"):
+            output = subprocess.run(["xprop", "-id", hex(window), "_NET_WM_PID"],
+                                    capture_output=True, text=True, timeout=10).stdout
+            if f"= {host_pid}" in output:
+                return window
+        return None
+    return until(f"LOTUS window owned by {host_pid}", look, 20)
+
+
 def wm_state(window):
     """`WM_STATE` as the window manager reports it, or None."""
     output = subprocess.run(["xprop", "-id", hex(window), "WM_STATE"],
@@ -123,7 +135,7 @@ def main():
         finally:
             host_stderr.close()
         until("X11 host ready", lambda: (state(storage) or {}).get("state") == "ready", 20)
-        window = until("LOTUS X11 window", lambda: display.find("LOTUS", 0.1), 20)
+        window = owned_window(display, host_process.pid)
         host_pid = host_process.pid
         assert state(storage)["pid"] == host_pid
 
