@@ -10,11 +10,11 @@ cached and revocable.
 | --- | --- |
 | Lotus base | `c4dce4936d4bd135bb0612143226faff8acec603` |
 | 4.1 root ownership | `0929083` |
-| 4.2 one resolver | `47e0e46` |
+| 4.2 one resolver | `47e0e46`, build profile paths `7a8fd54` |
 | 4.3 durable assets | `8ae8257` |
 | 4.4/4.5 shared lifecycle | `eecc726` |
 | Linux and launch-mode acceptance | `36b11d2` |
-| X11 gesture acceptance | `977a297` |
+| X11 gesture acceptance | `977a297`, XTest fallback `b982b54` |
 | Silvestris target | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
 | Rust | `1.100.0` (`0ef1bc3`) |
 | Desktop features | default `wgi`, `silvestris-ui`; the `xinput` no-Silvestris build also checks |
@@ -33,8 +33,10 @@ that cannot mutate storage. See [10](10-multi-instance-and-storage.md).
 the AppRun/launch.ps1 scripts, both binaries, configure-only and headless MCP.
 It preserves the Windows and Linux precedence tables, writes `host.json` once
 atomically, never rewrites it on a normal read, re-resolves a bundled worker for
-the current package, and layers fixtures for one launch only. Scripts forward
-arguments instead of generating JSON.
+the current package, and layers fixtures for one launch only. Build profile
+`output`, `elf`, `map` and `sources` stay relative to their project root because
+`build::validate` rejects absolute outputs; only the root and tool program are
+rebased. Scripts forward arguments instead of generating JSON.
 
 **4.3 assets.** `assets.json` records local file and directory approvals through
 one serialized writer with atomic replacement; a failed write is reported and
@@ -87,8 +89,13 @@ considered live. See [23](23-local-mcp.md).
   moved-package re-resolution and intact malformed documents.
 - `tests/test_installed_launch.py` passed: first-run document creation, no
   rewrite on later starts, per-backend isolation, moved-installation worker
-  re-resolution, a custom worker and `allow_control=false` surviving untouched,
-  and intact refusal of malformed and unknown-field documents.
+  re-resolution, and intact refusal of malformed and unknown-field documents. An
+  explicit document carrying assets, an approved directory, a scenario, source
+  roots, a build profile, custom artifact quotas, batch policy, named workers,
+  renderer choice and worker overrides reached `ready`, reported the normalized
+  handles in `host-state.json`, and stayed byte-identical. This case exposed the
+  resolver turning a build profile's relative output into an absolute path that
+  `build::validate` rejects; fixed in `7a8fd54`.
 - `tests/test_packaged_appdir.py` passed for the AppImage layout run as an
   unpacked AppDir: AppRun Desktop hosted, WindowedMCP bridged to the same PID,
   SharedDesktop activated then replaced after a kill, MCP stayed isolated, no
@@ -97,16 +104,20 @@ considered live. See [23](23-local-mcp.md).
 - `tests/test_host_ownership.py` passed with concurrent starts (four processes,
   one owner), a failed startup, an alias of the root, capture survival and
   reacquisition.
-- `tests/test_shared_desktop_gestures.py` passed three times over a real X11
-  server (host started with `WAYLAND_DISPLAY` removed). It sent Ctrl+B through
-  `libXtst` while a second bridge committed a `tile` workspace change with
-  `expected_revision`: the commit landed at the next revision, the host PID was
-  unchanged and `desktop.json` saved `sessions_open=false`. `WM_DELETE_WINDOW`
-  left the window `Iconic` while the host, worker and other bridge kept
-  serving; a second launch wrote and the host consumed `activate-request` with
-  the same PIDs. Ctrl+Shift+Q exited the host, the worker and both bridges
-  (exit 0) with stdin still open, cleared `host-state.json`, and the root was
-  immediately reacquired.
+- `tests/test_shared_desktop_gestures.py` passed six consecutive runs plus a
+  final recorded run over a real X11 server (host started with
+  `WAYLAND_DISPLAY` removed). Chords use `libXtst` when the server routes XTest
+  events; this XWayland session accepted `XTestFakeKeyEvent` but delivered
+  nothing even to a private probe window, so the run used a window-directed
+  `KeyPress`/`KeyRelease` with the same modifier state. Ctrl+B ran while a
+  second bridge committed a `tile` workspace change with `expected_revision`:
+  the commit landed at the next revision, the host PID was unchanged and
+  `desktop.json` saved `sessions_open=false`. `WM_DELETE_WINDOW` left the window
+  `Iconic` while the host, worker and other bridge kept serving; a second launch
+  wrote and the host consumed `activate-request` with the same PIDs.
+  Ctrl+Shift+Q exited the host, the worker and both bridges (exit 0) with stdin
+  still open, cleared `host-state.json`, and the root was immediately
+  reacquired.
 - X11-only (`WAYLAND_DISPLAY` unset) and Wayland-only (`DISPLAY` unset) hosts
   both reached `ready`.
 - `cargo check` for the default and `--no-default-features --features xinput`
@@ -135,11 +146,14 @@ must run that test and `test_appimage.py` on Windows and Linux.
 ## Limitations
 
 - The X11 activation request is consumed, but the XWayland mutter session used
-  here kept the window `Iconic` after `_NET_ACTIVE_WINDOW`; raising a minimized
-  window is the compositor's focus-stealing policy. The gesture test asserts
-  consumption and unchanged PIDs, not that the compositor raised the window.
+  here sometimes kept the window `Iconic` after `_NET_ACTIVE_WINDOW` and
+  sometimes raised it (`Normal`); raising a minimized window is the
+  compositor's focus-stealing policy. The gesture test asserts consumption and
+  unchanged PIDs, not that the compositor raised the window.
 - Wayland focus is requested through `xdg_activation`; the compositor may refuse
-  without a recent input event.
+  without a recent input event. XTest key injection was not routed in this
+  XWayland session, so the recorded gesture used window-directed key events
+  rather than the server's input device path.
 - The Windows build is cross-compiled, not run: pipe permissions, detached
   spawn, close and activation behavior are unexecuted here.
 - The AppImage *artifact* was not built: `package-linux.py` requires native

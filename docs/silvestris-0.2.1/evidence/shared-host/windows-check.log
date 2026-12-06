@@ -6,6 +6,11 @@
 #   PATH="<mingw>/usr/bin:$HOME/.cargo/bin:$PATH" \
 #     CARGO_TARGET_DIR=/home/terezi/.cache/lotus-win-check \
 #     cargo check -p lotus-desktop --target x86_64-pc-windows-gnu --lib --bins
-# 242 dependency crates compiled; no errors or warnings from the workspace.
+# First full check: 242 dependency crates compiled, no workspace errors.
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.75s
+exit=0
+# Recheck after 7a8fd54 (build-profile paths); affected crates rechecked:
+    Checking lotus-mcp v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/mcp)
+    Checking lotus-desktop v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.10s
 exit=0

@@ -1,12 +1,14 @@
 # Linux 7.3.6-300.fc45.x86_64, rustc 1.100.0 (Fedora)
-# DISPLAY=:0 (X11 server with the caller's compositor); the host under test
-# starts with WAYLAND_DISPLAY removed, so its window is an X11 window.
+# DISPLAY=:0 (XWayland); the host starts with WAYLAND_DISPLAY removed.
+# XTestFakeKeyEvent returned success but this session delivered no events even
+# to a private probe window, so chords used the window-directed XSendEvent path.
+# WM_DELETE_WINDOW was delivered as an X client message.
 # command:
 #   python3 tests/test_shared_desktop_gestures.py \
-#     target/debug/lotus-desktop target/debug/lotus-mock-native /tmp/lotus-evidence-gestures
-Ctrl+B competed with a workspace mutation; host PID unchanged
+#     target/debug/lotus-desktop target/debug/lotus-mock-native /tmp/ev-gestures
+Ctrl+B via XSendEvent competed with a workspace mutation; host PID unchanged
 WM_DELETE minimized the window; worker and host kept running
-activation consumed; WM_STATE is Iconic
+activation consumed; WM_STATE is Normal
 Ctrl+Shift+Q stopped the host, worker and both bridges
 root reacquired after Quit
 Linux shared-desktop gestures passed

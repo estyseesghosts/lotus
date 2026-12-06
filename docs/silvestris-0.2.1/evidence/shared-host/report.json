@@ -3,7 +3,7 @@
   "platform": "linux",
   "kernel": "Linux 7.3.6-300.fc45.x86_64",
   "rustc": "1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
-  "lotus_tip": "977a297",
+  "lotus_tip": "b982b54",
   "silvestris_pin": "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0",
   "desktop_features": [
     "wgi",
@@ -52,8 +52,13 @@
       "the AppDir AppRun Desktop starts the host, WindowedMCP bridges to its PID, SharedDesktop activates or replaces it",
       "AppRun MCP runs isolated on its own data directory and answers initialize",
       "no files are written inside the AppDir; a moved AppDir with a space in the path starts",
-      "an explicit custom worker outside the package and allow_control=false survive configure-only and launch"
-    ]
+      "an explicit custom worker outside the package and allow_control=false survive configure-only and launch",
+      "an explicit document with assets, an approved directory, a scenario, source roots, a build profile, quotas, batch policy, named workers, renderer choice and worker overrides reaches ready unchanged",
+      "host-state reports the normalized assets, asset_directories and scenarios for that document"
+    ],
+    "fixes": {
+      "build_profile_paths": "7a8fd54 keeps output/elf/map/sources relative; the resolver had made them absolute and build::validate refused startup"
+    }
   },
   "unit_tests": {
     "lotus-desktop --lib": "192 passed, 0 failed, 1 ignored",
@@ -78,9 +83,9 @@
   },
   "gestures": {
     "command": "python3 tests/test_shared_desktop_gestures.py target/debug/lotus-desktop target/debug/lotus-mock-native <dir>",
-    "result": "passed three consecutive runs",
-    "display": "X11 DISPLAY=:0; the host starts with WAYLAND_DISPLAY unset",
-    "input": "ctypes libX11/libXtst XTest key events; WM_DELETE_WINDOW ClientMessage",
+    "result": "passed six consecutive runs plus the recorded run",
+    "display": "X11 DISPLAY=:0 (XWayland); the host starts with WAYLAND_DISPLAY unset",
+    "input": "libXtst XTest when the server routes it; this session delivered no XTest events even to a private probe, so chords used a window-directed KeyPress/KeyRelease with modifier state; WM_DELETE_WINDOW ClientMessage",
     "checks": [
       "Ctrl+B toggled the saved Sessions pane while a second bridge committed a tile change with expected_revision",
       "the workspace revision advanced by one and layout mode became split",
@@ -108,11 +113,12 @@
     "mingw_gcc": "16.2.1 20261029 (Fedora MinGW 16.2.1-3.fc45)",
     "windres": "2.46.0.20260210",
     "crates_compiled": 242,
-    "result": "pass in a fresh target directory"
+    "result": "pass in a fresh target directory; rechecked after the build-profile path fix"
   },
   "not_run": [
     "Windows shared-host acceptance (cross-compiled only; no Windows runtime here)",
     "raising the minimized X11 window after _NET_ACTIVE_WINDOW (the mutter XWayland session kept it Iconic; request consumption was asserted)",
+    "XTest input-device routing (this XWayland session accepted the requests but delivered no events; window-directed key events were used instead)",
     "Wayland focus grant (compositor may refuse activation without a recent input event)",
     "real AppImage assembly (package-linux.py needs native AZAHAR and CITnLO worker builds absent from this checkout)"
   ],
