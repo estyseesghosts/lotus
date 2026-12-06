@@ -61,14 +61,19 @@ configured asset/scenario handles. A client compares that policy before
 attaching, so an explicitly narrower request never inherits broader authority,
 and a host-approved catalog update does not rename the endpoint or pin a bridge.
 A live desktop receiving a second ordinary launch writes `activate-request` and
-exits; the host restores and focuses its window through the compositor's
-activation mechanism. A root owned by a headless host without desktop state is
-reported as busy instead of waiting out the startup timeout.
+exits; the host consumes it and asks the compositor to activate its window
+through `xdg_activation` (Wayland) or `_NET_ACTIVE_WINDOW` (X11). Raising a
+minimized window remains the compositor's decision. A root owned by a headless
+host without desktop state is reported as busy instead of waiting out the
+startup timeout.
 
 The Windows test ran 50 simultaneous connections on CITnLO and checked the host
-and worker PIDs before and after close and reconnect. The Linux test runs
+and worker PIDs before and after close and reconnect. The Linux acceptance runs
 concurrent bridges, separate investigations, activation, a stale socket after
-`SIGKILL` and reacquisition.
+`SIGKILL` and reacquisition; a second test drives Ctrl+B while another bridge
+commits a workspace change, closes the window with `WM_DELETE_WINDOW`, activates
+the minimized host from a second launch and quits with Ctrl+Shift+Q while both
+bridges hold stdin open.
 See [portable lifecycle](../crates/desktop/src/shared_host.rs),
 [Windows transport](../crates/desktop/src/local_mcp.rs),
 [Linux transport](../crates/desktop/src/local_socket.rs),

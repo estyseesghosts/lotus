@@ -1,2 +1,6 @@
-4 concurrent clients share one desktop, PID 1208092
+# Linux 7.3.6-300.fc45.x86_64, rustc 1.100.0 (Fedora)
+# command:
+#   python3 tests/test_shared_desktop_linux.py \
+#     target/debug/lotus-desktop target/debug/lotus-mock-native /tmp/lotus-evidence-accept
+4 concurrent clients share one desktop, PID 1222429
 Linux shared desktop acceptance passed

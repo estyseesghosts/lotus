@@ -14,6 +14,7 @@ cached and revocable.
 | 4.3 durable assets | `8ae8257` |
 | 4.4/4.5 shared lifecycle | `eecc726` |
 | Linux and launch-mode acceptance | `36b11d2` |
+| X11 gesture acceptance | `977a297` |
 | Silvestris target | `cb3fd8a558d7fddc5791085959fd9d2a96ab65a0` |
 | Rust | `1.100.0` (`0ef1bc3`) |
 | Desktop features | default `wgi`, `silvestris-ui`; the `xinput` no-Silvestris build also checks |
@@ -96,6 +97,16 @@ considered live. See [23](23-local-mcp.md).
 - `tests/test_host_ownership.py` passed with concurrent starts (four processes,
   one owner), a failed startup, an alias of the root, capture survival and
   reacquisition.
+- `tests/test_shared_desktop_gestures.py` passed three times over a real X11
+  server (host started with `WAYLAND_DISPLAY` removed). It sent Ctrl+B through
+  `libXtst` while a second bridge committed a `tile` workspace change with
+  `expected_revision`: the commit landed at the next revision, the host PID was
+  unchanged and `desktop.json` saved `sessions_open=false`. `WM_DELETE_WINDOW`
+  left the window `Iconic` while the host, worker and other bridge kept
+  serving; a second launch wrote and the host consumed `activate-request` with
+  the same PIDs. Ctrl+Shift+Q exited the host, the worker and both bridges
+  (exit 0) with stdin still open, cleared `host-state.json`, and the root was
+  immediately reacquired.
 - X11-only (`WAYLAND_DISPLAY` unset) and Wayland-only (`DISPLAY` unset) hosts
   both reached `ready`.
 - `cargo check` for the default and `--no-default-features --features xinput`
@@ -103,28 +114,35 @@ considered live. See [23](23-local-mcp.md).
   dependency); `cargo fmt --check` clean.
 
 Evidence: [acceptance log](silvestris-0.2.1/evidence/shared-host/linux-acceptance.log),
+[X11 gestures](silvestris-0.2.1/evidence/shared-host/linux-gestures.log),
+[Windows cross-check](silvestris-0.2.1/evidence/shared-host/windows-check.log),
 [state document](silvestris-0.2.1/evidence/shared-host/host-state.json),
 [backend launch](silvestris-0.2.1/evidence/shared-host/backend-launch.log),
 [installed and packaged](silvestris-0.2.1/evidence/shared-host/installed-and-packaged.log),
 [report](silvestris-0.2.1/evidence/shared-host/report.json).
 
-**Source inspected, not executed here:** Windows. No Windows target or toolchain
-is installed in this environment. The Windows leaf, pipe security, detached
+**Verified compiled for Windows, not executed here:** `cargo check -p
+lotus-desktop --target x86_64-pc-windows-gnu --lib --bins` passes from a fresh
+target directory with rustc 1.98.1 and Fedora MinGW GCC 16.2.1 (windres 2.46);
+242 dependency crates compiled. The Windows leaf, pipe security, detached
 spawn and activation path were reviewed against the existing
 `tests/test_shared_desktop_mcp.py`, which now expects the second launch to
 activate and covers 50 clients, worker/host PIDs, hide/activate, config
-mismatch and disconnect. Phase 5 must run that test and `test_appimage.py` on
-Windows and Linux.
+mismatch and disconnect. No Windows runtime is available here, so named-pipe
+permissions, detached spawn, close and activation were not executed. Phase 5
+must run that test and `test_appimage.py` on Windows and Linux.
 
 ## Limitations
 
-- Explicit Quit by keyboard and a simultaneous window gesture were not automated
-  on Linux (no `xdotool`/XTest binding); the Windows test drives the close and
-  Quit gestures, and Quit is covered by code inspection and the preference-flush
-  unit tests.
+- The X11 activation request is consumed, but the XWayland mutter session used
+  here kept the window `Iconic` after `_NET_ACTIVE_WINDOW`; raising a minimized
+  window is the compositor's focus-stealing policy. The gesture test asserts
+  consumption and unchanged PIDs, not that the compositor raised the window.
 - Wayland focus is requested through `xdg_activation`; the compositor may refuse
-  without a recent input event. The test records visibility, not focus claims.
-- The Windows named-pipe and detached-spawn code has not been compiled here.
-- The AppImage *artifact* was not built (`test_appimage.py`); its AppDir layout,
-  AppRun modes and moved-directory behavior were run directly through
-  `test_packaged_appdir.py`.
+  without a recent input event.
+- The Windows build is cross-compiled, not run: pipe permissions, detached
+  spawn, close and activation behavior are unexecuted here.
+- The AppImage *artifact* was not built: `package-linux.py` requires native
+  AZAHAR and CITnLO worker build directories, and no Linux worker build exists
+  in this checkout. Its AppDir layout, AppRun modes and moved-directory behavior
+  were run directly through `test_packaged_appdir.py`.
