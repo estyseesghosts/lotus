@@ -73,6 +73,9 @@ considered live. See [23](23-local-mcp.md).
   owner was refused as busy in under 15 s with no host spawned.
 - `lotus-desktop --lib`: 192 passed, 0 failed, 1 ignored (with
   `LOTUS_MOCK_NATIVE`). `lotus-session --lib`: 100 passed.
+- `tests/shared_desktop_lifecycle.py` holds the platform-neutral lifecycle
+  assertions both acceptance tests call; window inspection and process control
+  stay in the platform tests.
 - X11-only (`WAYLAND_DISPLAY` unset) and Wayland-only (`DISPLAY` unset) hosts
   both reached `ready`.
 - `cargo check` for the default and `--no-default-features --features xinput`

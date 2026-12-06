@@ -55,7 +55,7 @@ impl Endpoint {
         // compared by the versioned state handshake, so approving catalog content later
         // does not rename the pipe a bridge is connected to.
         let mut hash = Sha256::new();
-        hash.update(root.as_os_str().to_string_lossy().as_bytes());
+        hash.update(root.as_os_str().as_encoded_bytes());
         hash.update(b"\0");
         hash.update(logon_sid.as_bytes());
         let digest = hash.finalize();

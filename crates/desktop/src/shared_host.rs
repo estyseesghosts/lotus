@@ -79,6 +79,8 @@ impl RequestPolicy {
 #[serde(deny_unknown_fields)]
 pub struct StateDocument {
     pub version: u32,
+    /// Instance generation: a restarted host has a different PID, so a stale
+    /// document from a previous instance is never mistaken for the current one.
     pub pid: u32,
     pub state: HostState,
     #[serde(default)]

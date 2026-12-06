@@ -33,7 +33,7 @@ impl Endpoint {
         let root = fs::canonicalize(&config.storage_root)?;
         let uid = shared_host::state_uid();
         let mut hash = Sha256::new();
-        hash.update(root.as_os_str().to_string_lossy().as_bytes());
+        hash.update(root.as_os_str().as_encoded_bytes());
         hash.update(b"\0");
         hash.update(uid.to_string().as_bytes());
         let digest = hash.finalize();
