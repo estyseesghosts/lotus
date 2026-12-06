@@ -20,6 +20,12 @@ import sys
 import time
 
 from mcp_client import Client
+from shared_desktop_lifecycle import (
+    assert_single_host,
+    assert_worker_survives,
+    session_worker_pid,
+    shared_session,
+)
 
 
 def process_alive(pid):
@@ -92,15 +98,11 @@ def main():
             futures = [pool.submit(connect, index) for index in range(args.clients)]
             for future in futures:
                 live.append(future.result())
-        status = [client.tool("lotus_status", {}) for client in live]
-        (host_pid,) = {entry["frontend_pid"] for entry in status}
-        assert all(entry["frontend"] == "windowed" for entry in status)
-        assert all(client.process.pid != host_pid for client in live)
+        host_pid = assert_single_host(live)
         until("shared window visible", lambda: visible_window("LOTUS"), 20)
         print(f"{args.clients} concurrent clients share one desktop, PID {host_pid}", flush=True)
 
-        session = live[0].tool("lotus_create_session", {"kind": "secondary"})["session"]
-        assert session in {row["id"] for row in live[1].tool("lotus_list_sessions", {})}
+        session = shared_session(live[0], live[1])
 
         def investigation(client, operation, **fields):
             return client.tool("lotus_investigation", {"operation": {"op": operation, **fields}})
@@ -125,12 +127,12 @@ def main():
 
         # Disconnect one client without an orderly protocol shutdown; the host and worker
         # keep serving the rest.
-        worker_pid = live[1].tool("lotus_list_sessions", {})[0]["telemetry"]["pid"]
+        worker_pid = session_worker_pid(live[1], session)
         disconnected = live.pop()
         disconnected.process.kill()
         disconnected.process.wait(timeout=10)
         disconnected.transcript.close()
-        assert live[1].tool("lotus_list_sessions", {})[0]["telemetry"]["pid"] == worker_pid
+        assert_worker_survives(live[1], session, worker_pid)
 
         # An abrupt host death leaves the lock and socket for the kernel to release. The
         # next launch must clear the stale endpoint and become the host again.

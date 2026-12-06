@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 
 from mcp_client import Client
+from shared_desktop_lifecycle import assert_single_host
 from test_settings_window import foreground, key, until, user32, windows
 
 
@@ -113,10 +114,7 @@ def main():
             futures = [pool.submit(connect, index) for index in range(args.clients)]
             for future in futures:
                 clients.append(future.result())
-        status = [client.tool("lotus_status", {}) for client in clients]
-        (host_pid,) = {entry["frontend_pid"] for entry in status}
-        assert all(entry["frontend"] == "windowed" for entry in status)
-        assert all(client.process.pid != host_pid for client in clients)
+        host_pid = assert_single_host(clients)
         assert all(not windows(client.process.pid) for client in clients)
         process_handle = kernel.OpenProcess(0x00100000, False, host_pid)  # SYNCHRONIZE
         assert process_handle
