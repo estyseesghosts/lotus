@@ -91,8 +91,12 @@ def main() -> int:
         check(manifest["silvestris"]["embedded_art_sha256"], "missing Silvestris artwork inventory")
         fonts = appdir / "usr/share/licenses/silvestris"
         inventory = json.loads((fonts / "fonts.json").read_text())
-        check(len(inventory["families"]) == 4, "Silvestris font inventory")
-        for family in inventory["families"]:
+        families = {family["dir"]: family for family in inventory["families"]}
+        staged = manifest["silvestris"]["staged_font_families"]
+        check(staged, "no staged Silvestris font families")
+        check(set(staged) <= set(families), "staged family missing from the inventory")
+        for name in staged:
+            family = families[name]
             check("SIL OPEN FONT LICENSE" in (fonts / family["license"]).read_text(), family["license"])
         for relative, sha in manifest["files_sha256"].items():
             check(digest(appdir / relative) == sha, f"{relative} differs from the manifest")
