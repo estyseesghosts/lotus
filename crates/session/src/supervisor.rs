@@ -2418,6 +2418,11 @@ impl Drop for AssetIndex {
 #[cfg(test)]
 static SCAN_HOOK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
 
+/// Serializes the SCAN_HOOK tests: the hook is process-global, so two
+/// stalled-scan tests must never run concurrently.
+#[cfg(test)]
+static SCAN_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn scan_assets(
     config: &HostConfig,
     catalog: &crate::asset_catalog::AssetCatalog,
@@ -2744,6 +2749,7 @@ mod tests {
 
     #[test]
     fn a_stalled_scan_does_not_block_reads_and_is_retried() {
+        let _scan_guard = lock(&SCAN_TEST_LOCK);
         let (base, host) = host("stalled", true);
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -2753,6 +2759,9 @@ mod tests {
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
         }));
         host.start_asset_refresh();
+        // Wake the worker explicitly: racing its 2s idle recv against the
+        // 2s wait below was flaky.
+        host.refresh_assets();
         started_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("scan started");
@@ -2775,6 +2784,81 @@ mod tests {
             assert!(Instant::now() < deadline, "refresh never published");
             std::thread::sleep(Duration::from_millis(20));
         }
+        drop(host);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// E5: approval writes durably and returns without waiting for the
+    /// refresh worker's scan; the just-approved handle resolves at once
+    /// because authorization is rechecked against the catalog on use.
+    #[test]
+    fn approve_returns_before_stalled_scan_and_resolves_immediately() {
+        let _scan_guard = lock(&SCAN_TEST_LOCK);
+        let (base, host) = host("approve-stalled", true);
+        let host = Arc::new(host);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *lock(&SCAN_HOOK) = Some(Box::new(move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        }));
+        host.start_asset_refresh();
+        host.refresh_assets();
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("scan started");
+        let file = base.join("content/new-game.3dsx");
+        fs::write(&file, b"3DSX").expect("asset file");
+        let started = Instant::now();
+        let handle = host.approve_local_asset(&file).expect("approve");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "approve waited on the stalled scan: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            host.resolve_asset(&handle).is_ok(),
+            "just-approved resolves before the listing refreshes"
+        );
+        let _ = release_tx.send(());
+        drop(host);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// E5: a revocation during an in-flight scan refuses immediately —
+    /// resolve rechecks the catalog, never the cached listing.
+    #[test]
+    fn revoke_during_stalled_scan_refuses_immediately() {
+        let _scan_guard = lock(&SCAN_TEST_LOCK);
+        let (base, host) = host("revoke-stalled", true);
+        let host = Arc::new(host);
+        let file = base.join("content/doomed.3dsx");
+        fs::write(&file, b"3DSX").expect("asset file");
+        let handle = host.approve_local_asset(&file).expect("approve");
+        assert!(host.resolve_asset(&handle).is_ok(), "approved resolves");
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *lock(&SCAN_HOOK) = Some(Box::new(move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        }));
+        host.start_asset_refresh();
+        host.refresh_assets();
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("scan started");
+        let started = Instant::now();
+        assert!(host.revoke_asset(&handle).expect("revoke"), "was revoked");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "revoke waited on the stalled scan: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            host.resolve_asset(&handle).is_err(),
+            "just-revoked refused even while a scan is in flight"
+        );
+        let _ = release_tx.send(());
         drop(host);
         let _ = fs::remove_dir_all(base);
     }
