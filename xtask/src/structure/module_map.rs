@@ -215,7 +215,7 @@ fn collect_items(
                         tree.modules.insert(inline.path.clone(), inline);
                     }
                     None => {
-                        if is_public(&module.vis) {
+                        if is_unrestricted(&module.vis) {
                             info.pub_mods
                                 .push((name.clone(), module.ident.span().start().line));
                         }
@@ -287,4 +287,8 @@ fn is_public(vis: &syn::Visibility) -> bool {
         vis,
         syn::Visibility::Public(_) | syn::Visibility::Restricted(_)
     )
+}
+
+fn is_unrestricted(vis: &syn::Visibility) -> bool {
+    matches!(vis, syn::Visibility::Public(_))
 }

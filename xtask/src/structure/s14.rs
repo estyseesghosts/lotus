@@ -153,5 +153,22 @@ mod tests {
             check(&good.context()).unwrap().is_empty(),
             "an externally used module passes"
         );
+        let narrowed = TestContext::new(&[
+            (
+                "crates/x/Cargo.toml",
+                "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+            ),
+            (
+                "crates/x/src/lib.rs",
+                "pub(crate) mod inner;\npub mod used;\n",
+            ),
+            ("crates/x/src/inner.rs", ""),
+            ("crates/x/src/used.rs", "pub fn f() {}\n"),
+            ("crates/x/src/main.rs", "fn main() { x::used::f(); }\n"),
+        ]);
+        assert!(
+            check(&narrowed.context()).unwrap().is_empty(),
+            "a pub(crate) module is not a public API and passes"
+        );
     }
 }
