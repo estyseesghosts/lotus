@@ -26,6 +26,10 @@ pub const RATIO_MIN: f32 = 0.2;
 pub const RATIO_MAX: f32 = 0.8;
 pub const RATIO_DEFAULT: f32 = 0.5;
 
+/// The one workspace every host serves (F2): LOTUS has exactly one
+/// workspace per host, so there is no second id to allocate.
+pub const WORKSPACE_ID: WorkspaceId = WorkspaceId(1);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
@@ -263,11 +267,9 @@ struct ViewRecord {
 
 impl Default for Workspace {
     fn default() -> Self {
-        let controller = WorkspaceController::new(
-            TilingWorkspace::new(WorkspaceId(1)),
-            TilingPolicy::two_pane(),
-        )
-        .expect("the two-pane policy is a valid constant");
+        let controller =
+            WorkspaceController::new(TilingWorkspace::new(WORKSPACE_ID), TilingPolicy::two_pane())
+                .expect("the two-pane policy is a valid constant");
         Self {
             revision: 0,
             controller,

@@ -13,10 +13,11 @@
 use std::collections::BTreeMap;
 
 use gpui::{Context, Focusable, Window};
-use lotus_session::workspace::{Axis, Layout, Operation, ScreenLayout, Snapshot, Viewport};
+use lotus_session::workspace::{
+    Axis, Layout, Operation, ScreenLayout, Snapshot, Viewport, RATIO_MAX, RATIO_MIN, WORKSPACE_ID,
+};
 use silvestris::tiling::model::{
     GroupId, NodeSpec, SplitAxis, TilingPolicy, ViewInstanceId, Workspace, WorkspaceController,
-    WorkspaceId,
 };
 use silvestris::tiling::TiledWorkspace;
 
@@ -63,7 +64,7 @@ impl ViewIds {
 }
 
 /// Why a controller could not be built from a snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProjectionError {
     /// The snapshot names the same session in both tiles.
     Duplicate,
@@ -71,6 +72,9 @@ pub(crate) enum ProjectionError {
     MissingView,
     /// The model refused the projection tree.
     Shape,
+    /// The model refused to focus the snapshot's focused tile (F2):
+    /// surfaced instead of silently showing focus on the wrong pane.
+    Focus(String),
 }
 
 /// Builds a widget controller that projects exactly `snapshot`.
@@ -108,16 +112,16 @@ pub(crate) fn project(
             };
             Some(NodeSpec::split(
                 axis,
-                ratio.clamp(0.2, 0.8),
+                ratio.clamp(RATIO_MIN, RATIO_MAX),
                 NodeSpec::group([first]),
                 NodeSpec::group([second]),
             ))
         }
     };
     let workspace = match spec {
-        None => Workspace::new(WorkspaceId(1)),
+        None => Workspace::new(WORKSPACE_ID),
         Some(spec) => {
-            Workspace::from_spec(WorkspaceId(1), spec).map_err(|_| ProjectionError::Shape)?
+            Workspace::from_spec(WORKSPACE_ID, spec).map_err(|_| ProjectionError::Shape)?
         }
     };
     let mut controller = WorkspaceController::new(workspace, TilingPolicy::two_pane())
@@ -131,13 +135,26 @@ pub(crate) fn project(
             .group_of(view)
             .map(|group| group.id())
             .ok_or(ProjectionError::MissingView)?;
-        let revision = controller.workspace().revision();
-        let _ = controller.apply(
-            silvestris::tiling::model::Operation::Focus { group },
-            revision,
-        );
+        apply_focus(&mut controller, group)?;
     }
     Ok(controller)
+}
+
+/// Focus `group` in a freshly projected controller, mapping a refusal
+/// to `ProjectionError::Focus` (F2) instead of discarding it and
+/// leaving the widget focused on the wrong pane.
+fn apply_focus(
+    controller: &mut WorkspaceController,
+    group: GroupId,
+) -> Result<(), ProjectionError> {
+    let revision = controller.workspace().revision();
+    controller
+        .apply(
+            silvestris::tiling::model::Operation::Focus { group },
+            revision,
+        )
+        .map(|_| ())
+        .map_err(|error| ProjectionError::Focus(error.to_string()))
 }
 
 /// What the widget intends, after one local gesture.
@@ -658,6 +675,82 @@ mod tests {
             Err(Refusal::Stale)
         );
         assert_eq!(bridge.interactions_mut().finish(1), Err(Refusal::Stale));
+    }
+
+    /// F2: a Second-focused snapshot projects focus onto the second
+    /// group — the widget and the public snapshot agree (previously
+    /// the Focus result was discarded and could silently disagree).
+    #[test]
+    fn second_focused_snapshot_focuses_the_second_group() {
+        let mut bridge = WorkspaceBridge::default();
+        let mut snapshot = split_snapshot("a", "b", 0.5, 3);
+        snapshot.focused_viewport = Viewport::Second;
+        bridge.acknowledge(snapshot);
+        let controller = bridge.controller().expect("the snapshot projects");
+        let second_view = bridge.ids().existing("b").expect("b has a view");
+        let second_group = controller
+            .workspace()
+            .group_of(second_view)
+            .expect("b is placed")
+            .id();
+        assert_eq!(
+            controller.workspace().focused_group(),
+            Some(second_group),
+            "widget focus is the snapshot's second tile"
+        );
+    }
+
+    /// F2: a refused Focus surfaces as ProjectionError::Focus instead
+    /// of being discarded.
+    #[test]
+    fn apply_focus_reports_refusal_for_an_unknown_group() {
+        let mut bridge = WorkspaceBridge::default();
+        bridge.acknowledge(split_snapshot("a", "b", 0.5, 3));
+        let mut controller = bridge.controller().expect("the snapshot projects");
+        let error = apply_focus(&mut controller, GroupId(u64::MAX))
+            .expect_err("an unknown group must be refused");
+        assert!(
+            matches!(error, ProjectionError::Focus(_)),
+            "refusal mapped to Focus: {error:?}"
+        );
+    }
+
+    /// F2 trap: rejecting a proposal after a Second-focused
+    /// acknowledgement restores that focused projection, not a
+    /// stale first-pane focus.
+    #[test]
+    fn rejection_restores_the_focused_acknowledged_projection() {
+        let mut bridge = WorkspaceBridge::default();
+        let mut snapshot = split_snapshot("a", "b", 0.4, 2);
+        snapshot.focused_viewport = Viewport::Second;
+        bridge.acknowledge(snapshot);
+        let mut local = bridge.controller().expect("the snapshot projects");
+        let revision = local.workspace().revision();
+        local
+            .apply(
+                silvestris::tiling::model::Operation::SetRatio {
+                    split: split_id(&local),
+                    ratio: Ratio::new(0.7).unwrap(),
+                },
+                revision,
+            )
+            .expect("the ratio fits");
+        bridge
+            .propose(&local, &BTreeMap::new(), None)
+            .expect("a projection change is representable");
+        let restored = bridge.reject().expect("the snapshot projects");
+        let second_view = bridge.ids().existing("b").expect("b has a view");
+        let second_group = restored
+            .workspace()
+            .group_of(second_view)
+            .expect("b is placed")
+            .id();
+        assert_eq!(
+            restored.workspace().focused_group(),
+            Some(second_group),
+            "rejection restored the acknowledged Second focus"
+        );
+        assert_eq!(ratio_of(&restored), 0.4);
     }
 
     #[test]

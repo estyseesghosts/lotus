@@ -353,7 +353,7 @@
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 896
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 2988
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 2993
 "S05 crates/desktop/src/lotus_window/console.rs production-lines" = 918
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
@@ -501,7 +501,6 @@
 "S11 crates/desktop/src/settings_window/bindings.rs SettingsWindow::init_binding_editor@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/scope.rs SettingsWindow::scope_popup@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane@let-underscore" = 1
-"S11 crates/desktop/src/workspace_bridge.rs project@let-underscore" = 1
 "S11 crates/gdb/src/lib.rs listen@let-underscore" = 1
 "S11 crates/input/src/lib.rs ControllerService::drop@let-underscore" = 1
 "S11 crates/input/src/synthetic.rs Script::axis@let-underscore" = 1
@@ -662,7 +661,6 @@
 "clippy::let_underscore_must_use crates/desktop/src/shared_host.rs" = 3
 "clippy::let_underscore_must_use crates/desktop/src/ui_framework.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/src/ui_metrics.rs" = 1
-"clippy::let_underscore_must_use crates/desktop/src/workspace_bridge.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/tests/input_routing.rs" = 7
 "clippy::let_underscore_must_use crates/desktop/tests/native_inspector.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/record_test.rs" = 1
@@ -722,7 +720,6 @@
 "clippy::let_underscore_untyped crates/desktop/src/shared_host.rs" = 3
 "clippy::let_underscore_untyped crates/desktop/src/ui_framework.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/src/ui_metrics.rs" = 1
-"clippy::let_underscore_untyped crates/desktop/src/workspace_bridge.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/tests/input_routing.rs" = 7
 "clippy::let_underscore_untyped crates/desktop/tests/native_inspector.rs" = 7
 "clippy::let_underscore_untyped crates/desktop/tests/record_test.rs" = 1
@@ -958,7 +955,6 @@
 "let_underscore_drop crates/desktop/src/shared_host.rs" = 3
 "let_underscore_drop crates/desktop/src/ui_framework.rs" = 1
 "let_underscore_drop crates/desktop/src/ui_metrics.rs" = 1
-"let_underscore_drop crates/desktop/src/workspace_bridge.rs" = 2
 "let_underscore_drop crates/desktop/tests/input_routing.rs" = 7
 "let_underscore_drop crates/desktop/tests/native_inspector.rs" = 7
 "let_underscore_drop crates/desktop/tests/record_test.rs" = 1

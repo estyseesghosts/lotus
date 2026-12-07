@@ -623,9 +623,14 @@ impl LotusWindow {
         let mut bridge = std::mem::take(&mut self.workspace_bridge);
         let result = tiled.update(cx, |workspace, cx| bridge.reconcile(workspace, window, cx));
         self.workspace_bridge = bridge;
-        if result.is_err() {
+        if let Err(error) = result {
             // A malformed acknowledgement is not a reason to hide the last
             // good layout. The next valid revision replaces it.
+            tracing::error!(
+                revision = self.workspace.revision,
+                ?error,
+                "workspace projection rejected; keeping the previous projection"
+            );
             self.error = "workspace projection rejected".to_string();
         }
     }
@@ -745,7 +750,7 @@ impl LotusWindow {
                 tiled.read(cx).controller().workspace().revision().0
             });
             drag.source = Some((
-                silvestris::tiling::model::WorkspaceId(1),
+                workspace::WORKSPACE_ID,
                 silvestris::tiling::model::Revision(revision),
             ));
         }
@@ -3143,7 +3148,7 @@ mod tests {
                 view.drop_console_on_sidebar(&drag, cx);
                 let stub = view.pending;
                 drag.source = Some((
-                    silvestris::tiling::model::WorkspaceId(1),
+                    workspace::WORKSPACE_ID,
                     silvestris::tiling::model::Revision(7),
                 ));
                 view.workspace_bridge
