@@ -325,14 +325,12 @@ impl ConsoleView {
                 // rectangle.
                 div().flex_1().into_any_element()
             }
-            ConsoleEmpty::NoContent => super::empty_state(
-                theme,
+            ConsoleEmpty::NoContent => silvestris::controls::Notice::new(
                 "Nothing loaded",
                 "Choose approved content for this session from the session list.".to_string(),
             )
             .into_any_element(),
-            ConsoleEmpty::Crashed { message, known } => super::empty_state(
-                theme,
+            ConsoleEmpty::Crashed { message, known } => silvestris::controls::Notice::new(
                 "Worker crashed",
                 format!(
                     "{} {message}",
@@ -618,7 +616,6 @@ impl ConsoleView {
             })
             .child(
                 icon_button(
-                    theme,
                     SharedString::from(format!("tile-screens-{}", view.0)),
                     screens.other().icon(),
                     "Switch this tile's screen arrangement",
@@ -654,19 +651,18 @@ impl ConsoleView {
                     "Split direction: top and bottom. Click for automatic",
                 ),
             };
-            header = header.child(super::compact_tooltip(
-                super::small_button(theme, "tile-axis", label, Tone::Plain, true).on_click(
-                    cx.listener(move |view, _: &ClickEvent, _, cx| {
+            header = header.child(
+                super::small_button("tile-axis", label, Tone::Plain, true)
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         if let Some(parent) = view.parent.upgrade() {
                             parent.update(cx, |parent, cx| {
                                 parent.set_console_axis(next, cx);
                             });
                         }
-                    }),
-                ),
-                description,
-            ));
+                    }))
+                    .tooltip(description),
+            );
         }
         let inspecting = self.data.inspecting;
         let description = format!(
@@ -679,7 +675,6 @@ impl ConsoleView {
         );
         header = header.child(
             icon_button(
-                theme,
                 SharedString::from(format!("inspect-{}", view.0)),
                 Icon::Cpu,
                 description,
@@ -696,7 +691,6 @@ impl ConsoleView {
         );
         header = header.child(
             icon_button(
-                theme,
                 SharedString::from(format!("untile-{}", view.0)),
                 Icon::Close,
                 "Return to the sidebar; the session keeps running",

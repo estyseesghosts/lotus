@@ -1,6 +1,6 @@
 use super::{
-    breakpoints, div, px, small_button, theme, Context, Div, InspectionSnapshot, LotusWindow,
-    Panel, SessionState, SessionTarget, Tone, Value, Window, D,
+    breakpoints, div, px, small_button, Context, Div, InspectionSnapshot, LotusWindow, Panel,
+    SessionState, SessionTarget, Tone, Value, Window, D,
 };
 use breakpoints::Input;
 use gpui::App;
@@ -116,7 +116,6 @@ impl LotusWindow {
             .telemetry
             .worker_features
             .contains(feature::REWIND_COMPRESSION_QUEUE);
-        let palette = theme::palette(cx);
         let mut body = div()
             .id("snapshots-scroll")
             .flex()
@@ -193,7 +192,6 @@ impl LotusWindow {
             return div().flex().flex_col().flex_1().min_h_0().child(
                 body.child(
                     small_button(
-                        palette,
                         "snapshots-edit",
                         "Open history controls",
                         Tone::Plain,
@@ -307,7 +305,6 @@ impl LotusWindow {
                 body = body.child(
                     div().flex().justify_between().child(name.clone()).child(
                         small_button(
-                            palette,
                             format!("checkpoint-restore-{index}"),
                             "Restore",
                             Tone::Plain,

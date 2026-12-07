@@ -96,18 +96,13 @@ impl LotusWindow {
                     .child(message),
             )
             .child(
-                small_button(
-                    theme,
-                    "preferences-save-dismiss",
-                    "Dismiss",
-                    Tone::Plain,
-                    true,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.preferences
-                        .update(cx, |prefs, cx| prefs.dismiss_error(cx));
-                    cx.notify();
-                })),
+                small_button("preferences-save-dismiss", "Dismiss", Tone::Plain, true).on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.preferences
+                            .update(cx, |prefs, cx| prefs.dismiss_error(cx));
+                        cx.notify();
+                    }),
+                ),
             )
             .into_any_element()
     }

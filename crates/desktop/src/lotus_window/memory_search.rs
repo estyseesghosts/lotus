@@ -1,5 +1,5 @@
 use super::{
-    breakpoints, div, hex_string, px, small_button, theme, Command, Context, DebugStatus, Div,
+    breakpoints, div, hex_string, px, small_button, Command, Context, DebugStatus, Div,
     LotusWindow, Panel, SessionTarget, Tone, Value, Window, D,
 };
 use breakpoints::Input;
@@ -131,7 +131,6 @@ impl LotusWindow {
             && target
                 .resolve(&self.sessions)
                 .is_some_and(|summary| !summary.telemetry.desktop_debug_lease_blocked);
-        let theme = theme::palette(cx);
         let action = |cx: &mut Context<Self>,
                       id,
                       label,
@@ -140,7 +139,7 @@ impl LotusWindow {
                       allowed: bool| {
             let target = target.clone();
             let enabled = command.is_ok() && !running && allowed;
-            small_button(theme, id, label, Tone::Plain, enabled).on_click(cx.listener(
+            small_button(id, label, Tone::Plain, enabled).on_click(cx.listener(
                 move |view, _, _, cx| {
                     if enabled
                         && view.inspection_panel == Panel::Memory
@@ -290,7 +289,6 @@ impl LotusWindow {
                                             )
                                             .child(
                                                 small_button(
-                                                    theme,
                                                     format!("scan-open-{index}"),
                                                     "Open",
                                                     Tone::Plain,
@@ -309,7 +307,6 @@ impl LotusWindow {
                                             )
                                             .child(
                                                 small_button(
-                                                    theme,
                                                     format!("scan-watch-{index}"),
                                                     "Watch",
                                                     Tone::Plain,

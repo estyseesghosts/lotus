@@ -425,7 +425,6 @@ impl LotusWindow {
                                 .gap_2()
                                 .child(
                                     small_button(
-                                        palette,
                                         "gpu-capture-apply",
                                         "Apply",
                                         Tone::Primary,
@@ -440,19 +439,11 @@ impl LotusWindow {
                                     )),
                                 )
                                 .child(
-                                    small_button(
-                                        palette,
-                                        "gpu-capture-cancel",
-                                        "Cancel",
-                                        Tone::Plain,
-                                        true,
-                                    )
-                                    .on_click(cx.listener(
-                                        |view, _, _, cx| {
+                                    small_button("gpu-capture-cancel", "Cancel", Tone::Plain, true)
+                                        .on_click(cx.listener(|view, _, _, cx| {
                                             view.gpu_capture.form = None;
                                             cx.notify();
-                                        },
-                                    )),
+                                        })),
                                 ),
                         ),
                 )
@@ -476,7 +467,6 @@ impl LotusWindow {
                 .expect("valid GPU preset");
             buttons = buttons.child(
                 small_button(
-                    palette,
                     format!("gpu-preset-{index}"),
                     mode.label(),
                     Tone::Plain,
@@ -499,7 +489,6 @@ impl LotusWindow {
             .child(
                 buttons.child(
                     small_button(
-                        palette,
                         "gpu-configure",
                         "Configure…",
                         Tone::Plain,

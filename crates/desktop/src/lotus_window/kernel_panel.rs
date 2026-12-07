@@ -300,8 +300,8 @@ impl LotusWindow {
             .any(|r| matches!(r.status, DebugStatus::Running));
         let action = |cx: &mut Context<Self>, id, label, command: D, allowed: bool| {
             let owner = target.clone();
-            small_button(palette, id, label, Tone::Plain, allowed && !running).on_click(
-                cx.listener(move |view, _, _, cx| {
+            small_button(id, label, Tone::Plain, allowed && !running).on_click(cx.listener(
+                move |view, _, _, cx| {
                     if allowed
                         && !running
                         && view.inspection_target().as_ref() == Some(&owner)
@@ -318,8 +318,8 @@ impl LotusWindow {
                         });
                         cx.notify();
                     }
-                }),
-            )
+                },
+            ))
         };
         let is_selected = |request: &&DebugRequest| matches!(&*request.action, DebugAction::KernelAt(_, pid, tid) if *pid == process && *tid == thread);
         let regs = self
@@ -383,7 +383,6 @@ impl LotusWindow {
         let owner = target.clone();
         body = body.child(
             small_button(
-                palette,
                 "thread-edit",
                 "Edit register…",
                 Tone::Plain,
@@ -467,7 +466,6 @@ impl LotusWindow {
                         .child(format!("#{index} · 0x{pc:08x}"))
                         .child(
                             small_button(
-                                palette,
                                 format!("thread-frame-{index}"),
                                 "Open CPU",
                                 Tone::Plain,

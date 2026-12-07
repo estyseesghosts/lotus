@@ -621,10 +621,7 @@ impl LotusWindow {
 
     /// Lotus's own empty workspace: the framework never invents a session.
     fn render_empty_workspace(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = theme::palette(cx);
-        let mut state = empty_state(
-            theme,
-            "No sessions",
+        let mut state = silvestris::controls::Notice::new("No sessions",
             "A primary session keeps a persistent SD card. A secondary is a disposable copy, discarded when it stops.".to_string(),
         );
         if self.control {
@@ -636,37 +633,21 @@ impl LotusWindow {
                     .gap_2()
                     .mt_2()
                     .child(
-                        workspace_button(
-                            theme,
-                            "empty-primary",
-                            "New primary",
-                            Tone::Primary,
-                            true,
-                        )
-                        .on_click(cx.listener(
-                            move |view, _: &ClickEvent, _, _| {
+                        workspace_button("empty-primary", "New primary", Tone::Primary, true)
+                            .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                                 view.create(
                                     SessionKind::Primary {
                                         card: primary.clone(),
                                     },
                                     None,
                                 );
-                            },
-                        )),
+                            })),
                     )
                     .child(
-                        workspace_button(
-                            theme,
-                            "empty-secondary",
-                            "New secondary",
-                            Tone::Plain,
-                            true,
-                        )
-                        .on_click(cx.listener(
-                            |view, _: &ClickEvent, _, _| {
+                        workspace_button("empty-secondary", "New secondary", Tone::Plain, true)
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
                                 view.create(SessionKind::Secondary { parent: None }, None);
-                            },
-                        )),
+                            })),
                     ),
             );
         }
@@ -2251,7 +2232,7 @@ impl LotusWindow {
                     .child(section_label(theme, "SESSIONS", cx))
                     .when(self.control, |row| {
                         row.child(
-                            icon_button(theme, "new-session", Icon::Plus, "New session").on_click(
+                            icon_button("new-session", Icon::Plus, "New session").on_click(
                                 cx.listener(|view, event: &ClickEvent, window, cx| {
                                     view.open_new_session_menu(event, window, cx);
                                 }),
@@ -2580,15 +2561,15 @@ impl LotusWindow {
                         } else {
                             "Identify"
                         };
-                        row.child(compact_tooltip(
-                            small_button(theme, "identify-controller", label, Tone::Plain, true)
+                        row.child(
+                            small_button("identify-controller", label, Tone::Plain, true)
                                 .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
                                     if let Some(controller) = &view.controller {
                                         controller.input().identify();
                                     }
-                                })),
-                            "Highlight the next controller that presses a button",
-                        ))
+                                }))
+                                .tooltip("Highlight the next controller that presses a button"),
+                        )
                     }),
             );
         if listing.pads.is_empty() {
@@ -2643,28 +2624,20 @@ impl LotusWindow {
                 } else {
                     ("Assign", "Drive the selected session with this controller")
                 };
-                row = row.child(compact_tooltip(
-                    small_button(theme, format!("assign-{device}"), label, Tone::Plain, true)
+                row = row.child(
+                    small_button(format!("assign-{device}"), label, Tone::Plain, true)
                         .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                             view.assign_controller(device, Some(session.clone()), replace);
-                        })),
-                    tip,
-                ));
+                        }))
+                        .tooltip(tip),
+                );
             }
             if pad.session.is_some() && self.control {
                 row = row.child(
-                    small_button(
-                        theme,
-                        format!("unassign-{device}"),
-                        "Unassign",
-                        Tone::Plain,
-                        true,
-                    )
-                    .on_click(cx.listener(
-                        move |view, _: &ClickEvent, _, _| {
+                    small_button(format!("unassign-{device}"), "Unassign", Tone::Plain, true)
+                        .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                             view.assign_controller(device, None, false);
-                        },
-                    )),
+                        })),
                 );
             }
             section = section.child(row);
@@ -2941,16 +2914,15 @@ impl LotusWindow {
     }
 
     fn render_error(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = theme::palette(cx);
         if self.error.is_empty() || self.error == self.dismissed_error {
             return None;
         }
-        let dismiss = icon_button(theme, "dismiss-error", Icon::Close, "Dismiss").on_click(
-            cx.listener(|view, _: &ClickEvent, _, cx| {
+        let dismiss = icon_button("dismiss-error", Icon::Close, "Dismiss").on_click(cx.listener(
+            |view, _: &ClickEvent, _, cx| {
                 view.dismissed_error = view.error.clone();
                 cx.notify();
-            }),
-        );
+            },
+        ));
         Some(
             silvestris::controls::notice::error_banner(self.error.clone(), dismiss, cx)
                 .into_any_element(),
@@ -3269,30 +3241,22 @@ fn section_label(theme: theme::Palette, text: &'static str, cx: &App) -> impl In
 }
 
 fn workspace_button(
-    theme: theme::Palette,
     id: impl Into<SharedString>,
     label: &'static str,
     tone: Tone,
     enabled: bool,
-) -> CompactButton {
-    small_button(theme, id, label, tone, enabled).size(silvestris::controls::ControlSize::Regular)
+) -> silvestris::controls::Button {
+    small_button(id, label, tone, enabled).size(silvestris::controls::ControlSize::Regular)
 }
 
 /// Inspector context command: shorter than toolbar buttons.
-type CompactButton = silvestris::controls::Button;
-
-fn compact_tooltip(button: CompactButton, text: impl Into<SharedString>) -> CompactButton {
-    button.tooltip(text)
-}
-
 fn small_button(
-    _: theme::Palette,
     id: impl Into<SharedString>,
     label: &'static str,
     tone: Tone,
     enabled: bool,
-) -> CompactButton {
-    CompactButton::new(id.into(), label)
+) -> silvestris::controls::Button {
+    silvestris::controls::Button::new(id.into(), label)
         .size(silvestris::controls::ControlSize::Small)
         .default_button(matches!(tone, Tone::Primary))
         .destructive(matches!(tone, Tone::Danger))
@@ -3303,24 +3267,15 @@ fn small_button(
 pub(crate) use silvestris::controls::tooltip::attach as with_tooltip;
 
 fn icon_button(
-    _: theme::Palette,
     id: impl Into<SharedString>,
     glyph: Icon,
     description: impl Into<SharedString>,
-) -> CompactButton {
+) -> silvestris::controls::Button {
     let description = description.into();
-    CompactButton::new(id.into(), description.clone())
+    silvestris::controls::Button::new(id.into(), description.clone())
         .style(silvestris::controls::ButtonStyle::Gradient)
         .icon(move |ink| icon(glyph, 12.0, ink))
         .tooltip(description)
-}
-
-fn empty_state(
-    _: theme::Palette,
-    title: &'static str,
-    body: String,
-) -> silvestris::controls::Notice {
-    silvestris::controls::Notice::new(title, body)
 }
 
 fn screen_frame(theme: theme::Palette, width: f32, height: f32) -> Div {

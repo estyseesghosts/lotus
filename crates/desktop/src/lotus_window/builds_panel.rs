@@ -27,18 +27,13 @@ impl LotusWindow {
         };
         let button = |id: String, label: &'static str, command: D, cx: &mut Context<Self>| {
             let target = target.clone();
-            small_button(
-                colors,
-                id,
-                label,
-                Tone::Plain,
-                self.control || !command.mutates(),
+            small_button(id, label, Tone::Plain, self.control || !command.mutates()).on_click(
+                cx.listener(move |view, _, _, _| {
+                    if view.control || !command.mutates() {
+                        view.debug_command(&Some(target.clone()), Panel::Builds, command.clone());
+                    }
+                }),
             )
-            .on_click(cx.listener(move |view, _, _, _| {
-                if view.control || !command.mutates() {
-                    view.debug_command(&Some(target.clone()), Panel::Builds, command.clone());
-                }
-            }))
         };
         let profiles = data["profiles"].as_array().into_iter().flatten();
         let mut content = content;

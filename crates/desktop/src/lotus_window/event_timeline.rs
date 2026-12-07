@@ -57,7 +57,6 @@ impl LotusWindow {
             .child(format!("{} · epoch {}", target.id, target.epoch))
             .child(
                 small_button(
-                    theme,
                     "event-filters",
                     "Search and capture controls",
                     Tone::Plain,
@@ -111,16 +110,14 @@ impl LotusWindow {
             ),
         ] {
             let owner = target.clone();
-            pages = pages.child(
-                small_button(theme, id, label, Tone::Plain, enabled).on_click(cx.listener(
-                    move |view, _, _, cx| {
-                        if enabled {
-                            view.change_inspection_page(&owner, panel, offset, destination);
-                            cx.notify();
-                        }
-                    },
-                )),
-            );
+            pages = pages.child(small_button(id, label, Tone::Plain, enabled).on_click(
+                cx.listener(move |view, _, _, cx| {
+                    if enabled {
+                        view.change_inspection_page(&owner, panel, offset, destination);
+                        cx.notify();
+                    }
+                }),
+            ));
         }
         body = body.child(pages).child(format!(
             "After #{offset} · latest #{latest} · {} history evictions · {} pending drops",
@@ -314,7 +311,6 @@ impl LotusWindow {
         (control, paused, subscriptions): (bool, bool, bool),
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = theme::palette(cx);
         let mut controls = div()
             .id("event-capture")
             .max_h(crate::ui_scale::ui_px(200.0, cx))
@@ -363,7 +359,6 @@ impl LotusWindow {
                         control && category != EventCategory::Stopped && status[field].is_array();
                     row = row.child(
                         small_button(
-                            theme,
                             format!("event-{field}-{key}"),
                             name,
                             if enabled { Tone::Primary } else { Tone::Plain },
@@ -473,7 +468,7 @@ impl LotusWindow {
                         artifact["sha256"]
                     ))
                     .child(
-                        small_button(theme, "citrace-export", "Save trace as…", Tone::Plain, true)
+                        small_button("citrace-export", "Save trace as…", Tone::Plain, true)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 let path = cx.prompt_for_new_path(
                                     &std::path::PathBuf::new(),
@@ -491,27 +486,15 @@ impl LotusWindow {
                             })),
                     )
                     .child(
-                        small_button(
-                            theme,
-                            "citrace-copy",
-                            "Copy artifact URI",
-                            Tone::Plain,
-                            true,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri.clone()));
-                        })),
+                        small_button("citrace-copy", "Copy artifact URI", Tone::Plain, true)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri.clone()));
+                            })),
                     );
             }
             controls = controls.child(
-                small_button(
-                    theme,
-                    "events-import",
-                    "Import event JSONL",
-                    Tone::Plain,
-                    true,
-                )
-                .on_click(cx.listener(|view, _, _, cx| view.open_trace(cx))),
+                small_button("events-import", "Import event JSONL", Tone::Plain, true)
+                    .on_click(cx.listener(|view, _, _, cx| view.open_trace(cx))),
             );
         }
         controls

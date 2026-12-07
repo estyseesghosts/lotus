@@ -12,7 +12,7 @@ use crate::desktop_controller::{DebugRequest, DebugStatus};
 use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::LotusWindow;
-use crate::lotus_window::{small_button, theme, Tone};
+use crate::lotus_window::{small_button, Tone};
 use lotus_session::supervisor::SessionKind;
 use serde_json::Value;
 
@@ -62,7 +62,7 @@ impl LotusWindow {
     ) -> impl IntoElement {
         let target = target.clone();
         let enabled = permitted && command.validate().is_ok();
-        small_button(theme::palette(cx), id, label, Tone::Plain, enabled).on_click(cx.listener(
+        small_button(id, label, Tone::Plain, enabled).on_click(cx.listener(
             move |view, _, window, cx| {
                 if enabled
                     && view.inspection_panel == panel

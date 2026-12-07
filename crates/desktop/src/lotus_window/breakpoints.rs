@@ -406,7 +406,6 @@ impl LotusWindow {
         let add_target = target.clone();
         let mut toolbar = div().flex().items_center().flex_wrap().gap_1().child(
             small_button(
-                palette,
                 "breakpoint-add",
                 "Add…",
                 Tone::Plain,
@@ -420,7 +419,6 @@ impl LotusWindow {
             let (owner, address) = (target.clone(), entry.address);
             toolbar = toolbar.child(
                 small_button(
-                    palette,
                     "breakpoint-open-memory",
                     "Open in Memory",
                     Tone::Plain,
@@ -438,7 +436,7 @@ impl LotusWindow {
                 let target = target.clone();
                 let id = entry.id;
                 toolbar = toolbar.child(
-                    small_button(palette, button, label, Tone::Plain, blocked.is_none()).on_click(
+                    small_button(button, label, Tone::Plain, blocked.is_none()).on_click(
                         cx.listener(move |view, _, window, cx| {
                             view.open_breakpoint_form(&target, Some(id), remove, window, cx)
                         }),
@@ -672,7 +670,7 @@ impl LotusWindow {
             .flex_wrap()
             .gap_1()
             .child(
-                small_button(palette, "breakpoint-cancel", "Cancel", Tone::Plain, true).on_click(
+                small_button("breakpoint-cancel", "Cancel", Tone::Plain, true).on_click(
                     cx.listener(move |view, _, _, cx| {
                         if let Some(panel) = view.breakpoint_panels.get_mut(&cancel) {
                             panel.form = None;
@@ -683,7 +681,6 @@ impl LotusWindow {
             )
             .child(
                 small_button(
-                    palette,
                     "breakpoint-submit",
                     submit,
                     if submit == "Remove" {

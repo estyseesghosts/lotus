@@ -1,9 +1,9 @@
 use gpui::{Entity, Subscription};
-use silvestris::controls::{ControlSize, PopUpButton, TextField, TextFieldEvent};
+use silvestris::controls::{Button, ControlSize, PopUpButton, TextField, TextFieldEvent};
 
 use super::{
-    div, px, relative, session_tree, small_button, theme, AnyElement, CompactButton, Context,
-    LotusWindow, Panel, SessionTarget, SharedString, Tone, Window, D,
+    div, px, relative, session_tree, small_button, theme, AnyElement, Context, LotusWindow, Panel,
+    SessionTarget, SharedString, Tone, Window, D,
 };
 use crate::debugger_palette::{self as palette, Field, Kind, Operation};
 use lotus_session::supervisor::debug_requires_control;
@@ -294,7 +294,6 @@ impl LotusWindow {
             .child(
                 div().flex().justify_end().child(
                     small_button(
-                        theme,
                         "palette-mode",
                         if state.raw {
                             "Command form"
@@ -390,7 +389,6 @@ impl LotusWindow {
                     .when(!state.raw && ready.is_ok(), |row| {
                         row.child(
                             small_button(
-                                theme,
                                 "palette-preview",
                                 if state.preview {
                                     "Hide JSON"
@@ -414,7 +412,6 @@ impl LotusWindow {
                     })
                     .child(
                         small_button(
-                            theme,
                             "palette-run",
                             "Run command",
                             Tone::Primary,
@@ -455,7 +452,7 @@ impl LotusWindow {
             }
             let target = target.clone();
             list = list.child(
-                CompactButton::new(format!("palette-op-{}", op.name), op.name.replace('_', " "))
+                Button::new(format!("palette-op-{}", op.name), op.name.replace('_', " "))
                     .size(ControlSize::Small)
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if let Some(palette) = view.command_palettes.get_mut(&target) {
@@ -495,15 +492,16 @@ impl LotusWindow {
                             .child(op.name.replace('_', " ")),
                     )
                     .child(
-                        small_button(theme, "palette-find", "Find command", Tone::Plain, true)
-                            .on_click(cx.listener(move |view, _, window, cx| {
+                        small_button("palette-find", "Find command", Tone::Plain, true).on_click(
+                            cx.listener(move |view, _, window, cx| {
                                 if let Some(palette) = view.command_palettes.get_mut(&browse_target)
                                 {
                                     palette.browsing = true;
                                     window.refresh();
                                     cx.notify();
                                 }
-                            })),
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -548,9 +546,7 @@ impl LotusWindow {
                     } else {
                         let assets = self.assets.clone();
                         let input = entity.clone();
-                        let selected = assets
-                            .iter()
-                            .position(|asset| asset == input.read(cx).text());
+                        let selected = assets.iter().position(|a| a == input.read(cx).text());
                         row = row.child(
                             PopUpButton::new(
                                 ("palette-asset", index),
@@ -583,7 +579,7 @@ impl LotusWindow {
                             ("palette-option", index),
                             label,
                             std::iter::once(initial.into())
-                                .chain(choices(spec).iter().map(|c| SharedString::from(c.clone())))
+                                .chain(choices(spec).iter().map(SharedString::from))
                                 .collect(),
                         )
                         .selected(Some(*selected))
