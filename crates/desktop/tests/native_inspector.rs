@@ -6436,22 +6436,41 @@ fn owned_media(directory: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
     (bmp, wav, nfc)
 }
 
-/// Peripheral, audio, DSP, HIO, surface, matrix and system operations (#154): the desktop
-/// drives card `desk` and MCP card `agent`, both booting the owned fixture with
-/// deterministic async operations. Equal operations must give equal non-volatile replies
-/// or the same refusal. Operations that need console or game data (CIA install, HOME
-/// Menu, DSP firmware) are given owned inputs, so only their refusal is compared.
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
-fn peripheral_and_system_operations_match_mcp() {
-    use lotus_mcp::tool_arguments::{CreateArgs, KindArg, LoadArgs};
-    use lotus_protocol::debug::{AssetKind, MatrixProfile, SettingValue};
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
+/// Peripheral fixture (G3): desktop card `desk` session A and MCP card
+/// `agent` session B on one controller, neither loaded yet.
+struct PeripheralFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    a: String,
+    b: String,
+    experimental: bool,
+}
+
+fn session_target_for(controller: &DesktopController, id: &str) -> SessionTarget {
+    let update = controller.latest.lock().expect("snapshot");
+    let summary = update
+        .sessions
+        .iter()
+        .find(|s| s.info.id == id)
+        .expect("session summary");
+    SessionTarget {
+        id: summary.info.id.clone(),
+        created_unix_ms: summary.info.created_unix_ms,
+        epoch: summary.telemetry.epoch,
+    }
+}
+
+fn open_peripheral() -> PeripheralFixture {
+    use lotus_mcp::tool_arguments::{CreateArgs, KindArg};
+    use lotus_protocol::debug::SettingValue;
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
     let elf = fixture.with_extension("elf");
     let root = std::env::temp_dir().join(format!("lotus-peripheral-{}", SessionUuid::generate()));
     let media = root.join("owned-media");
-    std::fs::create_dir_all(&media).unwrap();
+    std::fs::create_dir_all(&media).expect("media dir");
     let (bmp, wav, nfc) = owned_media(&media);
     let mut config = HostConfig::new(worker, root.join("store"));
     config.allow_control = true;
@@ -6474,37 +6493,9 @@ fn peripheral_and_system_operations_match_mcp() {
         .worker_threads(2)
         .enable_all()
         .build()
-        .unwrap();
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
+        .expect("runtime");
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
     let mcp = controller.mcp_server();
-    let call = |result: CallToolResult| {
-        let text = result.content[0].as_text().unwrap().text.clone();
-        if result.is_error == Some(true) {
-            Err(text)
-        } else {
-            Ok(serde_json::from_str::<Value>(&text).unwrap())
-        }
-    };
-    let debug = |session: &str, command| {
-        call(native_tool_call(
-            &runtime,
-            &format!("{session} {command:?}"),
-            mcp.lotus_debug(Parameters(DebugArgs {
-                session: session.into(),
-                command,
-            })),
-        ))
-    };
-    let target = |id: &str| {
-        let update = controller.latest.lock().unwrap();
-        let summary = update.sessions.iter().find(|s| s.info.id == id).unwrap();
-        SessionTarget {
-            id: summary.info.id.clone(),
-            created_unix_ms: summary.info.created_unix_ms,
-            epoch: summary.telemetry.epoch,
-        }
-    };
-
     controller
         .commands
         .send(Command::Create {
@@ -6513,13 +6504,13 @@ fn peripheral_and_system_operations_match_mcp() {
             },
             asset: None,
         })
-        .unwrap();
+        .expect("create desk primary");
     wait(&controller, |update| update.sessions.len() == 1);
-    let a = controller.latest.lock().unwrap().sessions[0]
+    let a = controller.latest.lock().expect("snapshot").sessions[0]
         .info
         .id
         .clone();
-    let b = call(native_tool_call(
+    let b = call_result(&native_tool_call(
         &runtime,
         "lotus_create_session",
         mcp.lotus_create_session(Parameters(CreateArgs {
@@ -6528,133 +6519,309 @@ fn peripheral_and_system_operations_match_mcp() {
             asset: None,
         })),
     ))
-    .unwrap()["session"]
+    .expect("create agent session")["session"]
         .as_str()
-        .unwrap()
+        .expect("agent session id")
         .to_owned();
     wait(&controller, |update| {
         update.sessions.iter().any(|s| s.info.id == b)
     });
+    let desktop_target = session_target_for(&controller, &a);
+    let experimental =
+        controller.latest.lock().expect("snapshot").gdb_status[&desktop_target].backend == "CITnLO";
+    PeripheralFixture {
+        root,
+        controller,
+        runtime,
+        mcp,
+        a,
+        b,
+        experimental,
+    }
+}
 
-    let compare = |panel, command: D, volatile| {
-        let reply = desktop_command(&controller, &target(&a), panel, command.clone());
-        same_outcome(reply, debug(&b, command), volatile)
-    };
-    let both = |panel, command| compare(panel, command, SESSION_VOLATILE);
+fn close_peripheral(fx: PeripheralFixture) {
+    drop(fx.mcp);
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root).expect("remove peripheral root");
+}
 
-    let desktop_target = target(&a);
+fn peripheral_debug(fx: &PeripheralFixture, session: &str, command: D) -> Result<Value, String> {
+    call_result(&native_tool_call(
+        &fx.runtime,
+        &format!("{session} {command:?}"),
+        fx.mcp.lotus_debug(Parameters(DebugArgs {
+            session: session.into(),
+            command,
+        })),
+    ))
+}
+
+fn desktop_compare(
+    fx: &PeripheralFixture,
+    panel: Panel,
+    command: D,
+    volatile: &[&str],
+) -> Option<Value> {
+    let reply = desktop_command(
+        &fx.controller,
+        &session_target_for(&fx.controller, &fx.a),
+        panel,
+        command.clone(),
+    );
+    same_outcome(
+        reply,
+        peripheral_debug(fx, &fx.b.clone(), command),
+        volatile,
+    )
+}
+
+fn both(fx: &PeripheralFixture, panel: Panel, command: D) -> Option<Value> {
+    desktop_compare(fx, panel, command, SESSION_VOLATILE)
+}
+
+fn load_and_pause_both(fx: &PeripheralFixture) {
+    use lotus_mcp::tool_arguments::LoadArgs;
+    for id in [&fx.a, &fx.b] {
+        call_result(&native_tool_call(
+            &fx.runtime,
+            "lotus_load",
+            fx.mcp.lotus_load(Parameters(LoadArgs {
+                session: id.clone(),
+                asset: "fixture".into(),
+            })),
+        ))
+        .expect("load fixture");
+        peripheral_debug(fx, id, D::Pause).expect("pause via mcp");
+        peripheral_debug(fx, id, D::Reset).expect("reset via mcp");
+    }
+}
+
+/// Peripheral, audio, DSP, HIO, surface, matrix and system operations (#154): the desktop
+/// drives card `desk` and MCP card `agent`, both booting the owned fixture with
+/// deterministic async operations. Equal operations must give equal non-volatile replies
+/// or the same refusal. Operations that need console or game data (CIA install, HOME
+/// Menu, DSP firmware) are given owned inputs, so only their refusal is compared.
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn audio_focus_before_load_is_refused_on_both_clients() {
+    let fx = open_peripheral();
+    let desktop_target = session_target_for(&fx.controller, &fx.a.clone());
     let idle_focus = D::AudioFocus { enabled: true };
     let reply = desktop_command(
-        &controller,
+        &fx.controller,
         &desktop_target,
         Panel::Result,
         idle_focus.clone(),
     );
-    assert!(matches!(
-        &reply,
-        DebugStatus::Failed { kind: ErrorKind::ResourceBusy, message }
-            if message == "Load content before requesting audio focus"
-    ));
-    assert!(same_outcome(reply, debug(&b, idle_focus), SESSION_VOLATILE).is_none());
-    let experimental =
-        controller.latest.lock().unwrap().gdb_status[&desktop_target].backend == "CITnLO";
+    assert!(
+        matches!(
+            &reply,
+            DebugStatus::Failed { kind: ErrorKind::ResourceBusy, message }
+                if message == "Load content before requesting audio focus"
+        ),
+        "desktop audio focus refused before load: {reply:?}"
+    );
+    assert!(
+        same_outcome(
+            reply,
+            peripheral_debug(&fx, &fx.b.clone(), idle_focus),
+            SESSION_VOLATILE
+        )
+        .is_none(),
+        "MCP audio focus refused identically before load"
+    );
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn identity_regeneration_matches_backend_support() {
+    let fx = open_peripheral();
     // Before content: identity regeneration, a CIA install of a 3DSX (refused by AM) and
     // a HOME Menu boot without system titles.
     let regenerated = both(
+        &fx,
         Panel::Result,
         D::SystemRegenerate {
             console_id: true,
             mac: true,
         },
     );
-    assert_eq!(regenerated.is_some(), experimental);
+    assert_eq!(
+        regenerated.is_some(),
+        fx.experimental,
+        "regeneration supported iff experimental backend"
+    );
     if let Some(regenerated) = regenerated {
-        assert_eq!(regenerated["session_private"], true);
-        assert_eq!(regenerated["regenerated_console_id"], true);
-        assert_eq!(regenerated["regenerated_mac"], true);
+        assert_eq!(
+            regenerated["session_private"], true,
+            "regeneration is session private"
+        );
+        assert_eq!(
+            regenerated["regenerated_console_id"], true,
+            "console id regenerated"
+        );
+        assert_eq!(regenerated["regenerated_mac"], true, "mac regenerated");
     }
-    assert!(both(
-        Panel::Result,
-        D::InstallCia {
-            asset: "fixture".into(),
-        }
-    )
-    .is_none());
-    assert!(both(Panel::Result, D::BootHomeMenu { region: 0 }).is_none());
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn cia_install_and_home_menu_refused_before_load() {
+    let fx = open_peripheral();
+    assert!(
+        both(
+            &fx,
+            Panel::Result,
+            D::InstallCia {
+                asset: "fixture".into(),
+            }
+        )
+        .is_none(),
+        "CIA install of a 3DSX refused on both clients"
+    );
+    assert!(
+        both(&fx, Panel::Result, D::BootHomeMenu { region: 0 }).is_none(),
+        "HOME Menu boot refused on both clients"
+    );
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn mic_mount_before_load_matches() {
+    use lotus_protocol::debug::AssetKind;
+    let fx = open_peripheral();
     let mic = both(
+        &fx,
         Panel::Result,
         D::AssetMount {
             asset: "mic".into(),
             kind: AssetKind::MicWav,
         },
     )
-    .unwrap();
-    assert_eq!(mic["mounted"], "mic_wav");
+    .expect("mic mount matches on both clients");
+    assert_eq!(mic["mounted"], "mic_wav", "mic mount kind reported");
+    close_peripheral(fx);
+}
 
-    for id in [&a, &b] {
-        call(native_tool_call(
-            &runtime,
-            "lotus_load",
-            mcp.lotus_load(Parameters(LoadArgs {
-                session: id.clone(),
-                asset: "fixture".into(),
-            })),
-        ))
-        .unwrap();
-        debug(id, D::Pause).unwrap();
-        debug(id, D::Reset).unwrap();
-    }
-
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn camera_mount_after_load_reports_dimensions() {
+    use lotus_protocol::debug::AssetKind;
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     // Loaded and paused at the boot state.
     let camera = both(
+        &fx,
         Panel::Result,
         D::AssetMount {
             asset: "camera".into(),
             kind: AssetKind::CameraBmp,
         },
     )
-    .unwrap();
-    assert_eq!(camera["mounted"], "camera_bmp");
+    .expect("camera mount matches on both clients");
+    assert_eq!(
+        camera["mounted"], "camera_bmp",
+        "camera mount kind reported"
+    );
     assert_eq!(
         (camera["width"].as_u64(), camera["height"].as_u64()),
-        (Some(8), Some(8))
+        (Some(8), Some(8)),
+        "camera frame dimensions"
     );
-    assert!(both(
-        Panel::Result,
-        D::AssetMount {
-            asset: "nfc".into(),
-            kind: AssetKind::Nfc,
-        }
-    )
-    .is_none());
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn nfc_mount_refused_but_remove_is_private() {
+    use lotus_protocol::debug::AssetKind;
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
+    assert!(
+        both(
+            &fx,
+            Panel::Result,
+            D::AssetMount {
+                asset: "nfc".into(),
+                kind: AssetKind::Nfc,
+            }
+        )
+        .is_none(),
+        "NFC mount refused on both clients"
+    );
     assert_eq!(
-        both(Panel::Result, D::NfcRemove).unwrap()["session_private"],
-        true
+        both(&fx, Panel::Result, D::NfcRemove).expect("nfc remove matches")["session_private"],
+        true,
+        "NFC remove is session private"
     );
-    let dsp = both(Panel::Result, D::DspInspect);
-    assert_eq!(dsp.is_some(), experimental);
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn dsp_inspect_and_firmware_match_backend() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
+    let dsp = both(&fx, Panel::Result, D::DspInspect);
+    assert_eq!(
+        dsp.is_some(),
+        fx.experimental,
+        "DSP inspect iff experimental"
+    );
     if let Some(dsp) = dsp {
-        assert_eq!(dsp["mode"], "HLE");
+        assert_eq!(dsp["mode"], "HLE", "dsp mode is HLE");
     }
-    assert!(both(Panel::Result, D::DspLoadFirmware).is_none());
+    assert!(
+        both(&fx, Panel::Result, D::DspLoadFirmware).is_none(),
+        "DSP firmware load refused on both clients"
+    );
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn hio_forward_and_reply_refusals_match() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     for enabled in [true, false] {
-        let forwarding = both(Panel::Result, D::HioForward { enabled });
-        assert_eq!(forwarding.is_some(), experimental);
+        let forwarding = both(&fx, Panel::Result, D::HioForward { enabled });
+        assert_eq!(
+            forwarding.is_some(),
+            fx.experimental,
+            "HIO forward iff experimental"
+        );
         if let Some(forwarding) = forwarding {
-            assert_eq!(forwarding["forwarding"], enabled);
+            assert_eq!(forwarding["forwarding"], enabled, "forwarding state echoes");
         }
     }
-    assert!(both(
-        Panel::Result,
-        D::HioReply {
-            value: 0,
-            errno: 0,
-            interrupted: false,
-        }
-    )
-    .is_none());
+    assert!(
+        both(
+            &fx,
+            Panel::Result,
+            D::HioReply {
+                value: 0,
+                errno: 0,
+                interrupted: false,
+            }
+        )
+        .is_none(),
+        "HIO reply without a pending write refused on both clients"
+    );
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn surface_read_matches_backend() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     // The top-screen framebuffer region of VRAM, read the same way on equal guest state.
     let surface = both(
+        &fx,
         Panel::Gpu,
         D::Surface {
             address: 0x1800_0000,
@@ -6663,22 +6830,55 @@ fn peripheral_and_system_operations_match_mcp() {
             format: 0,
         },
     );
-    assert_eq!(surface.is_some(), experimental);
+    assert_eq!(
+        surface.is_some(),
+        fx.experimental,
+        "surface iff experimental"
+    );
     if let Some(surface) = surface {
-        assert_eq!(surface["width"], 64);
-        assert_eq!(surface["artifacts"][0]["bytes"], 64 * 64 * 4);
+        assert_eq!(surface["width"], 64, "surface width");
+        assert_eq!(
+            surface["artifacts"][0]["bytes"],
+            64 * 64 * 4,
+            "surface artifact bytes"
+        );
     }
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn audio_capture_formats_match_on_both_clients() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     for enabled in [true, false] {
-        let audio = both(Panel::Result, D::AudioCapture { enabled }).unwrap();
-        assert_eq!(audio["sample_format"], "s16le");
+        let audio = both(&fx, Panel::Result, D::AudioCapture { enabled })
+            .expect("audio capture matches on both clients");
+        assert_eq!(audio["sample_format"], "s16le", "audio sample format");
         if !enabled {
-            assert_eq!(audio["artifacts"][0]["mime_type"], "audio/wav");
+            assert_eq!(
+                audio["artifacts"][0]["mime_type"], "audio/wav",
+                "stopped capture is a wav artifact"
+            );
         }
     }
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn audio_focus_after_load_matches_or_is_unsupported() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     // Host playback requires an audio device. Capture above still uses raw guest audio.
     for enabled in [true, false] {
         let command = D::AudioFocus { enabled };
-        let reply = desktop_command(&controller, &target(&a), Panel::Result, command.clone());
+        let reply = desktop_command(
+            &fx.controller,
+            &session_target_for(&fx.controller, &fx.a.clone()),
+            Panel::Result,
+            command.clone(),
+        );
         if let DebugStatus::Failed { kind, message } = &reply {
             assert!(
                 enabled
@@ -6687,21 +6887,56 @@ fn peripheral_and_system_operations_match_mcp() {
                 "unexpected audio focus failure: {reply:?}"
             );
         }
-        if let Some(focus) = same_outcome(reply, debug(&b, command), SESSION_VOLATILE) {
-            assert_eq!(focus["focused"], enabled);
+        if let Some(focus) = same_outcome(
+            reply,
+            peripheral_debug(&fx, &fx.b.clone(), command),
+            SESSION_VOLATILE,
+        ) {
+            assert_eq!(focus["focused"], enabled, "focus state echoes");
         }
     }
+    close_peripheral(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn content_transform_matches_backend() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     let transformed = both(
+        &fx,
         Panel::Result,
         D::ContentTransform {
             asset: "fixture".into(),
             compress: true,
         },
     );
-    assert_eq!(transformed.is_some(), experimental);
+    assert_eq!(
+        transformed.is_some(),
+        fx.experimental,
+        "content transform iff experimental"
+    );
     if let Some(transformed) = transformed {
-        assert_eq!(transformed["compressed"], true);
+        assert_eq!(transformed["compressed"], true, "transform compressed");
     }
+    close_peripheral(fx);
+}
+
+fn matrix_checkpoints(value: &Value) -> Vec<Value> {
+    value["profiles"]
+        .as_array()
+        .expect("profiles array")
+        .iter()
+        .map(|profile| profile["runs"][0]["checkpoints"].clone())
+        .collect()
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn matrix_reports_match_and_artifacts_carry_both_sessions() {
+    use lotus_protocol::debug::MatrixProfile;
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
     let matrix = D::Matrix {
         profiles: ["base", "repeat"]
             .into_iter()
@@ -6722,92 +6957,119 @@ fn peripheral_and_system_operations_match_mcp() {
         &[".artifacts[0].sha256", ".artifacts[0].bytes"],
     ]
     .concat();
-    let matrix = compare(Panel::Result, matrix, &matrix_volatile).unwrap();
+    let matrix = desktop_compare(&fx, Panel::Result, matrix, &matrix_volatile)
+        .expect("matrix matches on both clients");
     assert_eq!(
-        matrix["report"]["profiles"][0]["runs"][0]["checkpoints"][0]["frame"],
-        1
+        matrix["report"]["profiles"][0]["runs"][0]["checkpoints"][0]["frame"], 1,
+        "checkpoint frame is 1"
     );
-    assert!(matrix["report"]["comparisons"][0]["earliest_sampled_divergence"].is_null());
-    let host = controller.host();
+    assert!(
+        matrix["report"]["comparisons"][0]["earliest_sampled_divergence"].is_null(),
+        "no divergence between profile runs"
+    );
+    let host = fx.controller.host();
     let reports = host
         .artifacts()
         .into_iter()
         .filter(|artifact| artifact.screen == "report")
         .collect::<Vec<_>>();
-    assert_eq!(reports.len(), 2);
-    for id in [&a, &b] {
-        let artifact = reports.iter().find(|entry| &entry.session == id).unwrap();
-        let bytes = host.read_artifact(&artifact.uri).unwrap();
-        let report: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(report["source_session"], id.as_str());
-        let checkpoints = |value: &Value| {
-            value["profiles"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|profile| profile["runs"][0]["checkpoints"].clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(checkpoints(&report), checkpoints(&matrix["report"]));
+    assert_eq!(reports.len(), 2, "one report artifact per client");
+    for id in [&fx.a, &fx.b] {
+        let artifact = reports
+            .iter()
+            .find(|entry| &entry.session == id)
+            .expect("report artifact for session");
+        let bytes = host
+            .read_artifact(&artifact.uri)
+            .expect("read report artifact");
+        let report: Value = serde_json::from_slice(&bytes).expect("report json");
+        assert_eq!(
+            report["source_session"],
+            id.as_str(),
+            "report source session"
+        );
+        assert_eq!(
+            matrix_checkpoints(&report),
+            matrix_checkpoints(&matrix["report"]),
+            "artifact checkpoints match the reply"
+        );
     }
+    close_peripheral(fx);
+}
 
-    if experimental {
-        // The fixture's mode 5 submits its own HIO write. Reply through each
-        // client, then read the 16-byte HIO reply record in guest memory.
-        for id in [&a, &b] {
-            debug(
-                id,
-                D::LoadSymbols {
-                    asset: "elf".into(),
-                },
-            )
-            .unwrap();
-        }
-        let symbol = |name: &str| -> u32 {
-            let query = || D::ResolveSymbol { query: name.into() };
-            let left = debug(&a, query()).unwrap();
-            let right = debug(&b, query()).unwrap();
-            assert_eq!(left["addresses"], right["addresses"]);
-            left["addresses"][0].as_u64().unwrap().try_into().unwrap()
-        };
-        let mode = symbol("mode");
-        let hio = symbol("hio");
-        both(Panel::Result, D::HioForward { enabled: true }).unwrap();
-        for id in [&a, &b] {
-            debug(
-                id,
-                D::WriteMemory {
-                    address: mode,
-                    bytes: 5u32.to_le_bytes().to_vec(),
-                },
-            )
-            .unwrap();
-            let stop = debug(id, D::Advance { frames: 1 }).unwrap();
-            assert_eq!(stop["stop"]["reason"], "hio", "{stop}");
-        }
-        let result = both(
-            Panel::Result,
-            D::HioReply {
-                value: 16,
-                errno: 0,
-                interrupted: false,
-            },
-        )
-        .unwrap();
-        assert_eq!(result["completed"], true);
-        let reply = both(
-            Panel::Memory,
-            D::ReadMemory {
-                address: hio + 136,
-                length: 16,
-            },
-        )
-        .unwrap();
-        let mut expected = [0u8; 16];
-        expected[..8].copy_from_slice(&16i64.to_le_bytes());
-        assert_eq!(reply["bytes"], serde_json::json!(expected));
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF"]
+fn hio_reply_round_trip_on_experimental_backend() {
+    let fx = open_peripheral();
+    load_and_pause_both(&fx);
+    if !fx.experimental {
+        close_peripheral(fx);
+        return;
     }
-    drop(mcp);
-    drop(controller);
-    std::fs::remove_dir_all(&root).unwrap();
+    // The fixture's mode 5 submits its own HIO write. Reply through each
+    // client, then read the 16-byte HIO reply record in guest memory.
+    for id in [&fx.a, &fx.b] {
+        peripheral_debug(
+            &fx,
+            id,
+            D::LoadSymbols {
+                asset: "elf".into(),
+            },
+        )
+        .expect("load symbols via mcp");
+    }
+    let resolve_both = |name: &str| -> u32 {
+        let query = || D::ResolveSymbol { query: name.into() };
+        let left = peripheral_debug(&fx, &fx.a.clone(), query()).expect("resolve on A");
+        let right = peripheral_debug(&fx, &fx.b.clone(), query()).expect("resolve on B");
+        assert_eq!(
+            left["addresses"], right["addresses"],
+            "both clients resolve {name} alike"
+        );
+        left["addresses"][0].as_u64().expect("symbol address") as u32
+    };
+    let mode = resolve_both("mode");
+    let hio = resolve_both("hio");
+    both(&fx, Panel::Result, D::HioForward { enabled: true }).expect("forwarding matches");
+    for id in [&fx.a, &fx.b] {
+        peripheral_debug(
+            &fx,
+            id,
+            D::WriteMemory {
+                address: mode,
+                bytes: 5u32.to_le_bytes().to_vec(),
+            },
+        )
+        .expect("write mode 5");
+        let stop = peripheral_debug(&fx, id, D::Advance { frames: 1 }).expect("advance to hio");
+        assert_eq!(stop["stop"]["reason"], "hio", "{stop}");
+    }
+    let result = both(
+        &fx,
+        Panel::Result,
+        D::HioReply {
+            value: 16,
+            errno: 0,
+            interrupted: false,
+        },
+    )
+    .expect("hio reply matches");
+    assert_eq!(result["completed"], true, "hio reply completed");
+    let reply = both(
+        &fx,
+        Panel::Memory,
+        D::ReadMemory {
+            address: hio + 136,
+            length: 16,
+        },
+    )
+    .expect("hio record read matches");
+    let mut expected = [0u8; 16];
+    expected[..8].copy_from_slice(&16i64.to_le_bytes());
+    assert_eq!(
+        reply["bytes"],
+        serde_json::json!(expected),
+        "hio reply record bytes"
+    );
+    close_peripheral(fx);
 }

@@ -263,7 +263,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::status_notes" = 83
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/desktop/tests/native_inspector.rs peripheral_and_system_operations_match_mcp" = 366
 "S03 crates/desktop/tests/native_inspector.rs session_controls_and_reads_match_mcp" = 425
 "S03 crates/desktop/tests/native_inspector.rs source_breakpoints_and_steps_follow_the_bound_build" = 536
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
@@ -790,7 +789,7 @@
 "clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 4
 "clippy::too_many_lines crates/desktop/src/workspace_bridge.rs" = 4
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
-"clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 9
+"clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 8
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::too_many_lines crates/gdb/src/lib.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
