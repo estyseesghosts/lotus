@@ -503,7 +503,7 @@
 "S11 crates/desktop/src/settings_window/bindings.rs SettingsWindow::init_binding_editor@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/scope.rs SettingsWindow::scope_popup@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane@let-underscore" = 1
-"S11 crates/desktop/src/shared_host.rs take_activation@let-underscore" = 1
+"S11 crates/desktop/src/shared_host/spawn.rs take_activation@let-underscore" = 1
 "S11 crates/desktop/src/workspace_bridge.rs project@let-underscore" = 1
 "S11 crates/gdb/src/lib.rs listen@let-underscore" = 1
 "S11 crates/input/src/lib.rs ControllerService::drop@let-underscore" = 1
@@ -662,7 +662,8 @@
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/scope.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/shared.rs" = 7
-"clippy::let_underscore_must_use crates/desktop/src/shared_host.rs" = 5
+"clippy::let_underscore_must_use crates/desktop/src/shared_host.rs" = 3
+"clippy::let_underscore_must_use crates/desktop/src/shared_host/spawn.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/ui_framework.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/src/ui_metrics.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/src/workspace_bridge.rs" = 2
@@ -722,7 +723,8 @@
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/scope.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/shared.rs" = 7
-"clippy::let_underscore_untyped crates/desktop/src/shared_host.rs" = 5
+"clippy::let_underscore_untyped crates/desktop/src/shared_host.rs" = 3
+"clippy::let_underscore_untyped crates/desktop/src/shared_host/spawn.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/ui_framework.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/src/ui_metrics.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/src/workspace_bridge.rs" = 2
@@ -957,7 +959,8 @@
 "let_underscore_drop crates/desktop/src/settings_window/controllers.rs" = 1
 "let_underscore_drop crates/desktop/src/settings_window/scope.rs" = 2
 "let_underscore_drop crates/desktop/src/settings_window/shared.rs" = 5
-"let_underscore_drop crates/desktop/src/shared_host.rs" = 5
+"let_underscore_drop crates/desktop/src/shared_host.rs" = 3
+"let_underscore_drop crates/desktop/src/shared_host/spawn.rs" = 2
 "let_underscore_drop crates/desktop/src/ui_framework.rs" = 1
 "let_underscore_drop crates/desktop/src/ui_metrics.rs" = 1
 "let_underscore_drop crates/desktop/src/workspace_bridge.rs" = 2
@@ -1020,7 +1023,7 @@
 "unused_qualifications crates/desktop/src/lotus_window/shared_shell.rs" = 6
 "unused_qualifications crates/desktop/src/lotus_window/shared_toolbar.rs" = 2
 "unused_qualifications crates/desktop/src/settings_window/shared.rs" = 2
-"unused_qualifications crates/desktop/src/shared_host.rs" = 3
+"unused_qualifications crates/desktop/src/shared_host.rs" = 1
 "unused_qualifications crates/desktop/src/workspace_bridge.rs" = 14
 "unused_qualifications crates/desktop/tests/native_inspector.rs" = 1
 "unused_qualifications crates/input/src/router.rs" = 3
