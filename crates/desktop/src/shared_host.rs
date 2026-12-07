@@ -505,10 +505,11 @@ fn coordination_lock(root: &Path) -> io::Result<Option<File>> {
     }
 }
 
-/// Seconds since the Unix epoch, for sketchy identity only.
+/// Effective user ID of this process (Unix). Used to scope the socket name
+/// and directory, and to check peer credentials.
 #[cfg(unix)]
 #[must_use]
-pub fn state_uid() -> u32 {
+pub fn effective_uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
 }

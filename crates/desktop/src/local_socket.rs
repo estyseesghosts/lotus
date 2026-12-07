@@ -34,7 +34,7 @@ impl Endpoint {
     pub fn for_config(config: &HostConfig) -> io::Result<Self> {
         fs::create_dir_all(&config.storage_root)?;
         let root = fs::canonicalize(&config.storage_root)?;
-        let uid = shared_host::state_uid();
+        let uid = shared_host::effective_uid();
         let mut hash = Sha256::new();
         hash.update(root.as_os_str().as_encoded_bytes());
         hash.update(b"\0");
@@ -58,7 +58,11 @@ impl Endpoint {
 
     #[must_use]
     pub fn socket_path(&self) -> PathBuf {
-        runtime_directory().join(format!("{}-{}.sock", self.name, shared_host::state_uid()))
+        runtime_directory().join(format!(
+            "{}-{}.sock",
+            self.name,
+            shared_host::effective_uid()
+        ))
     }
 
     /// Whether a live host currently accepts on this endpoint. A recorded state is not
@@ -104,7 +108,7 @@ impl Endpoint {
             let (stream, _) = listener.accept().await?;
             // The directory and mode already restrict access; refuse a peer the kernel
             // reports as another user rather than trusting the path alone.
-            let uid = shared_host::state_uid();
+            let uid = shared_host::effective_uid();
             if stream
                 .peer_cred()
                 .is_ok_and(|credentials| credentials.uid() != uid)
@@ -193,13 +197,13 @@ fn runtime_directory() -> PathBuf {
             return dir;
         }
     }
-    let fallback = std::env::temp_dir().join(format!("lotus-{}", shared_host::state_uid()));
+    let fallback = std::env::temp_dir().join(format!("lotus-{}", shared_host::effective_uid()));
     let _ = fs::create_dir_all(&fallback);
     let _ = fs::set_permissions(&fallback, fs::Permissions::from_mode(0o700));
     match fs::symlink_metadata(&fallback) {
         Ok(metadata)
             if metadata.is_dir()
-                && metadata.uid() == shared_host::state_uid()
+                && metadata.uid() == shared_host::effective_uid()
                 && metadata.mode() & 0o077 == 0 =>
         {
             fallback
@@ -212,7 +216,7 @@ fn runtime_directory() -> PathBuf {
 fn owned_private(dir: &Path) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|metadata| {
         metadata.is_dir()
-            && metadata.uid() == shared_host::state_uid()
+            && metadata.uid() == shared_host::effective_uid()
             && metadata.mode() & 0o077 == 0
     })
 }
