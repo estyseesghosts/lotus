@@ -32,19 +32,18 @@ impl Loops {
         if !gdb_target.current(&self.host) {
             return;
         }
-        {
-            let mut update = lock(&self.published);
-            if matches!(
-                update.gdb_feedback.get(&target),
-                Some(GdbFeedback::Pending(_))
-            ) {
-                return;
-            }
-            update
-                .gdb_feedback
-                .insert(target.clone(), GdbFeedback::Pending(action));
-            self.wake_window();
+        let mut update = lock(&self.published);
+        if matches!(
+            update.gdb_feedback.get(&target),
+            Some(GdbFeedback::Pending(_))
+        ) {
+            return;
         }
+        update
+            .gdb_feedback
+            .insert(target.clone(), GdbFeedback::Pending(action));
+        drop(update);
+        self.wake_window();
         let loops = self.clone();
         tokio::spawn(async move {
             let result = match action {
