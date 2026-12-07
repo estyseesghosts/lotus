@@ -1047,6 +1047,85 @@ mod tests {
         assert!(serde_json::from_str::<CreateArgs>(r#"{"path":"x"}"#).is_err());
     }
 
+    /// One host, two MCP connections: each attaches its own investigation and `get` without an
+    /// ID reads only that connection's selection.
+    #[tokio::test]
+    async fn connections_select_distinct_investigations() {
+        use lotus_session::investigation::InvestigationDetails;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "lotus-mcp-connections-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("store")).unwrap();
+        let mut config = HostConfig::new(std::env::current_exe().unwrap(), root.join("store"));
+        config.allow_control = true;
+        let server = LotusServer::configured(config, BTreeMap::new()).unwrap();
+        let read = |result: CallToolResult| -> Value {
+            assert_ne!(result.is_error, Some(true));
+            let text = serde_json::to_value(&result.content[0]).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            serde_json::from_str(&text).unwrap()
+        };
+        let create = |title: &str| InvestigationArgs {
+            operation: InvestigationOperation::Create {
+                details: Box::new(InvestigationDetails {
+                    title: title.into(),
+                    ..InvestigationDetails::default()
+                }),
+            },
+        };
+        let first = read(
+            server
+                .lotus_investigation(Parameters(create("first")))
+                .await,
+        );
+        let second = read(
+            server
+                .lotus_investigation(Parameters(create("second")))
+                .await,
+        );
+        assert_ne!(first["id"], second["id"]);
+        let a = server.for_connection();
+        let b = server.for_connection();
+        for (connection, record) in [(&a, &first), (&b, &second)] {
+            let attached = read(
+                connection
+                    .lotus_investigation(Parameters(InvestigationArgs {
+                        operation: InvestigationOperation::Attach {
+                            id: record["id"].as_str().unwrap().to_string(),
+                        },
+                    }))
+                    .await,
+            );
+            assert_eq!(attached["id"], record["id"]);
+        }
+        for (connection, expected) in [(&a, &first["id"]), (&b, &second["id"])] {
+            let view = read(
+                connection
+                    .lotus_investigation(Parameters(InvestigationArgs {
+                        operation: InvestigationOperation::Get { id: None },
+                    }))
+                    .await,
+            );
+            assert_eq!(&view["id"], expected);
+        }
+        // The server value the connections were cloned from holds no selection itself.
+        let own = server
+            .lotus_investigation(Parameters(InvestigationArgs {
+                operation: InvestigationOperation::Get { id: None },
+            }))
+            .await;
+        assert_eq!(own.is_error, Some(true));
+        drop((a, b, server));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// The registered surface is a wire contract: names, descriptions and
     /// object input schemas must not drift when implementations move.
     #[test]
