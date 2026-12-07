@@ -48,9 +48,15 @@ fn selected(controller: &DesktopController) -> String {
     controller.latest.lock().expect("snapshot").selected.clone()
 }
 
-#[test]
-#[ignore = "requires external native worker and homebrew fixture"]
-fn controller_runs_primary_and_secondary_sessions_shared_with_mcp() {
+/// Live native-controller fixture (G3): a started desktop controller
+/// over a real worker with the fixture asset registered.
+struct NativeControllerFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    card: PathBuf,
+}
+
+fn open_native_controller() -> NativeControllerFixture {
     let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
     let fixture = PathBuf::from(std::env::var_os("LOTUS_FIXTURE").expect("fixture"));
     let root = std::env::temp_dir().join(format!("lotus-controller-{}", SessionUuid::generate()));
@@ -59,147 +65,250 @@ fn controller_runs_primary_and_secondary_sessions_shared_with_mcp() {
     config.allow_control = true;
     config.policy.gpu_capture_sessions = Some(1);
     let controller = DesktopController::start(config, McpMode::Off).expect("controller");
-    let card = root.join("cards/dev");
+    NativeControllerFixture {
+        card: root.join("cards/dev"),
+        root,
+        controller,
+    }
+}
 
+fn send(fx: &NativeControllerFixture, command: Command) {
+    fx.controller.commands.send(command).expect("command");
+}
+
+fn create_primary(fx: &NativeControllerFixture) -> String {
     // Primary: created with content, autoplays, streams frames.
-    controller
-        .commands
-        .send(Command::Create {
+    send(
+        fx,
+        Command::Create {
             kind: SessionKind::Primary { card: "dev".into() },
             asset: Some("fixture".into()),
-        })
-        .expect("create primary");
-    wait(&controller, "primary", |state| state.sessions.len() == 1);
-    let primary = selected(&controller);
-    wait(&controller, "primary preview", |state| {
+        },
+    );
+    wait(&fx.controller, "primary", |state| state.sessions.len() == 1);
+    let primary = selected(&fx.controller);
+    wait(&fx.controller, "primary preview", |state| {
         state.previews.contains_key(&primary)
             && session(state, &primary).is_some_and(|s| s.telemetry.fps > 0.0)
     });
-    std::fs::create_dir_all(card.join("sdmc")).expect("card sdmc");
-    std::fs::write(card.join("sdmc/marker"), b"primary").expect("marker");
+    primary
+}
 
-    // A second primary on the same card is refused.
-    controller
-        .commands
-        .send(Command::Create {
-            kind: SessionKind::Primary { card: "dev".into() },
-            asset: None,
-        })
-        .expect("duplicate primary");
-    wait(&controller, "duplicate refusal", |state| {
-        state.error.contains("already has a primary")
-    });
+fn write_card_marker(fx: &NativeControllerFixture) {
+    std::fs::create_dir_all(fx.card.join("sdmc")).expect("card sdmc");
+    std::fs::write(fx.card.join("sdmc/marker"), b"primary").expect("marker");
+}
 
+fn create_secondary(fx: &NativeControllerFixture, primary: &str) -> String {
     // Secondary copied from the card runs concurrently in its own root.
-    controller
-        .commands
-        .send(Command::Create {
+    send(
+        fx,
+        Command::Create {
             kind: SessionKind::Secondary {
                 parent: Some("dev".into()),
             },
             asset: Some("fixture".into()),
-        })
-        .expect("create secondary");
-    wait(&controller, "secondary", |state| {
+        },
+    );
+    wait(&fx.controller, "secondary", |state| {
         state.sessions.len() == 2 && state.selected != primary
     });
-    let secondary = selected(&controller);
-    let scratch = root.join("scratch").join(&secondary);
-    assert_eq!(
-        std::fs::read(scratch.join("sdmc/marker")).expect("copied card"),
-        b"primary"
-    );
-    std::fs::write(scratch.join("sdmc/marker"), b"secondary").expect("diverge");
-    wait(&controller, "both running", |state| {
-        [&primary, &secondary].iter().all(|id| {
-            session(state, id).is_some_and(|s| s.telemetry.playing && s.telemetry.frames > 0)
-        })
-    });
+    selected(&fx.controller)
+}
 
-    // MCP over the same supervisor sees both and drives the secondary.
-    let server = controller.mcp_server();
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    let capture = |enabled| DebugCommand::GpuConfigure {
+fn create_both(fx: &NativeControllerFixture) -> (String, String) {
+    let primary = create_primary(fx);
+    write_card_marker(fx);
+    let secondary = create_secondary(fx, &primary);
+    (primary, secondary)
+}
+
+fn gpu_capture(enabled: bool) -> DebugCommand {
+    DebugCommand::GpuConfigure {
         enabled,
         stop_events: vec![],
         capture: Some(GpuCapture::Events),
         draw_range: None,
         max_draws: None,
         resources: None,
-    };
+    }
+}
+
+fn secondary_target_of(controller: &DesktopController, secondary: &str) -> SessionTarget {
+    let update = controller.latest.lock().expect("snapshot");
+    let summary = session(&update, secondary).expect("secondary summary");
+    SessionTarget {
+        id: secondary.to_string(),
+        created_unix_ms: summary.info.created_unix_ms,
+        epoch: summary.telemetry.epoch,
+    }
+}
+
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn primary_autoplays_streams_frames_and_owns_card_marker() {
+    let fx = open_native_controller();
+    let _primary = create_primary(&fx);
+    write_card_marker(&fx);
+    assert_eq!(
+        std::fs::read(fx.card.join("sdmc/marker")).expect("card marker"),
+        b"primary",
+        "primary wrote its card marker"
+    );
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
+}
+
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn second_primary_on_same_card_is_refused() {
+    let fx = open_native_controller();
+    let _primary = create_primary(&fx);
+    // A second primary on the same card is refused.
+    send(
+        &fx,
+        Command::Create {
+            kind: SessionKind::Primary { card: "dev".into() },
+            asset: None,
+        },
+    );
+    wait(&fx.controller, "duplicate refusal", |state| {
+        state.error.contains("already has a primary")
+    });
+    assert!(
+        fx.controller
+            .latest
+            .lock()
+            .expect("snapshot")
+            .error
+            .contains("already has a primary"),
+        "duplicate primary error names the existing primary"
+    );
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
+}
+
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn secondary_copies_card_diverges_and_runs_concurrently() {
+    let fx = open_native_controller();
+    let (primary, secondary) = create_both(&fx);
+    let scratch = fx.root.join("scratch").join(&secondary);
+    assert_eq!(
+        std::fs::read(scratch.join("sdmc/marker")).expect("copied card"),
+        b"primary",
+        "secondary starts from the copied card"
+    );
+    std::fs::write(scratch.join("sdmc/marker"), b"secondary").expect("diverge");
+    wait(&fx.controller, "both running", |state| {
+        [&primary, &secondary].iter().all(|id| {
+            session(state, id).is_some_and(|s| s.telemetry.playing && s.telemetry.frames > 0)
+        })
+    });
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
+}
+
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn capture_budget_refuses_second_recording_while_sibling_runs() {
+    let fx = open_native_controller();
+    let (primary, secondary) = create_both(&fx);
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime
-        .block_on(controller.host().debug(
+        .block_on(fx.controller.host().debug(
             &primary,
-            &capture(true),
+            &gpu_capture(true),
             lotus_session::telemetry::Actor::Host,
         ))
         .expect("first recording gets the host slot");
-    let secondary_target = {
-        let update = controller.latest.lock().unwrap();
-        let session = session(&update, &secondary).unwrap();
-        SessionTarget {
-            id: secondary.clone(),
-            created_unix_ms: session.info.created_unix_ms,
-            epoch: session.telemetry.epoch,
-        }
-    };
-    controller
-        .commands
-        .send(Command::DebugAt {
-            target: secondary_target,
+    send(
+        &fx,
+        Command::DebugAt {
+            target: secondary_target_of(&fx.controller, &secondary),
             panel: Panel::Gpu,
-            command: capture(true),
-        })
-        .unwrap();
-    wait(&controller, "capture budget refusal", |update| {
+            command: gpu_capture(true),
+        },
+    );
+    wait(&fx.controller, "capture budget refusal", |update| {
         update.debug_result(Panel::Gpu).is_some_and(|request| matches!(
             &request.status, DebugStatus::Failed { kind: std::io::ErrorKind::ResourceBusy, message }
             if message.contains(&primary)
         ))
     });
-    let frames = controller
+    let frames = fx
+        .controller
         .host()
         .summary(&secondary)
-        .unwrap()
+        .expect("secondary summary")
         .telemetry
         .frames;
     wait(
-        &controller,
+        &fx.controller,
         "sibling runs after capture refusal",
         |update| {
             session(update, &secondary).is_some_and(|session| session.telemetry.frames > frames)
         },
     );
+    assert!(
+        session(&fx.controller.latest.lock().expect("snapshot"), &primary)
+            .is_some_and(|s| s.telemetry.playing),
+        "primary keeps running after the refusal"
+    );
     runtime
-        .block_on(controller.host().debug(
+        .block_on(fx.controller.host().debug(
             &primary,
-            &capture(false),
+            &gpu_capture(false),
             lotus_session::telemetry::Actor::Host,
         ))
         .expect("release recording slot");
-    controller
-        .commands
-        .send(Command::Play(primary.clone()))
-        .unwrap();
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
+}
+
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn mcp_server_shares_sessions_and_drives_secondary() {
+    let fx = open_native_controller();
+    let (primary, secondary) = create_both(&fx);
+    // MCP over the same supervisor sees both and drives the secondary.
+    let server = fx.controller.mcp_server();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    send(&fx, Command::Play(primary.clone()));
     runtime.block_on(async {
         let status = server.lotus_status().await;
-        assert!(status.contains("\"frontend\":\"windowed\""));
-        assert!(status.contains(&primary) && status.contains(&secondary));
+        assert!(
+            status.contains("\"frontend\":\"windowed\""),
+            "status reports the windowed frontend"
+        );
+        assert!(
+            status.contains(&primary) && status.contains(&secondary),
+            "status lists both sessions"
+        );
         let advanced = server
             .lotus_run_until(Parameters(AdvanceArgs {
                 session: secondary.clone(),
                 frames: 10,
             }))
             .await;
-        assert_ne!(advanced.is_error, Some(true), "{:?}", advanced.content);
+        assert_ne!(
+            advanced.is_error,
+            Some(true),
+            "run_until secondary: {:?}",
+            advanced.content
+        );
         let focused = server
             .lotus_focus_session(Parameters(SessionArgs {
                 session: primary.clone(),
             }))
             .await;
-        assert_ne!(focused.is_error, Some(true));
+        assert_ne!(focused.is_error, Some(true), "focus primary succeeded");
     });
-    wait(&controller, "agent pause and focus", |state| {
+    wait(&fx.controller, "agent pause and focus", |state| {
         state.selected == primary
             && session(state, &secondary).is_some_and(|s| {
                 !s.telemetry.playing
@@ -207,25 +316,31 @@ fn controller_runs_primary_and_secondary_sessions_shared_with_mcp() {
                     && s.telemetry.last_operation == "run_until 10"
             })
     });
+    assert_eq!(
+        selected(&fx.controller),
+        primary,
+        "MCP focus selected the primary"
+    );
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
+}
 
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn aborting_secondary_leaves_primary_running_and_discards_guest_data() {
+    let fx = open_native_controller();
+    let (primary, secondary) = create_both(&fx);
+    let scratch = fx.root.join("scratch").join(&secondary);
     // Step, then crash isolation: aborting the secondary leaves the primary running.
-    controller
-        .commands
-        .send(Command::Step(secondary.clone()))
-        .expect("step");
-    controller
-        .commands
-        .send(Command::Abort(secondary.clone()))
-        .expect("inject failure");
-    wait(&controller, "secondary crash", |state| {
+    send(&fx, Command::Step(secondary.clone()));
+    send(&fx, Command::Abort(secondary.clone()));
+    wait(&fx.controller, "secondary crash", |state| {
         session(state, &secondary).is_some_and(|s| s.telemetry.state == SessionState::Crashed)
             && session(state, &primary).is_some_and(|s| s.telemetry.playing)
     });
-    controller
-        .commands
-        .send(Command::Stop(secondary.clone()))
-        .expect("dismiss crashed secondary");
-    wait(&controller, "secondary removed", |state| {
+    send(&fx, Command::Stop(secondary.clone()));
+    wait(&fx.controller, "secondary removed", |state| {
         session(state, &secondary).is_none()
     });
     assert!(
@@ -236,26 +351,32 @@ fn controller_runs_primary_and_secondary_sessions_shared_with_mcp() {
         scratch.join("worker.stderr.log").exists(),
         "abnormal end keeps logs"
     );
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
+}
 
+#[test]
+#[ignore = "requires external native worker and homebrew fixture"]
+fn reset_and_stop_primary_persists_card() {
+    let fx = open_native_controller();
+    let primary = create_primary(&fx);
+    write_card_marker(&fx);
     // Reset and stop the primary; its card persists.
-    controller
-        .commands
-        .send(Command::Reset(primary.clone()))
-        .expect("reset");
-    wait(&controller, "reset", |state| {
+    send(&fx, Command::Reset(primary.clone()));
+    wait(&fx.controller, "reset", |state| {
         session(state, &primary).is_some_and(|s| !s.telemetry.playing && s.telemetry.frames == 0)
     });
-    controller
-        .commands
-        .send(Command::Stop(primary.clone()))
-        .expect("stop primary");
-    wait(&controller, "primary stopped", |state| {
+    send(&fx, Command::Stop(primary.clone()));
+    wait(&fx.controller, "primary stopped", |state| {
         state.sessions.is_empty()
     });
     assert_eq!(
-        std::fs::read(card.join("sdmc/marker")).expect("persisted"),
-        b"primary"
+        std::fs::read(fx.card.join("sdmc/marker")).expect("persisted"),
+        b"primary",
+        "card marker persists after stop"
     );
-    drop(controller);
-    std::fs::remove_dir_all(root).expect("controller releases workers, logs and locks on close");
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root)
+        .expect("controller releases workers, logs and locks on close");
 }

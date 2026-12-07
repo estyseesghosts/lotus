@@ -263,7 +263,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::status_notes" = 83
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/desktop/tests/native_controller.rs controller_runs_primary_and_secondary_sessions_shared_with_mcp" = 207
 "S03 crates/desktop/tests/native_inspector.rs check_gdb_ownership" = 186
 "S03 crates/desktop/tests/native_inspector.rs check_gpu_saved_texture" = 217
 "S03 crates/desktop/tests/native_inspector.rs cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture" = 363
@@ -803,7 +802,6 @@
 "clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 4
 "clippy::too_many_lines crates/desktop/src/workspace_bridge.rs" = 4
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
-"clippy::too_many_lines crates/desktop/tests/native_controller.rs" = 1
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 15
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::too_many_lines crates/gdb/src/lib.rs" = 2
