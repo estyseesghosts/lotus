@@ -22,21 +22,16 @@ impl LotusWindow {
     /// Legacy: icon, view name and group. Silvestris: a pop-up choosing the
     /// view, replacing the rail (HIG p. 341, pop-up instead of tabs).
     fn render_inspector_heading(&self, current: Panel, cx: &mut Context<Self>) -> AnyElement {
-        {
-            let items = Panel::MENU
-                .iter()
-                .map(|p| SharedString::from(p.label()))
-                .collect();
-            let selected = Panel::MENU.iter().position(|p| *p == current);
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    silvestris::controls::PopUpButton::new(
-                        "inspector-view",
-                        "Inspector view",
-                        items,
-                    )
+        let items = Panel::MENU
+            .iter()
+            .map(|p| SharedString::from(p.label()))
+            .collect();
+        let selected = Panel::MENU.iter().position(|p| *p == current);
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(
+                silvestris::controls::PopUpButton::new("inspector-view", "Inspector view", items)
                     .selected(selected)
                     .size(silvestris::controls::ControlSize::Small)
                     .min_width(140.0)
@@ -46,9 +41,8 @@ impl LotusWindow {
                             cx.notify();
                         }
                     })),
-                )
-                .into_any_element()
-        }
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_inspector(
