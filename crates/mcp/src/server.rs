@@ -1183,14 +1183,17 @@ mod tests {
         // Argument names and required lists are part of the same wire contract.
         assert_eq!(
             argument_digest(&server),
-            "7566169adb8281b64761fa54e432804bb67584b6ffb12f09d1311772610c6d88",
+            "bb0f6946d8894e82599b5aa8648864a43eee0ad03121394bd8093edf8d3a800f",
             "tools/list arguments changed; update the recorded digest deliberately"
         );
     }
 
+    /// Hash the wire contract in a canonical form: tool names, sorted argument names and
+    /// sorted required lists. JSON object order is not semantic and depends on
+    /// `serde_json/preserve_order`, which feature unification across the workspace can flip.
     fn argument_digest(server: &LotusServer) -> String {
         use sha2::{Digest, Sha256};
-        let mut tools: Vec<Value> = server
+        let mut tools: Vec<(String, Vec<String>, Vec<String>)> = server
             .tool_router
             .list_all()
             .into_iter()
@@ -1202,17 +1205,38 @@ mod tests {
                     .map(|properties| properties.keys().cloned().collect())
                     .unwrap_or_default();
                 arguments.sort();
-                serde_json::json!({
-                    "name": tool.name,
-                    "arguments": arguments,
-                    "required": tool.input_schema.get("required"),
-                })
+                let mut required: Vec<String> = tool
+                    .input_schema
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .map(|fields| {
+                        fields
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                required.sort();
+                (tool.name.into_owned(), arguments, required)
             })
             .collect();
-        tools.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
-        format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&tools).expect("tool surface serializes"))
-        )
+        tools.sort();
+        let mut text = String::new();
+        for (name, arguments, required) in tools {
+            text.push_str(&name);
+            text.push('\0');
+            for argument in arguments {
+                text.push_str(&argument);
+                text.push('\0');
+            }
+            text.push('\0');
+            for field in required {
+                text.push_str(&field);
+                text.push('\0');
+            }
+            text.push('\0');
+        }
+        format!("{:x}", Sha256::digest(text))
     }
 }
