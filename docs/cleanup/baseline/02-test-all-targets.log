@@ -1,0 +1,1286 @@
+host: Linux 7.3.6-300.fc45.x86_64 x86_64 GNU/Linux
+command: cargo test --locked --workspace --all-targets
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: x86_64-unknown-linux-gnu
+release: 1.98.1
+LLVM version: 22.1.8
+---
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling libc v0.2.191
+   Compiling bitflags v2.13.2
+   Compiling memchr v2.8.3
+   Compiling equivalent v1.0.3
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling serde v1.0.229
+   Compiling foldhash v0.2.0
+   Compiling rand_core v0.10.1
+   Compiling getrandom v0.4.3
+   Compiling pkg-config v0.3.34
+   Compiling sha1_smol v1.0.1
+   Compiling serde_json v1.0.154
+   Compiling cfg_aliases v0.2.2
+   Compiling smallvec v1.16.5
+   Compiling iana-time-zone v0.1.65
+   Compiling typenum v1.20.1
+   Compiling futures-core v0.3.34
+   Compiling quote v1.0.47
+   Compiling tracing-core v0.1.36
+   Compiling fnv v1.0.7
+   Compiling futures-io v0.3.34
+   Compiling rustix v1.1.6
+   Compiling linux-raw-sys v0.12.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling hashbrown v0.17.1
+   Compiling inotify-sys v0.1.8
+   Compiling nix v0.31.4
+   Compiling subtle v2.6.1
+   Compiling winnow v1.0.5
+   Compiling slab v0.4.12
+   Compiling gilrs v0.11.2
+   Compiling parking v2.2.1
+   Compiling vec_map v0.8.2
+   Compiling fastrand v2.5.0
+   Compiling zerocopy v0.8.63
+   Compiling simd-adler32 v0.3.10
+   Compiling adler2 v2.0.1
+   Compiling futures-sink v0.3.34
+   Compiling ryu v1.0.23
+   Compiling event-listener v5.4.2
+   Compiling crc32fast v1.5.5
+   Compiling async-task v4.7.1
+   Compiling futures-task v0.3.34
+   Compiling arrayvec v0.7.8
+   Compiling object v0.40.0
+   Compiling num-traits v0.2.19
+   Compiling miniz_oxide v0.9.1
+   Compiling futures-channel v0.3.34
+   Compiling futures-lite v2.6.1
+   Compiling scopeguard v1.2.0
+   Compiling writeable v0.6.4
+   Compiling static_assertions v1.1.0
+   Compiling event-listener-strategy v0.5.4
+   Compiling lock_api v0.4.14
+   Compiling miniz_oxide v0.8.9
+   Compiling libudev-sys v0.1.4
+   Compiling libloading v0.8.9
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling parking_lot_core v0.9.12
+   Compiling fdeflate v0.3.7
+   Compiling endi v1.1.1
+   Compiling siphasher v1.0.4
+   Compiling litemap v0.8.3
+   Compiling utf_types v1.0.0
+   Compiling regex-syntax v0.8.11
+   Compiling cpufeatures v0.3.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling anyhow v1.0.104
+   Compiling aho-corasick v1.1.5
+   Compiling bit-vec v0.10.2
+   Compiling bitflags v1.3.2
+   Compiling shlex v2.0.1
+   Compiling crossbeam-epoch v0.9.21
+   Compiling find-msvc-tools v0.1.15
+   Compiling getrandom v0.3.4
+   Compiling dlib v0.5.3
+   Compiling slotmap v1.1.1
+   Compiling icu_normalizer_data v2.4.0
+   Compiling flate2 v1.1.11
+   Compiling utf8_iter v1.1.0
+   Compiling base64 v0.22.1
+   Compiling icu_properties_data v2.4.0
+   Compiling concurrent-queue v2.5.0
+   Compiling unicode-segmentation v1.13.3
+   Compiling cc v1.11.2
+   Compiling crossbeam-deque v0.8.8
+   Compiling bit-set v0.11.1
+   Compiling wayland-sys v0.31.11
+   Compiling rayon-core v1.13.0
+   Compiling raw-window-handle v0.6.2
+   Compiling generic-array v0.14.7
+   Compiling async-channel v2.5.0
+   Compiling core_maths v0.1.1
+   Compiling target-features v0.1.6
+   Compiling indexmap v2.14.2
+   Compiling ttf-parser v0.25.1
+   Compiling float-cmp v0.9.0
+   Compiling png v0.17.16
+   Compiling roxmltree v0.20.0
+   Compiling polycool v0.4.0
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling async-io v2.6.0
+   Compiling either v1.19.0
+   Compiling strict-num v0.1.1
+   Compiling thiserror v1.0.69
+   Compiling icu_locale_fallback_data v2.4.0
+   Compiling zune-core v0.5.3
+   Compiling tinyvec v1.13.3
+   Compiling pastey v0.2.3
+   Compiling quick-error v2.0.1
+   Compiling arrayref v0.3.9
+   Compiling weezl v0.1.12
+   Compiling unicode-script v0.5.9
+   Compiling percent-encoding v2.3.2
+   Compiling byteorder v1.5.0
+   Compiling kurbo v0.13.1
+   Compiling unicode-bidi-mirroring v0.4.0
+   Compiling zune-jpeg v0.5.15
+   Compiling form_urlencoded v1.2.2
+   Compiling byteorder-lite v0.1.0
+   Compiling heapless v0.9.3
+   Compiling ztracing v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling fontconfig-parser v0.5.8
+   Compiling heck v0.5.0
+   Compiling icu_segmenter_data v2.4.0
+   Compiling digest v0.10.7
+   Compiling euclid v0.22.14
+   Compiling color_quant v1.1.0
+   Compiling atomic-waker v1.1.2
+   Compiling unicode-bidi v0.3.18
+   Compiling unicode-properties v0.1.3
+   Compiling unicode-ccc v0.4.0
+   Compiling toml_edit v0.25.19+spec-1.1.0
+   Compiling image-webp v0.2.4
+   Compiling gif v0.14.2
+   Compiling piper v0.2.5
+   Compiling md-5 v0.10.6
+   Compiling sha2 v0.10.9
+   Compiling rayon v1.12.0
+   Compiling hash32 v0.3.1
+   Compiling convert_case v0.10.0
+   Compiling convert_case v0.11.0
+   Compiling spin v0.9.9
+   Compiling zune-inflate v0.2.54
+   Compiling roxmltree v0.21.2
+   Compiling http v1.5.0
+   Compiling pxfm v0.1.30
+   Compiling rustc-demangle v0.1.28
+   Compiling errno v0.3.15
+   Compiling socket2 v0.6.5
+   Compiling signal-hook-registry v1.4.8
+   Compiling inotify v0.11.5
+   Compiling mio v1.2.5
+   Compiling memmap2 v0.9.12
+   Compiling wait-timeout v0.2.1
+   Compiling ztracing_macro v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling svgtypes v0.16.2
+   Compiling parking_lot v0.12.5
+   Compiling rand_core v0.9.5
+   Compiling quick-error v1.2.3
+   Compiling log v0.4.35
+   Compiling uuid v1.29.2
+   Compiling proc-macro-crate v3.5.0
+   Compiling regex-automata v0.4.18
+   Compiling serde_bytes v0.11.19
+   Compiling smol_str v0.3.7
+   Compiling bit_field v0.10.4
+   Compiling rustc-hash v2.1.3
+   Compiling simplecss v0.2.2
+   Compiling unicode-vo v0.1.0
+   Compiling data-url v0.3.2
+   Compiling pico-args v0.5.0
+   Compiling imagesize v0.14.0
+   Compiling unsafe-libyaml v0.2.11
+   Compiling fax v0.2.7
+   Compiling xmlwriter v0.1.0
+   Compiling lebe v0.5.3
+   Compiling http-body v1.1.0
+   Compiling gpui_util v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling lyon_geom v1.0.20
+   Compiling gilrs-core v0.6.8
+   Compiling rand v0.10.4
+   Compiling flume v0.12.0
+   Compiling blocking v1.7.0
+   Compiling png v0.18.1
+   Compiling crossbeam-queue v0.3.14
+   Compiling chacha20 v0.10.2
+   Compiling async-lock v3.5.0
+   Compiling rand_xorshift v0.5.0
+   Compiling core_detect v1.0.0
+   Compiling svg_fmt v0.4.5
+   Compiling atomic v0.5.3
+   Compiling fixedbitset v0.5.9
+   Compiling unarray v0.1.4
+   Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling web-time v1.1.0
+   Compiling pollster v0.2.5
+   Compiling wayland-backend v0.3.15
+   Compiling num_cpus v1.17.0
+   Compiling etagere v0.2.15
+   Compiling taffy v0.15.0
+   Compiling itertools v0.14.0
+   Compiling spin v0.10.1
+   Compiling ordered-stream v0.2.0
+   Compiling inventory v0.3.25
+   Compiling allocator-api2 v0.2.21
+   Compiling seahash v4.1.0
+   Compiling waker-fn v1.2.0
+   Compiling collections v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling lyon_path v1.0.19
+   Compiling fontdb v0.23.0
+   Compiling pollster v0.4.0
+   Compiling hex v0.4.3
+   Compiling async-executor v1.14.1
+   Compiling quick-xml v0.37.5
+   Compiling downcast-rs v1.2.1
+   Compiling scoped-tls v1.0.1
+   Compiling rustc-hash v1.1.0
+   Compiling wayland-client v0.31.11
+   Compiling hybrid-array v0.4.15
+   Compiling async-broadcast v0.7.2
+   Compiling naga v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling unicode-width v0.2.3
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling hashbrown v0.16.1
+   Compiling ash v0.38.0+1.3.281
+   Compiling lazy_static v1.5.1
+   Compiling codespan-reporting v0.13.1
+   Compiling spirv v0.4.0+sdk-1.4.341.0
+   Compiling khronos-egl v6.0.0
+   Compiling semver v1.0.28
+   Compiling crunchy v0.2.4
+   Compiling num-integer v0.1.47
+   Compiling wgpu-hal v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling presser v0.3.1
+   Compiling silvestris-fonts v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling tiny-keccak v2.0.2
+   Compiling const-oid v0.10.3
+   Compiling macro_rules_attribute v0.2.3
+   Compiling freetype-sys v0.20.1
+   Compiling rustc_version v0.4.1
+   Compiling wgpu-sync v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling ordered-float v5.5.1
+   Compiling block-padding v0.3.3
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling phf_shared v0.13.1
+   Compiling yeslogic-fontconfig-sys v6.0.1
+   Compiling glow v0.18.0
+   Compiling rmcp v3.10.0
+   Compiling renderdoc-sys v1.1.0
+   Compiling inout v0.1.4
+   Compiling pathfinder_simd v0.5.6
+   Compiling wgpu-core v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling base64 v0.23.1
+   Compiling once_cell v1.21.4
+   Compiling litrs v1.0.1
+   Compiling phf_generator v0.13.1
+   Compiling wayland-scanner v0.31.7
+   Compiling option-ext v0.2.0
+   Compiling num-bigint v0.4.8
+   Compiling num-iter v0.1.46
+   Compiling hmac v0.12.1
+   Compiling dirs-sys v0.5.0
+   Compiling wgpu v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling ahash v0.8.12
+   Compiling yazi v0.2.2
+   Compiling as-raw-xcb-connection v1.0.1
+   Compiling num-bigint-dig v0.9.1
+   Compiling xcursor v0.3.10
+   Compiling zed-font-kit v0.14.1-zed (https://github.com/zed-industries/font-kit?rev=94b0f28166665e8fd2f53ff6d268a14955c82269#94b0f281)
+   Compiling xim-parser v0.2.1 (https://github.com/zed-industries/xim-rs.git?rev=16f35a2c881b815a2b6cdfd6687988e84f8447d8#16f35a2c)
+   Compiling moxcms v0.8.1
+   Compiling zeno v0.3.3
+   Compiling same-file v1.0.6
+   Compiling dirs v6.0.0
+   Compiling serde_derive_internals v0.30.0
+   Compiling synstructure v0.14.0
+   Compiling darling_core v0.24.1
+   Compiling walkdir v2.5.0
+   Compiling async-fs v2.2.0
+   Compiling num-complex v0.4.6
+   Compiling digest v0.11.3
+   Compiling document-features v0.2.12
+   Compiling pathfinder_geometry v0.5.1
+   Compiling encoding_rs v0.8.35
+   Compiling is-docker v0.2.0
+   Compiling sha2 v0.11.1
+   Compiling linebender_resource_handle v0.1.1
+   Compiling float-ord v0.3.2
+   Compiling sys-locale v0.3.2
+   Compiling x11rb-protocol v0.13.2
+   Compiling rangemap v1.8.0
+   Compiling unicode-linebreak v0.1.5
+   Compiling self_cell v1.3.0
+   Compiling is-wsl v0.4.0
+   Compiling hkdf v0.12.4
+   Compiling pbkdf2 v0.12.2
+   Compiling pathdiff v0.2.3
+   Compiling xkeysym v0.2.1
+   Compiling hashbrown v0.14.5
+   Compiling getrandom v0.2.17
+   Compiling open v5.3.2
+   Compiling lotus-desktop v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/desktop)
+   Compiling sharded-slab v0.1.7
+   Compiling tracing-log v0.2.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v0.7.5+spec-1.1.0
+   Compiling uuid v0.8.2
+   Compiling thread_local v1.1.10
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling winnow v0.7.15
+   Compiling const-random-macro v0.1.16
+   Compiling nu-ansi-term v0.50.3
+   Compiling polling v3.11.0
+   Compiling tempfile v3.27.0
+   Compiling num-rational v0.4.2
+   Compiling zruntime v0.2.3
+   Compiling const-random v0.1.18
+   Compiling gethostname v1.1.0
+   Compiling backtrace v0.3.77
+   Compiling rusty-fork v0.3.1
+   Compiling xkbcommon v0.8.0
+   Compiling tracing-attributes v0.1.31
+   Compiling zerocopy-derive v0.8.63
+   Compiling enumflags2_derive v0.7.12
+   Compiling profiling-procmacros v1.0.18
+   Compiling enumn v0.1.14
+   Compiling thiserror-impl v1.0.69
+   Compiling pin-project-internal v1.1.13
+   Compiling multiversion-macros v0.8.1
+   Compiling strum_macros v0.28.0
+   Compiling derive_refineable v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling derive_more-impl v2.1.1
+   Compiling regex v1.13.1
+   Compiling gpui_macros v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling ref-cast-impl v1.0.27
+   Compiling schemars_derive v1.2.3
+   Compiling bytemuck_derive v1.12.1
+   Compiling tokio-macros v2.7.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.7
+   Compiling futures-macro v0.3.34
+   Compiling displaydoc v0.2.7
+   Compiling profiling v1.0.18
+   Compiling ref-cast v1.0.27
+   Compiling accesskit v0.24.1
+   Compiling serde_repr v0.1.21
+   Compiling proptest-macro v0.6.0
+   Compiling refineable v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling async-signal v0.2.14
+   Compiling async-trait v0.1.92
+   Compiling tokio v1.54.1
+   Compiling async-process v2.5.0
+   Compiling async-recursion v1.2.0
+   Compiling futures-util v0.3.34
+   Compiling pin-project v1.1.13
+   Compiling zeroize_derive v1.5.0
+   Compiling phf_macros v0.13.1
+   Compiling futures-concurrency v7.7.1
+   Compiling tracing v0.1.44
+   Compiling proptest v1.12.0
+   Compiling postage v0.5.0
+   Compiling multiversion v0.8.1
+   Compiling accesskit_consumer v0.38.0
+   Compiling async-net v2.0.0
+   Compiling xim-ctext v0.3.0 (https://github.com/zed-industries/xim-rs.git?rev=16f35a2c881b815a2b6cdfd6687988e84f8447d8#16f35a2c)
+   Compiling thiserror v2.0.21
+   Compiling calloop v0.14.5
+   Compiling bytemuck v1.25.2
+   Compiling zerofrom v0.1.8
+   Compiling sum_tree v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling naga-types v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling num v0.4.3
+   Compiling filedescriptor v0.8.3
+   Compiling matchers v0.2.0
+   Compiling yoke v0.8.4
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling zeroize v1.9.1
+   Compiling smol v2.0.2
+   Compiling tracing-subscriber v0.3.23
+   Compiling tiny-skia-path v0.11.4
+   Compiling rustybuzz v0.20.1
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling qoi v0.4.1
+   Compiling rgb v0.8.53
+   Compiling wgpu-types v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling font-types v0.12.7
+   Compiling font-types v0.11.3
+   Compiling cipher v0.4.4
+   Compiling phf v0.13.1
+   Compiling derive_more v2.1.1
+   Compiling darling_macro v0.24.1
+   Compiling cbc v0.1.2
+   Compiling aes v0.8.4
+   Compiling strum v0.28.0
+   Compiling tiny-skia v0.11.4
+   Compiling read-fonts v0.37.0
+   Compiling read-fonts v0.41.0
+   Compiling darling v0.24.1
+   Compiling rmcp-macros v3.10.0
+   Compiling wayland-protocols v0.32.9
+   Compiling calloop-wayland-source v0.4.1
+   Compiling wayland-cursor v0.31.11
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.4.0
+   Compiling icu_locale_core v2.4.0
+   Compiling chrono v0.4.45
+   Compiling silvestris-core v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling lotus-input v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/input)
+   Compiling zcheapstr v1.2.0
+   Compiling enumflags2 v0.7.12
+   Compiling zvariant_utils v4.2.0
+   Compiling lotus-hardware v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/hardware)
+   Compiling serde_urlencoded v0.7.1
+   Compiling serde_yaml v0.9.34+deprecated
+   Compiling quick-xml v0.39.3
+   Compiling zbus_utils v6.1.0
+   Compiling discord-rich-presence v1.1.0
+   Compiling lotus-accuracy v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/accuracy)
+   Compiling usvg v0.46.0
+   Compiling futures-executor v0.3.34
+   Compiling futures v0.3.34
+   Compiling icu_provider v2.4.0
+   Compiling silvestris-tiling-model v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling zvariant_derive v5.15.1
+   Compiling schemars v1.2.3
+   Compiling lotus-settings v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/settings)
+   Compiling zvariant v5.15.1
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_locale_fallback v2.4.0
+   Compiling zbus_macros v6.3.0
+   Compiling icu_segmenter v2.4.0
+   Compiling lotus-protocol v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/protocol)
+   Compiling gpui_shared_string v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling idna_adapter v1.2.2
+   Compiling tokio-util v0.7.20
+   Compiling idna v1.1.0
+   Compiling zbus v6.3.0
+   Compiling resvg v0.46.0
+   Compiling url v2.5.8
+   Compiling half v2.7.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_chacha v0.9.0
+   Compiling tiff v0.11.3
+   Compiling exr v1.74.3
+   Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling rand v0.9.5
+   Compiling zbus_names v4.3.5
+   Compiling scheduler v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling zbus_xml v5.1.1
+   Compiling zbus_macros v5.19.0
+   Compiling zbus-lockstep v0.5.2
+   Compiling zbus-lockstep-macros v0.5.2
+   Compiling harfrust v0.5.2
+   Compiling skrifa v0.40.0
+   Compiling wayland-protocols-plasma v0.3.9
+   Compiling wayland-protocols-wlr v0.3.9
+   Compiling lotus-debugger v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/debugger)
+   Compiling lotus-trace v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/trace)
+   Compiling skrifa v0.44.0
+   Compiling gpu-allocator v0.28.0
+   Compiling zbus v5.19.0
+   Compiling image v0.25.10
+   Compiling lotus-session v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/session)
+   Compiling x11rb v0.13.2
+   Compiling swash v0.2.10
+   Compiling notify-rust v4.19.0
+   Compiling zed-xim v0.4.0-zed (https://github.com/zed-industries/xim-rs.git?rev=16f35a2c881b815a2b6cdfd6687988e84f8447d8#16f35a2c)
+   Compiling cosmic-text v0.19.0
+   Compiling wgpu-naga-bridge v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling atspi-common v0.13.0
+   Compiling ashpd v0.13.13
+   Compiling oo7 v0.6.0 (https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215)
+   Compiling lotus-runner v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/runner)
+   Compiling lotus-gdb v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/gdb)
+   Compiling wgpu-core-deps-linux-android-bsd v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
+   Compiling atspi-proxies v0.13.0
+   Compiling accesskit_atspi_common v0.19.1
+   Compiling lotus-mcp v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/mcp)
+   Compiling lotus-cli v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/cli)
+   Compiling atspi v0.29.0
+   Compiling accesskit_unix v0.22.1
+   Compiling silvestris-runtime v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling silvestris-controls v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling silvestris-windows v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling silvestris-views v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+   Compiling silvestris-files v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling silvestris-preferences v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling silvestris-tiling v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+   Compiling silvestris v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 48.66s
+     Running unittests src/lib.rs (target/debug/deps/lotus_accuracy-4c639d5a3227601b)
+
+running 5 tests
+test tests::dimension_mismatch_is_an_error ... ok
+test tests::invalid_length_is_rejected ... ok
+test tests::identical_frames_match_exactly ... ok
+test tests::one_changed_pixel_is_reported ... ok
+test tests::hash_changes_with_content ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/ctr_cli-8f15f9a3d2017063)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli_smoke.rs (target/debug/deps/cli_smoke-72ad19cfd8a8c6f4)
+
+running 5 tests
+test version_reports_the_protocol_version ... ok
+test unknown_commands_fail ... ok
+test pins_reports_the_pinned_revisions ... ok
+test settings_are_saved_through_the_host_configuration ... ok
+test settings_schema_lists_registry_groups_by_scope ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/native_source_identity.rs (target/debug/deps/native_source_identity-a0e0897cd9e09453)
+
+running 3 tests
+test cli_binds_only_the_loaded_build ... ignored, requires LOTUS_NATIVE_WORKER, LOTUS_DEBUG_FIXTURE and LOTUS_DEBUG_FIXTURE_GCC with adjacent ELFs
+test cli_inspects_variables ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE with its adjacent ELF
+test cli_sets_source_breakpoints_and_steps_lines ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_SOURCE_FIXTURE with its adjacent ELF
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_debugger-f739c6c1a70014fd)
+
+running 6 tests
+test symbols::tests::rejects_non_elf_and_host_elf ... ok
+test tests::overflowing_range_is_rejected ... ok
+test tests::oversized_read_is_rejected ... ok
+test tests::valid_read_is_accepted ... ok
+test variables::tests::expressions_parse_only_the_restricted_grammar ... ok
+test variables::tests::corrupt_type_chains_are_bounded ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_desktop-75bd56dc61c6cbbe)
+
+running 203 tests
+test debugger_coverage::tests::an_operation_requires_a_verification_classification ... ok
+test desktop_controller::tests::late_previews_are_rejected_by_generation_session_and_epoch ... ok
+test icons::tests::every_icon_is_a_complete_svg_document ... ok
+test gauges::tests::figures_are_compact_and_explicit_when_idle ... ok
+test desktop_controller::tests::visible_set_generation_changes_only_with_the_set ... ok
+test inspection::tests::draw_diff_uses_content_and_registers_instead_of_capture_versions ... ok
+test inspection::tests::native_reply_epochs_override_a_lagging_telemetry_snapshot ... ok
+test desktop_controller::tests::local_trace_keeps_its_own_provenance_and_never_inherits_a_surface ... ok
+test desktop_controller::tests::cached_and_late_inspection_cannot_cross_epoch_identity_or_target_changes ... ok
+test inspection::tests::settings_only_offer_typed_boolean_edits ... ok
+test layout::tests::densities_follow_the_centre_width ... ok
+test inspection::tests::a_frozen_resource_cannot_open_a_live_surface ... ok
+test inspection::tests::rail_and_overflow_cover_every_panel_once ... ok
+test layout::tests::dragging_snaps_at_half_the_minimum_in_both_directions ... ok
+test layout::tests::narrowing_shrinks_the_older_pane_first_then_squeezes_it ... ok
+test inspection::tests::shader_trace_actions_identify_each_retained_input ... ok
+test lotus_window::breakpoints::tests::mounted_breakpoint_manager_controls_citnlo ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE
+test layout::tests::the_window_minimum_fits_every_single_open_pane ... ok
+test layout::tests::wide_windows_keep_saved_widths ... ok
+test desktop_preferences::tests::dismiss_hides_without_forgetting_the_failure ... ok
+test desktop_preferences::tests::malformed_data_is_never_written_over ... ok
+test lotus_window::console_policy::tests::model_bounds_use_the_candidate_axis ... ok
+test lotus_window::input::tests::a_key_up_without_a_press_does_not_report_a_change ... ok
+test lotus_window::gpu_capture::tests::capture_form_sends_only_applicable_fields_and_validates_protocol_bounds ... ok
+test lotus_window::selection::tests::closing_the_inspector_pane_forgets_the_floating_target ... ok
+test lotus_window::input::tests::a_touch_moving_to_another_session_drops_the_old_coordinates ... ok
+test desktop_preferences::tests::an_older_snapshot_cannot_overwrite_the_latest_edit ... ok
+test lotus_window::selection::tests::the_inspector_follows_the_published_target_not_the_selection ... ok
+test desktop_preferences::tests::two_windows_editing_different_fields_keep_both_edits ... ok
+test desktop_preferences::tests::rapid_drag_then_theme_then_quit_writes_the_last_values ... ok
+test lotus_window::input::tests::forgetting_a_session_only_clears_its_own_pointer_target ... ok
+test lotus_window::selection::tests::selection_identity_is_stable_and_reports_only_real_changes ... ok
+test desktop_preferences::tests::a_controllable_writer_never_commits_an_older_snapshot_after_a_newer_one ... ok
+test lotus_window::input::tests::releasing_all_reports_whether_anything_was_held ... ok
+test desktop_preferences::tests::a_failed_write_keeps_the_last_file_and_retry_recovers ... ok
+test desktop_preferences::tests::a_fresh_process_reads_the_saved_document ... ok
+test lotus_window::file_panel_acceptance::std_fs_provider_exposes_the_host_roots_and_home_places ... ok
+test lotus_window::shared_navigation::tests::status_artwork_covers_every_session_state_and_offline_cards ... ok
+test command_glyph::tests::command_glyphs_paint_in_both_theme_families ... ok
+test debugger_palette::tests::forms_validate_addresses_counts_enums_and_structured_fields ... ok
+test debugger_palette::tests::advanced_json_shares_the_typed_parser_and_payload_limit ... ok
+test inspection::tests::live_inspections_bound_retained_rows_and_json_previews ... ok
+test debugger_coverage::tests::debugger_coverage_matches_schema_router_and_checked_in_report ... ok
+test debugger_coverage::tests::missing_and_renamed_operations_report_both_differences ... ok
+test debugger_palette::tests::catalogue_covers_shared_wire_schema ... ok
+test lotus_window::shared_navigation::tests::epoch_and_permission_changes_invalidate_source_actions ... ok
+test lotus_window::gdb_panel::tests::mounted_gdb_panel_copies_only_the_current_listener_address ... ok
+test lotus_window::shared_shell::tests::divider_saves_coalesce_and_write_the_latest_preference ... ok
+test lotus_window::file_panel_acceptance::icon_view_uses_multiple_columns_at_the_minimum_width ... ok
+test lotus_window::file_panel_acceptance::open_dialog_at_the_minimum_does_not_clip_the_toolbar_or_buttons ... ok
+test lotus_window::file_panel_acceptance::last_used_view_is_restored_for_the_same_panel_purpose ... ok
+test lotus_window::file_panel_acceptance::cancellation_never_accepts_a_selection ... ok
+test lotus_window::gpu_capture::tests::mounted_capture_form_accepts_typed_draw_ids_and_discards_an_old_epoch ... ok
+test lotus_window::shared_shell::tests::detail_expansion_reserves_only_its_measured_workspace_height ... ok
+test lotus_window::shared_commands::tests::destructive_commands_use_a_keyboard_modal_sheet ... ok
+test lotus_window::shared_toolbar::tests::toolbar_slots_are_unique_and_exactly_ordered ... ok
+test lotus_window::snapshots_panel::tests::rewind_form_prefers_active_config_then_saved_defaults ... ok
+test lotus_window::targeting::tests::routing_keeps_focus_selection_row_and_inspector_apart ... ok
+test lotus_window::shared_shell::tests::a_failed_write_shows_a_dismissible_banner ... ok
+test lotus_window::tests::auto_never_picks_a_smaller_layout_than_the_alternatives ... ok
+test lotus_window::tests::auto_does_not_oscillate_around_the_crossover ... ok
+test lotus_window::tests::fit_uses_the_tighter_axis_and_has_no_positive_floor ... ok
+test lotus_window::tests::mcp_line_names_transport_and_how_to_enable ... ok
+test lotus_window::tests::empty_shared_workspace_keeps_lotus_create_actions ... ok
+test lotus_window::shared_navigation::tests::mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback ... ok
+test lotus_window::tests::open_result_never_retargets_a_stale_or_replaced_session ... ok
+test lotus_window::tests::registers_render_as_fixed_width_hex ... ok
+test lotus_window::shared_shell::tests::a_saved_pinned_inspector_docks_on_startup ... ok
+test lotus_window::tests::split_auto_picks_the_axis_with_larger_screens_and_keeps_explicit_choices ... ok
+test lotus_window::tests::split_bounds_never_overlap_and_screens_fit_their_tiles ... ok
+test lotus_window::tests::split_reserves_each_tiles_outer_gauge_edge ... ok
+test lotus_window::tests::tile_pairing_comes_from_assignments_only ... ok
+test lotus_window::shared_shell::tests::restored_divider_widths_stay_baseline_across_a_scale_restart ... ok
+test lotus_window::shared_commands::tests::load_opens_the_shared_menu_with_target_scoped_assets ... ok
+test navigation::tests::card_row_survives_primary_replacement_without_retargeting_old_actions ... ok
+test navigation::tests::saved_offline_cards_and_nested_copies_have_stable_separate_targets ... ok
+test navigation::tests::stale_worker_epoch_and_reused_session_identity_are_refused ... ok
+test pica_texture::tests::decodes_color_alpha_and_pica_ordered_etc_subtiles ... ok
+test pica_texture::tests::decodes_morton_tiles_and_rounds_up_partial_tiles ... ok
+test preferences::tests::an_out_of_range_scale_is_an_invalid_known_field ... ok
+test preferences::tests::aqua_light_fills_only_unsaved_theme_dimensions ... ok
+test preferences::tests::invalid_known_values_and_non_objects_are_never_overwritten ... ok
+test preferences::tests::invalid_window_control_side_never_overwrites_the_file ... ok
+test preferences::tests::io_read_failures_disable_saving ... ok
+test preferences::tests::missing_scale_defaults_to_baseline_follow_and_round_trips_independence ... ok
+test preferences::tests::registry_matches_defaults_and_bounds ... ok
+test preferences::tests::round_trips_and_never_overwrites_an_unreadable_file ... ok
+test preferences::tests::saves_known_edits_without_losing_future_ui_fields ... ok
+test preferences::tests::shell_migration_preserves_saved_dock_intent_and_legacy_layout ... ok
+test preferences::tests::the_atomic_writer_replaces_successfully_and_leaves_no_temporary ... ok
+test lotus_window::shared_shell::tests::collapsed_sidebar_gives_the_workspace_its_full_width ... ok
+test preferences::tests::unsupported_or_malformed_shell_metadata_is_preserved ... ok
+test preferences::tests::window_control_side_defaults_right_and_round_trips_independently ... ok
+test presence::tests::application_ids_must_be_snowflakes ... ok
+test presence::tests::compares_canonical_content_not_names ... ok
+test presence::tests::counts_live_loaded_sessions_only ... ok
+test lotus_window::tests::rendered_presentation_routes_to_focus_not_selection ... ok
+test preferences::tests::theme_dimensions_round_trip_without_changing_layout_or_future_fields ... ok
+test lotus_window::shared_commands::tests::the_inspector_opens_from_the_toolbar_and_the_keyboard ... ok
+test presence::tests::names_never_carry_paths_or_control_characters ... ok
+test presence::tests::last_session_closing_disabling_and_shutdown_clear ... ok
+test lotus_window::shared_shell::tests::dragging_a_divider_at_150_percent_stores_baseline_pixels ... ok
+test preview_image::tests::invalid_format_stride_orientation_and_epoch_refuse_the_pair ... ok
+test preview_image::tests::render_image_keeps_native_rows_channels_and_alpha_without_copying_pixels ... ok
+test screen_geometry::tests::invalid_transforms_never_create_guest_coordinates ... ok
+test lotus_window::shared_commands::tests::a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epoch ... ok
+test screen_geometry::tests::touch_corners_and_center_survive_zoom_and_dpi ... ok
+test session_tree::tests::labels_and_card_names ... ok
+test session_tree::tests::secondaries_nest_under_their_card_even_when_primary_is_offline ... ok
+test presence::tests::reconnects_after_discord_restarts ... ok
+test screen_geometry::tests::pattern_preserves_native_geometry_and_changes_each_session_and_frame ... ok
+test lotus_window::shared_navigation::tests::source_actions_keep_one_semantic_mapping ... ok
+test lotus_window::command_palette::tests::mounted_palette_filters_forms_and_isolates_guest_epochs ... ok
+test settings_window::shared::tests::host_locations_read_as_paths_and_handles ... ok
+test presence::tests::identical_updates_are_sent_once ... ok
+test presence::tests::disabled_never_connects ... ok
+test settings_window::shared::tests::scalar_and_structured_editors_use_registry_validation ... ok
+test lotus_window::shared_toolbar::tests::focused_toolbar_control_does_not_deliver_guest_keys ... ok
+test lotus_window::tests::mounted_gpu_table_only_draws_the_visible_range ... ok
+test lotus_window::shared_navigation::tests::mounted_source_drag_commits_the_previewed_edge_and_shares_its_revision ... ok
+test lotus_window::file_panel_acceptance::navigating_deeper_in_columns_keeps_the_active_branch_visible ... ok
+test settings_window::tests::a_settings_scale_edit_restarts_in_the_same_linked_or_independent_mode ... ok
+test lotus_window::shared_shell::tests::fitted_toolbar_height_keeps_enlarged_text_above_the_workspace ... ok
+test settings_window::tests::every_target_scope_has_rows_and_hides_window_state ... ok
+test settings_window::tests::saved_bounds_accept_the_fixed_overview_and_reject_invalid_geometry ... ok
+test settings_window::tests::scale_section_edits_persist_linked_and_independent_modes ... ok
+test lotus_window::file_panel_acceptance::all_three_views_share_one_selection_at_the_panel_minimum ... ok
+test settings_window::tests::steps_are_round_and_bounded ... ok
+test lotus_window::shared_commands::tests::actions_menu_shares_toolbar_commands_and_drops_a_replaced_target ... ok
+test shared_host::tests::a_zombie_host_is_not_live ... ok
+test shared_host::tests::narrower_requests_are_reported_with_the_differing_setting ... ok
+test shared_host::tests::state_round_trips_and_a_dead_owner_is_not_live ... ok
+test theme::tests::every_appearance_uses_a_true_medium_face ... ok
+test theme::tests::every_theme_keeps_selected_hover_disabled_and_focus_treatments_visible ... ok
+test theme::tests::every_theme_keeps_text_readable_on_lotus_surfaces ... ok
+test theme::tests::every_theme_takes_typography_directly_from_the_active_theme ... ok
+test tiling::tests::divider_ratio_round_trips_and_stays_in_bounds ... ok
+test tiling::tests::every_stage_point_has_exactly_the_edge_its_preview_shows ... ok
+test tiling::tests::row_onto_single_view_tiles_on_the_dropped_edge ... ok
+test tiling::tests::row_onto_split_replaces_only_the_tile_under_the_pointer ... ok
+test tiling::tests::tile_drags_swap_reorder_and_reorient_without_no_op_commits ... ok
+test ui_framework::tests::a_cli_theme_wins_and_the_saved_theme_is_the_default ... ok
+test ui_framework::tests::saved_scale_is_applied_before_a_window_opens ... ok
+test ui_framework::tests::theme_arguments_are_explicit ... ok
+test ui_metrics::tests::a_poisoned_update_is_recovered_counted_and_cleared ... ok
+test ui_metrics::tests::ages_are_absent_until_the_first_event ... ok
+test ui_metrics::tests::installing_previews_in_tile_order_keeps_the_latest_global_sequence ... ok
+test ui_scale::tests::a_125_device_scale_does_not_compound_interface_or_guest_geometry ... ok
+test ui_scale::tests::independent_extremes_never_share_one_multiplier ... ok
+test ui_scale::tests::interface_and_font_lengths_resolve_independently ... ok
+test workspace_bridge::tests::a_divider_gesture_becomes_one_ratio_request ... ok
+test workspace_bridge::tests::a_group_swap_becomes_a_swap_request ... ok
+test workspace_bridge::tests::a_pending_proposal_gates_the_next_gesture ... ok
+test workspace_bridge::tests::a_pending_slot_is_not_an_input_target ... ok
+test workspace_bridge::tests::a_second_project_keeps_view_identity ... ok
+test workspace_bridge::tests::acknowledgement_barriers_do_not_move_backwards ... ok
+test workspace_bridge::tests::an_explicit_axis_change_is_one_public_operation ... ok
+test workspace_bridge::tests::an_external_commit_makes_the_release_stale ... ok
+test workspace_bridge::tests::an_unchanged_projection_is_no_proposal ... ok
+test workspace_bridge::tests::auto_does_not_masquerade_as_an_explicit_axis_request ... ok
+test workspace_bridge::tests::generation_wins_before_revision ... ok
+test workspace_bridge::tests::mcp_focus_change_cancels_a_drag_release ... ok
+test workspace_bridge::tests::one_generation_cannot_change_a_public_revision ... ok
+test workspace_bridge::tests::projection_round_trips_to_no_operation ... ok
+test workspace_bridge::tests::rejection_restores_the_authoritative_projection ... ok
+test workspace_bridge::tests::two_rapid_gestures_are_serialized ... ok
+test workspace_bridge::tests::untiling_translates_to_single ... ok
+test workspace_bridge::widget_tests::a_widget_commit_becomes_one_public_proposal ... ok
+test workspace_bridge::widget_tests::an_external_writer_cancels_the_widget_gesture ... ok
+test workspace_bridge::widget_tests::reconcile_restores_focus_outside_the_workspace ... ok
+test workspace_bridge::widget_tests::rejection_restores_the_pinned_widget_before_another_frame ... ok
+test workspace_bridge::widget_tests::row_drop_cases_map_to_public_operations ... ok
+test lotus_window::shared_commands::tests::an_open_inactive_window_follows_a_scale_change_without_writing ... ok
+test lotus_window::shared_toolbar::tests::actions_menu_opens_once_from_clicks_and_keys_and_reanchors ... ok
+test lotus_window::shared_shell::tests::global_shortcuts_toggle_saved_panes_and_open_one_settings_window ... ok
+test inspection::tests::large_trace_is_bounded_and_preserves_lanes ... ok
+test lotus_window::shared_toolbar::tests::toolbar_direct_items_do_not_overlap_overflow ... ok
+test lotus_window::shared_commands::tests::toolbar_stop_and_debugger_route_through_existing_commands ... ok
+test lotus_window::shared_navigation::tests::a_scale_change_keeps_the_selected_source_row ... ok
+test presence::tests::waits_with_backoff_then_connects_when_discord_starts ... ok
+test settings_window::shared::tests::every_category_artwork_paints_in_every_theme ... ok
+test lotus_window::shared_toolbar::tests::toolbar_artwork_matrix_covers_all_themes_and_states ... ok
+test lotus_window::shared_shell::tests::mounted_shell_preserves_overlay_geometry_and_scopes_inspector_input ... ok
+test lotus_window::shared_toolbar::tests::toolbar_artwork_child_follows_the_resolved_slot ... ok
+test lotus_window::shared_navigation::tests::sidebar_artwork_child_follows_the_resolved_slot ... ok
+test lotus_window::shared_shell::tests::frame_budgets_chrome_and_keeps_toolbar_controls_reachable_at_minimum_width ... ok
+test settings_window::controllers::tests::mounted_controls_pair_identical_pads_to_two_sessions ... ok
+test lotus_window::tests::ui_and_font_scale_are_independent_and_guest_geometry_is_absolute ... ok
+test settings_window::tests::shared_checkbox_writes_only_its_setting_and_read_only_boolean_cannot_activate ... ok
+test lotus_window::tests::mcp_single_presents_b_while_a_stays_selected_in_the_window ... ok
+test settings_window::tests::a_late_report_for_the_previous_target_is_dropped ... ok
+test settings_window::tests::the_scale_section_is_not_mounted_for_a_card_target ... ok
+test settings_window::shared::tests::invalid_text_stays_beside_the_control_until_corrected ... ok
+test settings_window::tests::a_dirty_settings_field_is_published_before_quit_flushes ... ok
+test lotus_window::shared_commands::tests::view_menu_and_chords_share_the_application_scale_commands ... ok
+test settings_window::shared::tests::card_debugger_default_overrides_global_through_the_pop_up ... ok
+test settings_window::shared::tests::typing_and_escape_filter_settings_without_changing_the_pane ... ok
+test settings_window::tests::appearance_controls_switch_both_dimensions_in_open_main_and_settings_windows ... ok
+test lotus_window::shared_toolbar::tests::toolbar_overflow_preserves_group_order_and_dispatches_through_registry ... ok
+test settings_window::shared::tests::settings_window_matches_a_headless_server_on_the_same_host_configuration ... ok
+test settings_window::shared::tests::mounted_card_override_and_confirmed_reset_leave_global_settings_intact ... ok
+test settings_window::bindings::tests::mounted_secondary_bindings_capture_and_reset_without_saving_a_card_override ... ok
+test lotus_window::tests::tiled_workspace_keeps_layouts_screens_and_two_workers ... ok
+
+test result: ok. 202 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.51s
+
+     Running unittests src/main.rs (target/debug/deps/lotus_desktop-f3798113502ac398)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/screen_spike.rs (target/debug/deps/lotus_screen_spike-c351b01f419fd043)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/discord_live.rs (target/debug/deps/discord_live-c27caeda4b7cf075)
+
+running 1 test
+test real_discord_accepts_every_state ... ignored, changes the real Discord status of the signed-in user
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/input_routing.rs (target/debug/deps/input_routing-8a552ed9f36fdae1)
+
+running 7 tests
+test keyboard_follows_the_focused_session_through_a_reorder ... ok
+test moving_keyboard_focus_releases_the_key_to_the_worker_that_received_it ... ok
+test a_stopped_session_is_forgotten_under_a_steady_event_stream ... ok
+test runtime_layout_override_reaches_routing ... ok
+test controller_pairing_policy_against_running_sessions ... ok
+test two_sessions_take_keyboard_and_controllers_independently ... ok
+test two_pads_soak_without_crossover_or_stuck_input ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.71s
+
+     Running tests/native_controller.rs (target/debug/deps/native_controller-2a70628f54349513)
+
+running 1 test
+test controller_runs_primary_and_secondary_sessions_shared_with_mcp ... ignored, requires external native worker and homebrew fixture
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native_inspector.rs (target/debug/deps/native_inspector-aeef01c729f083bf)
+
+running 13 tests
+test cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF
+test gdb_reports_unsupported_on_azahar ... ignored, requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE
+test inspectors_use_shared_debugger_and_parse_large_traces_in_background ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE
+test kernel_explorer_observes_thread_identity_and_native_deadlock ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE
+test peripheral_and_system_operations_match_mcp ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with its owned ELF
+test prepared_movie_survives_renderer_fallback ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE
+test saved_debugger_defaults_reach_the_worker_from_both_clients ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE
+test session_controls_and_reads_match_mcp ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE
+test snapshots_and_movies_use_the_owned_fixture ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE
+test source_breakpoints_and_steps_follow_the_bound_build ... ignored, requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs
+test source_identity_binds_only_the_loaded_build ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs
+test timeline_preserves_event_loss_and_citrace_provenance ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE
+test variables_follow_dwarf_locations ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs
+
+test result: ok. 0 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/record_test.rs (target/debug/deps/record_test-654f78891fcd5438)
+
+running 1 test
+test desktop_input_and_agent_marks_share_one_recording ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running tests/responsive_controller.rs (target/debug/deps/responsive_controller-d2cc6e10d649f353)
+
+running 7 tests
+test reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel ... ok
+test an_mcp_single_view_is_not_reverted_by_the_selection ... ok
+test tile_inspector_targets_its_own_session_and_never_changes_selection ... ok
+test cancelling_a_debug_request_drains_issued_work_and_skips_queued_writes ... ok
+test a_stalled_selected_worker_never_freezes_the_window_or_its_siblings ... ok
+test a_stalled_preview_and_inspector_do_not_delay_the_next_selection ... ok
+test tiled_sessions_preview_independently_while_one_stalls ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.72s
+
+     Running unittests examples/export-debugger-coverage.rs (target/debug/examples/export_debugger_coverage-258fc37557595d90)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_gdb-b1c9e6f07a977d23)
+
+running 2 tests
+test tests::register_layout_and_hostile_packets ... ok
+test tests::packets_escape_binary_and_retry_bad_checksum ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_hardware-c1928f3f20261cfc)
+
+running 3 tests
+test tests::measured_claims_are_hardware_backed ... ok
+test tests::only_estimated_cycles_are_hardware_comparable ... ok
+test tests::subsystem_ids_are_stable ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_input-cbc664cf871c4ba8)
+
+running 35 tests
+test layout::tests::action_ids_are_stable ... ok
+test layout::tests::builtins_bind_no_reserved_key ... ok
+test layout::tests::builtin_controller_matches_default_button ... ok
+test layout::tests::axis_and_button_rebinds ... ok
+test layout::tests::builtin_keyboard_matches_shipped_keys ... ok
+test layout::tests::conflicts_are_reported_and_press_both ... ok
+test layout::tests::deadzone_never_eats_digital_inputs ... ok
+test layout::tests::import_tolerates_unknown_and_missing_and_refuses_versions ... ok
+test layout::tests::overrides_replace_whole_actions_and_empty_unbinds ... ok
+test layout::tests::pad_family_fixtures ... ok
+test layout::tests::parse_list_reports_invalid_entries ... ok
+test layout::tests::stick_deadzone_sensitivity_and_inversion ... ok
+test layout::tests::presets_resolve_from_builtins_then_library_and_missing_falls_back ... ok
+test layout::tests::import_refuses_lists_of_the_wrong_type ... ok
+test router::tests::identical_pads_stay_distinct_and_unassigned_pads_route_nowhere ... ok
+test layout::tests::reserved_keys_are_refused_and_game_keys_kept ... ok
+test router::tests::identify_reports_the_next_controller_to_press ... ok
+test router::tests::keyboard_on_a_never_touches_a_controller_on_b ... ok
+test router::tests::a_reconnect_takes_back_its_session_only_when_unambiguous ... ok
+test layout::tests::export_import_round_trips ... ok
+test router::tests::ended_sessions_and_lost_events_are_cleaned_up ... ok
+test router::tests::largest_stick_wins_and_ties_go_to_the_earlier_source ... ok
+test router::tests::keyboard_keys_follow_the_target_and_its_layout ... ok
+test router::tests::one_controller_maps_differently_per_session_without_leaking ... ok
+test router::tests::one_controller_per_session_and_at_most_two_pairs ... ok
+test router::tests::pointer_owns_touch_and_follows_its_target ... ok
+test router::tests::sources_on_one_session_are_ored_and_released_separately ... ok
+test router::tests::unchanged_states_are_not_republished ... ok
+test router::tests::reassignment_neutralizes_the_old_session_and_suppresses_held_input ... ok
+test router::tests::remapping_while_held_releases_then_needs_a_fresh_press ... ok
+test tests::shutdown_joins_and_a_failed_backend_reports_not_running ... ok
+test tests::a_missed_disconnect_releases_the_old_connection ... ok
+test tests::identical_pads_stay_distinct_and_reconnects_are_new_connections ... ok
+test tests::a_full_queue_drops_and_counts_instead_of_blocking ... ok
+test tests::duplicate_edges_and_unknown_handles_are_ignored ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running unittests src/bin/lotus-pads.rs (target/debug/deps/lotus_pads-7d897d9de5dd59d5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_mcp-e50bbd11e0bd0d86)
+
+running 13 tests
+test server::tests::create_defaults_to_disposable_secondary ... ok
+test screenshot::tests::png_preserves_channel_order_alpha_and_rows ... ok
+test server::tests::mcp_schema_exposes_the_entire_shared_debug_command_union ... ok
+test server::tests::headless_status_reports_no_workspace ... ok
+test server::tests::missing_session_errors_keep_their_text_and_add_a_category ... ok
+test server::tests::the_registered_tool_surface_is_stable ... ok
+test server::tests::unconfigured_server_cannot_read_paths_or_spawn_processes ... ok
+test server::tests::workspace_tool_reads_headless_and_refuses_changes_it_cannot_commit ... ok
+test server::tests::scenario_validation_matches_the_cli ... ok
+test server::tests::connections_select_distinct_investigations ... ok
+test server::tests::input_preset_tool_lists_copies_and_exports ... ok
+test server::tests::settings_tools_save_card_overrides_and_need_control ... ok
+test server::tests::settings_schema_needs_no_host_and_filters_by_scope ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/main.rs (target/debug/deps/lotus_mcp-86b1ab54bc392322)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native_parity.rs (target/debug/deps/native_parity-de1cb0c7ab20391f)
+
+running 1 test
+test mcp_matches_native_api_and_scopes_assets_sessions_resources ... ignored, requires external native worker and homebrew fixture
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_protocol-f23a3ecbe4f23517)
+
+running 22 tests
+test capabilities::tests::backend_lookup_is_exact ... ok
+test capabilities::tests::unknown_feature_is_not_advertised ... ok
+test control::tests::invalid_lengths_and_truncated_json_are_rejected ... ok
+test capabilities::tests::capabilities_round_trip_through_json ... ok
+test envelope::tests::envelope_kind_round_trips ... ok
+test debug::tests::events_configure_keeps_stops_and_omits_unset_fields ... ok
+test envelope::tests::payload_limit_is_enforced ... ok
+test debug::tests::state_hash_defaults_bounds_and_dump_mutation ... ok
+test debug::tests::invalid_commands_are_rejected_before_transport ... ok
+test envelope::tests::generated_uuids_differ ... ok
+test ffi::tests::hello_reports_compatible_protocol ... ok
+test ffi::tests::other_abi_structs_have_fixed_layout ... ok
+test ffi::tests::validity_rejects_bad_geometry ... ok
+test ffi::tests::pixel_bytes_uses_stride ... ok
+test tests::different_major_is_incompatible ... ok
+test tests::newer_minor_is_compatible ... ok
+test tests::protocol_id_is_major_minor ... ok
+test tests::same_major_is_compatible ... ok
+test tests::the_minimum_supported_minor_is_accepted ... ok
+test ffi::tests::frame_header_has_fixed_layout ... ok
+test error::tests::errors_display_without_panicking ... ok
+test debug_schema::tests::checked_in_schema_and_surface_table_match_the_typed_contract ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests examples/export-debug.rs (target/debug/examples/export_debug-40d759a96803c55a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_runner-845f1d19f4e95c6b)
+
+running 20 tests
+test assertions::tests::unfired_trigger_cannot_pass ... ok
+test assessment::tests::repeat_assessment_requires_matching_observations ... ok
+test history::tests::checkpoint_differences_use_frame_screen_and_trigger ... ok
+test recording::tests::active_invalid_and_unknown_recordings_are_refused ... ok
+test assertions::tests::missing_observations_are_inconclusive ... ok
+test assertions::tests::coverage_and_ranges_fail_when_violated ... ok
+test assertions::tests::complete_history_decides_event_assertions ... ok
+test execution::tests::example_executes_only_on_the_experimental_worker ... ok
+test assertions::tests::dropped_events_never_pass ... ok
+test assertions::tests::validation_is_deterministic_and_strict ... ok
+test tests::unbounded_scenarios_are_rejected ... ok
+test recording::tests::trimming_and_omitting_edit_the_export ... ok
+test tests::unknown_assertion_is_rejected ... ok
+test recording::tests::unreplayable_conditions_are_reported ... ok
+test tests::example_scenario_loads_and_validates ... ok
+test tests::unknown_event_name_is_rejected ... ok
+test execution::tests::version_1_keeps_its_executable_subset ... ok
+test recording::tests::mark_regions_become_region_hashes_and_can_stand_alone ... ok
+test recording::tests::marks_become_hash_and_memory_assertions_with_captures ... ok
+test recording::tests::inputs_become_transitions_at_their_frames ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native_recording.rs (target/debug/deps/native_recording-dc80d0a73ca8ca8d)
+
+running 1 test
+test a_recorded_session_replays_through_the_scenario_runner ... ignored, requires LOTUS_NATIVE_WORKER and LOTUS_INPUT_FIXTURE with an adjacent ELF
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scenario_files.rs (target/debug/deps/scenario_files-60042a3bd5f265ab)
+
+running 1 test
+test every_scenario_in_the_repository_validates ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_session-8395122677f55ff7)
+
+running 110 tests
+test build::tests::build_handles_resolve_only_their_own_successful_job ... ok
+test artifacts::tests::reopening_removes_orphans_and_temporaries ... ok
+test artifacts::tests::a_failed_write_leaves_no_file_and_no_entry ... ok
+test assets::tests::rejects_truncated_or_out_of_bounds_dsp_segments ... ok
+test artifacts::tests::a_write_failure_after_eviction_keeps_the_eviction_and_frees_the_reservation ... ok
+test artifacts::tests::evicted_and_released_uris_report_expired ... ok
+test asset_catalog::tests::revocation_is_durable_and_readding_restores_the_same_handle ... ok
+test asset_catalog::tests::a_newer_or_unknown_document_is_refused_intact ... ok
+test artifacts::tests::an_infeasible_reservation_changes_nothing ... ok
+test card_store::tests::abnormal_end_keeps_logs_only_and_unknown_parent_fails_cleanly ... ok
+test error::tests::a_category_keeps_the_kind_and_message ... ok
+test error::tests::an_uncategorized_error_reports_no_category ... ok
+test build::tests::profiles_refuse_escapes_options_and_shell_text ... ok
+test failure::tests::other_causes_and_unknown ... ok
+test artifacts::tests::pins_are_limited_to_the_floor_and_never_evicted ... ok
+test failure::tests::a_worker_control_error_is_its_own_cause ... ok
+test card_store::tests::a_failed_copy_exposes_no_root_and_staging_is_swept ... ok
+test failure::tests::summaries_redact_paths ... ok
+test card_store::tests::secondary_copies_guest_dirs_and_writes_never_reach_parent ... ok
+test failure::tests::the_recorded_vulkan_oom_is_classified_with_its_line ... ok
+test artifacts::tests::a_noisy_session_cannot_take_another_sessions_floor ... ok
+test card_store::tests::reopening_sweeps_unlocked_scratch_guest_data ... ok
+test card_store::tests::names_reject_paths_and_uppercase ... ok
+test failure::tests::the_worker_gpu_report_is_parsed_and_wins_over_log_lines ... ok
+test policy::tests::gpu_admission_uses_the_smallest_extension_headroom_and_largest_high_water ... ok
+test policy::tests::gpu_admission_uses_adapter_usage_when_the_vulkan_budget_stays_high ... ok
+test host_resolve::tests::unconfigured_headless_mode_stays_available_and_desktop_errors_name_the_worker ... ok
+test preview_ring::tests::leases_must_fit_the_ring_and_native_geometry ... ok
+test host_resolve::tests::fixture_and_asset_dir_are_launch_only ... ok
+test host_resolve::tests::moved_package_reresolves_bundled_worker_but_keeps_a_custom_one ... ok
+test policy::tests::gpu_estimates_cannot_admit_but_no_sessions_allow_first_launch ... ok
+test host_resolve::tests::first_run_creates_one_durable_file_and_later_starts_do_not_rewrite_it ... ok
+test policy::tests::memory_admission_states_the_numbers ... ok
+test policy::tests::snapshot_wait_queue_refuses_overflow_and_releases_cancelled_waiters ... ok
+test host_resolve::tests::explicit_document_is_authoritative_and_malformed_is_reported_intact ... ok
+test policy::tests::pending_enables_count_against_the_limit ... ok
+test policy::tests::interactive_budgets_refuse_with_holders_and_batch_has_none ... ok
+test asset_catalog::tests::concurrent_approvals_all_survive_one_writer ... ok
+test policy::tests::transitions_commit_only_accepted_outcomes ... ok
+test host_resolve::tests::linux_precedence_is_override_then_environment_then_home ... ok
+test disassembly::tests::arm_and_thumb_decode_the_actual_bytes ... ok
+test supervisor::supervision::tests::a_new_owner_with_the_in_flight_state_is_still_delivered ... ok
+test supervisor::supervision::tests::holds_and_drags_coalesce_to_the_newest_state ... ok
+test storage::tests::create_makes_all_directories ... ok
+test supervisor::supervision::tests::owner_change_and_cancel_discard_pending_states ... ok
+test storage::tests::layout_is_per_session ... ok
+test supervisor::supervision::tests::polls_follow_the_end_of_a_short_run ... ok
+test supervisor::supervision::tests::rapid_owner_flips_end_with_the_newest_owner_and_state ... ok
+test supervisor::supervision::tests::repeating_the_delivered_state_sends_nothing ... ok
+test supervisor::supervision::tests::short_taps_keep_both_transitions ... ok
+test supervisor::supervision::tests::stick_moves_coalesce_but_keep_button_edges ... ok
+test supervisor::tests::a_result_taken_before_a_new_request_is_not_published ... ok
+test policy::tests::rewind_memory_counts_pending_upgrades_and_retains_active_cost_until_commit ... ok
+test supervisor::tests::a_captured_epoch_that_changed_is_stale ... ok
+test shader_seed::tests::seeds_are_private_copies_published_only_by_the_caller ... ok
+test host_resolve::tests::concurrent_first_starts_share_one_intact_file ... ok
+test supervisor::supervision::tests::touch_down_up_survives_and_full_mailbox_counts_drops ... ok
+test supervisor::tests::invalid_session_limits_are_rejected ... ok
+test telemetry::tests::guest_refresh_matches_azahar_constant ... ok
+test telemetry::tests::gpu_sample_expires_without_a_new_worker_sequence ... ok
+test supervisor::tests::missing_worker_error_names_the_key_and_path ... ok
+test supervisor::tests::asset_directories_list_only_direct_3dsx_handles ... ok
+test supervisor::tests::reservations_enforce_limits_and_single_primary_mount ... ok
+test telemetry::tests::rates_use_host_windows_and_restart_after_reset ... ok
+test test_recording::tests::a_restarted_guest_invalidates_and_stops_collecting ... ok
+test test_recording::tests::interventions_past_the_limit_are_counted ... ok
+test supervisor::tests::content_directory_and_failed_approval_are_reported ... ok
+test supervisor::tests::workspace_refusals_keep_their_text_and_carry_a_category ... ok
+test supervisor::tests::local_approval_is_stable_and_rejects_other_files ... ok
+test supervisor::tests::close_releases_the_root_before_the_host_value_drops ... ok
+test supervisor::tests::missing_asset_directory_is_listed_once_created ... ok
+test worker::tests::flavor_maps_to_branch_names ... ok
+test supervisor::tests::listing_is_cached_and_refresh_picks_up_directory_changes ... ok
+test telemetry::tests::paused_sessions_report_no_throughput ... ok
+test worker::tests::missing_executable_is_reported ... ok
+test tests::sessions_get_isolated_storage ... ok
+test tests::shutdown_stops_the_session ... ok
+test tests::session_ids_are_unique ... ok
+test supervisor::tests::control_permission_gates_every_mutation ... ok
+test workspace::tests::auto_axis_is_requested_state_not_the_model_orientation ... ok
+test workspace::tests::refused_tile_discards_candidate_screen_edits ... ok
+test workspace::tests::removal_collapses_to_the_remaining_tile ... ok
+test workspace::tests::invalid_requests_change_nothing ... ok
+test workspace::tests::public_projection_keeps_its_serialized_shape ... ok
+test workspace::tests::stale_revision_is_refused ... ok
+test test_recording::tests::the_input_limit_invalidates_instead_of_truncating ... ok
+test workspace::tests::screens_follow_sessions_through_single_swap_and_retile ... ok
+test workspace::tests::tile_uses_defaults_then_keeps_current_split_settings ... ok
+test workspace::tests::transitions_commit_and_count_revisions ... ok
+test supervisor::tests::local_approvals_are_durable_across_hosts_and_revocable ... ok
+test workspace::tests::tile_carries_focus_and_screens_by_session ... ok
+test settings_store::tests::refuses_bad_entries_and_keeps_what_it_cannot_use ... ok
+test root_lock::tests::lock_released_by_a_short_lived_holder_is_acquired ... ok
+test settings_store::tests::managed_profile_wins_and_cannot_be_edited ... ok
+test settings_store::tests::a_crash_mid_write_leaves_the_previous_file ... ok
+test settings_store::tests::malformed_and_newer_files_are_reported_and_never_written ... ok
+test settings_store::tests::cards_inherit_global_until_they_override_and_removal_restores_it ... ok
+test settings_store::tests::input_keys_layer_per_action_and_never_reach_a_worker_profile ... ok
+test settings_store::tests::concurrent_writers_keep_each_others_entries ... ok
+test supervisor::tests::a_stalled_scan_does_not_block_reads_and_is_retried ... ok
+test artifacts::tests::capture_release_cycles_never_exhaust_the_catalog ... ok
+test settings_store::tests::input_preset_library_round_trip ... ok
+test supervisor::tests::concurrent_publishers_stay_within_the_artifact_quota ... ok
+test native_session::frame::tests::region_hashes_cover_only_their_rows_and_columns ... ok
+test native_session::tests::cached_hashes_follow_rewrites_of_the_same_length ... ok
+test policy::tests::snapshot_slots_queue_then_refuse_with_the_reason ... ok
+test failure::tests::tails_are_bounded_lossy_and_line_aligned ... ok
+test root_lock::tests::lock_held_for_longer_is_refused ... ok
+test supervisor::tests::a_second_host_refuses_a_held_root_without_touching_it ... ok
+test supervisor::tests::two_spellings_of_one_root_share_one_lock ... ok
+
+test result: ok. 110 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running unittests src/mock_native.rs (target/debug/deps/lotus_mock_native-3a7c5d253f69fa23)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/mock_worker.rs (target/debug/deps/lotus_mock_worker-bd32077ed2e2d50f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/card_clone.rs (target/debug/deps/card_clone-3754c3be1c163ffd)
+
+running 3 tests
+test pending_guest_fs_work_advances_a_running_primary_but_never_a_paused_one ... ok
+test uncoordinatable_cards_are_refused_precisely ... ok
+test copies_of_a_running_primary_are_instants_and_it_keeps_running ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+     Running tests/control_process.rs (target/debug/deps/control_process-a616391e1a33e28f)
+
+running 7 tests
+test unix_abort_terminates_descendants_and_releases_root_lock ... ok
+test handshake_query_clean_shutdown_and_second_launch ... ok
+test running_child_crash_transitions_to_crashed ... ok
+test four_private_connections_survive_a_sibling_failure ... ok
+test unix_clean_stop_reaps_worker_and_descendants ... ok
+test unix_kill_switch_ends_a_hung_worker_but_not_its_sibling ... ok
+test failed_handshakes_are_reaped_and_logs_retained ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running tests/investigations.rs (target/debug/deps/investigations-a6d29b146e0a66e9)
+
+running 2 tests
+test unknown_catalog_version_survives_attempted_write ... ok
+test references_follow_worker_identity_and_metadata_survives_restart ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/native_process.rs (target/debug/deps/native_process-57b44b19461b515d)
+
+running 5 tests
+test four_native_workers_survive_forced_sibling_failure ... ignored, requires explicitly supplied native executable and homebrew fixture
+test native_lifecycle_frames_input_and_safe_reads ... ignored, requires explicitly supplied native executable and homebrew fixture
+test shared_previews_match_capture_per_worker_and_epoch ... ignored, requires explicitly supplied native executable and homebrew fixture
+test supervisor_bounds_concurrent_sessions_and_retains_scoped_artifacts ... ignored, requires explicitly supplied native executable and homebrew fixture
+test supervisor_traffic_stays_inside_the_worker_request_window ... ignored, requires explicitly supplied native executable and homebrew fixture
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/settings_layers.rs (target/debug/deps/settings_layers-7336020ecc969f8b)
+
+running 6 tests
+test read_only_hosts_cannot_change_settings ... ok
+test host_profile_is_managed_and_unknown_cards_are_refused ... ok
+test rejected_live_update_keeps_saved_value_and_old_effective_value ... ok
+test debugger_defaults_fill_omitted_request_fields ... ok
+test input_layouts_layer_live_and_stay_out_of_workers ... ok
+test cards_inherit_global_and_secondaries_keep_their_snapshot ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/settings_registry.rs (target/debug/deps/settings_registry-3fbc5e61268d4f5d)
+
+running 3 tests
+test host_descriptor_defaults_match_host_config ... ok
+test supervisor_refuses_profiles_the_registry_rejects ... ok
+test debug_default_bounds_match_request_validation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/supervision.rs (target/debug/deps/supervision-a8f654777c03f2b0)
+
+running 24 tests
+test workspace_writes_from_mcp_need_control ... ok
+test an_existing_target_loads_and_runs_only_its_captured_epoch ... ok
+test reset_and_reload_release_recording_slots ... ok
+test requests_needing_unadvertised_features_are_refused ... ok
+test a_second_stop_of_one_session_is_refused_not_doubled ... ok
+test a_stale_load_after_an_mcp_replacement_cannot_pause_or_replace_its_console ... ok
+test a_removed_target_never_creates_a_fallback_worker ... ok
+test workspace_arranges_without_touching_workers ... ok
+test session_start_records_settings_drift ... ok
+test analog_input_is_per_session_and_refused_by_old_workers ... ok
+test stale_vulkan_headroom_blocks_explicit_launch_until_refresh ... ok
+test crashed_worker_releases_tool_budgets_before_unregistering ... ok
+test a_test_recording_keeps_inputs_marks_and_interventions ... ok
+test a_crashed_worker_reports_its_logged_cause ... ok
+test a_worker_control_error_is_typed_and_isolated ... ok
+test a_worker_gpu_error_is_typed_and_isolated ... ok
+test gpu_pressure_starts_preferred_vulkan_on_software_and_refuses_explicit ... ok
+test an_owner_change_during_a_stalled_input_is_delivered ... ok
+test reset_cancels_pending_input_and_stop_ends_tasks ... ok
+test concurrent_rewind_enables_respect_the_budget ... ok
+test a_manual_pause_is_never_resumed ... ok
+test back_to_back_commands_do_not_starve_supervision ... ok
+test input_to_one_worker_ignores_a_sibling_stall ... ok
+test a_stalled_worker_delays_only_itself ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.37s
+
+     Running tests/workspace_ab.rs (target/debug/deps/workspace_ab-fb6266285b7b28d2)
+
+running 1 test
+test old_and_new_workspaces_serialize_identically_for_one_operation_sequence ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_settings-6f17a59ad49c3312)
+
+running 10 tests
+test tests::apply_classes_match_the_worker_inventory ... ok
+test tests::values_are_checked_against_type_range_and_choices ... ok
+test tests::exclusions_cover_inert_locked_and_unused_renderer_settings ... ok
+test tests::citnlo_only_settings_are_unavailable_on_azahar_with_a_reason ... ok
+test tests::scopes_filter_host_and_desktop_settings_to_global ... ok
+test tests::every_inventory_setting_is_registered_once_and_classified ... ok
+test tests::input_bindings_are_validated_by_the_layout_parser ... ok
+test tests::drift_names_unknown_and_missing_keys ... ok
+test tests::schema_carries_the_same_coverage_the_settings_window_uses ... ok
+test tests::every_group_has_settings_and_schema_lists_them ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/lotus_trace-e517340a57522e0d)
+
+running 3 tests
+test tests::categories_round_trip_by_id ... ok
+test tests::overflow_drops_oldest_and_counts_loss ... ok
+test tests::events_are_sequenced_in_order ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+---
+EXIT: 0  DURATION: 75s

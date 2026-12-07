@@ -1,0 +1,39 @@
+host: Linux 7.3.6-300.fc45.x86_64 x86_64 GNU/Linux
+command: cargo check --locked -p lotus-desktop --target x86_64-pc-windows-gnu --lib --bins --no-default-features --features xinput
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: x86_64-unknown-linux-gnu
+release: 1.98.1
+LLVM version: 22.1.8
+---
+    Checking windows v0.62.2
+   Compiling winapi-x86_64-pc-windows-gnu v0.4.0
+   Compiling winapi v0.3.9
+    Checking lazy_static v1.5.1
+   Compiling gilrs v0.11.2
+   Compiling lotus-desktop v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/desktop)
+    Checking rusty-xinput v1.3.0
+    Checking gilrs-core v0.6.8
+    Checking lotus-input v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/input)
+    Checking lotus-settings v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/settings)
+    Checking lotus-session v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/session)
+    Checking lotus-runner v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/runner)
+    Checking lotus-gdb v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/gdb)
+    Checking lotus-mcp v0.1.4 (/home/terezi/workdir/nintendo-homebrew/lotus/crates/mcp)
+    Checking gpui v0.2.2 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+    Checking accesskit_windows v0.34.0
+    Checking silvestris-runtime v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking gpui_windows v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+    Checking silvestris-controls v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=6b720973027999bae402df23d469026f4cced988#6b720973)
+    Checking silvestris-windows v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking silvestris-views v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking silvestris-files v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking silvestris-tiling v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking silvestris-preferences v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Checking silvestris v0.2.1 (https://github.com/estyseesghosts/silvestris?rev=cb3fd8a558d7fddc5791085959fd9d2a96ab65a0#cb3fd8a5)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 37.60s
+---
+EXIT: 0  DURATION: 38s
