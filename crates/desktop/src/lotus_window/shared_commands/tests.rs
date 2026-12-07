@@ -303,14 +303,13 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
     });
 }
 
-/// View entries and the suggested chords share the application registry,
-/// the chord's framework change is persisted through the completion path,
-/// and the boundary directions disable.
-#[test]
-fn view_menu_and_chords_share_the_application_scale_commands() {
-    use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
-
-    let mut app = TestAppContext::single();
+/// View-scale fixture (G3): preview window plus the application registry.
+fn open_view_scale() -> (
+    gpui::Entity<LotusWindow>,
+    &'static mut VisualTestContext,
+    gpui::Entity<silvestris::command::CommandRegistry>,
+) {
+    let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
     app.update(|cx| cx.set_reduce_motion(true));
     app.update(|cx| {
         silvestris::test_support::initialize(
@@ -321,7 +320,54 @@ fn view_menu_and_chords_share_the_application_scale_commands() {
     let (view, cx) = app.add_window_view(test_preview);
     cx.simulate_resize(gpui::size(px(1280.), px(880.)));
     draw(cx);
+    let registry = cx
+        .update(|_, cx| silvestris::command::application_registry(cx))
+        .expect("application registry");
+    (view, cx, registry)
+}
 
+fn set_scale_percent(
+    registry: &gpui::Entity<silvestris::command::CommandRegistry>,
+    cx: &mut VisualTestContext,
+    ui_axis: bool,
+    percent: silvestris::core::scale_preferences::ScalePercent,
+) {
+    use silvestris::core::scale_preferences::ScalePreferences;
+    cx.update(|_, cx| {
+        let prefs = ScalePreferences::default();
+        let prefs = if ui_axis {
+            prefs.with_ui_percent(percent)
+        } else {
+            prefs.with_font_percent(percent)
+        };
+        silvestris::scaling::set_preferences(prefs, cx);
+        // An external runtime change refreshes descriptors here.
+        silvestris::scale_commands::refresh(registry, cx);
+    });
+    draw(cx);
+}
+
+fn scale_enabled(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &mut VisualTestContext,
+    id: &CommandId,
+) -> bool {
+    cx.update(|_, cx| {
+        view.read(cx)
+            .shared_commands
+            .registry
+            .read(cx)
+            .descriptors()
+            .get(id)
+            .expect("scale descriptor")
+            .enabled
+    })
+}
+
+/// View entries and the suggested chords share the application registry.
+#[test]
+fn view_menu_lists_every_scale_command() {
+    let (view, cx, registry) = open_view_scale();
     let menus = cx.update(|_, cx| view.read(cx).command_menus());
     let view_menu = menus
         .iter()
@@ -335,18 +381,24 @@ fn view_menu_and_chords_share_the_application_scale_commands() {
             "View is missing {id}"
         );
     }
-    let registry = cx
-        .update(|_, cx| silvestris::command::application_registry(cx))
-        .expect("application registry");
     let increase = CommandId::new(silvestris::scale_commands::UI_INCREASE);
-    assert!(cx.update(|_, cx| registry.read(cx).descriptors().get(&increase).is_some()));
+    assert!(
+        cx.update(|_, cx| registry.read(cx).descriptors().get(&increase).is_some()),
+        "application registry has the UI increase descriptor"
+    );
+}
 
+#[test]
+fn scale_chord_persists_through_registry_completion() {
+    use silvestris::core::scale_preferences::ScalePercent;
+    let (view, cx, _registry) = open_view_scale();
     cx.simulate_keystrokes("ctrl-=");
     draw(cx);
     cx.update(|_, cx| {
         assert_eq!(
             silvestris::scaling::preferences(cx).ui_percent(),
-            ScalePercent::try_from(110).unwrap()
+            ScalePercent::try_from(110).unwrap(),
+            "ctrl-= raises the UI scale to 110%"
         );
         assert_eq!(
             view.read(cx).preferences.read(cx).ui().scale.ui_percent(),
@@ -354,82 +406,81 @@ fn view_menu_and_chords_share_the_application_scale_commands() {
             "the registry completion path persists the chord"
         );
     });
+}
 
-    cx.update(|_, cx| {
-        silvestris::scaling::set_preferences(
-            ScalePreferences::default().with_ui_percent(ScalePercent::MAX),
-            cx,
-        );
-        // Settings refreshes descriptors itself; an external runtime
-        // change does the same here.
-        silvestris::scale_commands::refresh(&registry, cx);
-    });
-    draw(cx);
-    cx.update(|_, cx| {
-        let registry = view.read(cx).shared_commands.registry.read(cx);
-        assert!(!registry.descriptors().get(&increase).unwrap().enabled);
-        let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
-        assert!(registry.descriptors().get(&decrease).unwrap().enabled);
-    });
+#[test]
+fn ui_scale_boundaries_disable_the_matching_direction() {
+    use silvestris::core::scale_preferences::ScalePercent;
+    let (view, cx, registry) = open_view_scale();
+    let increase = CommandId::new(silvestris::scale_commands::UI_INCREASE);
+    let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
+    set_scale_percent(&registry, cx, true, ScalePercent::MAX);
+    assert!(
+        !scale_enabled(&view, cx, &increase),
+        "UI increase disabled at MAX"
+    );
+    assert!(
+        scale_enabled(&view, cx, &decrease),
+        "UI decrease enabled at MAX"
+    );
+    set_scale_percent(&registry, cx, true, ScalePercent::MIN);
+    assert!(
+        scale_enabled(&view, cx, &increase),
+        "UI increase enabled at MIN"
+    );
+    assert!(
+        !scale_enabled(&view, cx, &decrease),
+        "UI decrease disabled at MIN"
+    );
+}
 
-    cx.update(|_, cx| {
-        silvestris::scaling::set_preferences(
-            ScalePreferences::default().with_ui_percent(ScalePercent::MIN),
-            cx,
-        );
-        silvestris::scale_commands::refresh(&registry, cx);
-    });
-    draw(cx);
-    cx.update(|_, cx| {
-        let registry = view.read(cx).shared_commands.registry.read(cx);
-        assert!(registry.descriptors().get(&increase).unwrap().enabled);
-        let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
-        assert!(!registry.descriptors().get(&decrease).unwrap().enabled);
-    });
-
+#[test]
+fn font_scale_boundaries_disable_the_matching_direction() {
+    use silvestris::core::scale_preferences::ScalePercent;
+    let (view, cx, registry) = open_view_scale();
     let font_increase = CommandId::new(silvestris::scale_commands::FONT_INCREASE);
     let font_decrease = CommandId::new(silvestris::scale_commands::FONT_DECREASE);
-    cx.update(|_, cx| {
-        silvestris::scaling::set_preferences(
-            ScalePreferences::default().with_font_percent(ScalePercent::MAX),
-            cx,
-        );
-        silvestris::scale_commands::refresh(&registry, cx);
-    });
-    draw(cx);
-    cx.update(|_, cx| {
-        let registry = view.read(cx).shared_commands.registry.read(cx);
-        assert!(!registry.descriptors().get(&font_increase).unwrap().enabled);
-        assert!(registry.descriptors().get(&font_decrease).unwrap().enabled);
-    });
-    cx.update(|_, cx| {
-        silvestris::scaling::set_preferences(
-            ScalePreferences::default().with_font_percent(ScalePercent::MIN),
-            cx,
-        );
-        silvestris::scale_commands::refresh(&registry, cx);
-    });
-    draw(cx);
-    cx.update(|_, cx| {
-        let registry = view.read(cx).shared_commands.registry.read(cx);
-        assert!(registry.descriptors().get(&font_increase).unwrap().enabled);
-        assert!(!registry.descriptors().get(&font_decrease).unwrap().enabled);
-    });
+    set_scale_percent(&registry, cx, false, ScalePercent::MAX);
+    assert!(
+        !scale_enabled(&view, cx, &font_increase),
+        "font increase disabled at MAX"
+    );
+    assert!(
+        scale_enabled(&view, cx, &font_decrease),
+        "font decrease enabled at MAX"
+    );
+    set_scale_percent(&registry, cx, false, ScalePercent::MIN);
+    assert!(
+        scale_enabled(&view, cx, &font_increase),
+        "font increase enabled at MIN"
+    );
+    assert!(
+        !scale_enabled(&view, cx, &font_decrease),
+        "font decrease disabled at MIN"
+    );
+}
 
-    // View's Reset All returns both axes to the baseline and persists the
-    // same value through the registry completion path.
+/// Reset All returns both axes to the baseline and persists it.
+#[test]
+fn reset_all_restores_baseline_and_persists() {
+    use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+    let (view, cx, registry) = open_view_scale();
+    set_scale_percent(&registry, cx, true, ScalePercent::MAX);
+    set_scale_percent(&registry, cx, false, ScalePercent::MAX);
     cx.update(|window, cx| {
         let reset = CommandId::new(silvestris::scale_commands::RESET_ALL);
         assert_eq!(
             silvestris::command::dispatch(&registry, None, &reset, window, cx),
-            Invocation::Dispatched
+            Invocation::Dispatched,
+            "Reset All dispatches through the registry"
         );
     });
     draw(cx);
     cx.update(|_, cx| {
         assert_eq!(
             silvestris::scaling::preferences(cx),
-            ScalePreferences::default()
+            ScalePreferences::default(),
+            "Reset All returns the runtime scale to baseline"
         );
         assert_eq!(
             view.read(cx).preferences.read(cx).ui().scale,
@@ -438,7 +489,6 @@ fn view_menu_and_chords_share_the_application_scale_commands() {
         );
     });
 }
-
 /// A scale edit in the focused window re-renders an already-open inactive
 /// window at the new size; the inactive window does not write its own copy.
 #[test]

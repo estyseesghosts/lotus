@@ -250,7 +250,6 @@
 "S03 crates/desktop/src/lotus_window/kernel_panel.rs LotusWindow::render_thread_details" = 199
 "S03 crates/desktop/src/lotus_window/memory_panel.rs LotusWindow::render_memory_panel" = 236
 "S03 crates/desktop/src/lotus_window/memory_search.rs LotusWindow::render_memory_search" = 258
-"S03 crates/desktop/src/lotus_window/shared_commands/tests.rs view_menu_and_chords_share_the_application_scale_commands" = 129
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 101
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
 "S03 crates/desktop/src/lotus_window/snapshots_panel.rs LotusWindow::render_snapshots_panel" = 262
@@ -803,7 +802,6 @@
 "clippy::too_many_lines crates/desktop/src/lotus_window/kernel_panel.rs" = 6
 "clippy::too_many_lines crates/desktop/src/lotus_window/memory_panel.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/memory_search.rs" = 2
-"clippy::too_many_lines crates/desktop/src/lotus_window/shared_commands/tests.rs" = 1
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_navigation.rs" = 1
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_shell.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_toolbar.rs" = 4
