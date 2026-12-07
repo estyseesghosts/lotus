@@ -568,7 +568,6 @@ impl ConsoleView {
                                 crate::workspace_bridge::GestureKind::Header,
                                 cx,
                             );
-                            parent.focus_console(&view.session, cx);
                         });
                     }
                     window.focus(&view.focus, cx);

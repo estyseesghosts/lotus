@@ -1040,13 +1040,6 @@ impl LotusWindow {
         });
     }
 
-    /// A console click already focuses its view inside the widget; the model's
-    /// `Select` becomes the public `FocusViewport` through the bridge. Sending
-    /// a second focus operation here would race that proposal.
-    pub(super) fn focus_console(&mut self, _session: &str, cx: &mut Context<Self>) {
-        cx.notify();
-    }
-
     /// Choose the orientation drawn for a public `Auto` axis from the workspace
     /// bounds the framework actually laid out. The public snapshot keeps
     /// `Auto`; this only changes the projection.
@@ -3590,7 +3583,8 @@ mod tests {
     #[test]
     fn clicking_a_console_header_focuses_it() {
         use gpui::{px, size, TestAppContext};
-        use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+        use lotus_session::supervisor::SessionInfo;
+        use lotus_session::telemetry::Telemetry;
 
         let mut app = TestAppContext::single();
         app.update(|cx| {

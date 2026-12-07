@@ -243,7 +243,7 @@
 "S03 crates/desktop/src/lotus_window/command_palette.rs LotusWindow::render_palette_arguments" = 129
 "S03 crates/desktop/src/lotus_window/command_palette.rs exercise_guest_tools" = 137
 "S03 crates/desktop/src/lotus_window/command_palette.rs mounted_palette_filters_forms_and_isolates_guest_epochs" = 164
-"S03 crates/desktop/src/lotus_window/console.rs ConsoleView::header" = 156
+"S03 crates/desktop/src/lotus_window/console.rs ConsoleView::header" = 155
 "S03 crates/desktop/src/lotus_window/console.rs ConsoleView::tile" = 165
 "S03 crates/desktop/src/lotus_window/cpu_panel.rs LotusWindow::render_cpu_controls" = 214
 "S03 crates/desktop/src/lotus_window/cpu_panel.rs LotusWindow::render_cpu_form" = 116
@@ -353,14 +353,14 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 21
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 66
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 189
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 188
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 20
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 56
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 3240
-"S05 crates/desktop/src/lotus_window/console.rs production-lines" = 859
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 3233
+"S05 crates/desktop/src/lotus_window/console.rs production-lines" = 858
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -973,7 +973,7 @@
 "dead_code crates/session/src/policy.rs" = 2
 "elided_lifetimes_in_paths crates/desktop/src/command_glyph.rs" = 1
 "elided_lifetimes_in_paths crates/desktop/src/desktop_preferences.rs" = 14
-"elided_lifetimes_in_paths crates/desktop/src/lotus_window.rs" = 91
+"elided_lifetimes_in_paths crates/desktop/src/lotus_window.rs" = 89
 "elided_lifetimes_in_paths crates/desktop/src/lotus_window/breakpoints.rs" = 16
 "elided_lifetimes_in_paths crates/desktop/src/lotus_window/builds_panel.rs" = 4
 "elided_lifetimes_in_paths crates/desktop/src/lotus_window/command_palette.rs" = 18
