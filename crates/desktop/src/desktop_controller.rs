@@ -478,6 +478,8 @@ struct Loops {
     shutdown_complete: Arc<AtomicBool>,
     /// Activation requests from the transport, published in `Update`.
     activation: Arc<AtomicU64>,
+    /// Ends the serve loop in the shutdown sequence (E2 step 2.2).
+    serve_shutdown: crate::shared_host::serve::ShutdownSignal,
     pending: Arc<AtomicUsize>,
     /// The selected session, for the preview, inspector and audio tasks.
     selected: Arc<tokio::sync::watch::Sender<String>>,
@@ -537,9 +539,17 @@ impl Loops {
                     )
                 });
             let activation = self.activation.clone();
+            let serve_shutdown = self.serve_shutdown.clone();
             serve_tasks.push(tokio::spawn(async move {
                 if let Err(error) = endpoint
-                    .serve(listener, server, served_policy, activation)
+                    .serve(
+                        listener,
+                        server,
+                        served_policy,
+                        activation,
+                        serve_shutdown,
+                        &published,
+                    )
                     .await
                 {
                     let mut update = lock(&published);
@@ -755,9 +765,14 @@ impl Loops {
                 error: error.to_string(),
             });
         }
-        // Stop accepting clients: abort the serve loops (listeners drop).
+        // Stop accepting clients: signal the serve loop to end cleanly
+        // (E4), then await it briefly (abort is the fallback if stuck,
+        // applied by the timeout dropping the handle future).
+        self.serve_shutdown.shutdown();
         for task in serve_tasks {
-            task.abort();
+            match tokio::time::timeout(Duration::from_secs(5), task).await {
+                Ok(_) | Err(_) => {}
+            }
         }
         for (_, cancellation) in lock(&self.active_debug).values() {
             cancellation.cancel();

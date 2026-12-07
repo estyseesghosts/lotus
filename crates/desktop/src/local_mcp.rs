@@ -39,8 +39,6 @@ use windows::Win32::{
 use crate::shared_host::handshake::{HandshakeError, HostOutcome, Intent};
 use crate::shared_host::{self, RequestPolicy};
 
-const MAX_CLIENTS: usize = 64;
-
 pub struct Endpoint {
     root: PathBuf,
     name: String,
@@ -156,14 +154,16 @@ impl Endpoint {
             loop {
                 let mut stream = self.connect_ready().await?;
                 match shared_host::handshake::client_bridge(&mut stream, &policy, &root).await {
-                    Ok((mut read, mut write)) => {
-                        let mut input = tokio::io::stdin();
-                        let mut output = tokio::io::stdout();
-                        tokio::select! {
-                            result = tokio::io::copy(&mut input, &mut write) => result?,
-                            result = tokio::io::copy(&mut read, &mut output) => result?,
-                        };
-                        return Ok(());
+                    Ok((read, write)) => {
+                        // No true half-close on named pipes: after stdin
+                        // EOF keep draining until the server closes or
+                        // the drain limit passes (E4 trap; K2 verifies).
+                        return shared_host::bridge::pipe_stdio(
+                            read,
+                            write,
+                            shared_host::bridge::HalfClose::KeepOpen,
+                        )
+                        .await;
                     }
                     Err(HandshakeError::Restarted) if !retried => {
                         // The host restarted between the state read and the
@@ -212,75 +212,94 @@ impl Endpoint {
         }
     }
 
-    pub(crate) fn listen(&self, first: bool) -> io::Result<NamedPipeServer> {
-        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", self.logon_sid)
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: SDDL is terminated and the returned descriptor is valid until freed with
-        // LocalFree after CreateNamedPipe copies it.
-        unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                PCWSTR(sddl.as_ptr()),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                None,
-            )?;
-            let mut attributes = SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: descriptor.0,
-                bInheritHandle: false.into(),
-            };
-            let result = ServerOptions::new()
-                .first_pipe_instance(first)
-                .reject_remote_clients(true)
-                .create_with_security_attributes_raw(
-                    &self.name,
-                    (&mut attributes as *mut SECURITY_ATTRIBUTES).cast(),
-                );
-            LocalFree(Some(HLOCAL(descriptor.0)));
-            result
-        }
+    pub(crate) fn listen(&self, instance: PipeInstance) -> io::Result<NamedPipeServer> {
+        listen_pipe(&self.name, &self.logon_sid, instance)
     }
 
     pub(crate) async fn serve(
         self,
-        mut listener: NamedPipeServer,
+        listener: NamedPipeServer,
         server: lotus_mcp::LotusServer,
         policy: RequestPolicy,
         activation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        shutdown: shared_host::serve::ShutdownSignal,
+        published: &std::sync::Arc<std::sync::Mutex<crate::desktop_controller::Update>>,
     ) -> io::Result<()> {
-        let mut clients = tokio::task::JoinSet::new();
-        loop {
-            while clients.len() >= MAX_CLIENTS {
-                clients.join_next().await;
-            }
-            listener.connect().await?;
-            // Keep an available instance named while another client connects.
-            let next = self.listen(false)?;
-            let mut connection = std::mem::replace(&mut listener, next);
-            // Handshake before any MCP byte moves (E3).
-            match shared_host::handshake::host_handshake(
-                &mut connection,
-                &policy,
-                &self.root,
-                &activation,
-            )
-            .await
-            {
-                Ok(HostOutcome::Bridge) => {
-                    let server = server.for_connection();
-                    clients.spawn(async move {
-                        if let Ok(service) = server.serve(connection).await {
-                            let _ = service.waiting().await;
-                        }
-                    });
-                }
-                Ok(HostOutcome::Done) | Err(_) => continue,
-            }
-            while clients.try_join_next().is_some() {}
-        }
+        shared_host::serve::serve_connections(
+            PipeListener {
+                current: listener,
+                name: self.name.clone(),
+                logon_sid: self.logon_sid.clone(),
+            },
+            &server,
+            &policy,
+            &self.root,
+            &activation,
+            &shutdown,
+            published,
+        )
+        .await
+    }
+}
+
+/// Which named-pipe instance to create (E4.5): the first instance only
+/// the host that claimed the root may create; additional instances keep
+/// the name available while a connected client is being served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PipeInstance {
+    First,
+    Additional,
+}
+
+fn listen_pipe(name: &str, logon_sid: &str, instance: PipeInstance) -> io::Result<NamedPipeServer> {
+    let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", logon_sid)
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: SDDL is terminated and the returned descriptor is valid until freed with
+    // LocalFree after CreateNamedPipe copies it.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(sddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            None,
+        )?;
+        let mut attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        let result = ServerOptions::new()
+            .first_pipe_instance(instance == PipeInstance::First)
+            .reject_remote_clients(true)
+            .create_with_security_attributes_raw(
+                name,
+                (&mut attributes as *mut SECURITY_ATTRIBUTES).cast(),
+            );
+        LocalFree(Some(HLOCAL(descriptor.0)));
+        result
+    }
+}
+
+/// `LocalListener` over the named-pipe server. `accept` connects the
+/// current instance and creates the next one *before* handing the
+/// connected instance out — otherwise a second client sees
+/// ERROR_PIPE_BUSY (E4 regression trap).
+struct PipeListener {
+    current: NamedPipeServer,
+    name: String,
+    logon_sid: String,
+}
+
+impl shared_host::serve::LocalListener for PipeListener {
+    type Stream = NamedPipeServer;
+
+    async fn accept(&mut self) -> io::Result<Self::Stream> {
+        self.current.connect().await?;
+        let next = listen_pipe(&self.name, &self.logon_sid, PipeInstance::Additional)?;
+        Ok(std::mem::replace(&mut self.current, next))
     }
 }
 

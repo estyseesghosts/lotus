@@ -1954,6 +1954,12 @@ impl Supervisor {
         outcomes
     }
 
+    /// Whether this host currently holds the storage-root lock.
+    #[must_use]
+    pub fn owns_root(&self) -> bool {
+        lock(&self.ownership).is_some()
+    }
+
     /// Take the storage-root lock out of this host and return it; the caller
     /// drops it to release the root. Call after `close` and after any
     /// cleanup that relies on owning the root (for example clearing

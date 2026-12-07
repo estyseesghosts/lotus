@@ -375,6 +375,7 @@ where
                 write_incompatible(&mut write_half, &detail).await?;
                 Err(HandshakeError::Incompatible(detail))
             } else {
+                write_ok(&mut write_half).await?;
                 Ok(HostOutcome::Bridge)
             }
         }

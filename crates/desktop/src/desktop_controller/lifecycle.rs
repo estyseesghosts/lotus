@@ -56,7 +56,12 @@ impl DesktopController {
         let local = match endpoint {
             Some(endpoint) => {
                 let _runtime = runtime.enter();
-                let listener = endpoint.listen(true)?;
+                // A stale socket/pipe may only be cleared under the root lock.
+                debug_assert!(host.owns_root(), "listen requires the claimed root");
+                #[cfg(windows)]
+                let listener = endpoint.listen(crate::local_mcp::PipeInstance::First)?;
+                #[cfg(unix)]
+                let listener = endpoint.listen()?;
                 Some((endpoint, listener))
             }
             None => None,
@@ -89,6 +94,7 @@ impl DesktopController {
         let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         let shutdown_complete = Arc::new(AtomicBool::new(false));
+        let serve_shutdown = crate::shared_host::serve::ShutdownSignal::new();
         let activation = Arc::new(AtomicU64::new(0));
         let handle = runtime.handle().clone();
         let context = Loops {
@@ -108,6 +114,7 @@ impl DesktopController {
             shutdown_report: Arc::new(Mutex::new(Some(shutdown_tx))),
             shutdown_complete: shutdown_complete.clone(),
             activation: activation.clone(),
+            serve_shutdown,
             pending: Arc::new(AtomicUsize::new(0)),
             selected: Arc::new(tokio::sync::watch::channel(String::new()).0),
             reveal: Arc::new(AtomicBool::new(false)),

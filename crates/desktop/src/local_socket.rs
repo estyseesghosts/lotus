@@ -15,15 +15,11 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use lotus_session::supervisor::HostConfig;
-use rmcp::ServiceExt;
 use sha2::{Digest, Sha256};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::shared_host::handshake::{HandshakeError, HostOutcome, Intent};
+use crate::shared_host::handshake::{HandshakeError, Intent};
 use crate::shared_host::{self, RequestPolicy};
-
-/// Matches the Windows transport's bound on concurrent bridges.
-const MAX_CLIENTS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct Endpoint {
@@ -57,13 +53,12 @@ impl Endpoint {
         &self.root
     }
 
-    #[must_use]
-    pub fn socket_path(&self) -> PathBuf {
-        runtime_directory().join(format!(
+    pub fn socket_path(&self) -> io::Result<PathBuf> {
+        Ok(runtime_directory()?.join(format!(
             "{}-{}.sock",
             self.name,
             shared_host::effective_uid()
-        ))
+        )))
     }
 
     /// Whether a live host currently accepts on this endpoint and answers
@@ -80,7 +75,7 @@ impl Endpoint {
         };
         runtime
             .block_on(async {
-                let mut stream = UnixStream::connect(self.socket_path()).await.ok()?;
+                let mut stream = UnixStream::connect(self.socket_path().ok()?).await.ok()?;
                 shared_host::handshake::client_exchange(&mut stream, &Intent::Probe)
                     .await
                     .ok()
@@ -102,22 +97,12 @@ impl Endpoint {
     }
 
     /// Bind the per-user socket. A stale path may only be removed by a process that owns
-    /// the root, because the ownership lock proves no live host can be using it.
-    pub fn listen(&self, first: bool) -> io::Result<UnixListener> {
-        let path = self.socket_path();
-        if first {
-            let _ = fs::remove_file(&path);
-        }
-        let listener = match UnixListener::bind(&path) {
-            Ok(listener) if first => listener,
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!("{} is already bound by another host", path.display()),
-                ))
-            }
-            Err(error) => return Err(error),
-        };
+    /// the root, because the ownership lock proves no live host can be using it; callers
+    /// must hold the root (the controller asserts `owns_root` at its listen site).
+    pub fn listen(&self) -> io::Result<UnixListener> {
+        let path = self.socket_path()?;
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         Ok(listener)
     }
@@ -131,42 +116,19 @@ impl Endpoint {
         server: lotus_mcp::LotusServer,
         policy: RequestPolicy,
         activation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        shutdown: shared_host::serve::ShutdownSignal,
+        published: &std::sync::Arc<std::sync::Mutex<crate::desktop_controller::Update>>,
     ) -> io::Result<()> {
-        let mut clients = tokio::task::JoinSet::new();
-        loop {
-            while clients.len() >= MAX_CLIENTS {
-                clients.join_next().await;
-            }
-            let (mut stream, _) = listener.accept().await?;
-            // The directory and mode already restrict access; refuse a peer the kernel
-            // reports as another user rather than trusting the path alone.
-            let uid = shared_host::effective_uid();
-            if stream
-                .peer_cred()
-                .is_ok_and(|credentials| credentials.uid() != uid)
-            {
-                continue;
-            }
-            match shared_host::handshake::host_handshake(
-                &mut stream,
-                &policy,
-                &self.root,
-                &activation,
-            )
-            .await
-            {
-                Ok(HostOutcome::Bridge) => {
-                    let server = server.for_connection();
-                    clients.spawn(async move {
-                        if let Ok(service) = server.serve(stream).await {
-                            let _ = service.waiting().await;
-                        }
-                    });
-                }
-                Ok(HostOutcome::Done) | Err(_) => continue,
-            }
-            while clients.try_join_next().is_some() {}
-        }
+        shared_host::serve::serve_connections(
+            UnixListenerAdapter { listener },
+            &server,
+            &policy,
+            &self.root,
+            &activation,
+            &shutdown,
+            published,
+        )
+        .await
     }
 
     /// Bridge stdin/stdout to the shared host, starting a detached host when needed.
@@ -197,14 +159,13 @@ impl Endpoint {
             loop {
                 let mut stream = self.connect().await?;
                 match shared_host::handshake::client_bridge(&mut stream, &policy, &root).await {
-                    Ok((mut read, mut write)) => {
-                        let mut input = tokio::io::stdin();
-                        let mut output = tokio::io::stdout();
-                        tokio::select! {
-                            result = tokio::io::copy(&mut input, &mut write) => result?,
-                            result = tokio::io::copy(&mut read, &mut output) => result?,
-                        };
-                        return Ok(());
+                    Ok((read, write)) => {
+                        return shared_host::bridge::pipe_stdio(
+                            read,
+                            write,
+                            shared_host::bridge::HalfClose::ShutdownWrite,
+                        )
+                        .await;
                     }
                     Err(HandshakeError::Restarted) if !retried => {
                         // The host restarted between the state read and the
@@ -237,7 +198,7 @@ impl Endpoint {
     async fn connect(&self) -> io::Result<UnixStream> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            match UnixStream::connect(self.socket_path()).await {
+            match UnixStream::connect(self.socket_path()?).await {
                 Ok(stream) => return Ok(stream),
                 Err(error)
                     if matches!(
@@ -250,6 +211,27 @@ impl Endpoint {
                 Err(error) => return Err(error),
             }
         }
+    }
+}
+
+/// `LocalListener` over the Unix listener, with the fail-closed peer
+/// check (E4.3): credentials that cannot be read refuse the peer.
+struct UnixListenerAdapter {
+    listener: UnixListener,
+}
+
+impl shared_host::serve::LocalListener for UnixListenerAdapter {
+    type Stream = UnixStream;
+
+    async fn accept(&mut self) -> io::Result<Self::Stream> {
+        Ok(self.listener.accept().await?.0)
+    }
+
+    fn authorize_peer(&self, stream: &Self::Stream) -> Result<(), shared_host::serve::PeerRefusal> {
+        shared_host::serve::authorize_peer(
+            &stream.peer_cred().map(|credentials| credentials.uid()),
+            shared_host::effective_uid(),
+        )
     }
 }
 
@@ -266,34 +248,43 @@ fn spawn_host(executable: &Path, arguments: &[OsString], log: &Path) -> io::Resu
         .spawn()
 }
 
-/// Private per-user runtime directory for sockets.
-fn runtime_directory() -> PathBuf {
+/// Private per-user runtime directory for sockets. Refusals name the
+/// variable (or its absence), the fallback path, and which check failed
+/// (owner uid or mode) — never a silently unusable placeholder (E4.6).
+fn runtime_directory() -> io::Result<PathBuf> {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
         let dir = PathBuf::from(dir);
-        if owned_private(&dir) {
-            return dir;
+        if let Some(reason) = private_failure(&dir) {
+            return Err(io::Error::other(format!(
+                "XDG_RUNTIME_DIR {} is not usable: {reason}",
+                dir.display()
+            )));
         }
+        return Ok(dir);
     }
     let fallback = std::env::temp_dir().join(format!("lotus-{}", shared_host::effective_uid()));
     let _ = fs::create_dir_all(&fallback);
     let _ = fs::set_permissions(&fallback, fs::Permissions::from_mode(0o700));
-    match fs::symlink_metadata(&fallback) {
-        Ok(metadata)
-            if metadata.is_dir()
-                && metadata.uid() == shared_host::effective_uid()
-                && metadata.mode() & 0o077 == 0 =>
-        {
-            fallback
-        }
-        // Refuse to place a socket in a directory another user could reach.
-        _ => PathBuf::from("/nonexistent-lotus-runtime"),
+    match private_failure(&fallback) {
+        None => Ok(fallback),
+        Some(reason) => Err(io::Error::other(format!(
+            "XDG_RUNTIME_DIR is not set and the fallback {} failed its check: {reason}",
+            fallback.display()
+        ))),
     }
 }
 
-fn owned_private(dir: &Path) -> bool {
-    fs::symlink_metadata(dir).is_ok_and(|metadata| {
-        metadata.is_dir()
-            && metadata.uid() == shared_host::effective_uid()
-            && metadata.mode() & 0o077 == 0
-    })
+/// Why a directory is not a private per-user runtime dir, if it is not.
+fn private_failure(dir: &Path) -> Option<&'static str> {
+    let metadata = fs::symlink_metadata(dir).ok()?;
+    if !metadata.is_dir() {
+        return Some("it is not a directory");
+    }
+    if metadata.uid() != shared_host::effective_uid() {
+        return Some("it is owned by another user (owner uid check failed)");
+    }
+    if metadata.mode() & 0o077 != 0 {
+        return Some("its mode is not 0700 (mode check failed)");
+    }
+    None
 }

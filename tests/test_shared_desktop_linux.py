@@ -201,6 +201,21 @@ def main():
             stdio.kill()
             stdio.wait(timeout=10)
 
+        # Drain (E4): a bridge whose stdin closes right after initialize
+        # still prints the reply before exiting.
+        bridge = subprocess.Popen([desktop, "--mcp", config], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        request = ('{"jsonrpc":"2.0","id":99,"method":"initialize","params":'
+                   '{"protocolVersion":"2025-03-26","capabilities":{},'
+                   '"clientInfo":{"name":"drain","version":"1"}}}\n')
+        try:
+            out, err = bridge.communicate(request, timeout=30)
+        finally:
+            if bridge.poll() is None:
+                bridge.kill()
+        assert bridge.returncode == 0, err
+        assert '"id":99' in out or '"id": 99' in out, out
+
         for client in live:
             client.close()
         print("Linux shared desktop acceptance passed", flush=True)
