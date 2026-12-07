@@ -4968,4 +4968,53 @@ mod tests {
         let error = cx.update(|_, cx| view.read(cx).error.clone());
         assert_eq!(error, "detached wake marker", "poll applied the update");
     }
+
+    /// G1: `set_focused_screens` has no test-only branch. On the detached
+    /// controller it sends `Workspace(SetScreenLayout)` for the focused
+    /// viewport, exactly like production; nothing mutates locally.
+    #[test]
+    fn set_focused_screens_sends_set_screen_layout_through_detached_controller() {
+        use crate::desktop_controller::ControllerHandle;
+        use gpui::{px, size, TestAppContext};
+        use lotus_session::workspace::{Operation, ScreenLayout as WorkspaceScreens, Viewport};
+
+        let (handle, detached) = ControllerHandle::detached();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(move |window, cx| {
+            let mut view = test_preview_detached(window, cx).0;
+            view.controller = Some(handle.clone());
+            view
+        });
+        cx.update(|_, cx| seed_one_session(&view, cx));
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        cx.run_until_parked();
+        // The seed leaves one session in a single workspace; the focused
+        // viewport resolved by the window must be First.
+        let focused = cx.update(|_, cx| view.read(cx).workspace.focused_viewport);
+        assert_eq!(focused, Viewport::First, "seeded workspace focuses First");
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.set_focused_screens(ScreenLayout::SideBySide);
+            })
+        });
+        let commands = detached.commands();
+        assert!(
+            commands.iter().any(|command| matches!(
+                command,
+                crate::desktop_controller::Command::Workspace(
+                    Operation::SetScreenLayout {
+                        viewport: Viewport::First,
+                        screens: WorkspaceScreens::SideBySide,
+                    }
+                )
+            )),
+            "set_focused_screens must send Workspace(SetScreenLayout) to the controller: {commands:?}"
+        );
+    }
 }
