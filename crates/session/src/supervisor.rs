@@ -2373,10 +2373,7 @@ struct AssetIndex {
     dirty: AtomicU64,
     wake: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// Runs once at the start of the next worker scan, then forgotten.
-    /// Production never sets this; stalled-scan tests install a hook that
-    /// blocks the worker so they can observe reads and approvals landing
-    /// while a scan is in flight (G1: no cfg(test) in production bodies).
+    /// One-shot worker hook; production never sets it (see test impl).
     hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -2388,21 +2385,6 @@ impl AssetIndex {
             wake: Mutex::new(None),
             worker: Mutex::new(None),
             hook: Mutex::new(None),
-        }
-    }
-
-    /// Install the one-shot scan hook. Test-only in practice: production
-    /// hosts never call this, so every production scan runs hook-free
-    /// through the same code path the tests exercise.
-    fn set_scan_hook(&self, hook: Box<dyn FnOnce() + Send>) {
-        *lock(&self.hook) = Some(hook);
-    }
-
-    /// Take and run the pending scan hook, if any. Called by the refresh
-    /// worker only; synchronous rescans never consume it.
-    fn run_scan_hook(&self) {
-        if let Some(hook) = lock(&self.hook).take() {
-            hook();
         }
     }
 
@@ -2445,7 +2427,7 @@ impl AssetIndex {
                 {
                     let Some(host) = host.upgrade() else { break };
                     let generation = host.asset_index.dirty.load(Ordering::Acquire);
-                    host.asset_index.run_scan_hook();
+                    lock(&host.asset_index.hook).take().map(|hook| hook());
                     let snapshot = scan_assets(&host.config, &host.catalog, &host.builds);
                     host.asset_index.publish_if_current(snapshot, generation);
                 }
@@ -2463,11 +2445,19 @@ impl Drop for AssetIndex {
     }
 }
 
-/// Serializes the scan-hook tests: each installs a hook on its own host's
-/// `AssetIndex`, but the tests share the process, so they must never run
-/// concurrently and confuse each other's timing assertions.
+/// Serializes the scan-hook tests, which share the process.
 #[cfg(test)]
 static SCAN_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Test-only hook installer. The hook field and its worker-side take are
+/// production code; only this setter is test-only, so production scans
+/// run through the identical path with no hook installed.
+#[cfg(test)]
+impl AssetIndex {
+    fn set_scan_hook(&self, hook: Box<dyn FnOnce() + Send>) {
+        *lock(&self.hook) = Some(hook);
+    }
+}
 
 fn scan_assets(
     config: &HostConfig,
