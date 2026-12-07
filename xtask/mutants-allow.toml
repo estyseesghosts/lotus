@@ -37,3 +37,13 @@
     # guard's focus comparison never decides the outcome there.
     "Workspace::remove",
 ]
+"crates/session/src/host_resolve.rs" = [
+    # The cfg(windows) %VAR% expansion body cannot run on Linux
+    # (Windows runtime is Phase K); the non-windows body is killed by
+    # expand_env_resolves_relative_to_the_naming_file.
+    "expand_env",
+    # The cfg(windows) portable/appdata precedence body cannot run on
+    # Linux (Phase K); the non-windows body is covered by the
+    # precedence tests.
+    "data_root_impl",
+]

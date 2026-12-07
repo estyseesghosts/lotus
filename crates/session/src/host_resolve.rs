@@ -798,4 +798,266 @@ mod tests {
         assert!(error.to_string().contains("runtimes"), "{error}");
         let _ = fs::remove_dir_all(fixture.base);
     }
+
+    #[test]
+    fn backend_parse_accepts_both_names_case_insensitively() {
+        assert_eq!(Backend::parse("citnlo"), Some(Backend::CitnLo));
+        assert_eq!(
+            Backend::parse("CITNLO"),
+            Some(Backend::CitnLo),
+            "parse ignores case"
+        );
+        assert_eq!(Backend::parse("azahar"), Some(Backend::Azahar));
+        assert_eq!(Backend::parse("Azahar"), Some(Backend::Azahar));
+        assert_eq!(Backend::parse(""), None, "empty name is not a backend");
+        assert_eq!(
+            Backend::parse("citnlo2"),
+            None,
+            "a longer name is not a backend"
+        );
+        assert_eq!(Backend::CitnLo.directory(), "citnlo");
+        assert_eq!(Backend::Azahar.directory(), "azahar");
+    }
+
+    #[test]
+    fn bundled_worker_recognizes_only_the_package_layout() {
+        assert!(
+            is_bundled_worker(Path::new("/pkg/runtimes/azahar/ctr-worker")),
+            "azahar packaged worker"
+        );
+        assert!(
+            is_bundled_worker(Path::new("/pkg/runtimes/citnlo/ctr-worker")),
+            "citnlo packaged worker"
+        );
+        assert!(
+            is_bundled_worker(Path::new("/pkg/runtimes/azahar/ctr-worker.exe")),
+            "windows executable name"
+        );
+        assert!(
+            !is_bundled_worker(Path::new("/pkg/runtimes/azahar/other")),
+            "wrong file name"
+        );
+        assert!(
+            !is_bundled_worker(Path::new("/pkg/azahar/ctr-worker")),
+            "missing runtimes level"
+        );
+        assert!(
+            !is_bundled_worker(Path::new("/runtimes/other/ctr-worker")),
+            "unknown backend directory"
+        );
+        assert!(
+            !is_bundled_worker(Path::new("/pkg/runtimes/azahar/ctr-worker/sub")),
+            "worker name below another name"
+        );
+        assert!(
+            !is_bundled_worker(Path::new("ctr-worker")),
+            "a bare name has no package layout"
+        );
+    }
+
+    #[test]
+    fn default_preferences_uses_env_override_or_data_root_default() {
+        let root = Path::new("/data");
+        let expected = std::env::var_os("LOTUS_DESKTOP_PREFERENCES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("desktop.json"));
+        assert_eq!(
+            default_preferences(root),
+            expected,
+            "preferences path follows the env override or the data-root default"
+        );
+    }
+
+    #[test]
+    fn data_dir_in_reads_only_a_non_empty_string_path() {
+        let fixture = fixture("datadir");
+        let file = fixture.base.join("lotus.json");
+
+        assert_eq!(
+            data_dir_in(&file).expect("missing file"),
+            None,
+            "an absent lotus.json names no directory"
+        );
+
+        fs::create_dir_all(&file).unwrap();
+        let error = data_dir_in(&file).expect_err("a directory is not a document");
+        assert!(
+            error.to_string().contains("lotus.json"),
+            "read failure names the file: {error}"
+        );
+        fs::remove_dir(&file).unwrap();
+
+        fs::write(&file, b"not json").unwrap();
+        let error = data_dir_in(&file).expect_err("invalid JSON refused");
+        assert!(
+            error.to_string().contains("not valid JSON"),
+            "parse failure is reported: {error}"
+        );
+
+        fs::write(&file, b"{}").unwrap();
+        assert_eq!(
+            data_dir_in(&file).expect("no data_dir key"),
+            None,
+            "a document without data_dir names no directory"
+        );
+
+        fs::write(&file, br#"{"data_dir": ""}"#).unwrap();
+        let error = data_dir_in(&file).expect_err("empty data_dir refused");
+        assert!(
+            error.to_string().contains("non-empty"),
+            "empty value is reported: {error}"
+        );
+
+        fs::write(&file, br#"{"data_dir": 42}"#).unwrap();
+        let error = data_dir_in(&file).expect_err("non-string data_dir refused");
+        assert!(
+            error.to_string().contains("non-empty"),
+            "non-string value is reported: {error}"
+        );
+
+        fs::write(&file, br#"{"data_dir": "sub/dir"}"#).unwrap();
+        assert_eq!(
+            data_dir_in(&file).expect("relative data_dir"),
+            Some(fixture.base.join("sub/dir")),
+            "a relative data_dir resolves against the naming file"
+        );
+
+        fs::write(&file, br#"{"data_dir": "/abs/dir"}"#).unwrap();
+        assert_eq!(
+            data_dir_in(&file).expect("absolute data_dir"),
+            Some(PathBuf::from("/abs/dir")),
+            "an absolute data_dir is kept"
+        );
+        let _ = fs::remove_dir_all(fixture.base);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn expand_env_resolves_relative_to_the_naming_file() {
+        let base = Path::new("/cfg");
+        assert_eq!(
+            expand_env("sub/dir", base),
+            PathBuf::from("/cfg/sub/dir"),
+            "relative text joins the base"
+        );
+        assert_eq!(
+            expand_env("/abs/dir", base),
+            PathBuf::from("/abs/dir"),
+            "absolute text is kept"
+        );
+    }
+
+    #[test]
+    fn canonical_compare_resolves_existing_paths_and_keeps_missing_ones() {
+        let fixture = fixture("canon");
+        let real = fixture.base.join("real");
+        fs::create_dir_all(&real).unwrap();
+        let dotted = fixture.base.join("real/../real");
+        assert_eq!(
+            canonical_compare(&dotted),
+            real.canonicalize().unwrap(),
+            "an existing path compares canonically"
+        );
+        let missing = fixture.base.join("missing/../x");
+        assert_eq!(
+            canonical_compare(&missing),
+            missing,
+            "a missing path compares as written"
+        );
+        let _ = fs::remove_dir_all(fixture.base);
+    }
+
+    #[test]
+    fn relocated_bundled_worker_path_is_reresolved_silently() {
+        let fixture = fixture("notes");
+        let old = fixture.base.join("old-package/runtimes/citnlo/ctr-worker");
+        let path = fixture.base.join("data/host.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = format!(
+            r#"{{"worker": {}, "storage_root": "sessions", "allow_control": true}}"#,
+            serde_json::to_string(&old).unwrap()
+        );
+        fs::write(&path, &text).unwrap();
+        let request = Launch {
+            config: Some(path.clone()),
+            ..Launch::default()
+        };
+        let resolved = resolve(request, &fixture.locations).expect("moved");
+        assert_eq!(
+            resolved.worker,
+            bundled_worker(
+                &package_root(&fixture.locations.executable),
+                Backend::CitnLo
+            )
+            .unwrap(),
+            "read_config substitutes the current package worker"
+        );
+        assert!(
+            resolved.notes.is_empty(),
+            "the substitution happens before the notes comparison: {:?}",
+            resolved.notes
+        );
+        let _ = fs::remove_dir_all(fixture.base);
+    }
+
+    #[test]
+    fn existing_recorded_bundled_worker_path_is_kept_without_a_note() {
+        let fixture = fixture("kept");
+        let recorded = fixture.base.join("old-package/runtimes/citnlo/ctr-worker");
+        fs::create_dir_all(recorded.parent().unwrap()).unwrap();
+        fs::write(&recorded, b"worker").unwrap();
+        let path = fixture.base.join("data/host.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = format!(
+            r#"{{"worker": {}, "storage_root": "sessions", "allow_control": true}}"#,
+            serde_json::to_string(&recorded).unwrap()
+        );
+        fs::write(&path, &text).unwrap();
+        let request = Launch {
+            config: Some(path),
+            ..Launch::default()
+        };
+        let resolved = resolve(request, &fixture.locations).expect("kept");
+        assert_eq!(
+            resolved.worker, recorded,
+            "an existing recorded worker path is not replaced"
+        );
+        assert!(
+            resolved.notes.is_empty(),
+            "keeping the recorded worker needs no note: {:?}",
+            resolved.notes
+        );
+        let _ = fs::remove_dir_all(fixture.base);
+    }
+
+    #[test]
+    fn write_initial_keeps_the_first_file_on_a_concurrent_create() {
+        let fixture = fixture("firstwrite");
+        let path = fixture.base.join("data/host.json");
+        let root = fixture.base.join("data");
+        write_initial(&path, Path::new("worker-a"), &root).expect("first write");
+        let bytes = fs::read(&path).unwrap();
+        write_initial(&path, Path::new("worker-b"), &root)
+            .expect("a losing concurrent write is still a success");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            bytes,
+            "the first file is kept intact"
+        );
+        let _ = fs::remove_dir_all(fixture.base);
+    }
+
+    #[test]
+    fn write_initial_reports_link_failures_other_than_already_exists() {
+        let fixture = fixture("linkfail");
+        let path = fixture.base.join("x".repeat(300));
+        let worker = fixture.base.join("worker");
+        let error = write_initial(&path, &worker, &fixture.base)
+            .expect_err("an overlong target name is reported, not swallowed");
+        assert!(
+            error.to_string().contains(&path.display().to_string()),
+            "error names the target: {error}"
+        );
+        let _ = fs::remove_dir_all(fixture.base);
+    }
 }
