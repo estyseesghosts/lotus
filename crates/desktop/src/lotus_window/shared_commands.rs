@@ -39,7 +39,7 @@ pub(super) struct SharedCommands {
 }
 
 impl SharedCommands {
-    pub fn new(window: &mut Window, cx: &mut Context<LotusWindow>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<LotusWindow>, shared_host: bool) -> Self {
         let registry = cx.new(|_| CommandRegistry::default());
         for command in GlobalCommand::ALL {
             let owner = cx.weak_entity();
@@ -95,7 +95,7 @@ impl SharedCommands {
         // and View edits the same descriptors as the keyboard chords.
         silvestris::command::set_application_registry(registry.clone(), cx);
         silvestris::scale_commands::install(&registry, cx);
-        crate::keymap::install(&registry, cx).expect("keymap installs");
+        crate::keymap::install(&registry, cx, shared_host).expect("keymap installs");
         let menu = cx.new(|cx| {
             PopupMenu::new(
                 MenuModel {

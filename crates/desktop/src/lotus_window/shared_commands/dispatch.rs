@@ -16,7 +16,6 @@ use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
 use crate::layout::Pane;
 use crate::lotus_window::LotusWindow;
-use crate::lotus_window::KEYS;
 use crate::session_tree;
 use lotus_session::supervisor::SessionKind;
 use lotus_session::workspace::{Axis, Operation};
@@ -64,10 +63,7 @@ impl LotusWindow {
                 self.clear_popup_commands(cx);
                 let model = MenuModel {
                     label: "Keyboard Shortcuts".into(),
-                    entries: KEYS
-                        .iter()
-                        .map(|(key, action)| MenuEntry::Heading(format!("{key}  {action}")))
-                        .collect(),
+                    entries: keyboard_entries(&self.shared_commands.registry, cx),
                 };
                 let y = cx.theme().metrics.titlebar_height + cx.theme().metrics.toolbar_height;
                 self.open_popup_at(model, gpui::point(px(10.0), px(y)), window, cx);
@@ -425,10 +421,7 @@ impl LotusWindow {
             MenuEntry::Separator,
             MenuEntry::Heading("Keyboard".into()),
         ];
-        entries.extend(
-            KEYS.iter()
-                .map(|(key, action)| MenuEntry::Heading(format!("{key}  {action}"))),
-        );
+        entries.extend(keyboard_entries(&self.shared_commands.registry, cx));
         self.open_popup_at(
             MenuModel {
                 label: "Inspector Utilities".into(),
@@ -510,6 +503,24 @@ impl LotusWindow {
             menu.open(position, window, cx);
         });
     }
+}
+
+/// Generated keyboard help as menu rows (D6): one heading per section,
+/// then `chord  label` rows. Replaces the hand-kept KEYS table.
+fn keyboard_entries(
+    registry: &gpui::Entity<silvestris::command::CommandRegistry>,
+    cx: &gpui::App,
+) -> Vec<MenuEntry> {
+    let mut entries = Vec::new();
+    let mut section = "";
+    for row in crate::keymap::help_rows(registry, cx) {
+        if row.section != section {
+            section = row.section;
+            entries.push(MenuEntry::Heading(section.to_string()));
+        }
+        entries.push(MenuEntry::Heading(format!("{}  {}", row.chord, row.label)));
+    }
+    entries
 }
 
 /// Inspector rail/cycle commands (D3 table).

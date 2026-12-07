@@ -51,6 +51,8 @@ mod editors;
 mod scope;
 mod shared;
 
+pub(crate) use shared::register_close_command;
+
 /// What the window edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {

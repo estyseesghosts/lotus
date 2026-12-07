@@ -1,4 +1,4 @@
-use gpui::{Keystroke, Subscription};
+use gpui::{InteractiveElement, Keystroke, Subscription};
 use lotus_input::layout::{reserved_key, Action, Binding, Direction, Layer, Resolved};
 use lotus_input::router::GuestState;
 use lotus_input::{Axis, Button as PadButton};
@@ -25,6 +25,18 @@ impl Editor {
         self.session = None;
         self.live = None;
     }
+}
+
+/// Attach the capture-release key-up listener to a root element. The
+/// guest-binding editor consumes keys on key-down (`capture_key`); this
+/// clears the consumed mark on key-up so a held key can be captured again.
+pub(super) fn release_captured_on_key_up<E>(element: E, cx: &mut Context<'_, SettingsWindow>) -> E
+where
+    E: InteractiveElement,
+{
+    element.on_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, _, cx| {
+        view.release_captured_key(&event.keystroke.key, cx);
+    }))
 }
 
 impl SettingsWindow {

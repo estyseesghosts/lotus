@@ -32,16 +32,22 @@ impl fmt::Display for KeymapError {
 
 impl std::error::Error for KeymapError {}
 
-/// Bind every registry shortcut once, per context (R1–R7). D2/D3/D6 fill
-/// in the console/settings tables and aliases; the main-context binding
-/// below is the behaviour the lazy install block had.
-pub(crate) fn install(registry: &Entity<CommandRegistry>, cx: &mut App) -> Result<(), KeymapError> {
+/// Bind every registry shortcut once, per context (R1–R7). `shared_host`
+/// additionally binds the literal `ctrl-shift-q` quit chord (never
+/// `secondary-shift-q`, which macOS reserves for Log Out).
+pub(crate) fn install(
+    registry: &Entity<CommandRegistry>,
+    cx: &mut App,
+    shared_host: bool,
+) -> Result<(), KeymapError> {
     let bindings = registry
         .read(cx)
         .bindings_where(
             MAIN,
             |d| {
-                !d.id.as_str().starts_with("session.") && d.id.as_str() != "workspace.focus_console"
+                !d.id.as_str().starts_with("session.")
+                    && d.id.as_str() != "workspace.focus_console"
+                    && d.id.as_str() != "settings.close"
             },
             cx,
         )
@@ -57,6 +63,12 @@ pub(crate) fn install(registry: &Entity<CommandRegistry>, cx: &mut App) -> Resul
             },
             cx,
         )
+        .map_err(KeymapError)?;
+    cx.bind_keys(bindings);
+    crate::settings_window::register_close_command(registry, cx);
+    let bindings = registry
+        .read(cx)
+        .bindings_where(SETTINGS, |d| d.id.as_str() == "settings.close", cx)
         .map_err(KeymapError)?;
     cx.bind_keys(bindings);
     silvestris::scale_commands::bind_keys(MAIN, cx).map_err(KeymapError)?;
@@ -78,7 +90,97 @@ pub(crate) fn install(registry: &Entity<CommandRegistry>, cx: &mut App) -> Resul
         )
         .map_err(|error| KeymapError(error.to_string()))?]);
     }
+    if shared_host {
+        bind_quit(&predicate, cx)?;
+    }
     Ok(())
+}
+
+/// The shared-host quit chord: literal Ctrl- so the macOS Log Out chord
+/// (`secondary-shift-q`) stays untouched. Outside text fields (R1), like
+/// every alias.
+fn bind_quit(
+    predicate: &gpui::KeyBindingContextPredicate,
+    cx: &mut App,
+) -> Result<(), KeymapError> {
+    cx.bind_keys([gpui::KeyBinding::load(
+        "ctrl-shift-q",
+        Box::new(silvestris::command::InvokeCommand {
+            id: silvestris::standard_menus::ids::QUIT.to_string(),
+        }),
+        Some(std::rc::Rc::new(predicate.clone())),
+        false,
+        None,
+        cx,
+    )
+    .map_err(|error| KeymapError(error.to_string()))?]);
+    Ok(())
+}
+
+/// One row of generated keyboard help: a section, a chord or key, and what
+/// it does. See `docs/keymap.md` (R9).
+pub(crate) struct HelpRow {
+    pub(crate) section: &'static str,
+    pub(crate) chord: String,
+    pub(crate) label: String,
+}
+
+/// Every bound chord with its label: registry commands first (aliases
+/// included, with their target's label), then the reserved keys, then the
+/// default guest layout's keys. Sorted within sections for a stable doc.
+pub(crate) fn help_rows(registry: &Entity<CommandRegistry>, cx: &App) -> Vec<HelpRow> {
+    let mut commands: Vec<HelpRow> = registry
+        .read(cx)
+        .descriptors()
+        .iter()
+        .filter_map(|d| {
+            d.shortcut.as_ref().map(|shortcut| HelpRow {
+                section: "Window commands",
+                chord: shortcut.to_string(),
+                label: d.label.clone(),
+            })
+        })
+        .collect();
+    for (chord, id) in ALIASES {
+        let label = registry
+            .read(cx)
+            .descriptors()
+            .iter()
+            .find(|d| d.id.as_str() == *id)
+            .map(|d| d.label.clone())
+            .unwrap_or_else(|| (*id).to_string());
+        commands.push(HelpRow {
+            section: "Window commands",
+            chord: (*chord).to_string(),
+            label,
+        });
+    }
+    commands.sort_by(|a, b| (&a.chord, &a.label).cmp(&(&b.chord, &b.label)));
+    let mut rows = commands;
+    rows.extend(
+        lotus_input::layout::RESERVED_KEYS
+            .iter()
+            .map(|(key, reason)| HelpRow {
+                section: "Reserved keys",
+                chord: (*key).to_string(),
+                label: (*reason).to_string(),
+            }),
+    );
+    let mut guest: Vec<HelpRow> = Vec::new();
+    for (action, bindings) in &lotus_input::layout::Preset::builtin().bindings {
+        for binding in bindings {
+            if let lotus_input::layout::Binding::Keyboard { key } = binding {
+                guest.push(HelpRow {
+                    section: "Guest keys (default layout)",
+                    chord: key.clone(),
+                    label: action.id(),
+                });
+            }
+        }
+    }
+    guest.sort_by(|a, b| (&a.chord, &a.label).cmp(&(&b.chord, &b.label)));
+    rows.extend(guest);
+    rows
 }
 
 #[cfg(test)]
@@ -166,7 +268,7 @@ mod tests {
     fn install_ok(view: &gpui::Entity<LotusWindow>, cx: &mut VisualTestContext) {
         cx.update(|_, cx| {
             let registry = registry_of(view, cx);
-            install(&registry, cx).expect("keymap installs");
+            install(&registry, cx, false).expect("keymap installs");
         });
     }
 
@@ -174,12 +276,13 @@ mod tests {
         view: &gpui::Entity<LotusWindow>,
         cx: &mut VisualTestContext,
         context: &str,
+        include: impl Fn(&CommandDescriptor) -> bool + 'static,
     ) -> Result<(), String> {
         cx.update(|_, cx| {
             let registry = registry_of(view, cx);
             registry
                 .read(cx)
-                .bindings_where(context, |_| true, cx)
+                .bindings_where(context, include, cx)
                 .map(|_| ())
         })
     }
@@ -200,12 +303,30 @@ mod tests {
     fn every_bound_chord_is_unique_per_context() {
         let (view, cx) = harness();
         install_ok(&view, cx);
-        for context in [MAIN, CONSOLE, SETTINGS] {
-            assert!(
-                bindings_ok(&view, cx, context).is_ok(),
-                "{context} installs without conflicts"
-            );
-        }
+        // The same production filters install() uses: the registry holds
+        // commands for several contexts, and escape is bound in two of
+        // them (console refocus, settings close) without colliding.
+        assert!(
+            bindings_ok(&view, cx, MAIN, |d| {
+                !d.id.as_str().starts_with("session.")
+                    && d.id.as_str() != "workspace.focus_console"
+                    && d.id.as_str() != "settings.close"
+            })
+            .is_ok(),
+            "{MAIN} installs without conflicts"
+        );
+        assert!(
+            bindings_ok(&view, cx, CONSOLE, |d| {
+                d.id.as_str().starts_with("session.focused.")
+                    || d.id.as_str() == "workspace.focus_console"
+            })
+            .is_ok(),
+            "{CONSOLE} installs without conflicts"
+        );
+        assert!(
+            bindings_ok(&view, cx, SETTINGS, |d| d.id.as_str() == "settings.close").is_ok(),
+            "{SETTINGS} installs without conflicts"
+        );
         let bound = bound_chords(&view, cx);
         let declared: Vec<&str> = bound.iter().filter_map(|d| d.shortcut.as_deref()).collect();
         for (chord, id) in ALIASES {
@@ -295,7 +416,6 @@ mod tests {
 
     /// No bound chord collides with a default guest key at the same modifiers.
     #[test]
-    #[ignore = "D2–D6 make this pass"]
     fn no_chord_is_a_default_guest_key() {
         let (view, cx) = harness();
         install_ok(&view, cx);
@@ -423,7 +543,6 @@ mod tests {
 
     /// Text fields receive every key; shell chords must not fire.
     #[test]
-    #[ignore = "D2–D6 make this pass"]
     fn a_focused_text_field_receives_every_key() {
         let (view, cx) = harness();
         let open_before =
@@ -667,5 +786,102 @@ mod tests {
             "late key-up does not press A"
         );
         assert_eq!(trace.guest_state(&b).buttons, 0);
+    }
+
+    /// D6: `ctrl-shift-q` reaches the Quit handler only when installed in
+    /// shared-host mode. Quit itself (`cx.quit()`) is a no-op on the test
+    /// platform, so observe the handler's `release_input` prologue: a held
+    /// guest key is released exactly when the chord dispatches.
+    #[test]
+    fn shared_host_quit_chord_quits_only_in_shared_mode() {
+        // Detached harness: Quit is enabled only with a controller.
+        // Seed so a poll syncs the descriptors with the controller set.
+        let (view, cx, _detached) = detached_harness();
+        seed(&view, cx);
+        cx.update(|window, cx| focus_console(&view, window, cx, "a"));
+        cx.simulate_keystrokes("z");
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| held_keys_of(&view, cx)).contains("z"),
+            "z held before the chord"
+        );
+        cx.simulate_keystrokes("ctrl-shift-q");
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| held_keys_of(&view, cx)).contains("z"),
+            "ctrl-shift-q does nothing outside shared-host mode"
+        );
+        cx.update(|_, cx| {
+            let registry = registry_of(&view, cx);
+            install(&registry, cx, true).expect("shared-host keymap installs");
+        });
+        cx.simulate_keystrokes("ctrl-shift-q");
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| held_keys_of(&view, cx)).is_empty(),
+            "ctrl-shift-q dispatches Quit in shared-host mode (input released)"
+        );
+    }
+
+    const GENERATED_START: &str = "<!-- generated:start -->";
+    const GENERATED_END: &str = "<!-- generated:end -->";
+
+    /// Render help rows as sectioned markdown tables for `docs/keymap.md`.
+    fn render_help_markdown(rows: &[super::HelpRow]) -> String {
+        let mut out = String::new();
+        let mut section = "";
+        for row in rows {
+            if row.section != section {
+                section = row.section;
+                out.push_str(&format!(
+                    "## {section}\n\n| Chord | Action |\n| --- | --- |\n"
+                ));
+            }
+            out.push_str(&format!(
+                "| `{}` | {} |\n",
+                row.chord,
+                row.label.replace('|', "\\|")
+            ));
+        }
+        out
+    }
+
+    /// R9: `docs/keymap.md`'s generated tables match `help_rows`. The
+    /// Windows-only debug commands change the row set, so the golden is
+    /// maintained on non-Windows; regenerate with `UPDATE_GOLDENS=1`.
+    #[cfg(not(windows))]
+    #[test]
+    fn generated_keymap_doc_matches() {
+        let (view, cx) = harness();
+        let rows = cx.update(|_, cx| {
+            let registry = registry_of(&view, cx);
+            super::help_rows(&registry, cx)
+        });
+        assert!(
+            rows.iter().any(|row| row.chord == "escape"),
+            "help rows include the console escape refocus"
+        );
+        let path =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/keymap.md");
+        let current = std::fs::read_to_string(&path).expect("docs/keymap.md exists");
+        let start = current
+            .find(GENERATED_START)
+            .expect("generated:start marker")
+            + GENERATED_START.len();
+        let end = current.find(GENERATED_END).expect("generated:end marker");
+        let expected = format!(
+            "{}\n{}{}",
+            &current[..start],
+            render_help_markdown(&rows),
+            &current[end..]
+        );
+        if std::env::var_os("UPDATE_GOLDENS").is_some() {
+            std::fs::write(&path, &expected).expect("regenerate docs/keymap.md");
+            return;
+        }
+        assert_eq!(
+            current, expected,
+            "docs/keymap.md is stale; regenerate with UPDATE_GOLDENS=1"
+        );
     }
 }

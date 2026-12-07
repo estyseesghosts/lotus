@@ -187,27 +187,6 @@ impl Metrics {
     }
 }
 
-/// Keyboard reference shown in the inspector's utility menu; mirrors
-/// `key_down` and `button`.
-const KEYS: [(&str, &str); 16] = [
-    ("Z / X", "A / B"),
-    ("A / S", "X / Y"),
-    ("Q / W", "L / R"),
-    ("Arrows", "D-pad"),
-    ("Enter", "Start"),
-    ("Backspace", "Select"),
-    ("Space", "Run / pause"),
-    (".", "Step one frame"),
-    ("Ctrl+O", "Open file"),
-    ("Ctrl+B", "Session sidebar"),
-    ("Ctrl+I", "Inspector"),
-    ("Ctrl+1…7", "Inspector rail views"),
-    ("Ctrl+[ / ]", "Previous / next view"),
-    ("Tab", "Move focus through controls"),
-    ("Enter / Space", "Activate focused control"),
-    ("Esc", "Close menu, return keys to the game"),
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zoom {
     Fit,
@@ -481,7 +460,8 @@ impl LotusWindow {
                 });
         }
         let shared_sources = Self::make_shared_sources(cx);
-        let shared_commands = shared_commands::SharedCommands::new(window, cx);
+        let shared_commands =
+            shared_commands::SharedCommands::new(window, cx, mcp == McpMode::Shared);
         // A scale edit from any window reaches this window's copy of the
         // entity; when a View command or chord changed the framework value,
         // record it. The handle is kept so two windows do not observe each

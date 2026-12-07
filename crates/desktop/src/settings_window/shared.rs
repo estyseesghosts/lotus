@@ -9,8 +9,8 @@ use super::{closing, display, Descriptor, Group, Kind, Owner, SettingsWindow, Ta
 use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, Context, Entity, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, Styled, Window,
+    div, AnyElement, Context, Entity, ImageFormat, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Window,
 };
 use silvestris::controls::{Segment, TextField};
 use silvestris::preferences::{
@@ -18,6 +18,40 @@ use silvestris::preferences::{
     PreferencesSizing, TabView,
 };
 use silvestris::ActiveTheme;
+
+/// Register `settings.close` (Escape, keymap-spec R8) in the application
+/// registry, once. The handler runs inside this window's dispatch, so it
+/// must work through its `&mut Window` parameter: a nested
+/// `WindowHandle::update` on the same window fails because gpui has the
+/// window taken out while dispatching.
+pub(crate) fn register_close_command(
+    registry: &Entity<silvestris::command::CommandRegistry>,
+    cx: &mut gpui::App,
+) {
+    let id = silvestris::core::command::CommandId::new("settings.close");
+    if registry.read(cx).descriptors().get(&id).is_some() {
+        return;
+    }
+    registry.update(cx, |registry, cx| {
+        registry
+            .register(
+                silvestris::core::command::CommandDescriptor::action(
+                    "settings.close",
+                    "Close Settings",
+                )
+                .shortcut("escape"),
+                |_, window, cx| {
+                    if let Some(Some(view)) = window.root::<SettingsWindow>() {
+                        let lotus = view.read(cx).lotus.clone();
+                        closing(&lotus, window, cx);
+                        window.remove_window();
+                    }
+                },
+                cx,
+            )
+            .expect("unique settings.close command");
+    });
+}
 
 /// Overview title (the 10.6 overview window is titled with the app's name).
 pub(super) const OVERVIEW_TITLE: &str = "Lotus Settings";
@@ -245,37 +279,27 @@ impl SettingsWindow {
         } else {
             self.render_search(&query, cx)
         };
+        let root = div()
+            .id("settings-root")
+            .debug_selector(|| "settings-root".into())
+            .track_focus(&self.focus)
+            .key_context(crate::keymap::SETTINGS)
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(matches!(self.target, Target::Card(_)), |root| {
+                root.child(
+                    div()
+                        .px(crate::ui_scale::ui_px(16.0, cx))
+                        .py(crate::ui_scale::ui_px(8.0, cx))
+                        .child(self.card_reset_control(cx)),
+                )
+            })
+            .child(header)
+            .child(content);
         silvestris::chrome::WindowFrame::new(title)
             .role(silvestris::window_role::WindowRole::Preferences)
-            .child(
-                div()
-                    .id("settings-root")
-                    .debug_selector(|| "settings-root".into())
-                    .track_focus(&self.focus)
-                    .key_context("Settings")
-                    .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                        if event.keystroke.key == "escape" {
-                            closing(&view.lotus, window, cx);
-                            window.remove_window();
-                        }
-                    }))
-                    .on_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, _, cx| {
-                        view.release_captured_key(&event.keystroke.key, cx);
-                    }))
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .when(matches!(self.target, Target::Card(_)), |root| {
-                        root.child(
-                            div()
-                                .px(crate::ui_scale::ui_px(16.0, cx))
-                                .py(crate::ui_scale::ui_px(8.0, cx))
-                                .child(self.card_reset_control(cx)),
-                        )
-                    })
-                    .child(header)
-                    .child(content),
-            )
+            .child(super::bindings::release_captured_on_key_up(root, cx))
             .into_any_element()
     }
 
@@ -710,6 +734,56 @@ mod tests {
         let row = cx.debug_bounds("row-use_hw_shader").unwrap();
         let viewport = cx.debug_bounds("tab-view-box").unwrap();
         assert!(row.top() >= viewport.top() && row.top() < viewport.bottom());
+    }
+
+    /// D6 trap (R1): Escape inside a text field goes to the field and
+    /// leaves the window open; Escape at the window root closes it via
+    /// the `settings.close` command.
+    #[test]
+    fn escape_in_a_field_keeps_settings_open_escape_at_root_closes() {
+        let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+        });
+        let (main, _) = app.add_window_view(test_preview);
+        let (settings, cx) = app.add_window_view(|window, cx| {
+            SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
+        });
+        // Mirror open(): closing() removes the Opened global it expects.
+        cx.update(|window, cx| {
+            let handle = window
+                .window_handle()
+                .downcast::<SettingsWindow>()
+                .expect("settings window handle");
+            cx.set_global(Opened(handle));
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        cx.update(|window, cx| {
+            settings.update(cx, |view, cx| view.focus_search_for_test(window, cx));
+        });
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(
+            cx.debug_bounds("settings-root").is_some(),
+            "escape in a text field must not close Settings (R1)"
+        );
+        cx.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                let focus = view.focus.clone();
+                window.focus(&focus, cx);
+            });
+        });
+        let handle = cx.update(|window, _| window.window_handle());
+        cx.simulate_keystrokes("escape");
+        assert!(
+            !app.windows().contains(&handle),
+            "escape at the Settings root closes the window"
+        );
     }
 
     #[test]

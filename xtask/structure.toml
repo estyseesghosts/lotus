@@ -1,17 +1,13 @@
 # Structural rule configuration for `cargo xtask structure`.
 
 [keyboard_allowlist]
-# Files allowed to install raw key handlers. Phase D shrinks this to
-# keymap.rs, console.rs and settings_window/bindings.rs.
+# Files allowed to install raw key handlers (S13, shrunk to these three
+# in D6): the keymap installer, the console's guest-key listeners, and
+# the Settings guest-binding capture.
 files = [
     "crates/desktop/src/keymap.rs",
     "crates/desktop/src/lotus_window/console.rs",
-    "crates/desktop/src/lotus_window.rs",
-    "crates/desktop/src/lotus_window/shared_commands/mod.rs",
-    "crates/desktop/src/lotus_window/shared_commands/scope.rs",
-    "crates/desktop/src/main.rs",
     "crates/desktop/src/settings_window/bindings.rs",
-    "crates/desktop/src/settings_window/shared.rs",
 ]
 
 [composition_roots]

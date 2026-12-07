@@ -28,7 +28,7 @@ pub fn initialize_with(
         .map_err(|error| format!("{error:#}"))?;
     apply_saved(side, scale, cx);
     // Flush the newest document from every real Quit path, including the
-    // Windows shared-host `QuitSharedHost` action that calls `cx.quit()`.
+    // shared-host `app.quit` chord (`ctrl-shift-q`, keymap::install).
     cx.on_app_quit(|cx| {
         crate::desktop_preferences::flush_on_quit(cx);
         async {}

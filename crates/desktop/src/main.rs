@@ -18,8 +18,6 @@ use lotus_session::supervisor::{parse_asset_dir, HostConfig};
 
 const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host | --mcp-stdio] [host.json] [--data-dir DIR] [--backend CITnLO|AZAHAR] [--fixture FILE.3dsx] [--configure-only] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark]";
 
-gpui::actions!(lotus, [QuitSharedHost]);
-
 type InitialTheme = silvestris::ThemeId;
 
 fn main() {
@@ -277,10 +275,6 @@ fn run_window(
     initial_theme: Option<InitialTheme>,
 ) {
     gpui_platform::application().run(move |cx: &mut App| {
-        if mcp == McpMode::Shared {
-            cx.bind_keys([gpui::KeyBinding::new("ctrl-shift-q", QuitSharedHost, None)]);
-            cx.on_action(|_: &QuitSharedHost, cx| cx.quit());
-        }
         if let Err(error) = lotus_desktop::ui_framework::initialize(initial_theme, cx) {
             eprintln!("cannot initialize Silvestris: {error}");
             cx.quit();
