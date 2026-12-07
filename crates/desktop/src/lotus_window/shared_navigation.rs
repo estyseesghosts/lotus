@@ -467,7 +467,7 @@ impl LotusWindow {
             SourceAction::Stop(expected) if self.source_action_current(expected) => {
                 self.confirm_session_action(
                     super::shared_commands::SessionCommand::Stop,
-                    expected.clone(),
+                    expected,
                     window,
                     cx,
                 );
@@ -531,7 +531,7 @@ impl LotusWindow {
                         .style(ButtonStyle::Push)
                         .size(ControlSize::Small)
                         .icon(move |ink| action.icon.element(family, ink, icon_size))
-                        .when(!self.has_confirmation(), |button| button.tooltip(label))
+                        .tooltip(label)
                         .on_click(click),
                 );
             } else {
@@ -551,11 +551,7 @@ impl LotusWindow {
                     .hover(|style| style.opacity(1.0))
                     .on_click(click)
                     .child(self.aqua_row_art(action.key, art_slot));
-                container = container.child(if !self.has_confirmation() {
-                    silvestris::controls::tooltip::attach(control, label)
-                } else {
-                    control
-                });
+                container = container.child(silvestris::controls::tooltip::attach(control, label));
             }
         }
         container.into_any_element()
@@ -679,9 +675,9 @@ mod tests {
     fn mounted_source_drag_commits_the_previewed_edge_and_shares_its_revision() {
         use lotus_session::telemetry::Actor;
         use std::time::Instant;
-
         let test_host = crate::test_host::TestHost::new();
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -830,6 +826,7 @@ mod tests {
     #[test]
     fn mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback() {
         let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -888,11 +885,11 @@ mod tests {
                 "navigation focus cannot press guest buttons"
             )
         });
-        // Stop from the row opens a sheet. Escape restores the row responder.
-        if cx.debug_bounds("sheet-cancel").is_some() {
-            cx.simulate_keystrokes("escape");
+        if cx.debug_bounds("silvestris-alert").is_some() {
+            let cancel = cx.debug_bounds("cancel").expect("cancel button");
+            cx.simulate_click(cancel.center(), Modifiers::default());
             draw(cx);
-            assert!(cx.debug_bounds("sheet-cancel").is_none());
+            assert!(cx.debug_bounds("silvestris-alert").is_none());
         }
         cx.simulate_mouse_down(copy.center(), MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(copy.center(), MouseButton::Right, Modifiers::default());

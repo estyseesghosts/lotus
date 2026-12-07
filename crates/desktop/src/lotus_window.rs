@@ -400,6 +400,7 @@ impl LotusWindow {
         // The Settings window belongs to this one; it never outlives it (lotus#53).
         let close_owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
+            silvestris::modal::cancel_owned(window.window_handle(), cx);
             if let Ok(preferences) = close_owner.read_with(cx, |view, _| view.preferences.clone()) {
                 let _ = preferences.update(cx, |prefs, cx| prefs.flush_now(cx));
             }
@@ -1951,7 +1952,7 @@ impl LotusWindow {
     fn open_file(&mut self, window: &mut Window, target: OpenTarget, cx: &mut Context<Self>) {
         use silvestris::file_panel::OpenPanel;
 
-        if !self.control || self.controller.is_none() || self.has_confirmation() {
+        if !self.control || self.controller.is_none() {
             return;
         }
         self.release_input();
@@ -2805,9 +2806,6 @@ impl Render for LotusWindow {
         self.ensure_gdb_panel(window, cx);
         let content = self.render_shared_window(window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
-        let confirmation = self
-            .render_confirmation(cx)
-            .map(|sheet| gpui::deferred(sheet).with_priority(2));
         let root = div()
             .id("lotus")
             .relative()
@@ -2856,8 +2854,7 @@ impl Render for LotusWindow {
             )
             .child(content)
             // Silvestris menus.md: mount once as a priority-1 deferred overlay.
-            .children(menu_overlay)
-            .children(confirmation);
+            .children(menu_overlay);
         // Silvestris commands.md: registry shortcuts dispatch at this responder
         // boundary, ahead of the root's key_down (and so guest input).
         silvestris::command::CommandScope::new(

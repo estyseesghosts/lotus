@@ -1,27 +1,18 @@
-//! Modal lifetimes: the confirmation sheet and the Open Content panel.
+//! Modal lifetimes: the Open Content panel.
 //!
-//! The framework draws both; this owner keeps the state that must outlive a
-//! render: the confirmation the user has not answered yet, and the file
-//! provider plus directory state the open panel resumes from. A modal blocks
-//! the actions that would retarget or replace the session it named, and a
-//! second open request is refused while one is pending.
+//! Confirmations are Silvestris modal sheets built in `dispatch.rs`; this
+//! owner keeps only the file provider plus directory state the open panel
+//! resumes from, written back through the window's preferences entity.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Context, WeakEntity};
+use gpui::WeakEntity;
 
 use super::shared_commands::SessionCommand;
 use super::{LotusWindow, Panel};
 
-/// A destructive action waiting for the sheet's answer.
-pub(super) struct PendingConfirmation {
-    pub(super) command: ConfirmationAction,
-    pub(super) target: crate::inspection::SessionTarget,
-    pub(super) focus: silvestris::controls::ConfirmationFocus,
-    pub(super) previous_focus: Option<gpui::FocusHandle>,
-}
-
+#[derive(Clone)]
 pub(super) enum ConfirmationAction {
     Session(SessionCommand),
     Debug {
@@ -59,7 +50,6 @@ impl silvestris::file_panel::PanelStateStore for OpenPanelStates {
 }
 
 pub(super) struct Modals {
-    pub(super) confirmation: Option<PendingConfirmation>,
     provider: Rc<silvestris::file_panel::StdFsProvider>,
     open_state: Rc<RefCell<silvestris::file_panel::PanelState>>,
 }
@@ -67,14 +57,9 @@ pub(super) struct Modals {
 impl Modals {
     pub(super) fn new(open_content_panel: silvestris::file_panel::PanelState) -> Self {
         Self {
-            confirmation: None,
             provider: Rc::new(silvestris::file_panel::StdFsProvider::new()),
             open_state: Rc::new(RefCell::new(open_content_panel)),
         }
-    }
-
-    pub(super) fn has_confirmation(&self) -> bool {
-        self.confirmation.is_some()
     }
 
     /// The provider and store for one Open Content invocation. The framework
@@ -101,89 +86,4 @@ pub(super) fn open_directory(
     provider: &silvestris::file_panel::StdFsProvider,
 ) -> gpui::SharedString {
     provider.home().unwrap_or_else(|| provider.root())
-}
-
-impl LotusWindow {
-    pub(super) fn has_confirmation(&self) -> bool {
-        self.modals.has_confirmation()
-    }
-
-    /// The confirmation sheet, when one is pending. Escape reaching this
-    /// handler cancels without dispatching the action.
-    pub(super) fn render_confirmation(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<silvestris::controls::ConfirmationSheet> {
-        use silvestris::controls::ConfirmationSheet;
-
-        let pending = self.modals.confirmation.as_ref()?;
-        let summary = pending.target.resolve(&self.sessions);
-        let name = summary
-            .map(|summary| crate::session_tree::session_label(&summary.info))
-            .unwrap_or_else(|| pending.target.id.clone());
-        let (title, message, action) = match &pending.command {
-            ConfirmationAction::Session(SessionCommand::Reset) => (
-                format!("Reset {name}?"),
-                "The current guest restarts.",
-                "Reset",
-            ),
-            ConfirmationAction::Session(SessionCommand::Stop)
-                if summary.is_some_and(|summary| {
-                    matches!(
-                        summary.info.kind,
-                        lotus_session::supervisor::SessionKind::Primary { .. }
-                    )
-                }) =>
-            {
-                (
-                    format!("Stop {name}?"),
-                    "The session closes and its card is kept.",
-                    "Stop",
-                )
-            }
-            ConfirmationAction::Session(SessionCommand::Stop) => (
-                format!("Stop {name}?"),
-                "The session closes and its temporary card is discarded.",
-                "Stop",
-            ),
-            ConfirmationAction::Debug { label, warning, .. } => {
-                (format!("{label} on {name}?"), *warning, *label)
-            }
-            _ => return None,
-        };
-        let owner = cx.weak_entity();
-        Some(ConfirmationSheet::new(
-            title,
-            message,
-            action,
-            pending.focus.clone(),
-            move |accepted, window, cx| {
-                let _ = owner.update(cx, |view, cx| {
-                    let Some(pending) = view.modals.confirmation.take() else {
-                        return;
-                    };
-                    view.shared_sources.update(cx, |_, cx| cx.notify());
-                    if let Some(focus) = pending.previous_focus {
-                        window.focus(&focus, cx);
-                    } else {
-                        window.blur(cx);
-                    }
-                    if accepted && view.control && pending.target.resolve(&view.sessions).is_some()
-                    {
-                        match pending.command {
-                            ConfirmationAction::Session(SessionCommand::Stop) => view
-                                .send(crate::desktop_controller::Command::Stop(pending.target.id)),
-                            ConfirmationAction::Session(SessionCommand::Reset) => view
-                                .send(crate::desktop_controller::Command::Reset(pending.target.id)),
-                            ConfirmationAction::Debug { panel, command, .. } => {
-                                view.debug_command(&Some(pending.target), panel, *command);
-                            }
-                            _ => {}
-                        }
-                    }
-                    cx.notify();
-                });
-            },
-        ))
-    }
 }

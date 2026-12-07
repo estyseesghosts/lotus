@@ -2,14 +2,14 @@
 //! invokes the same handler for a command; nothing here re-implements an
 //! action or rebuilds a target.
 
-use gpui::{px, ClickEvent, Context, Focusable as _, Window};
+use gpui::{px, AppContext, ClickEvent, Context, Focusable as _, IntoElement, Window};
 use lotus_protocol::debug::DebugCommand as D;
 use silvestris::core::command::CommandId;
 use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
 use silvestris::ActiveTheme;
 
-use super::super::modal::{ConfirmationAction, PendingConfirmation};
+use super::super::modal::ConfirmationAction;
 use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::{Command, OpenTarget};
 use crate::inspection::Panel;
@@ -20,8 +20,10 @@ use crate::lotus_window::KEYS;
 use crate::session_tree;
 use lotus_session::supervisor::SessionKind;
 use lotus_session::workspace::{Axis, Operation};
+use silvestris::alert::{Alert, AlertButton, AlertRole};
 use silvestris::controls::ConfirmationFocus;
 use silvestris::core::command::CommandDescriptor;
+use silvestris::modal::{ModalResult, ModalScope, ModalSession};
 
 impl LotusWindow {
     pub(in crate::lotus_window) fn invoke_global(
@@ -30,12 +32,6 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A confirmation sheet owns the keyboard until it closes. Silvestris's
-        // modal routing is not wired for this Lotus-owned confirmation yet, so
-        // keep the consumer-side guard at command dispatch.
-        if self.modals.confirmation.is_some() {
-            return;
-        }
         if !command.descriptor(self, cx).enabled {
             return;
         }
@@ -91,11 +87,17 @@ impl LotusWindow {
             | GlobalCommand::SplitGrow
             | GlobalCommand::SplitEqualize => invoke_split(self, command),
             GlobalCommand::FocusNext => {
-                window.focus_next(cx);
+                match silvestris::modal::active(window, cx) {
+                    Some(session) => silvestris::modal::cycle_focus(&session, true, window, cx),
+                    None => window.focus_next(cx),
+                }
                 self.release_input();
             }
             GlobalCommand::FocusPrevious => {
-                window.focus_prev(cx);
+                match silvestris::modal::active(window, cx) {
+                    Some(session) => silvestris::modal::cycle_focus(&session, false, window, cx),
+                    None => window.focus_prev(cx),
+                }
                 self.release_input();
             }
             GlobalCommand::FocusConsole => focus_console(self, window, cx),
@@ -110,9 +112,6 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.modals.confirmation.is_some() {
-            return;
-        }
         if !command.descriptor(self, target).enabled {
             return;
         }
@@ -134,7 +133,7 @@ impl LotusWindow {
             SessionCommand::Step => self.send(Command::Step(id)),
             SessionCommand::Load => self.open_load_menu(target.clone(), window, cx),
             SessionCommand::Reset | SessionCommand::Stop => {
-                self.confirm_session_action(command, target.clone(), window, cx)
+                self.confirm_session_action(command, target, window, cx)
             }
         }
         cx.notify();
@@ -143,11 +142,11 @@ impl LotusWindow {
     pub(in crate::lotus_window) fn confirm_session_action(
         &mut self,
         command: SessionCommand,
-        target: SessionTarget,
+        target: &SessionTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_confirmation(ConfirmationAction::Session(command), target, window, cx);
+        self.open_confirmation(&ConfirmationAction::Session(command), target, window, cx);
     }
 
     pub(in crate::lotus_window) fn dispatch_inspector_command(
@@ -201,13 +200,13 @@ impl LotusWindow {
             }
         };
         self.open_confirmation(
-            ConfirmationAction::Debug {
+            &ConfirmationAction::Debug {
                 panel,
                 command: Box::new(command),
                 label,
                 warning,
             },
-            target.clone(),
+            target,
             window,
             cx,
         );
@@ -215,29 +214,69 @@ impl LotusWindow {
 
     fn open_confirmation(
         &mut self,
-        command: ConfirmationAction,
-        target: SessionTarget,
+        command: &ConfirmationAction,
+        target: &SessionTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.control
-            || target.resolve(&self.sessions).is_none()
-            || self.modals.confirmation.is_some()
-        {
+        let Some(summary) = target.resolve(&self.sessions) else {
+            return;
+        };
+        if !self.control {
             return;
         }
+        let name = session_tree::session_label(&summary.info);
+        let primary = matches!(summary.info.kind, SessionKind::Primary { .. });
+        let Some((title, message, action_label)) = confirmation_text(command, &name, primary)
+        else {
+            return;
+        };
         self.release_input();
+        let owner = cx.weak_entity();
+        let captured = target.clone();
+        let command = command.clone();
         let focus = ConfirmationFocus::new(cx);
-        let previous_focus = window.focused(cx);
-        focus.focus_cancel(window, cx);
-        self.modals.confirmation = Some(PendingConfirmation {
-            command,
-            target,
-            focus,
-            previous_focus,
+        let handles = focus.handles();
+        let session = cx.new(|_| {
+            ModalSession::new(ModalScope::Document)
+                .allow("focus.next")
+                .allow("focus.previous")
+                .with_focus_stops(handles.to_vec())
         });
-        self.shared_sources.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        let result_session = session.clone();
+        let alert = Alert::new(title.clone())
+            .message(message)
+            .button(AlertButton::new("cancel", "Cancel").role(AlertRole::Cancel))
+            .button(AlertButton::new("confirm", action_label).role(AlertRole::Destructive))
+            .focus_pair(handles[1].clone(), handles[0].clone())
+            .on_result(move |result, window, cx| {
+                let outcome = if result.cancelled {
+                    ModalResult::Rejected
+                } else {
+                    ModalResult::Accepted
+                };
+                if !silvestris::sheet::dismiss(result_session.clone(), outcome, window, cx) {
+                    silvestris::modal::finish(result_session.clone(), outcome, window, cx);
+                }
+                drop(owner.update(cx, |view, cx| {
+                    dispatch_confirmed(view, &command, &captured, result.cancelled, cx);
+                }));
+            });
+        let alert_entity = cx.new(|_| alert);
+        let sheet = silvestris::sheet::Sheet::new(
+            title,
+            420.0,
+            session,
+            move |_, _| alert_entity.clone().into_any_element(),
+            cx,
+        );
+        let handle = window.window_handle();
+        silvestris::sheet::present(handle, sheet, cx);
+        cx.defer(move |cx| {
+            match handle.update(cx, |_, window, cx| focus.focus_cancel(window, cx)) {
+                Ok(()) | Err(_) => {}
+            }
+        });
     }
 
     pub(in crate::lotus_window) fn clear_popup_commands(&mut self, cx: &mut Context<Self>) {
@@ -535,6 +574,69 @@ fn invoke_windows(
         }
         _ => {}
     }
+}
+
+/// Title/message/action label for a confirmation (D5).
+fn confirmation_text(
+    command: &ConfirmationAction,
+    name: &str,
+    primary: bool,
+) -> Option<(String, &'static str, &'static str)> {
+    Some(match command {
+        ConfirmationAction::Session(SessionCommand::Reset) => (
+            format!("Reset {name}?"),
+            "The current guest restarts.",
+            "Reset",
+        ),
+        ConfirmationAction::Session(SessionCommand::Stop) if primary => (
+            format!("Stop {name}?"),
+            "The session closes and its card is kept.",
+            "Stop",
+        ),
+        ConfirmationAction::Session(SessionCommand::Stop) => (
+            format!("Stop {name}?"),
+            "The session closes and its temporary card is discarded.",
+            "Stop",
+        ),
+        ConfirmationAction::Debug { label, warning, .. } => {
+            (format!("{label} on {name}?"), *warning, *label)
+        }
+        _ => return None,
+    })
+}
+
+/// Dispatch an accepted confirmation after re-resolving its target
+/// against current sessions (a replaced epoch refuses the action).
+fn dispatch_confirmed(
+    view: &mut LotusWindow,
+    command: &ConfirmationAction,
+    target: &SessionTarget,
+    cancelled: bool,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    if cancelled || !view.control {
+        return;
+    }
+    if target.resolve(&view.sessions).is_none() {
+        return;
+    }
+    match command {
+        ConfirmationAction::Session(SessionCommand::Stop) => {
+            view.send(Command::Stop(target.id.clone()));
+        }
+        ConfirmationAction::Session(SessionCommand::Reset) => {
+            view.send(Command::Reset(target.id.clone()));
+        }
+        ConfirmationAction::Debug {
+            panel,
+            command: debug,
+            ..
+        } => {
+            view.debug_command(&Some(target.clone()), *panel, (**debug).clone());
+        }
+        _ => {}
+    }
+    cx.notify();
 }
 
 /// Split keyboard operations (D3): commit against the invoked revision so

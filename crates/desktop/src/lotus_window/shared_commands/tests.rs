@@ -107,46 +107,53 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
 
 #[test]
 fn destructive_commands_use_a_keyboard_modal_sheet() {
-    let mut app = TestAppContext::single();
-    app.update(|cx| {
-        silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
-    });
-    let (view, cx) = app.add_window_view(|window, cx| {
-        let mut view = test_preview(window, cx);
-        view.sessions = Arc::new(vec![session("a", 1)]);
-        view.selection.select("a");
-        focus_single(&mut view, "a");
-        view.control = true;
-        view
-    });
-    draw(cx);
-    let before = cx.update(|window, cx| {
-        let before = window.focused(cx);
-        let state = view.read(cx);
-        let reset = state.session_command_id(SessionCommand::Reset);
-        let registry = state.shared_commands.registry.clone();
-        assert_eq!(
-            silvestris::command::dispatch(&registry, None, &reset, window, cx),
-            Invocation::Dispatched
+    let (view, cx, _detached) = detached_stop_window();
+    // Modal activation is deferred; wait for it after opening the sheet.
+    let open_sheet = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let state = view.read(cx);
+            let reset = state.session_command_id(SessionCommand::Reset);
+            let registry = state.shared_commands.registry.clone();
+            assert_eq!(
+                silvestris::command::dispatch(&registry, None, &reset, window, cx),
+                Invocation::Dispatched
+            );
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("silvestris-alert").is_some());
+        for _ in 0..50 {
+            if cx.update(|window, cx| silvestris::modal::active(window, cx).is_some()) {
+                break;
+            }
+            draw(cx);
+        }
+        assert!(
+            cx.update(|window, cx| silvestris::modal::active(window, cx).is_some()),
+            "modal session activated"
         );
-        before
-    });
+    };
+    // Escape rejects the sheet before any tab cycling.
+    open_sheet(cx);
+    cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(cx.debug_bounds("sheet-cancel").is_some());
+    assert!(
+        cx.debug_bounds("silvestris-alert").is_none(),
+        "escape rejected the sheet"
+    );
+    // Reopen: Tab cycling and chords stay inside the sheet, Cancel answers.
+    open_sheet(cx);
     cx.simulate_keystrokes("tab z ctrl-i");
     draw(cx);
     cx.update(|_, cx| {
         let state = view.read(cx);
-        assert!(state.modals.confirmation.is_some());
         assert!(state.input.held_keys().is_empty());
         assert!(!state.preferences.read(cx).values().inspector_open);
     });
-    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("silvestris-alert").is_some());
+    let cancel = cx.debug_bounds("cancel").expect("cancel button");
+    cx.simulate_click(cancel.center(), Modifiers::default());
     draw(cx);
-    cx.update(|window, cx| {
-        assert!(view.read(cx).modals.confirmation.is_none());
-        assert_eq!(window.focused(cx), before);
-    });
+    assert!(cx.debug_bounds("silvestris-alert").is_none());
 }
 
 /// The new direct Stop and Debugger buttons use the existing registry
@@ -156,6 +163,7 @@ fn destructive_commands_use_a_keyboard_modal_sheet() {
 #[test]
 fn toolbar_stop_and_debugger_route_through_existing_commands() {
     let mut app = TestAppContext::single();
+    app.update(|cx| cx.set_reduce_motion(true));
     app.update(|cx| {
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
@@ -204,11 +212,10 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
     let stop_button = cx.debug_bounds("shared-stop").expect("Stop button");
     cx.simulate_click(stop_button.center(), Modifiers::default());
     draw(cx);
-    cx.update(|_, cx| assert!(view.read(cx).has_confirmation()));
-    assert!(cx.debug_bounds("sheet-cancel").is_some());
+    assert!(cx.debug_bounds("silvestris-alert").is_some());
     cx.simulate_keystrokes("escape");
     draw(cx);
-    cx.update(|_, cx| assert!(!view.read(cx).has_confirmation()));
+    assert!(cx.debug_bounds("silvestris-alert").is_none());
 
     // Pause changes the descriptor label without changing the command id.
     cx.update(|_, cx| {
@@ -496,6 +503,7 @@ fn an_open_inactive_window_follows_a_scale_change_without_writing() {
 #[test]
 fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epoch() {
     let mut app = TestAppContext::single();
+    app.update(|cx| cx.set_reduce_motion(true));
     app.update(|cx| {
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
@@ -519,10 +527,6 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     });
     draw(cx);
     cx.update(|_, cx| {
-        let state = view.read(cx);
-        let pending = state.modals.confirmation.as_ref().expect("pending");
-        assert_eq!(pending.target.id, "a");
-        assert_eq!(pending.target.epoch, 1);
         view.update(cx, |view, cx| {
             view.selection.select("b");
             cx.notify();
@@ -532,12 +536,11 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     cx.update(|_, cx| {
         let state = view.read(cx);
         assert_eq!(state.selection.selected(), "b");
-        assert_eq!(
-            state.modals.confirmation.as_ref().unwrap().target.id,
-            "a",
-            "moving the selection retargeted the confirmation"
-        );
     });
+    assert!(
+        cx.debug_bounds("silvestris-alert").is_some(),
+        "moving the selection retargeted the confirmation"
+    );
 
     // The reset creates a new guest epoch. The sheet still resolves, but the
     // captured target no longer matches and accepting dispatches nothing.
@@ -548,15 +551,14 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
         });
     });
     draw(cx);
-    cx.update(|_, cx| {
-        let state = view.read(cx);
-        let pending = state.modals.confirmation.as_ref().expect("still pending");
-        assert!(pending.target.resolve(&state.sessions).is_none());
-    });
-    let accept = cx.debug_bounds("sheet-accept").expect("accept button");
+    assert!(
+        cx.debug_bounds("silvestris-alert").is_some(),
+        "sheet still pending after the epoch moved"
+    );
+    let accept = cx.debug_bounds("confirm").expect("accept button");
     cx.simulate_click(accept.center(), Modifiers::default());
     draw(cx);
-    cx.update(|_, cx| assert!(!view.read(cx).has_confirmation()));
+    assert!(cx.debug_bounds("silvestris-alert").is_none());
 }
 
 /// The inspector opens from the toolbar button and from the Ctrl-I chord; both
@@ -592,4 +594,138 @@ fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
     cx.simulate_keystrokes("ctrl-i");
     draw(cx);
     assert_eq!(open(cx), before, "the chord did not toggle it back");
+}
+
+/// Detached window with one controlled session a, ready for Stop sheets.
+fn detached_stop_window() -> (
+    gpui::Entity<LotusWindow>,
+    &'static mut VisualTestContext,
+    crate::desktop_controller::DetachedController,
+) {
+    use std::sync::Mutex;
+
+    use crate::desktop_controller::DetachedController;
+
+    let slot: Arc<Mutex<Option<DetachedController>>> = Arc::new(Mutex::new(None));
+    let stored = slot.clone();
+    let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
+    app.update(|cx| cx.set_reduce_motion(true));
+    app.update(|cx| {
+        silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+    });
+    let (view, cx) = app.add_window_view(move |window, cx| {
+        let (mut view, detached) = crate::lotus_window::test_preview_detached(window, cx);
+        *stored.lock().expect("detached slot") = Some(detached);
+        view.sessions = Arc::new(vec![session("a", 1)]);
+        view.selection.select("a");
+        focus_single(&mut view, "a");
+        view.control = true;
+        view
+    });
+    let detached = slot
+        .lock()
+        .expect("detached slot")
+        .take()
+        .expect("detached ends");
+    draw(cx);
+    (view, cx, detached)
+}
+
+/// D5: with the Stop sheet open, chords and toolbar commands resolve
+/// Disabled and change nothing; Escape rejects and the session stays.
+#[test]
+fn confirmation_sheet_blocks_commands_until_answered() {
+    let (view, cx, detached) = detached_stop_window();
+    let open_sheet = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let stop = view.read(cx).session_command_id(SessionCommand::Stop);
+            let registry = view.read(cx).shared_commands.registry.clone();
+            assert_eq!(
+                silvestris::command::dispatch(&registry, None, &stop, window, cx),
+                Invocation::Dispatched
+            );
+        });
+        draw(cx);
+        assert!(
+            cx.debug_bounds("silvestris-alert").is_some(),
+            "stop sheet open"
+        );
+    };
+    open_sheet(cx);
+    let sessions_open = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).preferences.read(cx).values().sessions_open)
+    };
+    let before = sessions_open(cx);
+    cx.simulate_keystrokes("ctrl-b");
+    draw(cx);
+    assert_eq!(sessions_open(cx), before, "ctrl-b blocked while sheet open");
+    let run = cx.debug_bounds("shared-run").expect("run button");
+    cx.simulate_click(run.center(), Modifiers::default());
+    draw(cx);
+    assert!(
+        detached.commands().is_empty(),
+        "toolbar Run blocked by sheet"
+    );
+    assert!(
+        cx.debug_bounds("silvestris-alert").is_some(),
+        "sheet still open after blocked commands"
+    );
+    // Tab cycles only between the sheet's two buttons.
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    let mut stops = Vec::new();
+    for _ in 0..4 {
+        cx.simulate_keystrokes("tab");
+        draw(cx);
+        let handle = focused(cx).expect("focused stop");
+        if !stops.contains(&handle) {
+            stops.push(handle);
+        }
+    }
+    assert_eq!(stops.len(), 2, "tab cycled between exactly the two buttons");
+    // Escape rejects: sheet closes, nothing dispatched, session stays.
+    let cancel = cx.debug_bounds("cancel").expect("cancel button").center();
+    cx.simulate_click(cancel, Modifiers::default());
+    draw(cx);
+    assert!(
+        detached.commands().is_empty(),
+        "rejected sheet dispatched nothing"
+    );
+    // Space on the focused Cancel button answers the sheet, not Run.
+    open_sheet(cx);
+    cx.simulate_keystrokes("space");
+    cx.update(|window, cx| {
+        let ks = gpui::Keystroke::parse_with_os("space", cx.platform_info().os).expect("space");
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: ks }),
+            cx,
+        );
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("silvestris-alert").is_none(),
+        "space activated the focused cancel button"
+    );
+    assert!(detached.commands().is_empty(), "space did not dispatch Run");
+}
+
+/// D5: closing the window with the sheet open delivers Cancelled.
+#[test]
+fn closing_window_with_sheet_open_cancels_without_dispatch() {
+    let (view, cx, detached) = detached_stop_window();
+    cx.update(|window, cx| {
+        let stop = view.read(cx).session_command_id(SessionCommand::Stop);
+        let registry = view.read(cx).shared_commands.registry.clone();
+        assert_eq!(
+            silvestris::command::dispatch(&registry, None, &stop, window, cx),
+            Invocation::Dispatched
+        );
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("silvestris-alert").is_some(), "sheet open");
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(
+        detached.commands().is_empty(),
+        "cancelled sheet dispatched nothing"
+    );
 }

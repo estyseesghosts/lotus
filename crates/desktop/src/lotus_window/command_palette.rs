@@ -725,17 +725,17 @@ pub(super) fn exercise_guest_tools(
 
     prepare(cx, "cheat_remove", &[("index", "0")]);
     click(cx, "palette-run");
+    assert!(cx.debug_bounds("silvestris-alert").is_some());
     cx.update(|_, cx| {
-        assert!(entity.read(cx).has_confirmation());
         assert_eq!(
             entity.read(cx).debug_request.as_ref().unwrap().operation,
             "cheat_enable"
         );
     });
     cx.simulate_keystrokes("escape");
-    cx.update(|_, cx| assert!(!entity.read(cx).has_confirmation()));
+    assert!(cx.debug_bounds("silvestris-alert").is_none());
     click(cx, "palette-run");
-    click(cx, "sheet-accept");
+    click(cx, "confirm");
     result(cx, "cheat_remove", ".total", "0");
 
     prepare(
