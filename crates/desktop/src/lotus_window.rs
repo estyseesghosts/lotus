@@ -36,6 +36,7 @@ use crate::inspection::{
     self, InspectionSelection, InspectionSnapshot, InspectorState, Panel, PanelState, SessionTarget,
 };
 use crate::layout::{self, Drag, Pane, PaneState, Plan};
+use crate::lotus_window::console_policy::SplitPlan;
 use crate::screen_geometry::TouchTransform;
 use crate::session_tree;
 use crate::theme;
@@ -1104,7 +1105,7 @@ impl LotusWindow {
         let Some(area) = area else {
             return;
         };
-        let plan = split_plan(
+        let plan = console_policy::split_plan(
             area.width,
             area.height,
             Axis::Auto,
@@ -1411,12 +1412,6 @@ impl LotusWindow {
         }
     }
 
-    fn plan(&self, window: &Window, cx: &App) -> Plan {
-        {
-            self.shared_layout(window, cx)
-        }
-    }
-
     fn split(&self) -> bool {
         matches!(self.workspace.layout, Layout::Split { .. })
     }
@@ -1470,7 +1465,7 @@ impl LotusWindow {
 
     /// Resize the floating inspector from its inner edge; never saved.
     fn drag_overlay(&mut self, x: f32, window: &Window, cx: &App) {
-        let plan = self.plan(window, cx);
+        let plan = self.shared_layout(window, cx);
         let viewport = f32::from(window.viewport_size().width);
         let width = if self.overlay_left() {
             x - plan.sessions_width()
@@ -1497,7 +1492,7 @@ impl LotusWindow {
         let Some(drag) = self.drag else {
             return;
         };
-        let plan = self.plan(window, cx);
+        let plan = self.shared_layout(window, cx);
         let other = match drag.pane {
             Pane::Sessions => plan.inspector_width(),
             Pane::Inspector => plan.sessions_width(),
@@ -3158,17 +3153,6 @@ fn tile_message(_: theme::Palette, text: &'static str) -> AnyElement {
     silvestris::controls::Notice::new(text, "").into_any_element()
 }
 
-pub(crate) use console_policy::SplitPlan;
-
-#[cfg(test)]
-impl SplitPlan {
-    /// Space each tile's gauges take on its outer edge, gap included: left of the first
-    /// and right of the second tile, or above the first and below the second.
-    fn gauge_edge(&self) -> f32 {
-        gauge_edge(self.vertical, Metrics::baseline())
-    }
-}
-
 fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
     metrics.gauge_gap
         + if vertical {
@@ -3176,18 +3160,6 @@ fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
         } else {
             metrics.gauge_column
         }
-}
-
-fn split_plan(
-    width: f32,
-    height: f32,
-    axis: Axis,
-    ratio: f32,
-    screens: [workspace::ScreenLayout; 2],
-    held: Option<SplitPlan>,
-    metrics: Metrics,
-) -> SplitPlan {
-    console_policy::split_plan(width, height, axis, ratio, screens, held, metrics)
 }
 
 fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) -> f32 {
@@ -3397,7 +3369,7 @@ mod tests {
         screens: [workspace::ScreenLayout; 2],
         held: Option<SplitPlan>,
     ) -> SplitPlan {
-        super::split_plan(
+        super::console_policy::split_plan(
             width,
             height,
             axis,
@@ -3406,6 +3378,10 @@ mod tests {
             held,
             Metrics::baseline(),
         )
+    }
+
+    fn gauge_edge(plan: &SplitPlan) -> f32 {
+        super::gauge_edge(plan.vertical, Metrics::baseline())
     }
 
     fn fit_scale(layout: ScreenLayout, width: f32, height: f32) -> f32 {
@@ -3686,7 +3662,7 @@ mod tests {
             .all(|t| t.screens == ScreenLayout::Stacked));
         // The ratio splits the axis less the gap; sizes never go negative.
         let off = split_plan(1200.0, 700.0, Axis::Horizontal, 0.7, auto, None);
-        let total = off.tiles[0].width + off.tiles[1].width + 2.0 * off.gauge_edge() + TILE_GAP;
+        let total = off.tiles[0].width + off.tiles[1].width + 2.0 * gauge_edge(&off) + TILE_GAP;
         assert!((total - 1200.0).abs() < 1e-3, "{off:?}");
         assert!(off.tiles[0].width > off.tiles[1].width);
         assert!(off.tiles[0].scale >= off.tiles[1].scale);
@@ -3741,7 +3717,7 @@ mod tests {
                             plan.tiles.iter().map(|t| t.width).sum()
                         };
                         let room = if plan.vertical { height } else { width };
-                        let gauges = 2.0 * plan.gauge_edge();
+                        let gauges = 2.0 * gauge_edge(&plan);
                         assert!(along + gauges + TILE_GAP <= room + 1e-3, "{case}");
                         for tile in plan.tiles {
                             assert!(tile.width >= 0.0 && tile.height >= 0.0, "{case}");
