@@ -234,7 +234,6 @@
 "S03 crates/desktop/src/lotus_window/builds_panel.rs LotusWindow::render_builds" = 110
 "S03 crates/desktop/src/lotus_window/command_palette.rs LotusWindow::render_command_palette" = 182
 "S03 crates/desktop/src/lotus_window/command_palette.rs LotusWindow::render_palette_arguments" = 129
-"S03 crates/desktop/src/lotus_window/command_palette.rs mounted_palette_filters_forms_and_isolates_guest_epochs" = 164
 "S03 crates/desktop/src/lotus_window/console.rs ConsoleView::header" = 155
 "S03 crates/desktop/src/lotus_window/console.rs ConsoleView::tile" = 165
 "S03 crates/desktop/src/lotus_window/cpu_panel.rs LotusWindow::render_cpu_controls" = 214
@@ -798,7 +797,7 @@
 "clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 9
 "clippy::too_many_lines crates/desktop/src/lotus_window/breakpoints.rs" = 8
 "clippy::too_many_lines crates/desktop/src/lotus_window/builds_panel.rs" = 2
-"clippy::too_many_lines crates/desktop/src/lotus_window/command_palette.rs" = 6
+"clippy::too_many_lines crates/desktop/src/lotus_window/command_palette.rs" = 5
 "clippy::too_many_lines crates/desktop/src/lotus_window/console.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/cpu_panel.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/event_timeline.rs" = 4

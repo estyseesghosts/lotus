@@ -808,9 +808,14 @@ mod tests {
     use gpui::{Focusable, TestAppContext};
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
 
-    #[test]
-    fn mounted_palette_filters_forms_and_isolates_guest_epochs() {
-        let mut app = TestAppContext::single();
+    /// Detached mounted-palette fixture (G3): one paused CITnLO session
+    /// at epoch 2 with the debugger command palette invoked.
+    fn open_mounted_palette() -> (
+        Entity<LotusWindow>,
+        &'static mut gpui::VisualTestContext,
+        SessionTarget,
+    ) {
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -841,30 +846,16 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let old_target = cx.update(|_, cx| view.read(cx).inspection_target().unwrap());
-        let search_bounds = cx.debug_bounds("palette-search-input").unwrap();
-        assert!(search_bounds.size.height > px(0.));
-        cx.simulate_click(search_bounds.center(), gpui::Modifiers::default());
-        cx.update(|window, cx| {
-            let search = view.read(cx).command_palettes[&old_target].search.clone();
-            assert!(
-                search.read(cx).focus_handle(cx).is_focused(window),
-                "search click makes it the input target"
-            );
-            window.draw(cx).clear(cx);
-        });
-        cx.simulate_keystrokes("r e a d");
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert_eq!(
-                view.read(cx).command_palettes[&old_target]
-                    .search
-                    .read(cx)
-                    .text(),
-                "read"
-            );
-        });
-        assert!(cx.debug_bounds("palette-op-write_memory").is_none());
+        (view, cx, old_target)
+    }
+
+    /// Click the filtered read_memory entry, assert the form state, then
+    /// type address 0x10000 and length 16 into its fields.
+    fn open_read_memory_form(
+        view: &Entity<LotusWindow>,
+        cx: &mut gpui::VisualTestContext,
+        old_target: &SessionTarget,
+    ) {
         let item = cx
             .debug_bounds("palette-op-read_memory")
             .expect("filtered command");
@@ -872,9 +863,13 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let fields = cx.update(|_, cx| {
-            let state = &view.read(cx).command_palettes[&old_target];
-            assert_eq!(state.selected.unwrap().name, "read_memory");
-            assert!(state.prepared.is_err());
+            let state = &view.read(cx).command_palettes[old_target];
+            assert_eq!(
+                state.selected.unwrap().name,
+                "read_memory",
+                "read_memory is the selected operation"
+            );
+            assert!(state.prepared.is_err(), "blank form is not prepared");
             state
                 .fields
                 .iter()
@@ -895,6 +890,73 @@ mod tests {
         });
         cx.simulate_keystrokes("1 6");
         cx.run_until_parked();
+    }
+
+    /// Switch to raw JSON mode, paste the gpu_configure document, and let
+    /// the palette prepare it.
+    fn prepare_gpu_configure(
+        view: &Entity<LotusWindow>,
+        cx: &mut gpui::VisualTestContext,
+        old_target: &SessionTarget,
+    ) {
+        let raw_mode = cx.debug_bounds("palette-mode").unwrap();
+        cx.simulate_click(raw_mode.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let raw = view.read(cx).command_palettes[old_target].raw_json.clone();
+            window.focus(&raw.read(cx).focus_handle(cx), cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                r#"{"operation":"gpu_configure","enabled":true,"stop_events":[],"capture":"draws"}"#.into(),
+            ));
+        });
+        cx.simulate_keystrokes("ctrl-v");
+    }
+
+    #[test]
+    fn palette_search_filters_op_and_focuses_search_input() {
+        let (view, cx, old_target) = open_mounted_palette();
+        let search_bounds = cx.debug_bounds("palette-search-input").unwrap();
+        assert!(
+            search_bounds.size.height > px(0.),
+            "search input has a positive height"
+        );
+        cx.simulate_click(search_bounds.center(), gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            let search = view.read(cx).command_palettes[&old_target].search.clone();
+            assert!(
+                search.read(cx).focus_handle(cx).is_focused(window),
+                "search click makes it the input target"
+            );
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("r e a d");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                view.read(cx).command_palettes[&old_target]
+                    .search
+                    .read(cx)
+                    .text(),
+                "read",
+                "typed query is in the search field"
+            );
+        });
+        assert!(
+            cx.debug_bounds("palette-op-write_memory").is_none(),
+            "write_memory is filtered out by the read query"
+        );
+        open_read_memory_form(&view, cx, &old_target);
+    }
+
+    #[test]
+    fn palette_form_typing_prepares_read_memory_without_guest_input() {
+        let (view, cx, old_target) = open_mounted_palette();
+        let search_bounds = cx.debug_bounds("palette-search-input").unwrap();
+        cx.simulate_click(search_bounds.center(), gpui::Modifiers::default());
+        cx.simulate_keystrokes("r e a d");
+        cx.run_until_parked();
+        open_read_memory_form(&view, cx, &old_target);
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             let view = view.read(cx);
@@ -902,76 +964,114 @@ mod tests {
                 .prepared
                 .as_ref()
                 .unwrap();
-            assert!(matches!(
-                ready.command,
-                D::ReadMemory {
-                    address: 0x10000,
-                    length: 16
-                }
-            ));
-            assert!(view.palette_block(&old_target, ready).is_none());
+            assert!(
+                matches!(
+                    ready.command,
+                    D::ReadMemory {
+                        address: 0x10000,
+                        length: 16
+                    }
+                ),
+                "typed form prepares read_memory at 0x10000 for 16 bytes"
+            );
+            assert!(
+                view.palette_block(&old_target, ready).is_none(),
+                "prepared read is not blocked"
+            );
             assert!(
                 view.input.held_keys().is_empty(),
                 "typing must not reach guest input"
             );
         });
-        let raw_mode = cx.debug_bounds("palette-mode").unwrap();
-        cx.simulate_click(raw_mode.center(), gpui::Modifiers::default());
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            let raw = view.read(cx).command_palettes[&old_target].raw_json.clone();
-            window.focus(&raw.read(cx).focus_handle(cx), cx);
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                r#"{"operation":"gpu_configure","enabled":true,"stop_events":[],"capture":"draws"}"#.into(),
-            ));
-        });
-        cx.simulate_keystrokes("ctrl-v");
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
+    }
+
+    #[test]
+    fn palette_raw_gpu_configure_blocks_on_control_feature_and_lease() {
+        let (view, cx, old_target) = open_mounted_palette();
+        let search_bounds = cx.debug_bounds("palette-search-input").unwrap();
+        cx.simulate_click(search_bounds.center(), gpui::Modifiers::default());
+        cx.simulate_keystrokes("r e a d");
+        cx.run_until_parked();
+        open_read_memory_form(&view, cx, &old_target);
+        prepare_gpu_configure(&view, cx, &old_target);
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
                 let ready = view.command_palettes[&old_target]
                     .prepared
                     .as_ref()
                     .unwrap();
-                assert!(matches!(
-                    ready.command,
-                    D::GpuConfigure {
-                        capture: Some(GpuCapture::Draws),
-                        ..
-                    }
-                ));
-                assert!(view
-                    .palette_block(&old_target, ready)
-                    .unwrap()
-                    .contains("Control is disabled"));
+                assert!(
+                    matches!(
+                        ready.command,
+                        D::GpuConfigure {
+                            capture: Some(GpuCapture::Draws),
+                            ..
+                        }
+                    ),
+                    "raw JSON prepares gpu_configure with draws capture"
+                );
+                assert!(
+                    view.palette_block(&old_target, ready)
+                        .unwrap()
+                        .contains("Control is disabled"),
+                    "blocked while control is disabled"
+                );
                 view.control = true;
-                assert!(view
-                    .palette_block(&old_target, ready)
-                    .unwrap()
-                    .contains("gpu_capture_levels"));
+                assert!(
+                    view.palette_block(&old_target, ready)
+                        .unwrap()
+                        .contains("gpu_capture_levels"),
+                    "blocked on the missing worker feature"
+                );
                 Arc::make_mut(&mut view.sessions)[0]
                     .telemetry
                     .worker_features = Arc::new(BTreeSet::from(["gpu_capture_levels".into()]));
-                assert!(view.palette_block(&old_target, ready).is_none());
+                assert!(
+                    view.palette_block(&old_target, ready).is_none(),
+                    "unblocked once the feature is present"
+                );
                 Arc::make_mut(&mut view.sessions)[0]
                     .telemetry
                     .desktop_debug_lease_blocked = true;
-                assert!(view
-                    .palette_block(&old_target, ready)
-                    .unwrap()
-                    .contains("lease"));
+                assert!(
+                    view.palette_block(&old_target, ready)
+                        .unwrap()
+                        .contains("lease"),
+                    "blocked while the debug lease is held elsewhere"
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn palette_epoch_change_isolates_old_target_form() {
+        let (view, cx, old_target) = open_mounted_palette();
+        let search_bounds = cx.debug_bounds("palette-search-input").unwrap();
+        cx.simulate_click(search_bounds.center(), gpui::Modifiers::default());
+        cx.simulate_keystrokes("r e a d");
+        cx.run_until_parked();
+        open_read_memory_form(&view, cx, &old_target);
+        prepare_gpu_configure(&view, cx, &old_target);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
                 Arc::make_mut(&mut view.sessions)[0].telemetry.epoch += 1;
                 view.ensure_command_palette(window, cx);
                 let current = view.inspection_target().unwrap();
-                assert!(view.command_palettes[&current].selected.is_none());
-                assert!(view
-                    .palette_block(
+                assert!(
+                    view.command_palettes[&current].selected.is_none(),
+                    "new epoch starts with no palette selection"
+                );
+                assert!(
+                    view.palette_block(
                         &old_target,
                         view.command_palettes[&old_target]
                             .prepared
                             .as_ref()
                             .unwrap()
                     )
-                    .is_some());
+                    .is_some(),
+                    "old epoch form is blocked from acting"
+                );
             });
         });
     }
