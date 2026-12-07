@@ -454,12 +454,6 @@
 "S09 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow::aqua_row_art@cfg-test" = 1
 "S09 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow::shared_source_icon@cfg-test" = 1
 "S09 crates/session/src/supervisor.rs scan_assets@cfg-test" = 1
-"S10 crates/desktop/src/desktop_controller/debug.rs Loops::request_gdb@bare-block" = 1
-"S10 crates/desktop/src/shared_host.rs pid_alive@bare-block" = 1
-"S10 crates/desktop/src/shared_host.rs pid_alive@bare-block#2" = 1
-"S10 crates/desktop/src/shared_host.rs pid_alive@bare-block#3" = 1
-"S10 crates/desktop/src/shared_host.rs zombie@bare-block" = 1
-"S10 crates/desktop/src/shared_host.rs zombie@bare-block#2" = 1
 "S10 crates/session/src/controlled_worker.rs ControlledWorker::release_resources@bare-block" = 1
 "S10 crates/session/src/debug_image.rs validate@bare-block" = 1
 "S10 crates/session/src/host_resolve.rs data_root@bare-block" = 1
@@ -539,10 +533,7 @@
 "S11 crates/desktop/src/settings_window/scope.rs SettingsWindow::scope_popup@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane@let-underscore" = 1
 "S11 crates/desktop/src/shared_host.rs clear_state@let-underscore" = 1
-"S11 crates/desktop/src/shared_host.rs pid_alive@let-underscore" = 1
-"S11 crates/desktop/src/shared_host.rs pid_alive@let-underscore#2" = 1
 "S11 crates/desktop/src/shared_host.rs take_activation@let-underscore" = 1
-"S11 crates/desktop/src/shared_host.rs zombie@let-underscore" = 1
 "S11 crates/desktop/src/workspace_bridge.rs project@let-underscore" = 1
 "S11 crates/gdb/src/lib.rs listen@let-underscore" = 1
 "S11 crates/input/src/lib.rs ControllerService::drop@let-underscore" = 1

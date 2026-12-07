@@ -172,7 +172,7 @@ fn pid_alive_impl(pid: u32) -> bool {
     }
     // A zombie still answers signal 0 until its parent reaps it, but it cannot serve
     // requests; a killed host must not keep looking live to a waiting launch.
-    if zombie(pid) {
+    if zombie_impl(pid) {
         return false;
     }
     // SAFETY: kill(pid, 0) has no side effects.
@@ -218,11 +218,6 @@ fn zombie_impl(pid: u32) -> bool {
 #[cfg(all(unix, not(target_os = "linux")))]
 fn zombie_impl(_pid: u32) -> bool {
     false
-}
-
-#[cfg(unix)]
-fn zombie(pid: u32) -> bool {
-    zombie_impl(pid)
 }
 
 /// Why a client may not attach to the current host.
