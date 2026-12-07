@@ -76,64 +76,150 @@ impl Host {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cards_inherit_global_and_secondaries_keep_their_snapshot() {
-    let fixture = host("inherit", |_| {});
-    let key = "cpu_clock_percentage";
-    fixture
-        .set(&SettingsTarget::Global, key, Some(json!(150)))
-        .await;
-    fixture.set(&card("a"), key, Some(json!(50))).await;
-    assert_eq!(
-        fixture.effective(&card("b"), key).await,
-        (json!(150), json!("global"))
-    );
+const CPU_KEY: &str = "cpu_clock_percentage";
 
+fn card_root(fixture: &Host, name: &str) -> PathBuf {
+    fixture.store.join("cards").join(name)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn card_inherits_global_unless_overridden() {
+    let fixture = host("inherit-card", |_| {});
+    fixture
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(150)))
+        .await;
+    fixture.set(&card("a"), CPU_KEY, Some(json!(50))).await;
+    assert_eq!(
+        fixture.effective(&card("b"), CPU_KEY).await,
+        (json!(150), json!("global")),
+        "card b inherits the global value"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn primaries_start_with_card_and_global_values() {
+    let fixture = host("inherit-primary", |_| {});
+    fixture
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(150)))
+        .await;
+    fixture.set(&card("a"), CPU_KEY, Some(json!(50))).await;
+    fixture
+        .create(SessionKind::Primary { card: "a".into() })
+        .await;
+    fixture
+        .create(SessionKind::Primary { card: "b".into() })
+        .await;
+    assert_eq!(
+        worker_settings(&card_root(&fixture, "a"))[CPU_KEY],
+        json!(50),
+        "primary a starts at its card override"
+    );
+    assert_eq!(
+        worker_settings(&card_root(&fixture, "b"))[CPU_KEY],
+        json!(150),
+        "primary b starts at the global value"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn global_live_change_reaches_only_inheriting_mounted_card() {
+    let fixture = host("inherit-live", |_| {});
+    fixture
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(150)))
+        .await;
+    fixture.set(&card("a"), CPU_KEY, Some(json!(50))).await;
     let a = fixture
         .create(SessionKind::Primary { card: "a".into() })
         .await;
     let b = fixture
         .create(SessionKind::Primary { card: "b".into() })
         .await;
-    let card_root = |name: &str| fixture.store.join("cards").join(name);
-    assert_eq!(worker_settings(&card_root("a"))[key], json!(50));
-    assert_eq!(worker_settings(&card_root("b"))[key], json!(150));
-
     // A global live change reaches only the mounted card that inherits the value.
     fixture
-        .set(&SettingsTarget::Global, key, Some(json!(200)))
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(200)))
         .await;
-    assert_eq!(worker_settings(&card_root("b"))[key], json!(200));
-    assert_eq!(worker_settings(&card_root("a"))[key], json!(50));
+    assert_eq!(
+        worker_settings(&card_root(&fixture, "b"))[CPU_KEY],
+        json!(200),
+        "inheriting card b follows the global change"
+    );
+    assert_eq!(
+        worker_settings(&card_root(&fixture, "a"))[CPU_KEY],
+        json!(50),
+        "overridden card a keeps its value"
+    );
     let report = fixture.host.settings(&session(&b)).await.unwrap();
-    assert_eq!(report["pending"], json!([]));
-    assert_eq!(report["settings"][key]["value"], json!(200));
+    assert_eq!(report["pending"], json!([]), "b has nothing pending");
+    assert_eq!(
+        report["settings"][CPU_KEY]["value"],
+        json!(200),
+        "b reports the new global value"
+    );
     let report = fixture.host.settings(&session(&a)).await.unwrap();
-    assert_eq!(report["pending"], json!([]));
-    assert_eq!(report["session"]["card"], json!("a"));
+    assert_eq!(report["pending"], json!([]), "a has nothing pending");
+    assert_eq!(report["session"]["card"], json!("a"), "a reports its card");
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pending_card_change_reports_saved_and_effective_values() {
+    let fixture = host("inherit-pending", |_| {});
+    fixture
+        .create(SessionKind::Primary { card: "b".into() })
+        .await;
     let change = fixture
         .host
         .set_setting(&card("b"), "graphics_api", Some(json!(0)), Actor::Host)
         .await
         .unwrap();
-    assert_eq!(change[0].status, SettingStatus::Pending);
+    assert_eq!(
+        change[0].status,
+        SettingStatus::Pending,
+        "mounted card change is pending"
+    );
     let report = fixture.host.settings(&card("b")).await.unwrap();
-    assert_eq!(report["settings"]["graphics_api"]["value"], json!(0));
+    assert_eq!(
+        report["settings"]["graphics_api"]["value"],
+        json!(0),
+        "saved value is the new one"
+    );
     assert_eq!(
         report["effective_settings"]["graphics_api"]["value"],
-        json!(2)
+        json!(2),
+        "effective value is still the running one"
     );
-    assert_eq!(report["pending"], json!(["graphics_api"]));
+    assert_eq!(
+        report["pending"],
+        json!(["graphics_api"]),
+        "graphics_api is listed pending"
+    );
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn primary_session_edits_are_refused_through_session_target() {
+    let fixture = host("inherit-session-edit", |_| {});
+    let a = fixture
+        .create(SessionKind::Primary { card: "a".into() })
+        .await;
     // A primary session is edited through its card.
     let error = fixture
         .host
         .set_setting(&session(&a), "volume", Some(json!(0.5)), Actor::Host)
         .await
         .unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::InvalidInput,
+        "session-target edit of a primary is InvalidInput"
+    );
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn secondary_snapshot_keeps_creation_values_after_later_saves() {
+    let fixture = host("inherit-snapshot", |_| {});
+    fixture
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(150)))
+        .await;
+    fixture.set(&card("a"), CPU_KEY, Some(json!(50))).await;
     // A secondary cloned from card a starts with a's resolution.
     let clone = fixture
         .create(SessionKind::Secondary {
@@ -141,31 +227,61 @@ async fn cards_inherit_global_and_secondaries_keep_their_snapshot() {
         })
         .await;
     let clone_root = fixture.store.join("scratch").join(&clone);
-    assert_eq!(worker_settings(&clone_root)[key], json!(50));
-    assert!(!clone_root.join("lotus-settings.json").exists());
+    assert_eq!(
+        worker_settings(&clone_root)[CPU_KEY],
+        json!(50),
+        "secondary starts at its parent card value"
+    );
+    assert!(
+        !clone_root.join("lotus-settings.json").exists(),
+        "secondary writes no settings file of its own"
+    );
     // Runtime overrides reach its worker only.
     fixture
         .set(&session(&clone), "volume", Some(json!(0.25)))
         .await;
-    assert_eq!(worker_settings(&clone_root)["volume"], json!(0.25));
+    assert_eq!(
+        worker_settings(&clone_root)["volume"],
+        json!(0.25),
+        "runtime override reaches the secondary worker"
+    );
     assert_eq!(
         fixture.effective(&session(&clone), "volume").await,
-        (json!(0.25), json!("runtime"))
+        (json!(0.25), json!("runtime")),
+        "secondary reports the runtime override"
     );
     assert_eq!(
         fixture.effective(&card("a"), "volume").await.1,
-        json!("default")
+        json!("default"),
+        "card a volume source stays default"
     );
     assert_eq!(
         fixture.effective(&SettingsTarget::Global, "volume").await.1,
-        json!("default")
+        json!("default"),
+        "global volume source stays default"
     );
     // Later saved changes do not reach the secondary's snapshot.
-    fixture.set(&card("a"), key, Some(json!(75))).await;
+    fixture.set(&card("a"), CPU_KEY, Some(json!(75))).await;
     assert_eq!(
-        fixture.effective(&session(&clone), key).await,
-        (json!(50), json!("card"))
+        fixture.effective(&session(&clone), CPU_KEY).await,
+        (json!(50), json!("card")),
+        "secondary keeps its creation snapshot"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_runtime_override_reapplies_creation_value() {
+    let fixture = host("inherit-override", |_| {});
+    fixture.set(&card("a"), CPU_KEY, Some(json!(50))).await;
+    let clone = fixture
+        .create(SessionKind::Secondary {
+            parent: Some("a".into()),
+        })
+        .await;
+    let clone_root = fixture.store.join("scratch").join(&clone);
+    fixture
+        .set(&session(&clone), "volume", Some(json!(0.25)))
+        .await;
     // Removing the runtime override re-applies the creation value.
     fixture.set(&session(&clone), "volume", None).await;
     let default = lotus_settings::Registry::builtin()
@@ -173,7 +289,11 @@ async fn cards_inherit_global_and_secondaries_keep_their_snapshot() {
         .unwrap()
         .default
         .clone();
-    assert_eq!(worker_settings(&clone_root)["volume"], default);
+    assert_eq!(
+        worker_settings(&clone_root)["volume"],
+        default,
+        "worker volume returns to the creation default"
+    );
     fixture
         .set(&session(&clone), "volume", Some(json!(0.75)))
         .await;
@@ -182,23 +302,54 @@ async fn cards_inherit_global_and_secondaries_keep_their_snapshot() {
         .reset_settings(&session(&clone), Actor::Host)
         .await
         .unwrap();
-    assert_eq!(worker_settings(&clone_root)["volume"], default);
+    assert_eq!(
+        worker_settings(&clone_root)["volume"],
+        default,
+        "reset returns the worker volume to the default"
+    );
     fixture.host.stop(&clone, Actor::Host).await.unwrap();
-    assert!(!clone_root.exists(), "nothing of the secondary persists");
+    assert!(
+        !clone_root.exists(),
+        "nothing of the secondary persists after stop"
+    );
+}
 
-    // A parentless secondary inherits global defaults only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parentless_secondary_inherits_global_only() {
+    let fixture = host("inherit-plain", |_| {});
+    fixture
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(200)))
+        .await;
     let plain = fixture
         .create(SessionKind::Secondary { parent: None })
         .await;
     assert_eq!(
-        worker_settings(&fixture.store.join("scratch").join(&plain))[key],
-        json!(200)
+        worker_settings(&fixture.store.join("scratch").join(&plain))[CPU_KEY],
+        json!(200),
+        "parentless secondary starts at the global value"
     );
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_card_override_resumes_inheritance_after_restart() {
+    let fixture = host("inherit-restart", |_| {});
+    fixture
+        .set(&SettingsTarget::Global, CPU_KEY, Some(json!(200)))
+        .await;
+    fixture.set(&card("a"), CPU_KEY, Some(json!(50))).await;
+    let a = fixture
+        .create(SessionKind::Primary { card: "a".into() })
+        .await;
+    let b = fixture
+        .create(SessionKind::Primary { card: "b".into() })
+        .await;
+    let plain = fixture
+        .create(SessionKind::Secondary { parent: None })
+        .await;
     // Removing a card override resumes inheritance, also for a new supervisor.
-    fixture.set(&card("a"), key, None).await;
-    for name in [a, b, plain] {
-        fixture.host.stop(&name, Actor::Host).await.unwrap();
+    fixture.set(&card("a"), CPU_KEY, None).await;
+    for name in [&a, &b, &plain] {
+        fixture.host.stop(name, Actor::Host).await.unwrap();
     }
     fixture.host.close().await;
     // close() no longer releases the root; release explicitly before restart (E2).
@@ -213,16 +364,27 @@ async fn cards_inherit_global_and_secondaries_keep_their_snapshot() {
     })
     .unwrap();
     let report = restarted.settings(&card("a")).await.unwrap();
-    assert_eq!(report["settings"][key]["value"], json!(200));
-    assert_eq!(report["settings"][key]["source"], json!("global"));
+    assert_eq!(
+        report["settings"][CPU_KEY]["value"],
+        json!(200),
+        "card a resumes the global value after restart"
+    );
+    assert_eq!(
+        report["settings"][CPU_KEY]["source"],
+        json!("global"),
+        "card a source is global after restart"
+    );
     restarted
         .reset_settings(&SettingsTarget::Global, Actor::Host)
         .await
         .unwrap();
     let report = restarted.settings(&card("b")).await.unwrap();
-    assert_eq!(report["settings"][key]["source"], json!("default"));
+    assert_eq!(
+        report["settings"][CPU_KEY]["source"],
+        json!("default"),
+        "card b falls back to default after the global reset"
+    );
 }
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rejected_live_update_keeps_saved_value_and_old_effective_value() {
     let fixture = host("rejected", |_| {});
