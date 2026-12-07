@@ -3864,20 +3864,51 @@ mod tests {
             assert_eq!(other[0], 0x11, "A's top pixel differs");
         });
     }
-    /// The A-selected/B-displayed controller scenario through the mounted main
-    /// window: an MCP `single(B)` presents B, while selection, epochs, pixels,
-    /// keyboard and the Screens radio all read their own committed fact.
-    #[test]
-    fn mcp_single_presents_b_while_a_stays_selected_in_the_window() {
-        use super::shared_commands::{GlobalCommand, SessionCommand};
+    /// Live fixture for the MCP-single scenarios: two mock workers, A
+    /// playing and selected, B paused and presented by an MCP
+    /// `single(B)`, B's screens SideBySide. Journey ends with B's preview
+    /// installed; `b_epoch` is B's committed epoch.
+    struct McpSingleFixture {
+        _test_host: crate::test_host::TestHost,
+        view: gpui::Entity<LotusWindow>,
+        a: String,
+        b: String,
+        b_epoch: u64,
+    }
+
+    /// Play A and pause B, waiting until both states are committed.
+    fn play_a_pause_b(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut gpui::VisualTestContext,
+        a: &str,
+        b: &str,
+    ) {
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.send(Command::Play(a.to_string()));
+                view.send(Command::Pause(b.to_string()));
+            })
+        });
+        tiled_wait(view, cx, "A playing and B paused", &|view: &LotusWindow| {
+            let state = |id: &str| {
+                view.sessions
+                    .iter()
+                    .find(|s| s.info.id == id)
+                    .map(|s| (s.telemetry.state, s.telemetry.playing))
+            };
+            state(a) == Some((lotus_session::SessionState::Running, true))
+                && state(b) == Some((lotus_session::SessionState::Paused, false))
+        });
+    }
+
+    fn open_mcp_single() -> (McpSingleFixture, &'static mut gpui::VisualTestContext) {
         use gpui::{px, size, TestAppContext};
         use lotus_session::supervisor::SessionKind;
         use lotus_session::telemetry::Actor;
         use lotus_session::workspace::Operation;
-        use std::time::{Duration, Instant};
 
         let test_host = crate::test_host::TestHost::new();
-        let mut app = TestAppContext::single();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -3900,29 +3931,7 @@ mod tests {
             view
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
-        let wait =
-            |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&LotusWindow) -> bool| {
-                let deadline = Instant::now() + Duration::from_secs(20);
-                loop {
-                    let done = cx.update(|_, cx| {
-                        view.update(cx, |view, cx| {
-                            view.poll(cx);
-                            cx.notify();
-                            assert!(
-                                Instant::now() < deadline,
-                                "deadline waiting for {what}: {:?}",
-                                view.error
-                            );
-                            ready(view)
-                        })
-                    });
-                    if done {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            };
-        wait(cx, "two sessions", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "two sessions", &|view: &LotusWindow| {
             view.sessions.len() == 2 && view.pending == 0
         });
         let (a, b) = cx.update(|_, cx| {
@@ -3931,25 +3940,10 @@ mod tests {
             (ids[0].clone(), ids[1].clone())
         });
         // A playing, B paused: a stale Run label would be visible.
-        cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.send(Command::Play(a.clone()));
-                view.send(Command::Pause(b.clone()));
-            })
-        });
-        wait(cx, "A playing and B paused", &|view: &LotusWindow| {
-            let state = |id: &str| {
-                view.sessions
-                    .iter()
-                    .find(|s| s.info.id == id)
-                    .map(|s| (s.telemetry.state, s.telemetry.playing))
-            };
-            state(&a) == Some((lotus_session::SessionState::Running, true))
-                && state(&b) == Some((lotus_session::SessionState::Paused, false))
-        });
+        play_a_pause_b(&view, cx, &a, &b);
         // B's arrangement differs from A's so the radio has something to follow.
         cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(b.clone()))));
-        wait(cx, "B shown", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "B shown", &|view: &LotusWindow| {
             view.selection.selected() == b && view.workspace.layout.visible() == [b.as_str()]
         });
         cx.update(|_, cx| {
@@ -3960,11 +3954,11 @@ mod tests {
                 }));
             })
         });
-        wait(cx, "B side by side", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "B side by side", &|view: &LotusWindow| {
             view.focused_screens() == ScreenLayout::SideBySide
         });
         cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(a.clone()))));
-        wait(cx, "A shown again", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "A shown again", &|view: &LotusWindow| {
             view.selection.selected() == a && view.workspace.layout.visible() == [a.as_str()]
         });
         // MCP single(B) with A still selected.
@@ -3982,15 +3976,15 @@ mod tests {
                     .expect("single(B)");
             })
         });
-        wait(cx, "B presented", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "B presented", &|view: &LotusWindow| {
             view.workspace.layout.visible() == [b.as_str()]
         });
-        wait(cx, "B preview", &|view: &LotusWindow| {
+        let b_wait = b.clone();
+        tiled_wait(&view, cx, "B preview", &|view: &LotusWindow| {
             view.tiles
-                .get(&b)
+                .get(&b_wait)
                 .is_some_and(|tile| tile.preview.is_some())
         });
-
         let b_epoch = cx.update(|_, cx| {
             view.read(cx)
                 .sessions
@@ -3999,9 +3993,28 @@ mod tests {
                 .map(|s| s.telemetry.epoch)
                 .expect("B summary")
         });
+        (
+            McpSingleFixture {
+                _test_host: test_host,
+                view,
+                a,
+                b,
+                b_epoch,
+            },
+            cx,
+        )
+    }
+
+    /// MCP `single(B)` presents B while the window selection stays on A:
+    /// focus, keyboard, presented epoch/state, selection and the Screens
+    /// radio each read their own committed fact.
+    #[test]
+    fn mcp_single_routes_focus_keyboard_and_presented_to_b() {
+        use super::shared_commands::GlobalCommand;
+        let (fx, cx) = open_mcp_single();
         let (focused, keyboard, presented_epoch, presented_state, selected, checked) =
             cx.update(|_, cx| {
-                let view = view.read(cx);
+                let view = fx.view.read(cx);
                 let descriptors = view.shared_commands.registry.read(cx);
                 let checked = descriptors
                     .descriptors()
@@ -4017,24 +4030,42 @@ mod tests {
                     checked,
                 )
             });
-        assert_eq!(focused.as_deref(), Some(b.as_str()));
-        assert_eq!(keyboard.as_deref(), Some(b.as_str()));
-        assert_eq!(presented_epoch, b_epoch);
-        assert_eq!(presented_state, lotus_session::SessionState::Paused);
-        assert_eq!(selected, a, "the workspace never changes the selection");
-        assert!(checked);
+        assert_eq!(
+            focused.as_deref(),
+            Some(fx.b.as_str()),
+            "focused target is presented B"
+        );
+        assert_eq!(
+            keyboard.as_deref(),
+            Some(fx.b.as_str()),
+            "keyboard target is presented B"
+        );
+        assert_eq!(presented_epoch, fx.b_epoch, "presented epoch is B's epoch");
+        assert_eq!(
+            presented_state,
+            lotus_session::SessionState::Paused,
+            "presented state is B paused"
+        );
+        assert_eq!(selected, fx.a, "the workspace never changes the selection");
+        assert!(checked, "SideBySide radio checked for presented B");
+    }
 
+    #[test]
+    fn run_label_and_stage_pixels_follow_presented_b() {
+        use super::shared_commands::SessionCommand;
+        let (fx, cx) = open_mcp_single();
         cx.update(|_, cx| {
-            let view = view.read(cx);
+            let view = fx.view.read(cx);
             let run = view.session_command_id(SessionCommand::Run);
             let descriptors = view.shared_commands.registry.read(cx);
             let run = descriptors.descriptors().get(&run).expect("run descriptor");
-            assert!(run.enabled);
+            assert!(run.enabled, "Run enabled for presented paused B");
             assert_eq!(run.label, "Run", "A playing leaked into B's label");
-            let tile = view.tiles.get(&b).expect("B tile");
+            let tile = view.tiles.get(&fx.b).expect("B tile");
             assert_eq!(
                 tile.preview.as_ref().map(|preview| preview.epoch),
-                Some(b_epoch)
+                Some(fx.b_epoch),
+                "B tile preview epoch is B's epoch"
             );
             let pixel = |id: &str| {
                 view.tiles
@@ -4043,18 +4074,24 @@ mod tests {
                     .and_then(|image| image.as_bytes(0))
                     .map(|bytes| bytes[0])
             };
-            let (a_pixel, b_pixel) = (pixel(&a), pixel(&b));
+            let (a_pixel, b_pixel) = (pixel(&fx.a), pixel(&fx.b));
             assert_ne!(a_pixel, b_pixel, "the workers sent distinct pixels");
             let shown = tile.images[0].as_bytes(0).expect("B top pixels");
             assert_eq!(Some(shown[0]), b_pixel, "the stage shows B's pixels");
         });
+    }
+
+    #[test]
+    fn rendered_boundary_reports_presented_b_not_selected_a() {
+        let (fx, cx) = open_mcp_single();
         // The rendered console boundary reports B, not the selected A.
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|_, cx| {
-            view.update(cx, |view, cx| view.poll(cx));
+            fx.view.update(cx, |view, cx| view.poll(cx));
         });
         let rendered = cx.update(|_, cx| {
-            view.read(cx)
+            fx.view
+                .read(cx)
                 .controller
                 .as_ref()
                 .expect("controller")
@@ -4064,17 +4101,18 @@ mod tests {
         });
         assert_eq!(
             rendered["revision"],
-            cx.update(|_, cx| view.read(cx).workspace.revision)
+            cx.update(|_, cx| fx.view.read(cx).workspace.revision),
+            "render record revision is the presented revision"
         );
         let rows = rendered["tiles"].as_array().expect("painted tiles");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["session"], b);
-        assert_eq!(rows[0]["observed_epoch"], b_epoch);
-        assert_ne!(rows[0]["session"], a, "selection did not paint A");
-        drop(view);
-        drop(test_host);
+        assert_eq!(rows.len(), 1, "one painted tile row");
+        assert_eq!(rows[0]["session"], fx.b, "the painted row is B");
+        assert_eq!(
+            rows[0]["observed_epoch"], fx.b_epoch,
+            "painted epoch is B's epoch"
+        );
+        assert_ne!(rows[0]["session"], fx.a, "selection did not paint A");
     }
-
     /// The mounted shared workspace across both axes, Auto, per-console screen
     /// arrangements, unequal and equal ratios, a shrink to the focus fallback
     /// and recovery on grow. Two real workers stay registered throughout.
