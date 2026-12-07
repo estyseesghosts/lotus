@@ -1282,76 +1282,69 @@ fn check_gpu_capture_budget(controller: &DesktopController, owner: &SessionTarge
     });
 }
 
-fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarget) {
-    let finish = |operation: &'static str| {
-        let prior = controller
+fn gpu_finish<'a>(
+    controller: &'a DesktopController,
+    operation: &'static str,
+) -> impl FnMut(Command) -> DebugStatus + 'a {
+    let prior = controller
+        .latest
+        .lock()
+        .expect("snapshot")
+        .debug_result(Panel::Gpu)
+        .map(|item| item.id);
+    move |command: Command| {
+        controller.commands.send(command).expect("gpu command");
+        wait(controller, |update| {
+            update.debug_result(Panel::Gpu).is_some_and(|request| {
+                if request.operation != operation || Some(request.id) == prior {
+                    return false;
+                }
+                match &request.status {
+                    DebugStatus::Failed { message, .. } => {
+                        panic!("{operation} failed: {message}")
+                    }
+                    DebugStatus::Finished { .. } => true,
+                    _ => false,
+                }
+            })
+        });
+        controller
             .latest
             .lock()
-            .unwrap()
+            .expect("snapshot")
             .debug_result(Panel::Gpu)
-            .map(|item| item.id);
-        move |command: Command| {
-            controller.commands.send(command).unwrap();
-            wait(controller, |update| {
-                update.debug_result(Panel::Gpu).is_some_and(|request| {
-                    if request.operation != operation || Some(request.id) == prior {
-                        return false;
-                    }
-                    match &request.status {
-                        DebugStatus::Failed { message, .. } => {
-                            panic!("{operation} failed: {message}")
-                        }
-                        DebugStatus::Finished { .. } => true,
-                        _ => false,
-                    }
-                })
-            });
-            controller
-                .latest
-                .lock()
-                .unwrap()
-                .debug_result(Panel::Gpu)
-                .unwrap()
-                .status
-                .clone()
-        }
-    };
-    let run = |operation, command| {
-        finish(operation)(Command::DebugAt {
-            target: target.clone(),
-            panel: Panel::Gpu,
-            command,
-        })
-    };
-    run(
-        "gpu_configure",
-        D::GpuConfigure {
-            enabled: true,
-            stop_events: vec![2],
-            capture: Some(GpuCapture::Full),
-            draw_range: None,
-            max_draws: None,
-            resources: None,
-        },
-    );
-    let DebugStatus::Finished { view: stopped, .. } = run("advance", D::Advance { frames: 1 })
-    else {
-        unreachable!()
-    };
-    let draw = stopped
-        .rows
+            .expect("gpu result")
+            .status
+            .clone()
+    }
+}
+
+fn gpu_run(
+    controller: &DesktopController,
+    target: &SessionTarget,
+    operation: &'static str,
+    command: D,
+) -> DebugStatus {
+    gpu_finish(controller, operation)(Command::DebugAt {
+        target: target.clone(),
+        panel: Panel::Gpu,
+        command,
+    })
+}
+
+fn texture_field(view: &Inspection, resource: usize, key: &str) -> u32 {
+    let path = format!(".capture.resources[{resource}].{key}");
+    view.rows
         .iter()
-        .find(|row| row.key == ".stop.draw")
-        .expect("PICA draw stop")
+        .find(|row| row.key == path)
+        .expect("capture field")
         .value
-        .parse::<u64>()
-        .unwrap();
-    let DebugStatus::Finished { view, .. } = run("gpu_draw", D::GpuDraw { draw }) else {
-        unreachable!()
-    };
-    let artifact = view.draw_artifact.clone().unwrap();
-    let resource = view
-        .rows
+        .parse()
+        .expect("capture field value")
+}
+
+fn capture_texture_resource(view: &Inspection) -> usize {
+    view.rows
         .iter()
         .find_map(|row| {
             if row.value != "\"texture\"" {
@@ -1363,57 +1356,135 @@ fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarge
                 .parse::<usize>()
                 .ok()
         })
-        .expect("fixture draw contains a frozen texture");
-    let field = |view: &Inspection, key: &str| -> u32 {
-        let path = format!(".capture.resources[{resource}].{key}");
-        view.rows
-            .iter()
-            .find(|row| row.key == path)
-            .unwrap()
-            .value
-            .parse()
-            .unwrap()
+        .expect("fixture draw contains a frozen texture")
+}
+
+fn saved_texture_pixels(
+    controller: &DesktopController,
+    artifact: DrawArtifact,
+    resource: usize,
+) -> Vec<u8> {
+    let DebugStatus::Finished {
+        image: Some(image), ..
+    } = gpu_finish(controller, "preview_saved_texture")(Command::PreviewGpuTexture {
+        draw: artifact,
+        resource,
+    })
+    else {
+        panic!("missing frozen image")
     };
-    let (address, width, height, format) = (
-        field(&view, "address"),
-        field(&view, "width"),
-        field(&view, "height"),
-        field(&view, "format"),
+    image.pixels.as_bytes(0).expect("image bytes").to_vec()
+}
+
+fn live_surface_pixels(
+    controller: &DesktopController,
+    target: &SessionTarget,
+    address: u32,
+    width: u32,
+    height: u32,
+    format: u32,
+) -> Vec<u8> {
+    let DebugStatus::Finished {
+        image: Some(image), ..
+    } = gpu_run(
+        controller,
+        target,
+        "surface",
+        D::Surface {
+            address,
+            width,
+            height,
+            format,
+        },
+    )
+    else {
+        panic!("missing reference image")
+    };
+    image.pixels.as_bytes(0).expect("image bytes").to_vec()
+}
+
+struct SavedTexture {
+    artifact: DrawArtifact,
+    resource: usize,
+    address: u32,
+    width: u32,
+    height: u32,
+    format: u32,
+    view: std::sync::Arc<Inspection>,
+}
+
+fn capture_saved_texture(controller: &DesktopController, target: &SessionTarget) -> SavedTexture {
+    gpu_run(
+        controller,
+        target,
+        "gpu_configure",
+        D::GpuConfigure {
+            enabled: true,
+            stop_events: vec![2],
+            capture: Some(GpuCapture::Full),
+            draw_range: None,
+            max_draws: None,
+            resources: None,
+        },
     );
-    let preview = || {
-        let DebugStatus::Finished {
-            image: Some(image), ..
-        } = finish("preview_saved_texture")(Command::PreviewGpuTexture {
-            draw: artifact.clone(),
-            resource,
-        })
-        else {
-            panic!("missing frozen image")
-        };
-        image.pixels.as_bytes(0).unwrap().to_vec()
+    let DebugStatus::Finished { view: stopped, .. } =
+        gpu_run(controller, target, "advance", D::Advance { frames: 1 })
+    else {
+        unreachable!()
     };
-    let live = || {
-        let DebugStatus::Finished {
-            image: Some(image), ..
-        } = run(
-            "surface",
-            D::Surface {
-                address,
-                width,
-                height,
-                format,
-            },
-        )
-        else {
-            panic!("missing reference image")
-        };
-        image.pixels.as_bytes(0).unwrap().to_vec()
+    let draw = stopped
+        .rows
+        .iter()
+        .find(|row| row.key == ".stop.draw")
+        .expect("PICA draw stop")
+        .value
+        .parse::<u64>()
+        .expect("draw number");
+    let DebugStatus::Finished { view, .. } =
+        gpu_run(controller, target, "gpu_draw", D::GpuDraw { draw })
+    else {
+        unreachable!()
     };
-    let saved = preview();
-    assert_eq!(saved.len(), (width * height * 4) as usize);
-    assert_eq!(saved, live());
-    let virtual_alias = field(&view, "virtual_aliases[0]");
-    let DebugStatus::Finished { view: memory, .. } = run(
+    let artifact = view.draw_artifact.clone().expect("draw artifact");
+    let resource = capture_texture_resource(&view);
+    SavedTexture {
+        address: texture_field(&view, resource, "address"),
+        width: texture_field(&view, resource, "width"),
+        height: texture_field(&view, resource, "height"),
+        format: texture_field(&view, resource, "format"),
+        artifact,
+        resource,
+        view,
+    }
+}
+
+fn verify_saved_texture_frozen(
+    controller: &DesktopController,
+    target: &SessionTarget,
+    tex: &SavedTexture,
+) {
+    let saved = saved_texture_pixels(controller, tex.artifact.clone(), tex.resource);
+    assert_eq!(
+        saved.len(),
+        (tex.width * tex.height * 4) as usize,
+        "saved texture has w*h*4 bytes"
+    );
+    assert_eq!(
+        saved,
+        live_surface_pixels(
+            controller,
+            target,
+            tex.address,
+            tex.width,
+            tex.height,
+            tex.format
+        ),
+        "saved texture matches the live surface"
+    );
+    let virtual_alias = texture_field(&tex.view, tex.resource, "virtual_aliases[0]");
+    let DebugStatus::Finished { view: memory, .. } = gpu_run(
+        controller,
+        target,
         "read_memory",
         D::ReadMemory {
             address: virtual_alias,
@@ -1428,30 +1499,57 @@ fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarge
                 .rows
                 .iter()
                 .find(|row| row.key == format!(".bytes[{index}]"))
-                .unwrap()
+                .expect("memory byte row")
                 .value
                 .parse()
-                .unwrap()
+                .expect("memory byte value")
         })
         .collect();
     let changed = original.iter().map(|byte| !byte).collect();
-    run(
+    gpu_run(
+        controller,
+        target,
         "write_memory",
         D::WriteMemory {
             address: virtual_alias,
             bytes: changed,
         },
     );
-    assert_ne!(saved, live());
-    assert_eq!(saved, preview());
-    run(
+    assert_ne!(
+        saved,
+        live_surface_pixels(
+            controller,
+            target,
+            tex.address,
+            tex.width,
+            tex.height,
+            tex.format
+        ),
+        "live surface changed after the memory write"
+    );
+    assert_eq!(
+        saved,
+        saved_texture_pixels(controller, tex.artifact.clone(), tex.resource),
+        "saved texture is frozen against guest writes"
+    );
+    gpu_run(
+        controller,
+        target,
         "write_memory",
         D::WriteMemory {
             address: virtual_alias,
             bytes: original,
         },
     );
-    let trace = view
+}
+
+fn verify_shader_trace_and_release(
+    controller: &DesktopController,
+    target: &SessionTarget,
+    tex: &SavedTexture,
+) {
+    let trace = tex
+        .view
         .rows
         .iter()
         .find_map(|row| match row.action {
@@ -1459,26 +1557,31 @@ fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarge
             _ => None,
         })
         .expect("second captured vertex");
-    let DebugStatus::Finished { view: trace, .. } = run("shader_trace", trace) else {
+    let DebugStatus::Finished { view: trace, .. } =
+        gpu_run(controller, target, "shader_trace", trace)
+    else {
         unreachable!()
     };
-    assert!(trace
-        .rows
-        .iter()
-        .any(|row| row.key == ".capture.vertex" && row.value == "1"));
+    assert!(
+        trace
+            .rows
+            .iter()
+            .any(|row| row.key == ".capture.vertex" && row.value == "1"),
+        "shader trace captured vertex 1"
+    );
     let uri = serde_json::from_str(
-        &view
+        &tex.view
             .rows
             .iter()
             .find(|row| row.key == ".artifacts[0].uri")
-            .unwrap()
+            .expect("artifact uri row")
             .value,
     )
-    .unwrap();
+    .expect("artifact uri");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let released = tool_json(
         runtime.block_on(
             controller
@@ -1486,14 +1589,14 @@ fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarge
                 .lotus_release_artifacts(Parameters(ReleaseArtifactsArgs { uris: vec![uri] })),
         ),
     );
-    assert_eq!(released["released"], 1);
+    assert_eq!(released["released"], 1, "one artifact released");
     controller
         .commands
         .send(Command::PreviewGpuTexture {
-            draw: artifact,
-            resource,
+            draw: tex.artifact.clone(),
+            resource: tex.resource,
         })
-        .unwrap();
+        .expect("preview after release");
     wait(controller, |update| {
         update.debug_result(Panel::Gpu).is_some_and(|request| {
             request.operation == "preview_saved_texture"
@@ -1502,6 +1605,11 @@ fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarge
     });
 }
 
+fn check_gpu_saved_texture(controller: &DesktopController, target: &SessionTarget) {
+    let tex = capture_saved_texture(controller, target);
+    verify_saved_texture_frozen(controller, target, &tex);
+    verify_shader_trace_and_release(controller, target, &tex);
+}
 fn gdb_packet(socket: &mut TcpStream, request: &str) -> Vec<u8> {
     let checksum = request.bytes().fold(0, u8::wrapping_add);
     write!(socket, "${request}#{checksum:02x}").unwrap();
