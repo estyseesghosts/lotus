@@ -81,8 +81,9 @@ mod selection;
 
 #[cfg(test)]
 pub(crate) use preview::{
-    control_of, error_text, preferences_of, registry_of, seed_one_session, sessions_of,
-    set_control, test_preview, test_preview_detached, workspace_of,
+    control_of, error_text, focus_console, preferences_of, registry_of, seed_one_session,
+    seed_two_sessions_view, sessions_of, set_control, test_preview, test_preview_detached,
+    workspace_of,
 };
 mod shared_commands;
 mod shared_navigation;
@@ -1947,27 +1948,6 @@ impl LotusWindow {
         self.send(Command::Create { kind, asset });
     }
 
-    fn toggle_run(&mut self) {
-        let Some(summary) = self.focused_summary() else {
-            return;
-        };
-        let id = summary.info.id.clone();
-        if summary.telemetry.playing {
-            self.send(Command::Pause(id));
-        } else if summary.info.asset.is_some() {
-            self.send(Command::Play(id));
-        }
-    }
-
-    fn step(&mut self) {
-        if let Some(summary) = self.focused_summary() {
-            if summary.info.asset.is_some() {
-                let id = summary.info.id.clone();
-                self.send(Command::Step(id));
-            }
-        }
-    }
-
     fn open_file(&mut self, window: &mut Window, target: OpenTarget, cx: &mut Context<Self>) {
         use silvestris::file_panel::OpenPanel;
 
@@ -2104,8 +2084,6 @@ impl LotusWindow {
         // Keys handled here are `lotus_input::layout::RESERVED_KEYS`, which bindings may
         // not use; a held repeat of one must not reach the session either.
         match key {
-            "space" if !event.is_held => self.toggle_run(),
-            "." if !event.is_held => self.step(),
             key if lotus_input::layout::reserved_key(key).is_some() => {}
             // A repeat can arrive after focus returns from Settings or another app.
             // Only a fresh press may start a game binding in this window.

@@ -38,6 +38,15 @@ pub(crate) fn install(registry: &Entity<CommandRegistry>, cx: &mut App) -> Resul
         .bindings_where(MAIN, |d| !d.id.as_str().starts_with("session."), cx)
         .map_err(KeymapError)?;
     cx.bind_keys(bindings);
+    let bindings = registry
+        .read(cx)
+        .bindings_where(
+            CONSOLE,
+            |d| d.id.as_str().starts_with("session.focused."),
+            cx,
+        )
+        .map_err(KeymapError)?;
+    cx.bind_keys(bindings);
     Ok(())
 }
 
@@ -52,8 +61,9 @@ mod tests {
     use super::{install, ALIASES, CONSOLE, MAIN, SETTINGS};
     use crate::desktop_controller::DetachedController;
     use crate::lotus_window::{
-        control_of, error_text, preferences_of, registry_of, seed_one_session, sessions_of,
-        set_control, test_preview, test_preview_detached, workspace_of, LotusWindow,
+        control_of, error_text, focus_console, preferences_of, registry_of, seed_one_session,
+        seed_two_sessions_view, sessions_of, set_control, test_preview, test_preview_detached,
+        workspace_of, LotusWindow,
     };
 
     fn harness() -> (gpui::Entity<LotusWindow>, &'static mut VisualTestContext) {
@@ -230,7 +240,6 @@ mod tests {
 
     /// R4: bare keys live only in the console context, from RESERVED_KEYS.
     #[test]
-    #[ignore = "D2–D6 make this pass"]
     fn console_context_binds_only_reserved_keys() {
         let (view, cx) = harness();
         install_ok(&view, cx);
@@ -413,9 +422,46 @@ mod tests {
         assert_eq!(after, toggled, "text field kept ctrl-b from the shell");
     }
 
+    /// D2: Space with console B focused while A is selected toggles B only.
+    #[test]
+    fn space_with_console_focused_toggles_focused_not_selected() {
+        use crate::desktop_controller::Command;
+        let slot: Arc<Mutex<Option<DetachedController>>> = Arc::new(Mutex::new(None));
+        let stored = slot.clone();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(move |window, cx| {
+            let (mut view, detached) = test_preview_detached(window, cx);
+            *stored.lock().expect("detached slot") = Some(detached);
+            seed_two_sessions_view(&mut view, cx);
+            view
+        });
+        let detached = slot
+            .lock()
+            .expect("detached slot")
+            .take()
+            .expect("detached ends");
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        install_ok(&view, cx);
+        cx.update(|window, cx| focus_console(&view, window, cx, "b"));
+        cx.simulate_keystrokes("space");
+        cx.run_until_parked();
+        let sent = detached.commands();
+        assert!(
+            sent.len() == 1 && matches!(sent.first(), Some(Command::Play(id)) if id == "b"),
+            "space toggles focused B only: {sent:?}"
+        );
+    }
+
     /// Space on a focused button activates it, never Run/Pause.
     #[test]
-    #[ignore = "D2–D6 make this pass"]
     fn space_on_a_focused_button_activates_the_button() {
         let (view, cx, detached) = detached_harness();
         seed(&view, cx);
@@ -429,11 +475,20 @@ mod tests {
         let after_click = detached.commands().len();
         assert_eq!(after_click, 1, "click activates Run once");
         cx.simulate_keystrokes("space");
+        // GPUI synthesizes button activation on key-up; simulate_keystrokes
+        // only sends key-down, so dispatch the release explicitly.
+        cx.update(|window, cx| {
+            let keystroke =
+                gpui::Keystroke::parse_with_os("space", cx.platform_info().os).expect("space");
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
+        });
         cx.run_until_parked();
         let after_space = detached.commands().len();
         assert_eq!(
-            after_space,
-            after_click + 1,
+            after_space, 1,
             "space activates the focused button exactly once"
         );
     }

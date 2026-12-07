@@ -242,7 +242,7 @@
 "S03 crates/desktop/src/lotus_window/command_palette.rs exercise_guest_tools" = 137
 "S03 crates/desktop/src/lotus_window/command_palette.rs mounted_palette_filters_forms_and_isolates_guest_epochs" = 164
 "S03 crates/desktop/src/lotus_window/console.rs ConsoleView::header" = 155
-"S03 crates/desktop/src/lotus_window/console.rs ConsoleView::tile" = 165
+"S03 crates/desktop/src/lotus_window/console.rs ConsoleView::tile" = 166
 "S03 crates/desktop/src/lotus_window/cpu_panel.rs LotusWindow::render_cpu_controls" = 214
 "S03 crates/desktop/src/lotus_window/cpu_panel.rs LotusWindow::render_cpu_form" = 116
 "S03 crates/desktop/src/lotus_window/event_timeline.rs LotusWindow::render_event_capture" = 187
@@ -349,14 +349,14 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 21
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 66
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 187
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 185
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 20
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 56
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 3163
-"S05 crates/desktop/src/lotus_window/console.rs production-lines" = 858
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 3140
+"S05 crates/desktop/src/lotus_window/console.rs production-lines" = 859
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -911,7 +911,7 @@
 "clippy::wildcard_imports crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::wildcard_imports crates/session/src/supervisor/experiments.rs" = 1
 "dead_code crates/desktop/src/desktop_controller/controller_handle.rs" = 2
-"dead_code crates/desktop/src/keymap.rs" = 3
+"dead_code crates/desktop/src/keymap.rs" = 2
 "dead_code crates/desktop/src/layout.rs" = 3
 "dead_code crates/desktop/src/workspace_bridge.rs" = 5
 "dead_code crates/protocol/src/ffi.rs" = 11

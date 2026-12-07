@@ -214,10 +214,9 @@ impl SessionCommand {
             };
         let mut d = CommandDescriptor::action(self.id(target).as_str(), label).enabled(enabled);
         match self {
-            Self::Run => d = d.shortcut("space"),
-            Self::Step => d = d.shortcut("."),
             Self::Load => d = d.needs_input(),
             Self::Reset | Self::Stop => d = d.destructive(),
+            Self::Run | Self::Step => {}
         }
         d
     }

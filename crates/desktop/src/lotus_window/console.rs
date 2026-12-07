@@ -362,6 +362,7 @@ impl ConsoleView {
                 move || format!("tile-{view}")
             })
             .track_focus(&self.focus)
+            .key_context(crate::keymap::CONSOLE)
             .flex()
             .flex_1()
             .flex_col()

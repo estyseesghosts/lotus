@@ -57,6 +57,31 @@ impl SharedCommands {
                     .expect("unique global UI command")
             });
         }
+        for command in [SessionCommand::Run, SessionCommand::Step] {
+            let owner = cx.weak_entity();
+            let label = match command {
+                SessionCommand::Run => "Run",
+                _ => "Step",
+            };
+            registry.update(cx, |registry, cx| {
+                registry
+                    .register(
+                        CommandDescriptor::action(command.focused_id().as_str(), label)
+                            .enabled(false),
+                        move |_, window, cx| {
+                            drop(owner.update(cx, |view, cx| {
+                                if let Some(target) =
+                                    view.focused_summary().map(SessionTarget::from_summary)
+                                {
+                                    view.invoke_session(command, Some(&target), window, cx);
+                                }
+                            }));
+                        },
+                        cx,
+                    )
+                    .expect("unique focused session command")
+            });
+        }
         // This registry is the application registry: WindowFrame resolves
         // InvokeCommand through it, the mounted CommandScope owns the context,
         // and View edits the same descriptors as the keyboard chords.

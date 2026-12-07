@@ -134,6 +134,87 @@ pub(crate) fn sessions_of(
     view.read(cx).sessions.as_ref().clone()
 }
 
+/// Seed two paused sessions tiled A|B with B focused, A selected, control
+/// on. Call during construction: the tiled widget caches its projection
+/// on first render, so seeding must precede that render.
+#[cfg(test)]
+pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::supervisor::SessionKind;
+    use lotus_session::supervisor::SessionSummary;
+    use lotus_session::telemetry::Telemetry;
+    {
+        let entry = |id: &str| {
+            let mut telemetry = Telemetry::new();
+            telemetry.state = lotus_session::SessionState::Paused;
+            telemetry.epoch = 1;
+            SessionSummary {
+                info: SessionInfo {
+                    id: id.into(),
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("fixture.3dsx".into()),
+                    created_unix_ms: 1,
+                },
+                telemetry,
+            }
+        };
+        view.sessions = std::sync::Arc::new(vec![entry("a"), entry("b")]);
+        let mut workspace = lotus_session::workspace::Workspace::default();
+        workspace
+            .apply(
+                &lotus_session::workspace::Operation::Tile {
+                    first: "a".into(),
+                    second: "b".into(),
+                    axis: None,
+                    ratio: None,
+                    screens: None,
+                },
+                None,
+                |_| true,
+            )
+            .expect("tile");
+        workspace
+            .apply(
+                &lotus_session::workspace::Operation::FocusViewport {
+                    viewport: lotus_session::workspace::Viewport::Second,
+                },
+                None,
+                |_| true,
+            )
+            .expect("focus second");
+        view.workspace = workspace.snapshot();
+        view.workspace_bridge
+            .acknowledge(view.workspace.clone(), view.workspace.revision);
+        view.selection.select("a");
+        view.control = true;
+        // Reconcile the tiled widget onto the seeded projection now. The
+        // poll reads the detached snapshot (empty sessions, no control),
+        // so restore the seeded facts it just overwrote.
+        let seeded_sessions = view.sessions.clone();
+        view.poll(cx);
+        view.sessions = seeded_sessions;
+        view.control = true;
+    }
+}
+
+/// Focus the console tile presenting `session`.
+#[cfg(test)]
+pub(crate) fn focus_console(
+    view: &gpui::Entity<LotusWindow>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    session: &str,
+) {
+    use gpui::Focusable as _;
+    view.update(cx, |view, cx| {
+        let id = view.workspace_bridge.ids_mut().view(session);
+        if let Some(console) = view.consoles.borrow().get(id) {
+            let handle = console.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    });
+}
+
 /// Seed one paused session in a single workspace with host control on.
 #[cfg(test)]
 pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {

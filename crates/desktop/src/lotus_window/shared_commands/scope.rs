@@ -16,6 +16,30 @@ use lotus_session::supervisor::SessionKind;
 use serde_json::Value;
 
 impl SessionCommand {
+    /// Stable keyboard-bound identity for the focused-session command (R1):
+    /// resolves its target at invoke time, unlike the per-target IDs.
+    pub(in crate::lotus_window) fn focused_id(self) -> CommandId {
+        CommandId::new(format!("session.focused.{}", self.key()))
+    }
+
+    /// Descriptor for the focused command: same label/enabled resolution as
+    /// the per-target descriptor for the currently focused session.
+    pub(in crate::lotus_window) fn focused_descriptor(
+        self,
+        view: &LotusWindow,
+    ) -> silvestris::core::command::CommandDescriptor {
+        let target = view.focused_summary().map(SessionTarget::from_summary);
+        let mut descriptor = self.descriptor(view, target.as_ref());
+        descriptor.id = self.focused_id();
+        if matches!(self, Self::Run | Self::Step) {
+            descriptor.shortcut = Some(match self {
+                Self::Run => "space".into(),
+                _ => ".".into(),
+            });
+        }
+        descriptor
+    }
+
     pub fn id(self, target: Option<&SessionTarget>) -> CommandId {
         CommandId::new(match target {
             Some(t) => format!(
@@ -142,6 +166,13 @@ impl LotusWindow {
             registry.update(cx, |r, cx| {
                 r.publish(descriptor, cx)
                     .expect("registered session UI command")
+            });
+        }
+        for command in [SessionCommand::Run, SessionCommand::Step] {
+            let descriptor = command.focused_descriptor(self);
+            registry.update(cx, |r, cx| {
+                r.publish(descriptor, cx)
+                    .expect("registered focused session UI command")
             });
         }
         if !self.shared_commands.bound {
