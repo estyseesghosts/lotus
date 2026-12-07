@@ -799,6 +799,10 @@ mod tests {
         let _ = fs::remove_dir_all(fixture.base);
     }
 
+    fn cleanup(base: &Path) {
+        let _removed = fs::remove_dir_all(base);
+    }
+
     #[test]
     fn backend_parse_accepts_both_names_case_insensitively() {
         assert_eq!(Backend::parse("citnlo"), Some(Backend::CitnLo));
@@ -928,7 +932,7 @@ mod tests {
             Some(PathBuf::from("/abs/dir")),
             "an absolute data_dir is kept"
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        cleanup(&fixture.base);
     }
 
     #[cfg(not(windows))]
@@ -964,7 +968,7 @@ mod tests {
             missing,
             "a missing path compares as written"
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        cleanup(&fixture.base);
     }
 
     #[test]
@@ -997,7 +1001,7 @@ mod tests {
             "the substitution happens before the notes comparison: {:?}",
             resolved.notes
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        cleanup(&fixture.base);
     }
 
     #[test]
@@ -1027,7 +1031,7 @@ mod tests {
             "keeping the recorded worker needs no note: {:?}",
             resolved.notes
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        cleanup(&fixture.base);
     }
 
     #[test]
@@ -1044,7 +1048,7 @@ mod tests {
             bytes,
             "the first file is kept intact"
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        cleanup(&fixture.base);
     }
 
     #[test]
@@ -1058,6 +1062,6 @@ mod tests {
             error.to_string().contains(&path.display().to_string()),
             "error names the target: {error}"
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        cleanup(&fixture.base);
     }
 }
