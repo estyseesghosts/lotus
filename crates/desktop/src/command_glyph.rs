@@ -19,8 +19,8 @@ pub(crate) enum CommandGlyph {
     Stop,
     /// A Geist-only command symbol for a row action Aqua paints pictorially.
     Geist(GeistCommandIcon),
-    /// A domain silhouette with no honest framework role. Kept for the
-    /// rollback renderer and for controls that still need a Lotus icon.
+    /// A domain silhouette with no honest framework role. Kept for controls
+    /// that still need a Lotus icon.
     #[allow(dead_code)]
     Domain(Icon),
 }

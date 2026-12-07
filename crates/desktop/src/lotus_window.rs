@@ -1,14 +1,13 @@
 //! The LOTUS window.
 //!
 //! Layout, left to right: the session sidebar (or its chip rail), the centre
-//! column (toolbar, screens, gauges), inspector and rail. The opt-in shared shell
-//! adds overlay/pin presentation and a width-dependent rail in single/split views.
-//! The legacy renderer retains its docked single-view inspector. Panes resize
-//! from dividers
-//! and snap to their rail; widths and open state persist in
-//! [`crate::preferences`]. Pane widths, toolbar density and gauge mode come
-//! from [`crate::layout`] for the space actually available. The window only
-//! renders snapshots and sends commands; see [`crate::desktop_controller`].
+//! column (toolbar, screens, gauges), inspector and rail. The Silvestris shell
+//! adds overlay/pin presentation and a width-dependent rail in single/split
+//! views. Panes resize from dividers and snap to their rail; widths and open
+//! state persist in [`crate::preferences`]. Pane widths, toolbar density and
+//! gauge mode come from [`crate::layout`] for the space actually available.
+//! The window only renders snapshots and sends commands; see
+//! [`crate::desktop_controller`].
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
@@ -84,8 +83,8 @@ mod shared_toolbar;
 mod snapshots_panel;
 mod targeting;
 
-/// Authored height of the legacy in-window toolbar. Silvestris measures its
-/// content below the frame's unified toolbar, so the stage loses no height.
+/// Height of the window toolbar row, matched by the inspector header. Silvestris
+/// measures its content below the frame's unified toolbar, so the stage loses no height.
 const TOOLBAR_HEIGHT: f32 = 52.0;
 const SCREEN_GAP: f32 = 12.0;
 const CONTENT_PADDING: f32 = 24.0;
@@ -3118,7 +3117,7 @@ impl Render for LotusWindow {
             }
         }
         // The shared workspace reports from console paint observations in
-        // `poll`; the legacy renderer still synthesises them here.
+        // `poll`; the window clears a stale drag gesture here.
         if !cx.has_active_drag() {
             // A drag released outside every drop target, or cancelled.
             self.drop_target = None;

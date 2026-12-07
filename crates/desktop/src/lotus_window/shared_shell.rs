@@ -19,7 +19,8 @@ const SHELL_GEOMETRY: shared::ShellGeometry = shared::ShellGeometry {
     ..shared::ShellGeometry::LOTUS_LEGACY
 };
 
-fn legacy_plan(plan: &shared::ShellPlan) -> Plan {
+/// Project the measured Silvestris plan onto the window's internal span type.
+fn plan_spans(plan: &shared::ShellPlan) -> Plan {
     Plan {
         sessions: plan.sidebar_expanded.then_some(plan.sidebar.width),
         inspector: plan.dock.map(|span| span.width),
@@ -239,11 +240,11 @@ impl LotusWindow {
         );
         if self.shared_plan_key.get() == Some(key) {
             if let Some(plan) = self.shared_plan.get() {
-                return legacy_plan(&plan);
+                return plan_spans(&plan);
             }
         }
         let previous = self.shared_plan.get();
-        legacy_plan(&shared::plan(shared::PlanInput {
+        plan_spans(&shared::plan(shared::PlanInput {
             viewport: window.viewport_size().width.into(),
             geometry: SHELL_GEOMETRY,
             sidebar: self.shared_sidebar_preference(cx),
@@ -270,14 +271,14 @@ impl LotusWindow {
                         silvestris::scaling::effective(cx).revision(),
                         f32::from(window.viewport_size().width).to_bits(),
                     )));
-                    let legacy = legacy_plan(plan);
+                    let spans = plan_spans(plan);
                     let sidebar = if plan.sidebar_expanded {
-                        let sidebar = view.render_sidebar(&legacy, cx);
+                        let sidebar = view.render_sidebar(&spans, cx);
                         view.render_drop_sidebar(sidebar, cx).into_any_element()
                     } else {
                         gpui::Empty.into_any_element()
                     };
-                    let workspace = view.render_workspace(&legacy, size.height.into(), window, cx);
+                    let workspace = view.render_workspace(&spans, size.height.into(), window, cx);
                     let target = view.shared_inspector_target().unwrap_or("");
                     // The panel names what it inspects; the view pop-up names the view.
                     let title = if target.is_empty() {

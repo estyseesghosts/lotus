@@ -76,7 +76,7 @@ pub struct Store {
 }
 
 /// Staged shell metadata, separate from the existing editable registry keys.
-/// Width/visibility still use the legacy keys so rollback keeps current layout.
+/// Width/visibility still use the legacy keys so existing desktop.json files keep their layout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharedUiPreferences {

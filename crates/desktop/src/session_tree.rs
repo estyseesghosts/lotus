@@ -96,7 +96,7 @@ pub fn next_card_name(existing: &[String]) -> String {
         .expect("unbounded candidate names")
 }
 
-/// Shared status copy for the legacy and Silvestris sidebar renderers.
+/// Shared status copy for the sidebar.
 #[must_use]
 pub fn session_status(summary: &SessionSummary) -> &'static str {
     use lotus_session::SessionState;
