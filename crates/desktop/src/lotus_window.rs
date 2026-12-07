@@ -5007,7 +5007,7 @@ mod tests {
         assert!(
             commands.iter().any(|command| matches!(
                 command,
-                crate::desktop_controller::Command::Workspace(
+                Command::Workspace(
                     Operation::SetScreenLayout {
                         viewport: Viewport::First,
                         screens: WorkspaceScreens::SideBySide,
