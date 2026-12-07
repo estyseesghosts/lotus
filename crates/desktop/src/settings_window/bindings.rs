@@ -525,19 +525,74 @@ mod tests {
 
     gpui::actions!(settings_binding_test, [TestShortcut]);
 
-    #[test]
-    fn mounted_secondary_bindings_capture_and_reset_without_saving_a_card_override() {
+    /// Live bindings fixture (G3): a mock host with one secondary session
+    /// and a connected pad assigned to it, plus the mounted Settings
+    /// window on the bindings page at global scope.
+    struct BindingsFixture {
+        storage: std::path::PathBuf,
+        host: Arc<Supervisor>,
+        runtime: tokio::runtime::Runtime,
+        input: Arc<crate::input_routing::InputRouting>,
+        secondary: String,
+        shortcut_count: Rc<Cell<i32>>,
+        settings: gpui::Entity<SettingsWindow>,
+    }
+
+    fn draw_bindings(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn click_bindings(
+        settings: &gpui::Entity<SettingsWindow>,
+        cx: &mut VisualTestContext,
+        selector: &'static str,
+    ) {
+        let bounds = cx.debug_bounds(selector).unwrap_or_else(|| {
+            let current = cx.update(|_, cx| {
+                settings
+                    .read(cx)
+                    .preferences_host
+                    .read(cx)
+                    .current()
+                    .cloned()
+            });
+            panic!("missing {selector}; selected pane {current:?}")
+        });
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        draw_bindings(cx);
+    }
+
+    fn wait_for_binding_source(fx: &BindingsFixture, cx: &mut VisualTestContext, source: &str) {
+        let descriptor = Registry::builtin()
+            .get("lotus.input.bind.a")
+            .expect("bind.a descriptor");
+        for _ in 0..100 {
+            draw_bindings(cx);
+            if cx.update(|_, cx| {
+                let view = fx.settings.read(cx);
+                !view.binding_editor.pending.contains(&view.target)
+                    && view.binding_source(descriptor) == source
+            }) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("bindings did not refresh to {source}");
+    }
+
+    fn open_bindings_fixture() -> (BindingsFixture, &'static mut VisualTestContext) {
         let worker = crate::mock_native_worker();
         let storage =
             std::env::temp_dir().join(format!("lotus-bind-ui-{}", SessionUuid::generate()));
-        std::fs::create_dir_all(storage.join("cards/dev")).unwrap();
+        std::fs::create_dir_all(storage.join("cards/dev")).expect("cards dir");
         let asset = storage.join("fixture.3dsx");
-        std::fs::write(&asset, b"3DSX").unwrap();
+        std::fs::write(&asset, b"3DSX").expect("fixture asset");
         let mut config = HostConfig::new(worker, &storage);
         config.allow_control = true;
         config.assets.insert("fixture".into(), asset);
-        let host = Arc::new(Supervisor::new(config).unwrap());
-        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let host = Arc::new(Supervisor::new(config).expect("host"));
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let secondary = runtime
             .block_on(host.create(
                 SessionKind::Secondary {
@@ -546,31 +601,30 @@ mod tests {
                 Some("fixture"),
                 Actor::Host,
             ))
-            .unwrap()
+            .expect("secondary session")
             .id;
         let input = crate::input_routing::InputRouting::new(host.clone());
         let device = DeviceId(1);
-        let event = |kind| {
-            input.event(&Event {
-                device,
-                kind,
-                time: SystemTime::now(),
-            })
-        };
-        event(EventKind::Connected {
-            info: DeviceInfo {
-                name: "Test Pad".into(),
-                model_uuid: "mock".into(),
-                vendor_id: None,
-                product_id: None,
-                mapped: true,
+        input.event(&Event {
+            device,
+            kind: EventKind::Connected {
+                info: DeviceInfo {
+                    name: "Test Pad".into(),
+                    model_uuid: "mock".into(),
+                    vendor_id: None,
+                    product_id: None,
+                    mapped: true,
+                },
+                state: InputSnapshot::default(),
             },
-            state: InputSnapshot::default(),
+            time: SystemTime::now(),
         });
-        input.assign(device, Some(&secondary), false).unwrap();
+        input
+            .assign(device, Some(&secondary), false)
+            .expect("pad assigned");
 
         let shortcut_count = Rc::new(Cell::new(0));
-        let mut app = TestAppContext::single();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx);
@@ -594,92 +648,156 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(780.), px(580.)));
         cx.simulate_scale_factor_change(1.5);
-        let draw = |cx: &mut VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
+        let fx = BindingsFixture {
+            storage,
+            host,
+            runtime,
+            input,
+            secondary,
+            shortcut_count,
+            settings,
         };
-        let click = |cx: &mut VisualTestContext, selector| {
-            let bounds = cx.debug_bounds(selector).unwrap_or_else(|| {
-                let current = cx.update(|_, cx| {
-                    settings
-                        .read(cx)
-                        .preferences_host
-                        .read(cx)
-                        .current()
-                        .cloned()
-                });
-                panic!("missing {selector}; selected pane {current:?}")
-            });
-            cx.simulate_click(bounds.center(), Modifiers::default());
-            draw(cx);
-        };
-        let descriptor = Registry::builtin().get("lotus.input.bind.a").unwrap();
-        let wait_for_source = |cx: &mut VisualTestContext, source: &str| {
-            for _ in 0..100 {
-                draw(cx);
-                if cx.update(|_, cx| {
-                    let view = settings.read(cx);
-                    !view.binding_editor.pending.contains(&view.target)
-                        && view.binding_source(descriptor) == source
-                }) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            panic!("bindings did not refresh to {source}");
-        };
-        wait_for_source(cx, "From selected preset");
-        click(cx, "settings-scope");
-        click(cx, "popup-item-2");
+        wait_for_binding_source(&fx, cx, "From selected preset");
+        (fx, cx)
+    }
+
+    fn close_bindings(fx: BindingsFixture) {
+        let BindingsFixture {
+            storage,
+            host,
+            runtime,
+            ..
+        } = fx;
+        runtime.block_on(host.close());
+        let _ = std::fs::remove_dir_all(storage);
+    }
+
+    /// Switch the scope popup to the secondary session and wait for its
+    /// preset-sourced bindings.
+    fn select_secondary_target(fx: &BindingsFixture, cx: &mut VisualTestContext) {
+        click_bindings(&fx.settings, cx, "settings-scope");
+        click_bindings(&fx.settings, cx, "popup-item-2");
         assert_eq!(
-            cx.update(|_, cx| settings.read(cx).target.clone()),
-            Target::Secondary(secondary.clone())
+            cx.update(|_, cx| fx.settings.read(cx).target.clone()),
+            Target::Secondary(fx.secondary.clone()),
+            "scope popup selected the secondary session"
         );
-        wait_for_source(cx, "From selected preset");
+        wait_for_binding_source(fx, cx, "From selected preset");
+    }
+
+    /// Capture the plain `j` key into bind.a, leaving a temporary override.
+    fn capture_j_binding(fx: &BindingsFixture, cx: &mut VisualTestContext) {
         // The pad-layout buttons reveal their row by aligning it with the
         // scroll container's top, which the current pane places behind the
         // window toolbar. Activate capture from the row's resting position so
         // this test covers key capture rather than pane reveal geometry.
-        click(cx, "capture-lotus.input.bind.a");
+        click_bindings(&fx.settings, cx, "capture-lotus.input.bind.a");
+        cx.simulate_keystrokes("j");
+        wait_for_binding_source(fx, cx, "Temporary override");
+    }
+
+    #[test]
+    fn secondary_scope_shows_preset_source() {
+        let (fx, cx) = open_bindings_fixture();
+        select_secondary_target(&fx, cx);
+        close_bindings(fx);
+    }
+
+    #[test]
+    fn capture_swallows_shortcut_until_escape_then_shortcut_fires() {
+        let (fx, cx) = open_bindings_fixture();
+        select_secondary_target(&fx, cx);
+        click_bindings(&fx.settings, cx, "capture-lotus.input.bind.a");
         cx.simulate_keystrokes("ctrl-j");
-        assert_eq!(shortcut_count.get(), 0);
+        assert_eq!(
+            fx.shortcut_count.get(),
+            0,
+            "capture swallows ctrl-j instead of firing the shortcut"
+        );
         cx.simulate_event(gpui::KeyUpEvent {
             keystroke: Keystroke::parse("ctrl-j").unwrap(),
         });
-        assert!(cx.update(|_, cx| settings.read(cx).binding_editor.capture.is_some()));
+        assert!(
+            cx.update(|_, cx| fx.settings.read(cx).binding_editor.capture.is_some()),
+            "capture still pending after key-up"
+        );
         cx.simulate_keystrokes("escape escape");
         cx.simulate_event(gpui::KeyUpEvent {
             keystroke: Keystroke::parse("escape").unwrap(),
         });
-        assert!(cx.update(|_, cx| settings.read(cx).binding_editor.capture.is_none()));
+        assert!(
+            cx.update(|_, cx| fx.settings.read(cx).binding_editor.capture.is_none()),
+            "Escape cancels the capture"
+        );
         cx.simulate_keystrokes("ctrl-j");
-        assert_eq!(shortcut_count.get(), 1);
-        draw(cx);
-        click(cx, "capture-lotus.input.bind.a");
-        cx.simulate_keystrokes("j");
-        wait_for_source(cx, "Temporary override");
-        assert!(cx.update(|_, cx| settings
-            .read(cx)
-            .bindings(descriptor)
-            .contains(&Binding::Keyboard { key: "j".into() })));
-        assert_eq!(input.guest_state(&secondary), GuestState::default());
+        assert_eq!(
+            fx.shortcut_count.get(),
+            1,
+            "ctrl-j fires the shortcut once capture is cancelled"
+        );
+        draw_bindings(cx);
+        close_bindings(fx);
+    }
 
-        click(cx, "add-pad-button-lotus.input.bind.a");
-        click(cx, "popup-item-1");
-        wait_for_source(cx, "Temporary override");
-        input.sync_layouts(false);
-        event(EventKind::Button {
-            button: PadButton::South,
-            pressed: true,
+    #[test]
+    fn captured_key_becomes_binding_without_guest_state() {
+        let (fx, cx) = open_bindings_fixture();
+        select_secondary_target(&fx, cx);
+        capture_j_binding(&fx, cx);
+        let descriptor = Registry::builtin().get("lotus.input.bind.a").unwrap();
+        assert!(
+            cx.update(|_, cx| fx
+                .settings
+                .read(cx)
+                .bindings(descriptor)
+                .contains(&Binding::Keyboard { key: "j".into() })),
+            "captured j is bound to bind.a"
+        );
+        assert_eq!(
+            fx.input.guest_state(&fx.secondary),
+            GuestState::default(),
+            "capture typing produced no guest input"
+        );
+        close_bindings(fx);
+    }
+
+    #[test]
+    fn pad_button_capture_maps_south_to_action_a() {
+        let (fx, cx) = open_bindings_fixture();
+        select_secondary_target(&fx, cx);
+        capture_j_binding(&fx, cx);
+        click_bindings(&fx.settings, cx, "add-pad-button-lotus.input.bind.a");
+        click_bindings(&fx.settings, cx, "popup-item-1");
+        wait_for_binding_source(&fx, cx, "Temporary override");
+        fx.input.sync_layouts(false);
+        fx.input.event(&Event {
+            device: DeviceId(1),
+            kind: EventKind::Button {
+                button: PadButton::South,
+                pressed: true,
+            },
+            time: SystemTime::now(),
         });
-        cx.update(|_, cx| settings.update(cx, |view, cx| view.refresh_binding_preview(cx)));
-        let state = cx.update(|_, cx| settings.read(cx).binding_editor.live.unwrap());
-        assert!(action_pressed(Action::A, state));
+        cx.update(|_, cx| {
+            fx.settings
+                .update(cx, |view, cx| view.refresh_binding_preview(cx))
+        });
+        let state = cx.update(|_, cx| fx.settings.read(cx).binding_editor.live.unwrap());
+        assert!(action_pressed(Action::A, state), "South maps to action A");
+        close_bindings(fx);
+    }
 
-        click(cx, "reset-lotus.input.bind.a");
-        wait_for_source(cx, "From selected preset");
-        assert!(!storage.join("cards/dev/lotus-settings.json").exists());
-        runtime.block_on(host.close());
-        let _ = std::fs::remove_dir_all(storage);
+    #[test]
+    fn reset_clears_override_without_saving_a_card_override() {
+        let (fx, cx) = open_bindings_fixture();
+        select_secondary_target(&fx, cx);
+        capture_j_binding(&fx, cx);
+        click_bindings(&fx.settings, cx, "reset-lotus.input.bind.a");
+        wait_for_binding_source(&fx, cx, "From selected preset");
+        assert!(
+            !fx.storage.join("cards/dev/lotus-settings.json").exists(),
+            "temporary override was never saved to the card file"
+        );
+        close_bindings(fx);
     }
 }
