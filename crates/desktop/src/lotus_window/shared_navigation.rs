@@ -249,7 +249,6 @@ impl LotusWindow {
                 PictorialImage::PowerOff.sized_element(slot, PictorialState::normal())
             }
         };
-        #[cfg(test)]
         let artwork = div()
             .flex_none()
             .debug_selector(|| "source-status-art".into())
@@ -489,7 +488,6 @@ impl LotusWindow {
         let artwork = pictorial
             .map(|image| image.sized_element(slot, PictorialState::normal()))
             .unwrap_or_else(|| art::status_image(&art::SCREENS, slot));
-        #[cfg(test)]
         let artwork = div()
             .flex_none()
             .debug_selector(|| "aqua-row-art".into())
@@ -1108,15 +1106,20 @@ mod tests {
         });
         draw(cx);
 
+        // G1: the wrapper div is unconditional production code, so its bounds
+        // are the artwork's bounds; a wrapper that grew or padded would make
+        // the measured size differ from the resolved slot.
         let status = cx.debug_bounds("source-status-art").expect("state artwork");
         assert_eq!(
             (status.size.width.as_f32(), status.size.height.as_f32()),
-            (18.0, 18.0)
+            (18.0, 18.0),
+            "status artwork wrapper equals the 18 px slot at 100%"
         );
         let action = cx.debug_bounds("aqua-row-art").expect("row action artwork");
         assert_eq!(
             (action.size.width.as_f32(), action.size.height.as_f32()),
-            (18.0, 18.0)
+            (18.0, 18.0),
+            "row-action artwork wrapper equals the 18 px slot at 100%"
         );
         // The interactive bounds are the row action's own 22 px target, not the
         // artwork's size, at every UI scale.
@@ -1141,12 +1144,14 @@ mod tests {
             .expect("scaled state artwork");
         assert_eq!(
             (status.size.width.as_f32(), status.size.height.as_f32()),
-            (27.0, 27.0)
+            (27.0, 27.0),
+            "status artwork wrapper equals the 27 px slot at 150%"
         );
         let action = cx.debug_bounds("aqua-row-art").expect("scaled row action");
         assert_eq!(
             (action.size.width.as_f32(), action.size.height.as_f32()),
-            (27.0, 27.0)
+            (27.0, 27.0),
+            "row-action artwork wrapper equals the 27 px slot at 150%"
         );
         let hit = cx
             .debug_bounds("source-settings-card:dev")
