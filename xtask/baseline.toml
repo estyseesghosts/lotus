@@ -190,7 +190,7 @@
 "S02 crates/session/src/supervisor.rs release_debug_lease" = 10
 "S02 crates/session/src/supervisor.rs resolved_live" = 2
 "S02 crates/session/src/supervisor.rs same_setting" = 12
-"S02 crates/session/src/supervisor.rs scan_assets" = 34
+"S02 crates/session/src/supervisor.rs scan_assets" = 30
 "S02 crates/session/src/supervisor.rs unix_ms" = 4
 "S02 crates/session/src/supervisor.rs validate_profile" = 18
 "S02 crates/settings/src/lib.rs a struct" = 1
@@ -360,7 +360,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2495
+"S05 crates/session/src/supervisor.rs production-lines" = 2494
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
@@ -446,9 +446,6 @@
 "S07 crates/runner/src/suite.rs std::collections::BTreeSet, std::fs::self, std::fs::File, std::io::self, std::io::Read, std::path::Component, std::path::Path, std::path::PathBuf" = 1
 "S07 crates/session/src/assets.rs std::fs, std::io, std::path::Path" = 1
 "S07 crates/session/src/disassembly.rs std::io, std::path::Path" = 1
-"S09 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow::aqua_row_art@cfg-test" = 1
-"S09 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow::shared_source_icon@cfg-test" = 1
-"S09 crates/session/src/supervisor.rs scan_assets@cfg-test" = 1
 "S11 crates/desktop/src/desktop_preferences.rs DesktopPreferences::install_notify@let-underscore" = 1
 "S11 crates/desktop/src/investigation_window.rs InvestigationWindow::run@let-underscore" = 1
 "S11 crates/desktop/src/investigation_window.rs close@let-underscore" = 1
