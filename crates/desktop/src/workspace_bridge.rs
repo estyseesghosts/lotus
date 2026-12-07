@@ -566,6 +566,61 @@ mod tests {
     }
 
     #[test]
+    fn a_single_projection_round_trips_to_no_operation() {
+        let mut bridge = WorkspaceBridge::default();
+        bridge.acknowledge(Snapshot {
+            revision: 1,
+            layout: Layout::Single {
+                session: "a".to_string(),
+                screens: ScreenLayout::Auto,
+            },
+            focused_viewport: Viewport::First,
+        });
+        let local = bridge.controller().expect("the snapshot projects");
+        assert_eq!(
+            translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new()),
+            None,
+            "already showing the single session needs no operation"
+        );
+    }
+
+    #[test]
+    fn a_ratio_difference_of_exactly_epsilon_is_no_request() {
+        let mut bridge = WorkspaceBridge::default();
+        let mut local = split_controller(&mut bridge, "a", "b", 0.5, 1);
+        let revision = local.workspace().revision();
+        local
+            .apply(
+                silvestris::tiling::model::Operation::SetRatio {
+                    split: split_id(&local),
+                    ratio: Ratio::new(0.5 + f32::EPSILON).expect("ratio in range"),
+                },
+                revision,
+            )
+            .expect("the ratio fits");
+        assert_eq!(
+            translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new()),
+            None,
+            "a difference of exactly EPSILON is below the request threshold"
+        );
+    }
+
+    #[test]
+    fn a_session_shared_with_the_acknowledged_split_is_a_tile_not_a_swap() {
+        let mut bridge = WorkspaceBridge::default();
+        let local = split_controller(&mut bridge, "a", "b", 0.5, 1);
+        // The acknowledged split shares only its first session with the
+        // local second tile; the swap needs both slots exchanged.
+        bridge.acknowledge(split_snapshot("b", "c", 0.5, 2));
+        let operation = translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new())
+            .expect("the change is representable");
+        assert!(
+            matches!(operation, Operation::Tile { .. }),
+            "one shared session in one slot is a retile, got {operation:?}"
+        );
+    }
+
+    #[test]
     fn a_divider_gesture_becomes_one_ratio_request() {
         let mut bridge = WorkspaceBridge::default();
         let mut local = split_controller(&mut bridge, "a", "b", 0.5, 3);
