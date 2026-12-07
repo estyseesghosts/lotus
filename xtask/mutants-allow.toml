@@ -10,3 +10,10 @@
     # drop releases the flock regardless.
     "<impl Drop for HostLock>::drop",
 ]
+"crates/desktop/src/lotus_window/console_policy.rs" = [
+    # Only the boundary mutant (`<` -> `<=` on the common-scale threshold)
+    # is equivalent: differences of f32 ratios near 0.5 lie on a 2^-24 grid
+    # that never equals fl(1e-3), so the equality case never occurs. The
+    # remaining split_plan mutants are killed by tests.
+    "split_plan",
+]

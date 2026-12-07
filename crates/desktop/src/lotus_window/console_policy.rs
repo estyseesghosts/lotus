@@ -262,4 +262,104 @@ mod tests {
         assert!(stacked[1].y > stacked[0].y);
         assert!(pane_bounds(true, 0.0, 700.0, 0.5, Metrics::baseline()).is_none());
     }
+
+    #[test]
+    fn pane_bounds_rejects_degenerate_viewports() {
+        let metrics = Metrics::baseline();
+        assert!(
+            pane_bounds(false, 0.0, 0.0, 0.5, metrics).is_none(),
+            "zero viewport has no candidate"
+        );
+        assert!(
+            pane_bounds(false, -5.0, 700.0, 0.5, metrics).is_none(),
+            "negative width has no candidate"
+        );
+        assert!(
+            pane_bounds(false, 1200.0, f32::NAN, 0.5, metrics).is_none(),
+            "NaN height has no candidate"
+        );
+        assert!(
+            pane_bounds(false, f32::INFINITY, 700.0, 0.5, metrics).is_none(),
+            "infinite width has no candidate"
+        );
+    }
+
+    #[test]
+    fn held_axis_mismatch_is_ignored_in_auto_screen_choice() {
+        let held = SplitPlan {
+            vertical: false,
+            tiles: [TilePlan {
+                width: 0.0,
+                height: 0.0,
+                screens: ScreenLayout::Stacked,
+                scale: 0.0,
+            }; 2],
+        };
+        let plan = split_plan(
+            800.0,
+            1250.0,
+            Axis::Vertical,
+            0.5,
+            [workspace::ScreenLayout::Auto, workspace::ScreenLayout::Auto],
+            Some(held),
+            Metrics::baseline(),
+        );
+        assert!(plan.vertical, "explicit vertical axis kept");
+        assert_eq!(
+            plan.tiles[0].screens,
+            ScreenLayout::SideBySide,
+            "held horizontal screens ignored for a vertical split"
+        );
+    }
+
+    #[test]
+    fn auto_axis_tie_prefers_side_by_side() {
+        // Both orientations floor every tile scale to zero, an exact tie:
+        // the side-by-side plan must win, not the stacked one.
+        let plan = split_plan(
+            100.0,
+            100.0,
+            Axis::Auto,
+            0.5,
+            [workspace::ScreenLayout::Auto, workspace::ScreenLayout::Auto],
+            None,
+            Metrics::baseline(),
+        );
+        assert!(!plan.vertical, "tied smaller scales prefer side-by-side");
+    }
+
+    #[test]
+    fn tile_plan_inner_height_subtracts_header_and_gaps() {
+        let metrics = Metrics::baseline();
+        let tile = tile_plan(
+            200.0,
+            200.0,
+            workspace::ScreenLayout::Stacked,
+            None,
+            metrics,
+        );
+        assert_eq!(
+            tile.scale,
+            fit_scale(ScreenLayout::Stacked, 176.0, 148.0, metrics),
+            "inner size subtracts header and screen gaps"
+        );
+    }
+
+    #[test]
+    fn tile_plan_auto_tie_prefers_stacked() {
+        // Inner 720x484: stacked scale (484-12)/480 and side-by-side scale
+        // (720-12)/720 are both 59/60, an exact tie.
+        let tile = tile_plan(
+            744.0,
+            536.0,
+            workspace::ScreenLayout::Auto,
+            None,
+            Metrics::baseline(),
+        );
+        assert_eq!(
+            tile.screens,
+            ScreenLayout::Stacked,
+            "tied fit scales prefer stacked"
+        );
+    }
 }
