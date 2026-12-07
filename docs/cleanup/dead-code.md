@@ -16,7 +16,7 @@ Total: 55 dead-code warnings at C1.
 
 Owner task: C4 item 7.
 
-- [ ] `24 variant `Domain` is never constructed`
+- [x] `24 variant `Domain` is never constructed`
 
 ## crates/desktop/src/desktop_preferences.rs
 

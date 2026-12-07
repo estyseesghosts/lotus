@@ -8,8 +8,6 @@ use silvestris::core::Rgba8;
 use silvestris::icons::{GeistCommandIcon, TemplateImage, TemplateImageSlot};
 use silvestris::ThemeFamily;
 
-use crate::icons::{icon, Icon};
-
 /// A small monochrome glyph in a Lotus-owned control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CommandGlyph {
@@ -19,9 +17,6 @@ pub(crate) enum CommandGlyph {
     Stop,
     /// A Geist-only command symbol for a row action Aqua paints pictorially.
     Geist(GeistCommandIcon),
-    /// A domain silhouette with no honest framework role. Kept for controls
-    /// that still need a Lotus icon.
-    Domain(Icon),
 }
 
 fn ink(ink: Rgba) -> Rgba8 {
@@ -39,9 +34,6 @@ impl CommandGlyph {
     /// pictorial artwork is never downscaled into either monochrome slot.
     #[must_use]
     pub(crate) fn element(self, family: ThemeFamily, colour: Rgba, size: f32) -> AnyElement {
-        if let Self::Domain(glyph) = self {
-            return icon(glyph, size, colour).into_any_element();
-        }
         if let Self::Geist(geist) = self {
             return if family == ThemeFamily::Geist {
                 geist.element(size, ink(colour))
@@ -52,7 +44,7 @@ impl CommandGlyph {
         let (aqua, geist): (TemplateImage, GeistCommandIcon) = match self {
             Self::Add => (TemplateImage::Add, GeistCommandIcon::Add),
             Self::Stop => (TemplateImage::Stop, GeistCommandIcon::Stop),
-            Self::Geist(_) | Self::Domain(_) => unreachable!("handled above"),
+            Self::Geist(_) => unreachable!("handled above"),
         };
         let colour = ink(colour);
         if family == ThemeFamily::Geist {
@@ -75,8 +67,8 @@ mod tests {
         });
     }
 
-    /// Every generic role paints in both theme families; a domain silhouette
-    /// stays Lotus-owned. This is the small-control half of the Task 7 matrix.
+    /// Every generic role paints in both theme families. This is the
+    /// small-control half of the Task 7 matrix.
     #[test]
     fn command_glyphs_paint_in_both_theme_families() {
         struct Matrix(ThemeFamily);
@@ -93,13 +85,9 @@ mod tests {
                     a: 1.0,
                 };
                 gpui::div().flex().children(
-                    [
-                        CommandGlyph::Add,
-                        CommandGlyph::Stop,
-                        CommandGlyph::Domain(Icon::Cpu),
-                    ]
-                    .into_iter()
-                    .map(|glyph| glyph.element(self.0, colour, 12.0)),
+                    [CommandGlyph::Add, CommandGlyph::Stop]
+                        .into_iter()
+                        .map(|glyph| glyph.element(self.0, colour, 12.0)),
                 )
             }
         }

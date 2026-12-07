@@ -966,7 +966,6 @@
 "clippy::wildcard_imports crates/desktop/src/settings_window/bindings.rs" = 1
 "clippy::wildcard_imports crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::wildcard_imports crates/session/src/supervisor/experiments.rs" = 1
-"dead_code crates/desktop/src/command_glyph.rs" = 1
 "dead_code crates/desktop/src/layout.rs" = 3
 "dead_code crates/desktop/src/workspace_bridge.rs" = 5
 "dead_code crates/protocol/src/ffi.rs" = 11
