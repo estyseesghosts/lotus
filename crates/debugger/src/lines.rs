@@ -52,7 +52,7 @@ pub struct LineAt {
 }
 
 #[derive(Default)]
-pub struct LineTable {
+pub(crate) struct LineTable {
     rows: Vec<Row>,
     files: Vec<SourceFile>,
 }
@@ -200,16 +200,16 @@ impl LineTable {
         Ok(table)
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
-    pub fn file(&self, id: u32) -> Option<&SourceFile> {
+    pub(crate) fn file(&self, id: u32) -> Option<&SourceFile> {
         self.files.get(id as usize)
     }
 
     /// The row covering `address`, if a sequence covers it.
-    pub fn at(&self, address: u32) -> Option<LineAt> {
+    pub(crate) fn at(&self, address: u32) -> Option<LineAt> {
         let index = self.rows.partition_point(|row| row.address <= address);
         let row = self.rows[..index].last()?;
         if row.end || row.line == 0 {
@@ -237,7 +237,7 @@ impl LineTable {
     /// Where a stop after the prologue of the function at `[start, end)` belongs: the
     /// first `prologue_end` row (DWARF 5, 6.2.2), else the first statement of another
     /// line than the entry row, as gdb's `skip_prologue_using_sal` falls back to.
-    pub fn after_prologue(&self, start: u32, end: u32) -> Option<u32> {
+    pub(crate) fn after_prologue(&self, start: u32, end: u32) -> Option<u32> {
         // Skip the end row of a sequence that stops where this function starts.
         let first = self
             .rows
@@ -260,7 +260,7 @@ impl LineTable {
     }
 
     /// Files whose path equals `query` or ends with it at a path separator.
-    pub fn matching_files(&self, query: &str) -> Vec<u32> {
+    pub(crate) fn matching_files(&self, query: &str) -> Vec<u32> {
         let query = query.replace('\\', "/");
         self.files
             .iter()
@@ -279,7 +279,7 @@ impl LineTable {
     /// Statement starts of `line` in `file`: each `is_stmt` row whose previous row in the
     /// same sequence belongs to another line or file. Inlined and duplicated copies of a
     /// line each yield an address.
-    pub fn statement_starts(&self, file: u32, line: u32) -> Vec<u32> {
+    pub(crate) fn statement_starts(&self, file: u32, line: u32) -> Vec<u32> {
         let mut starts = Vec::new();
         let mut previous: Option<&Row> = None;
         for row in &self.rows {

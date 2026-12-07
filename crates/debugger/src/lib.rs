@@ -234,6 +234,6 @@ mod tests {
     }
 }
 
-pub mod lines;
+pub(crate) mod lines;
 pub mod symbols;
 pub mod variables;
