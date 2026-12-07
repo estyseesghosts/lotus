@@ -256,7 +256,6 @@
 "S03 crates/desktop/src/lotus_window/shared_navigation.rs mounted_source_drag_commits_the_previewed_edge_and_shares_its_revision" = 149
 "S03 crates/desktop/src/lotus_window/shared_navigation.rs mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback" = 141
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 101
-"S03 crates/desktop/src/lotus_window/shared_shell.rs mounted_shell_preserves_overlay_geometry_and_scopes_inspector_input" = 275
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar_overflow_preserves_group_order_and_dispatches_through_registry" = 164
 "S03 crates/desktop/src/lotus_window/snapshots_panel.rs LotusWindow::render_snapshots_panel" = 262

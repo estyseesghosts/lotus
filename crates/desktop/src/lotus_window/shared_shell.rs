@@ -988,9 +988,15 @@ mod tests {
         cx.update(|_, cx| assert!(view.read(cx).gauges_expanded));
     }
 
-    #[test]
-    fn mounted_shell_preserves_overlay_geometry_and_scopes_inspector_input() {
-        let mut app = TestAppContext::single();
+    /// Mounted-shell fixture (G3): two paused sessions, A selected and
+    /// inspected, a single workspace, inspector closed. Returns the
+    /// closed-inspector workspace bounds for comparison.
+    fn open_mounted_shell() -> (
+        gpui::Entity<LotusWindow>,
+        &'static mut VisualTestContext,
+        gpui::Bounds<gpui::Pixels>,
+    ) {
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -1014,40 +1020,10 @@ mod tests {
         cx.simulate_resize(size(px(1400.), px(900.)));
         draw(cx);
         let closed = cx.debug_bounds("shell-workspace").unwrap();
-        // Option 1: a closed inspector leaves no rail; the workspace reaches
-        // the window's right edge.
-        assert!(cx.debug_bounds("shell-inspector-rail").is_none());
-        assert_eq!(closed.right(), px(1400.));
-        cx.simulate_keystrokes("ctrl-i");
-        draw(cx);
-        assert_eq!(cx.debug_bounds("shell-workspace").unwrap(), closed);
-        assert!(cx.debug_bounds("lotus-inspector-ready-a").is_some());
-        assert!(
-            cx.debug_bounds("inspector-view").is_some(),
-            "view pop-up replaces the rail"
-        );
-        cx.simulate_keystrokes("z");
-        cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
-        let utility = cx
-            .debug_bounds("inspector-utility")
-            .expect("inspector utility button");
-        cx.simulate_click(utility.center(), gpui::Modifiers::default());
-        draw(cx);
-        cx.update(|_, cx| assert!(view.read(cx).shared_commands.menu.read(cx).is_open()));
-        cx.simulate_keystrokes("escape");
-        draw(cx);
-        cx.update(|_, cx| {
-            assert!(!view.read(cx).shared_commands.menu.read(cx).is_open());
-            assert!(view.read(cx).preferences.read(cx).values().inspector_open);
-        });
-        cx.simulate_keystrokes("escape");
-        draw(cx);
-        cx.update(|window, cx| {
-            assert!(!view.read(cx).preferences.read(cx).values().inspector_open);
-            assert!(view.read(cx).focus.is_focused(window));
-        });
+        (view, cx, closed)
+    }
 
-        // Existing per-tile requests now use this same inspector.
+    fn open_tile_inspector_b(view: &gpui::Entity<LotusWindow>, cx: &mut VisualTestContext) {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.workspace.layout = Layout::Split {
@@ -1062,15 +1038,153 @@ mod tests {
             })
         });
         draw(cx);
-        assert_eq!(cx.debug_bounds("shell-workspace").unwrap(), closed);
-        assert!(cx.debug_bounds("shell-inspector-rail").is_none());
-        assert!(cx.debug_bounds("lotus-inspector-waiting-b").is_some());
+    }
+
+    /// Replay the offset journey without asserts: B's Timeline cursor is
+    /// paging at u32::MAX + 20, a GPU draw was requested, selection is on A.
+    /// Returns (a target, b target, cursor).
+    fn replay_offset_journey(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut VisualTestContext,
+    ) -> (SessionTarget, SessionTarget, u64) {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
+                view.selection.publish_inspected("b");
+                let b = view.inspection_target().expect("target b");
+                view.choose_inspection(Panel::Timeline);
+                let cursor = u64::from(u32::MAX) + 20;
+                view.change_inspection_page(&b, Panel::Timeline, 0, Some(cursor));
+                view.choose_inspection(Panel::Logs);
+                view.choose_inspection(Panel::Timeline);
+                view.choose_inspection(Panel::Gpu);
+                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 });
+                view.choose_inspection(Panel::Timeline);
+                view.toggle_tile_inspector("a".into(), cx);
+                view.selection.publish_inspected("a");
+                let a = view.inspection_target().expect("target a");
+                (a, b, cursor)
+            })
+        })
+    }
+
+    #[test]
+    fn closed_inspector_leaves_workspace_reaching_right_edge() {
+        let (_view, cx, closed) = open_mounted_shell();
+        // Option 1: a closed inspector leaves no rail; the workspace reaches
+        // the window's right edge.
+        assert!(
+            cx.debug_bounds("shell-inspector-rail").is_none(),
+            "no inspector rail while closed"
+        );
+        assert_eq!(
+            closed.right(),
+            px(1400.),
+            "workspace reaches the right edge"
+        );
+    }
+
+    #[test]
+    fn ctrl_i_opens_inspector_as_overlay_without_guest_keys() {
+        let (view, cx, closed) = open_mounted_shell();
+        cx.simulate_keystrokes("ctrl-i");
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("shell-workspace").unwrap(),
+            closed,
+            "overlay inspector does not resize the workspace"
+        );
+        assert!(
+            cx.debug_bounds("lotus-inspector-ready-a").is_some(),
+            "inspector is ready for A"
+        );
+        assert!(
+            cx.debug_bounds("inspector-view").is_some(),
+            "view pop-up replaces the rail"
+        );
+        cx.simulate_keystrokes("z");
+        cx.update(|_, cx| {
+            assert!(
+                view.read(cx).input.held_keys().is_empty(),
+                "guest key did not reach the worker while the inspector is open"
+            )
+        });
+    }
+
+    #[test]
+    fn escape_closes_menu_then_inspector_and_restores_focus() {
+        let (view, cx, _closed) = open_mounted_shell();
+        cx.simulate_keystrokes("ctrl-i");
+        draw(cx);
+        let utility = cx
+            .debug_bounds("inspector-utility")
+            .expect("inspector utility button");
+        cx.simulate_click(utility.center(), gpui::Modifiers::default());
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(
+                view.read(cx).shared_commands.menu.read(cx).is_open(),
+                "utility menu opens"
+            )
+        });
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.update(|_, cx| {
+            assert!(
+                !view.read(cx).shared_commands.menu.read(cx).is_open(),
+                "first Escape closes only the menu"
+            );
+            assert!(
+                view.read(cx).preferences.read(cx).values().inspector_open,
+                "inspector stays open after the menu closes"
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.update(|window, cx| {
+            assert!(
+                !view.read(cx).preferences.read(cx).values().inspector_open,
+                "second Escape closes the inspector"
+            );
+            assert!(
+                view.read(cx).focus.is_focused(window),
+                "focus returns to the window root"
+            );
+        });
+    }
+
+    #[test]
+    fn tile_inspector_opens_waiting_for_b_without_acting_on_old_target() {
+        let (view, cx, closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        assert_eq!(
+            cx.debug_bounds("shell-workspace").unwrap(),
+            closed,
+            "tile inspector overlay does not resize the workspace"
+        );
+        assert!(
+            cx.debug_bounds("shell-inspector-rail").is_none(),
+            "no rail for the tile inspector"
+        );
+        assert!(
+            cx.debug_bounds("lotus-inspector-waiting-b").is_some(),
+            "inspector waits for B"
+        );
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
                 assert!(
                     view.inspection_target().is_none(),
                     "do not act on previous target data"
                 );
+            })
+        });
+    }
+
+    #[test]
+    fn inspection_offsets_are_per_target_and_per_panel() {
+        let (view, cx, _closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
                 view.selection.publish_inspected("b"); // controller acknowledges the request
                 let target = view.inspection_target();
                 let b = target.clone().unwrap();
@@ -1078,36 +1192,86 @@ mod tests {
                 let cursor = u64::from(u32::MAX) + 20;
                 view.change_inspection_page(&b, Panel::Timeline, 0, Some(cursor));
                 view.choose_inspection(Panel::Logs);
-                assert_eq!(view.inspection_offset(Some(&b), Panel::Logs), 0);
+                assert_eq!(
+                    view.inspection_offset(Some(&b), Panel::Logs),
+                    0,
+                    "Logs has its own offset for B"
+                );
                 view.choose_inspection(Panel::Timeline);
-                assert_eq!(view.inspection_offset(Some(&b), Panel::Timeline), cursor);
+                assert_eq!(
+                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    cursor,
+                    "Timeline offset survives a Logs visit"
+                );
                 view.choose_inspection(Panel::Gpu);
                 view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 });
-                assert_eq!(view.inspection_panel, Panel::Gpu);
+                assert_eq!(view.inspection_panel, Panel::Gpu, "GPU panel chosen");
                 view.choose_inspection(Panel::Timeline);
                 view.toggle_tile_inspector("a".into(), cx);
                 view.selection.publish_inspected("a");
                 let a = view.inspection_target().unwrap();
-                assert!(view.inspector_state.panel(&a, Panel::Gpu).is_none());
-                assert_eq!(view.inspection_offset(Some(&a), Panel::Timeline), 0);
+                assert!(
+                    view.inspector_state.panel(&a, Panel::Gpu).is_none(),
+                    "A has no GPU panel state from B's request"
+                );
+                assert_eq!(
+                    view.inspection_offset(Some(&a), Panel::Timeline),
+                    0,
+                    "A's Timeline offset starts at zero"
+                );
+            })
+        });
+    }
+
+    #[test]
+    fn inspection_state_survives_tile_switches_and_frame_bumps() {
+        let (view, cx, _closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        let (a, b, cursor) = replay_offset_journey(&view, cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
                 view.change_inspection_page(&a, Panel::Timeline, 0, Some(128));
                 view.change_inspection_page(&b, Panel::Timeline, cursor, None);
                 view.toggle_tile_inspector("b".into(), cx);
                 view.selection.publish_inspected("b");
-                assert_eq!(view.inspection_offset(Some(&b), Panel::Timeline), cursor);
+                assert_eq!(
+                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    cursor,
+                    "B's cursor survives the tile switch back"
+                );
                 Arc::make_mut(&mut view.sessions)[1].telemetry.frames += 1;
                 view.inspector_state.retain(&view.sessions);
-                assert_eq!(view.inspection_offset(Some(&b), Panel::Timeline), cursor);
+                assert_eq!(
+                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    cursor,
+                    "B's cursor survives a frame bump"
+                );
                 assert_eq!(
                     view.inspector_state
                         .panel(&b, Panel::Gpu)
                         .unwrap()
                         .selected_draw,
-                    Some(19)
+                    Some(19),
+                    "B's GPU draw selection survives"
                 );
+            })
+        });
+    }
+
+    #[test]
+    fn surface_image_is_retained_replaced_and_evicted_by_epoch() {
+        let (view, cx, _closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        let (a, b, cursor) = replay_offset_journey(&view, cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.change_inspection_page(&a, Panel::Timeline, 0, Some(128));
+                view.change_inspection_page(&b, Panel::Timeline, cursor, None);
+                view.toggle_tile_inspector("b".into(), cx);
+                view.selection.publish_inspected("b");
                 view.choose_inspection(Panel::Cpu);
                 let snapshot = InspectionSnapshot {
-                    target: target.clone(),
+                    target: Some(b.clone()),
                     panel: Panel::Result,
                     offset: None,
                     cpu: Default::default(),
@@ -1117,7 +1281,7 @@ mod tests {
                     )),
                 };
                 view.set_inspection(Some(snapshot.clone()), cx);
-                view.surface_target = target.clone();
+                view.surface_target = Some(b.clone());
                 view.surface_image = Some(Arc::new(RenderImage::new(vec![Frame::new(
                     RgbaImage::new(1, 1),
                 )])));
@@ -1127,7 +1291,7 @@ mod tests {
                     "ordinary poll retains the same result image"
                 );
                 let replacement = InspectionSnapshot {
-                    target: target.clone(),
+                    target: Some(b.clone()),
                     panel: Panel::Result,
                     offset: None,
                     cpu: Default::default(),
@@ -1141,7 +1305,7 @@ mod tests {
                     view.surface_image.is_none(),
                     "a different command result cannot inherit the image"
                 );
-                view.surface_target = target.clone();
+                view.surface_target = Some(b.clone());
                 view.surface_image = Some(Arc::new(RenderImage::new(vec![Frame::new(
                     RgbaImage::new(1, 1),
                 )])));
@@ -1149,14 +1313,32 @@ mod tests {
                 view.retain_current_inspection(cx);
                 view.inspector_state.retain(&view.sessions);
                 let new_b = view.inspection_target().unwrap();
-                assert!(view.inspector_state.panel(&b, Panel::Gpu).is_none());
-                assert!(view.inspector_state.panel(&new_b, Panel::Gpu).is_none());
-                assert_eq!(view.inspection_offset(Some(&b), Panel::Timeline), 0);
-                assert_eq!(view.inspection_offset(Some(&new_b), Panel::Timeline), 0);
-                assert_eq!(view.inspection_offset(Some(&a), Panel::Timeline), 128);
-                assert!(view.inspection.is_none());
+                assert!(
+                    view.inspector_state.panel(&b, Panel::Gpu).is_none(),
+                    "old epoch GPU state evicted"
+                );
+                assert!(
+                    view.inspector_state.panel(&new_b, Panel::Gpu).is_none(),
+                    "new epoch starts without GPU state"
+                );
+                assert_eq!(
+                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    0,
+                    "old epoch offset evicted"
+                );
+                assert_eq!(
+                    view.inspection_offset(Some(&new_b), Panel::Timeline),
+                    0,
+                    "new epoch offset starts at zero"
+                );
+                assert_eq!(
+                    view.inspection_offset(Some(&a), Panel::Timeline),
+                    128,
+                    "A's offset survives B's epoch change"
+                );
+                assert!(view.inspection.is_none(), "old epoch inspection dropped");
                 assert!(view.surface_image.is_none(), "old epoch image is evicted");
-                view.debug_command(&target, Panel::Result, D::Registers { core: 0 });
+                view.debug_command(&Some(b.clone()), Panel::Result, D::Registers { core: 0 });
                 assert_eq!(
                     view.inspection_panel,
                     Panel::Cpu,
@@ -1184,6 +1366,16 @@ mod tests {
                     Panel::Result,
                     "current target can act"
                 );
+            })
+        });
+    }
+
+    #[test]
+    fn pinning_docks_inspector_overlay_at_narrow_width_and_restores() {
+        let (view, cx, closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
                 view.choose_inspection(Panel::Cpu);
                 view.preferences.update(cx, |prefs, cx| {
                     prefs.mutate(cx, |store| store.ui.inspector_pinned = true)
@@ -1193,19 +1385,31 @@ mod tests {
         });
         draw(cx);
         let docked = cx.debug_bounds("shell-workspace").unwrap();
-        assert_eq!(docked.size.width, closed.size.width - px(420.));
+        assert_eq!(
+            docked.size.width,
+            closed.size.width - px(420.),
+            "docked inspector takes 420 px from the workspace"
+        );
         cx.simulate_resize(size(px(750.), px(900.)));
         draw(cx);
         cx.update(|_, cx| {
-            assert!(view.read(cx).preferences.read(cx).ui().inspector_pinned);
+            assert!(
+                view.read(cx).preferences.read(cx).ui().inspector_pinned,
+                "pin survives the narrow resize"
+            );
             assert_eq!(
                 view.read(cx).shared_plan.get().unwrap().presentation,
-                shared::Presentation::Overlay
+                shared::Presentation::Overlay,
+                "narrow width presents the inspector as overlay"
             );
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
         draw(cx);
-        assert_eq!(cx.debug_bounds("shell-workspace").unwrap(), docked);
+        assert_eq!(
+            cx.debug_bounds("shell-workspace").unwrap(),
+            docked,
+            "wide width restores the docked geometry"
+        );
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.preferences.update(cx, |prefs, cx| {
@@ -1215,18 +1419,60 @@ mod tests {
             })
         });
         draw(cx);
-        assert_eq!(cx.debug_bounds("shell-workspace").unwrap(), closed);
+        assert_eq!(
+            cx.debug_bounds("shell-workspace").unwrap(),
+            closed,
+            "unpinning restores the closed geometry"
+        );
+    }
+
+    #[test]
+    fn click_inside_workspace_clears_tile_inspector_and_input() {
+        let (view, cx, closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.preferences.update(cx, |prefs, cx| {
+                    prefs.mutate(cx, |store| store.ui.inspector_pinned = true)
+                });
+                cx.notify();
+            })
+        });
+        draw(cx);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.preferences.update(cx, |prefs, cx| {
+                    prefs.mutate(cx, |store| store.ui.inspector_pinned = false)
+                });
+                cx.notify();
+            })
+        });
+        draw(cx);
         let hit = point(closed.left() + px(10.), closed.center().y);
         cx.simulate_click(hit, Modifiers::default());
         draw(cx);
         cx.update(|_, cx| {
             let view = view.read(cx);
-            assert!(!view.preferences.read(cx).values().inspector_open);
-            assert!(view.selection.inspect_tile().is_none());
-            assert_eq!(view.selection.selected(), "a");
-            assert!(matches!(view.workspace.layout, Layout::Split { .. }));
-            assert!(view.input.held_keys().is_empty());
+            assert!(
+                !view.preferences.read(cx).values().inspector_open,
+                "inspector closed by the workspace click"
+            );
+            assert!(
+                view.selection.inspect_tile().is_none(),
+                "tile inspector cleared"
+            );
+            assert_eq!(view.selection.selected(), "a", "selection stays A");
+            assert!(
+                matches!(view.workspace.layout, Layout::Split { .. }),
+                "split layout kept"
+            );
+            assert!(view.input.held_keys().is_empty(), "no guest keys held");
         });
+    }
+
+    #[test]
+    fn theme_switch_preserves_layout_selection_and_rows() {
+        let (view, cx, closed) = open_mounted_shell();
         let before = cx.update(|_, cx| {
             let view = view.read(cx);
             (
@@ -1246,10 +1492,19 @@ mod tests {
             let status = cx.debug_bounds("lotus-status").unwrap();
             assert_eq!(
                 (bounds.left(), bounds.size.width),
-                (closed.left(), closed.size.width)
+                (closed.left(), closed.size.width),
+                "theme {id:?} keeps the workspace column"
             );
-            assert_eq!(bounds.top(), toolbar.bottom());
-            assert_eq!(bounds.bottom(), status.top());
+            assert_eq!(
+                bounds.top(),
+                toolbar.bottom(),
+                "theme {id:?} keeps the workspace below the toolbar"
+            );
+            assert_eq!(
+                bounds.bottom(),
+                status.top(),
+                "theme {id:?} keeps the workspace above the status bar"
+            );
             cx.update(|_, cx| {
                 let view = view.read(cx);
                 assert_eq!(
@@ -1261,7 +1516,8 @@ mod tests {
                         view.shared_sources.read(cx).state().rows().to_vec(),
                         view.preferences.read(cx).values().clone()
                     ),
-                    before
+                    before,
+                    "theme {id:?} preserves selection, layout and rows"
                 );
             });
         }
