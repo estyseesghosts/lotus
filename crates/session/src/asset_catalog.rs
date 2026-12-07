@@ -322,4 +322,137 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), before);
         let _ = fs::remove_dir_all(base);
     }
+
+    fn cleanup(base: &Path) {
+        let _removed = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn content_name_requires_a_stem_and_the_3dsx_suffix() {
+        assert!(is_content_name("game.3dsx"), "ordinary content name");
+        assert!(is_content_name("a.3dsx"), "one-character stem is enough");
+        assert!(is_content_name("game.3DSX"), "suffix match ignores case");
+        assert!(
+            !is_content_name(".3dsx"),
+            "the suffix alone is not a file name"
+        );
+        assert!(!is_content_name("game.3ds"), "truncated suffix refused");
+        assert!(!is_content_name("game.3dsxx"), "suffix must end the name");
+        assert!(!is_content_name("3dsx"), "no dot, no stem");
+        assert!(!is_content_name(""), "empty name refused");
+    }
+
+    #[test]
+    fn approve_file_refuses_non_content_names_and_keeps_nothing() {
+        let base = base("refuse");
+        let file = base.join("notes.txt");
+        fs::write(&file, b"text").unwrap();
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let error = catalog.approve_file(&file).expect_err("non-.3dsx refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains(".3dsx"), "{error}");
+        assert!(catalog.assets().is_empty(), "refused approval is not kept");
+        cleanup(&base);
+    }
+
+    #[test]
+    fn same_named_files_get_suffixed_handles() {
+        let base = base("suffix");
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let mut handles = Vec::new();
+        for index in 0..3 {
+            let dir = base.join(format!("flat{index}"));
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("game.3dsx");
+            fs::write(&file, b"3DSX").unwrap();
+            handles.push(catalog.approve_file(&file).unwrap());
+        }
+        assert_eq!(
+            handles,
+            ["local/game.3dsx", "local/2-game.3dsx", "local/3-game.3dsx"],
+            "later same-named files take the next suffix"
+        );
+        assert_eq!(catalog.assets().len(), 3, "all three approvals kept");
+        let reopened = AssetCatalog::open(&base).unwrap();
+        assert_eq!(reopened.assets().len(), 3, "suffixed handles persist");
+        cleanup(&base);
+    }
+
+    #[test]
+    fn approving_the_same_path_twice_keeps_one_handle() {
+        let base = base("twice");
+        let file = base.join("game.3dsx");
+        fs::write(&file, b"3DSX").unwrap();
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let first = catalog.approve_file(&file).unwrap();
+        assert_eq!(catalog.approve_file(&file).unwrap(), first);
+        assert_eq!(catalog.assets().len(), 1, "no duplicate approval");
+        cleanup(&base);
+    }
+
+    #[test]
+    fn revoke_unknown_handles_is_false_and_directory_revoke_works() {
+        let base = base("revoke2");
+        let file = base.join("game.3dsx");
+        fs::write(&file, b"3DSX").unwrap();
+        let roms = base.join("roms");
+        fs::create_dir_all(&roms).unwrap();
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let file_handle = catalog.approve_file(&file).unwrap();
+        let dir_handle = catalog.approve_directory(&roms).unwrap();
+        assert_eq!(dir_handle, "dir/roms", "directory handle shape");
+
+        assert!(
+            !catalog.revoke("config/game").unwrap(),
+            "a configuration handle is not a local approval"
+        );
+        assert_eq!(catalog.assets().len(), 1, "unknown revoke changes nothing");
+        assert_eq!(catalog.directories().len(), 1);
+
+        assert!(
+            catalog.revoke(&dir_handle).unwrap(),
+            "directory approval revoked"
+        );
+        assert!(
+            catalog.directories().is_empty(),
+            "directory gone after revoke"
+        );
+        assert!(
+            catalog.assets().contains_key(&file_handle),
+            "file approval untouched"
+        );
+        cleanup(&base);
+    }
+
+    #[test]
+    fn same_named_directories_get_suffixed_handles() {
+        let base = base("dirsfx");
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let mut handles = Vec::new();
+        for index in 0..2 {
+            let dir = base.join(format!("parent{index}")).join("roms");
+            fs::create_dir_all(&dir).unwrap();
+            handles.push(catalog.approve_directory(&dir).unwrap());
+        }
+        assert_eq!(handles, ["dir/roms", "dir/2-roms"]);
+        let error = catalog
+            .approve_directory(Path::new("/"))
+            .expect_err("unnamed directory refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        cleanup(&base);
+    }
+
+    #[test]
+    fn open_creates_the_content_directory() {
+        let base = base("contentdir");
+        let catalog = AssetCatalog::open(&base).unwrap();
+        assert_eq!(catalog.content(), base.join("content").as_path());
+        assert!(catalog.content().is_dir(), "content directory created");
+        assert!(
+            catalog.assets().is_empty(),
+            "fresh catalog has no approvals"
+        );
+        assert!(catalog.directories().is_empty());
+        cleanup(&base);
+    }
 }
