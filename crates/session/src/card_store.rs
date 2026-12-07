@@ -14,9 +14,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Guest-visible directories copied into a secondary from its parent card.
-pub const GUEST_DIRS: [&str; 3] = ["sdmc", "nand", "sysdata"];
+pub(crate) const GUEST_DIRS: [&str; 3] = ["sdmc", "nand", "sysdata"];
 /// Largest parent copy accepted for one secondary.
-pub const MAX_COPY_BYTES: u64 = 4 << 30;
+pub(crate) const MAX_COPY_BYTES: u64 = 4 << 30;
 /// Host diagnostics retained after an abnormal end.
 const RETAINED: [&str; 4] = [
     "worker.stderr.log",
@@ -27,14 +27,14 @@ const RETAINED: [&str; 4] = [
 
 /// Owns the `cards/` and `scratch/` directories of one storage root.
 #[derive(Debug, Clone)]
-pub struct CardStore {
+pub(crate) struct CardStore {
     cards: PathBuf,
     scratch: PathBuf,
 }
 
 impl CardStore {
     /// Create both directories and discard scratch data left by a previous host.
-    pub fn open(storage_root: &Path) -> io::Result<Self> {
+    pub(crate) fn open(storage_root: &Path) -> io::Result<Self> {
         let store = Self {
             cards: storage_root.join("cards"),
             scratch: storage_root.join("scratch"),
@@ -46,7 +46,7 @@ impl CardStore {
     }
 
     /// Card names in sorted order.
-    pub fn list(&self) -> io::Result<Vec<String>> {
+    pub(crate) fn list(&self) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.cards)? {
             let entry = entry?;
@@ -60,7 +60,7 @@ impl CardStore {
     }
 
     /// Root of a primary card, created on first use.
-    pub fn primary_root(&self, name: &str) -> io::Result<PathBuf> {
+    pub(crate) fn primary_root(&self, name: &str) -> io::Result<PathBuf> {
         validate_name(name)?;
         let root = self.cards.join(name);
         fs::create_dir_all(&root)?;
@@ -77,7 +77,11 @@ impl CardStore {
     ///
     /// The caller guarantees no worker of this host writes the card meanwhile. A card locked
     /// by another LOTUS process is refused: its writes cannot be coordinated from here.
-    pub fn create_scratch(&self, session: &str, parent: Option<&str>) -> io::Result<PathBuf> {
+    pub(crate) fn create_scratch(
+        &self,
+        session: &str,
+        parent: Option<&str>,
+    ) -> io::Result<PathBuf> {
         let root = self.scratch.join(session);
         let Some(parent) = parent else {
             fs::create_dir(&root)?;
@@ -111,7 +115,7 @@ impl CardStore {
     }
 
     /// Whether a worker of any LOTUS process holds this card.
-    pub fn card_in_use(&self, name: &str) -> io::Result<bool> {
+    pub(crate) fn card_in_use(&self, name: &str) -> io::Result<bool> {
         validate_name(name)?;
         let root = self.cards.join(name);
         if !root.is_dir() {
@@ -121,7 +125,7 @@ impl CardStore {
     }
 
     /// End a secondary. A clean end removes everything; otherwise logs remain.
-    pub fn discard_scratch(&self, root: &Path, end: ScratchEnd) -> io::Result<()> {
+    pub(crate) fn discard_scratch(&self, root: &Path, end: ScratchEnd) -> io::Result<()> {
         if root.parent() != Some(self.scratch.as_path()) {
             return Err(io::Error::other("refusing to discard a non-scratch root"));
         }
@@ -151,13 +155,13 @@ impl CardStore {
 
 /// How a secondary ended, which decides whether its logs are kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScratchEnd {
+pub(crate) enum ScratchEnd {
     Clean,
     Abnormal,
 }
 
 /// Card names: 1–32 of `a-z 0-9 - _`, starting with a letter or digit.
-pub fn validate_name(name: &str) -> io::Result<()> {
+pub(crate) fn validate_name(name: &str) -> io::Result<()> {
     let valid = (1..=32).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && name

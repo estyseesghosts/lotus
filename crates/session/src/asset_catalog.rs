@@ -42,7 +42,7 @@ impl Default for Document {
 
 /// Local approvals owned by one host.
 #[derive(Debug)]
-pub struct AssetCatalog {
+pub(crate) struct AssetCatalog {
     path: PathBuf,
     content: PathBuf,
     /// Serializes read and write: a concurrent approval sees the previous one.
@@ -51,7 +51,7 @@ pub struct AssetCatalog {
 
 impl AssetCatalog {
     /// Open `<storage_root>/assets.json`, creating the content directory.
-    pub fn open(storage_root: &Path) -> io::Result<Self> {
+    pub(crate) fn open(storage_root: &Path) -> io::Result<Self> {
         let content = storage_root.join("content");
         fs::create_dir_all(&content).map_err(|error| {
             io::Error::new(error.kind(), format!("{}: {error}", content.display()))
@@ -94,24 +94,24 @@ impl AssetCatalog {
 
     /// Application-owned directory for user content (`<storage_root>/content`).
     #[must_use]
-    pub fn content(&self) -> &Path {
+    pub(crate) fn content(&self) -> &Path {
         &self.content
     }
 
     /// Approved files, by handle.
     #[must_use]
-    pub fn assets(&self) -> BTreeMap<String, PathBuf> {
+    pub(crate) fn assets(&self) -> BTreeMap<String, PathBuf> {
         lock(&self.document).assets.clone()
     }
 
     /// Approved directories, by handle.
     #[must_use]
-    pub fn directories(&self) -> BTreeMap<String, PathBuf> {
+    pub(crate) fn directories(&self) -> BTreeMap<String, PathBuf> {
         lock(&self.document).directories.clone()
     }
 
     /// Approve a file. Returns its handle; an already approved path keeps its handle.
-    pub fn approve_file(&self, path: &Path) -> io::Result<String> {
+    pub(crate) fn approve_file(&self, path: &Path) -> io::Result<String> {
         let path = path.canonicalize()?;
         let name = path
             .file_name()
@@ -133,7 +133,7 @@ impl AssetCatalog {
     }
 
     /// Approve a directory; its direct `.3dsx` children become `<handle>/<file>`.
-    pub fn approve_directory(&self, path: &Path) -> io::Result<String> {
+    pub(crate) fn approve_directory(&self, path: &Path) -> io::Result<String> {
         let path = std::path::absolute(path)?;
         let name = path
             .file_name()
@@ -160,7 +160,7 @@ impl AssetCatalog {
 
     /// Remove an approval. `false` when the handle is not a local approval (a configuration
     /// handle cannot be revoked here) or was already gone.
-    pub fn revoke(&self, handle: &str) -> io::Result<bool> {
+    pub(crate) fn revoke(&self, handle: &str) -> io::Result<bool> {
         let mut document = lock(&self.document);
         if !document.assets.contains_key(handle) && !document.directories.contains_key(handle) {
             return Ok(false);
@@ -224,7 +224,7 @@ fn unique(document: &Document, namespace: &str, name: &str) -> String {
 
 /// A `.3dsx` file name, matching the supervisor's content check.
 #[must_use]
-pub fn is_content_name(name: &str) -> bool {
+pub(crate) fn is_content_name(name: &str) -> bool {
     name.len() > ".3dsx".len()
         && name
             .get(name.len() - 5..)

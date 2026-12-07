@@ -9,15 +9,15 @@ use crate::SessionId;
 use std::path::{Path, PathBuf};
 
 /// Directory names created inside a session root.
-pub const NAND_DIR: &str = "nand";
+pub(crate) const NAND_DIR: &str = "nand";
 /// Save data directory.
-pub const SAVES_DIR: &str = "saves";
+pub(crate) const SAVES_DIR: &str = "saves";
 /// Log directory.
-pub const LOGS_DIR: &str = "logs";
+pub(crate) const LOGS_DIR: &str = "logs";
 /// Capture and trace directory.
-pub const CAPTURES_DIR: &str = "captures";
+pub(crate) const CAPTURES_DIR: &str = "captures";
 /// Read only reference snapshots.
-pub const SNAPSHOTS_DIR: &str = "snapshots";
+pub(crate) const SNAPSHOTS_DIR: &str = "snapshots";
 
 /// Private storage layout of a session.
 #[derive(Debug, Clone, PartialEq, Eq)]

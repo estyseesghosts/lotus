@@ -18,7 +18,7 @@ use std::path::Path;
 use serde::Serialize;
 
 /// Bytes read from the end of each log.
-pub const TAIL_BYTES: u64 = 64 << 10;
+pub(crate) const TAIL_BYTES: u64 = 64 << 10;
 /// Longest marker line kept in a summary.
 const MARKER_CHARS: usize = 240;
 
@@ -112,7 +112,7 @@ impl FailureReport {
 
 /// Up to [`TAIL_BYTES`] from the end of `path`, starting at a line boundary. Missing files
 /// are empty; invalid UTF-8 is replaced.
-pub fn tail(path: &Path) -> io::Result<String> {
+pub(crate) fn tail(path: &Path) -> io::Result<String> {
     let mut file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
@@ -136,11 +136,11 @@ pub fn tail(path: &Path) -> io::Result<String> {
 
 /// Prefix of the stderr line a CITnLO worker writes before exiting on a Vulkan failure
 /// (`ctr_worker/control.h` `ReportGpuFailure`), followed by one JSON object.
-pub const GPU_ERROR_PREFIX: &str = "worker_gpu_error: ";
+pub(crate) const GPU_ERROR_PREFIX: &str = "worker_gpu_error: ";
 
 /// The last `worker_gpu_error` report in `stderr`, if one parses.
 #[must_use]
-pub fn gpu_error(stderr: &str) -> Option<serde_json::Value> {
+pub(crate) fn gpu_error(stderr: &str) -> Option<serde_json::Value> {
     stderr.lines().rev().find_map(|line| {
         let json = line.trim().strip_prefix(GPU_ERROR_PREFIX)?;
         serde_json::from_str::<serde_json::Value>(json)
@@ -167,13 +167,13 @@ fn classify_gpu(report: &serde_json::Value) -> (Cause, String) {
 
 /// Prefix of the stderr line a worker writes before exiting on a control transport failure
 /// (`ctr_worker/control.h` and `transport.h`), followed by the reason.
-pub const CONTROL_ERROR_PREFIX: &str = "worker_control_error: ";
+pub(crate) const CONTROL_ERROR_PREFIX: &str = "worker_control_error: ";
 
 /// Cause and marker line from the log tails, the exit code and the transport error. The
 /// worker's own `worker_gpu_error` or `worker_control_error` report on stderr takes precedence
 /// over log lines.
 #[must_use]
-pub fn classify(
+pub(crate) fn classify(
     log: &str,
     stderr: &str,
     exit_code: Option<i32>,
@@ -233,7 +233,7 @@ fn marker(line: &str) -> String {
 
 /// Replace absolute Windows (`C:\…`, `C:/…`) and POSIX (`/home/…`) path tokens with `<path>`.
 #[must_use]
-pub fn redact(text: &str) -> String {
+pub(crate) fn redact(text: &str) -> String {
     text.split(' ')
         .map(|word| {
             let bytes = word.as_bytes();

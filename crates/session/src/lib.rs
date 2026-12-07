@@ -6,18 +6,18 @@
 //! worker failure take down the application or a sibling instance.
 
 pub mod artifacts;
-pub mod asset_catalog;
+pub(crate) mod asset_catalog;
 mod assets;
 mod build;
-pub mod card_store;
+pub(crate) mod card_store;
 mod debug_image;
 pub mod error;
-pub mod failure;
+pub(crate) mod failure;
 pub mod host_resolve;
 pub mod investigation;
 pub mod native_session;
-pub mod policy;
-pub mod preview_ring;
+pub(crate) mod policy;
+pub(crate) mod preview_ring;
 #[cfg(unix)]
 mod process_group;
 #[cfg(windows)]
@@ -27,7 +27,7 @@ pub mod root_lock;
 pub mod settings_store;
 mod shader_seed;
 mod source_debug;
-pub mod storage;
+pub(crate) mod storage;
 pub mod supervisor;
 pub mod telemetry;
 pub mod test_recording;

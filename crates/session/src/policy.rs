@@ -127,7 +127,7 @@ impl Policy {
 
 /// Session-long expensive tools with a host-wide budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tool {
+pub(crate) enum Tool {
     Rewind,
     GpuCapture,
 }
@@ -216,7 +216,7 @@ impl Ledger {
 
 /// Admission to enable or disable a session-long tool; see the module docs.
 #[must_use = "dropping the permit discards the admission"]
-pub struct ToolPermit<'a> {
+pub(crate) struct ToolPermit<'a> {
     budgets: &'a Budgets,
     tool: Tool,
     session: String,
@@ -226,7 +226,7 @@ pub struct ToolPermit<'a> {
 
 impl ToolPermit<'_> {
     /// The worker accepted: record whether the session now uses the tool.
-    pub fn commit(mut self, active: bool) {
+    pub(crate) fn commit(mut self, active: bool) {
         let mut ledger = self.budgets.ledger();
         let ended = ledger.ended.contains(&self.session);
         let weight = self.pending_weight;
@@ -275,7 +275,7 @@ impl Drop for ToolPermit<'_> {
 
 /// Which sessions hold each budget, and the one-shot slots.
 #[derive(Debug)]
-pub struct Budgets {
+pub(crate) struct Budgets {
     policy: Policy,
     holders: Mutex<Ledger>,
     snapshots: Option<tokio::sync::Semaphore>,
@@ -284,7 +284,7 @@ pub struct Budgets {
 }
 
 /// A held snapshot slot; released on drop.
-pub struct SnapshotSlot<'a> {
+pub(crate) struct SnapshotSlot<'a> {
     _permit: Option<tokio::sync::SemaphorePermit<'a>>,
     pub waited: Duration,
 }
@@ -299,7 +299,7 @@ impl Drop for SnapshotWaiter<'_> {
 
 impl Budgets {
     #[must_use]
-    pub fn new(policy: Policy) -> Self {
+    pub(crate) fn new(policy: Policy) -> Self {
         Self {
             snapshots: policy.snapshot_limit().map(tokio::sync::Semaphore::new),
             policy,
@@ -310,7 +310,7 @@ impl Budgets {
     }
 
     #[must_use]
-    pub fn policy(&self) -> &Policy {
+    pub(crate) fn policy(&self) -> &Policy {
         &self.policy
     }
 
@@ -323,11 +323,16 @@ impl Budgets {
     /// Admit `session` to enable (`enable`) or disable `tool`. Take this before awaiting the
     /// worker and [`ToolPermit::commit`] after it accepted. A session already using the tool may
     /// reconfigure it; a disable is never refused.
-    pub fn reserve(&self, tool: Tool, session: &str, enable: bool) -> io::Result<ToolPermit<'_>> {
+    pub(crate) fn reserve(
+        &self,
+        tool: Tool,
+        session: &str,
+        enable: bool,
+    ) -> io::Result<ToolPermit<'_>> {
         self.reserve_weighted(tool, session, enable.then_some(1))
     }
 
-    pub fn reserve_rewind(
+    pub(crate) fn reserve_rewind(
         &self,
         session: &str,
         enable: bool,
@@ -411,7 +416,7 @@ impl Budgets {
     }
 
     /// A session ended: it holds nothing, and its permits still in flight cannot commit.
-    pub fn release(&self, session: &str) {
+    pub(crate) fn release(&self, session: &str) {
         let mut ledger = self.ledger();
         ledger.clear_recordings(session);
         if ledger.has_pending(session) {
@@ -421,12 +426,12 @@ impl Budgets {
 
     /// A reset or content load ended the recordings. Requests waiting for the
     /// worker still own their reservations until they complete or are cancelled.
-    pub fn clear_recordings(&self, session: &str) {
+    pub(crate) fn clear_recordings(&self, session: &str) {
         self.ledger().clear_recordings(session);
     }
 
     /// Wait for a one-shot snapshot slot, at most `snapshot_wait_ms`.
-    pub async fn snapshot(&self, operation: &str) -> io::Result<SnapshotSlot<'_>> {
+    pub(crate) async fn snapshot(&self, operation: &str) -> io::Result<SnapshotSlot<'_>> {
         let Some(semaphore) = &self.snapshots else {
             return Ok(SnapshotSlot {
                 _permit: None,
@@ -480,7 +485,7 @@ impl Budgets {
 
     /// Policy, holders and queue for `lotus_status`.
     #[must_use]
-    pub fn status(&self, memory: &Memory, gpu: &GpuMemory) -> serde_json::Value {
+    pub(crate) fn status(&self, memory: &Memory, gpu: &GpuMemory) -> serde_json::Value {
         let ledger = self.ledger();
         let in_use = match (&self.snapshots, self.policy.snapshot_limit()) {
             (Some(semaphore), Some(limit)) => limit - semaphore.available_permits(),
@@ -519,7 +524,7 @@ pub struct Memory {
 }
 
 /// Working set of one t03 Vulkan CITnLO worker (962 MiB, runs/bp-real-02), rounded up.
-pub const DEFAULT_SESSION_MIB: u64 = 1024;
+pub(crate) const DEFAULT_SESSION_MIB: u64 = 1024;
 
 impl Memory {
     #[must_use]
@@ -705,7 +710,7 @@ pub fn set_priority(pid: u32, raised: bool) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-pub fn set_priority(_pid: u32, _raised: bool) -> io::Result<()> {
+pub(crate) fn set_priority(_pid: u32, _raised: bool) -> io::Result<()> {
     Ok(())
 }
 

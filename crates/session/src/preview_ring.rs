@@ -9,7 +9,7 @@ use std::io;
 use serde::Deserialize;
 
 /// Bytes of one slot's LTRF header (same layout as the capture files).
-pub const HEADER: usize = 32;
+pub(crate) const HEADER: usize = 32;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PreviewLease {
@@ -65,7 +65,7 @@ pub struct WorkerPreviewStats {
 }
 
 /// Checks a lease against the native screen geometry and the ring size.
-pub fn validate(lease: &PreviewLease, ring_bytes: usize) -> io::Result<()> {
+pub(crate) fn validate(lease: &PreviewLease, ring_bytes: usize) -> io::Result<()> {
     let width = match lease.screen.as_str() {
         "top" => 400,
         "bottom" => 320,
@@ -91,7 +91,7 @@ pub fn validate(lease: &PreviewLease, ring_bytes: usize) -> io::Result<()> {
 
 /// The 32-byte header the worker writes before each screen's pixels.
 #[must_use]
-pub fn header(lease: &PreviewLease) -> [u8; HEADER] {
+pub(crate) fn header(lease: &PreviewLease) -> [u8; HEADER] {
     let mut out = [0u8; HEADER];
     out[..4].copy_from_slice(b"LTRF");
     out[4..8].copy_from_slice(&1u32.to_le_bytes());
@@ -187,24 +187,24 @@ mod platform {
 
     /// Workers only offer shared-memory previews on Windows.
     #[derive(Debug)]
-    pub struct Mapping {
+    pub(crate) struct Mapping {
         pub name: String,
     }
 
     impl Mapping {
-        pub fn open(_name: &str, _len: usize) -> io::Result<Self> {
+        pub(crate) fn open(_name: &str, _len: usize) -> io::Result<Self> {
             Err(io::Error::other("shared-memory preview is Windows only"))
         }
-        pub fn size(&self) -> usize {
+        pub(crate) fn size(&self) -> usize {
             0
         }
-        pub fn bytes(&self, _offset: usize, _len: usize) -> &[u8] {
+        pub(crate) fn bytes(&self, _offset: usize, _len: usize) -> &[u8] {
             &[]
         }
     }
 }
 
-pub use platform::Mapping;
+pub(crate) use platform::Mapping;
 
 #[cfg(test)]
 mod tests {
