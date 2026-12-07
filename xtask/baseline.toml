@@ -282,7 +282,6 @@
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
 "S03 crates/mcp/src/server.rs record_test_operation" = 85
-"S03 crates/mcp/tests/native_parity.rs mcp_matches_native_api_and_scopes_assets_sessions_resources" = 157
 "S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
 "S03 crates/runner/src/assertions.rs evaluate" = 176
 "S03 crates/runner/src/assertions.rs validate" = 136
@@ -811,7 +810,6 @@
 "clippy::too_many_lines crates/gdb/src/lib.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
 "clippy::too_many_lines crates/mcp/src/server.rs" = 3
-"clippy::too_many_lines crates/mcp/tests/native_parity.rs" = 1
 "clippy::too_many_lines crates/protocol/src/debug.rs" = 2
 "clippy::too_many_lines crates/runner/src/assertions.rs" = 4
 "clippy::too_many_lines crates/runner/src/execution.rs" = 4
