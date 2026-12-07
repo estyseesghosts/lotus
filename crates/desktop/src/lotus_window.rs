@@ -4039,18 +4039,73 @@ mod tests {
     /// The mounted shared workspace across both axes, Auto, per-console screen
     /// arrangements, unequal and equal ratios, a shrink to the focus fallback
     /// and recovery on grow. Two real workers stay registered throughout.
-    #[test]
-    fn tiled_workspace_keeps_layouts_screens_and_two_workers() {
-        use gpui::{px, size, TestAppContext};
-        use lotus_session::supervisor::SessionKind;
-        use lotus_session::telemetry::Actor;
-        use lotus_session::workspace::{
-            Axis as SessionAxis, Layout as SessionLayout, Operation, ScreenLayout as SessionScreens,
-        };
+    /// Live two-worker fixture shared by the tiled-workspace scenarios
+    /// below (G3): a real mock host, a mounted window, two playing
+    /// sessions, and the public workspace already in `Single(a)`.
+    struct TiledFixture {
+        test_host: crate::test_host::TestHost,
+        host: Arc<lotus_session::supervisor::Supervisor>,
+        view: gpui::Entity<LotusWindow>,
+        a: String,
+        b: String,
+        single_revision: u64,
+    }
+
+    fn tiled_wait(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut gpui::VisualTestContext,
+        what: &str,
+        ready: &dyn Fn(&LotusWindow) -> bool,
+    ) {
         use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let done = cx.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.poll(cx);
+                    cx.notify();
+                    assert!(
+                        Instant::now() < deadline,
+                        "deadline waiting for {what}: {:?}",
+                        view.error
+                    );
+                    ready(view)
+                })
+            });
+            // A poll only publishes state; the paint observation appears
+            // after a real layout.
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if done {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn tiled_draw_and_poll(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.poll(cx);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn preview_sequence(view: &LotusWindow, session: &str) -> u64 {
+        view.tiles
+            .get(session)
+            .and_then(|tile| tile.preview)
+            .map(|preview| preview.sequence)
+            .unwrap_or(0)
+    }
+
+    fn open_tiled_fixture() -> (TiledFixture, &'static mut gpui::VisualTestContext) {
+        use gpui::{px, size, TestAppContext};
+        use lotus_session::telemetry::Actor;
 
         let test_host = crate::test_host::TestHost::new();
-        let mut app = TestAppContext::single();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -4073,44 +4128,7 @@ mod tests {
             view
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
-
-        let wait =
-            |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&LotusWindow) -> bool| {
-                let deadline = Instant::now() + Duration::from_secs(20);
-                loop {
-                    let done = cx.update(|_, cx| {
-                        view.update(cx, |view, cx| {
-                            view.poll(cx);
-                            cx.notify();
-                            assert!(
-                                Instant::now() < deadline,
-                                "deadline waiting for {what}: {:?}",
-                                view.error
-                            );
-                            ready(view)
-                        })
-                    });
-                    // A poll only publishes state; the paint observation appears
-                    // after a real layout.
-                    cx.update(|window, cx| window.draw(cx).clear(cx));
-                    if done {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            };
-
-        let draw_and_poll = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| {
-                view.update(cx, |view, cx| {
-                    view.poll(cx);
-                    cx.notify();
-                });
-                window.draw(cx).clear(cx);
-            });
-        };
-
-        wait(cx, "two sessions", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "two sessions", &|view: &LotusWindow| {
             view.sessions.len() == 2 && view.pending == 0
         });
         let (a, b) = cx.update(|_, cx| {
@@ -4124,20 +4142,11 @@ mod tests {
                 view.send(Command::Play(b.clone()));
             })
         });
-        wait(cx, "both playing", &|view: &LotusWindow| {
+        tiled_wait(&view, cx, "both playing", &|view: &LotusWindow| {
             view.sessions
                 .iter()
-                .all(|s| s.telemetry.state == lotus_session::SessionState::Running)
+                .all(|s| s.telemetry.state == SessionState::Running)
         });
-        let pids: Vec<u32> = cx.update(|_, cx| {
-            view.read(cx)
-                .sessions
-                .iter()
-                .filter_map(|s| s.telemetry.pid)
-                .collect()
-        });
-        assert_eq!(pids.len(), 2, "two worker processes: {pids:?}");
-
         let host = cx.update(|_, cx| {
             view.read(cx)
                 .controller
@@ -4149,90 +4158,257 @@ mod tests {
         let single = host
             .update_workspace(&Operation::Single { session: a.clone() }, None, Actor::Mcp)
             .expect("single");
-        wait(cx, "single", &|view: &LotusWindow| {
-            view.workspace.revision == single.revision
+        let single_revision = single.revision;
+        tiled_wait(&view, cx, "single", &|view: &LotusWindow| {
+            view.workspace.revision == single_revision
         });
+        (
+            TiledFixture {
+                test_host,
+                host,
+                view,
+                a,
+                b,
+                single_revision,
+            },
+            cx,
+        )
+    }
 
-        // Horizontal at an uneven ratio with distinct per-console screens.
-        let tiled = host
-            .update_workspace(
-                &Operation::Tile {
-                    first: a.clone(),
-                    second: b.clone(),
-                    axis: Some(SessionAxis::Horizontal),
-                    ratio: Some(0.3),
-                    screens: Some([SessionScreens::Stacked, SessionScreens::SideBySide]),
-                },
-                Some(single.revision),
-                Actor::Mcp,
-            )
-            .expect("horizontal tile");
-        wait(cx, "horizontal tile", &|view: &LotusWindow| {
-            view.workspace.revision == tiled.revision
+    fn tile_horizontal(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) -> u64 {
+        use lotus_session::telemetry::Actor;
+        use lotus_session::workspace::ScreenLayout as SessionScreens;
+
+        let tiled = fx.host.update_workspace(
+            &Operation::Tile {
+                first: fx.a.clone(),
+                second: fx.b.clone(),
+                axis: Some(Axis::Horizontal),
+                ratio: Some(0.3),
+                screens: Some([SessionScreens::Stacked, SessionScreens::SideBySide]),
+            },
+            Some(fx.single_revision),
+            Actor::Mcp,
+        );
+        let tiled = tiled.expect("horizontal tile");
+        let revision = tiled.revision;
+        tiled_wait(&fx.view, cx, "horizontal tile", &|view: &LotusWindow| {
+            view.workspace.revision == revision
         });
-        wait(cx, "both consoles painted", &|view: &LotusWindow| {
-            view.consoles.borrow().observations().count() == 2
+        tiled_wait(
+            &fx.view,
+            cx,
+            "both consoles painted",
+            &|view: &LotusWindow| view.consoles.borrow().observations().count() == 2,
+        );
+        revision
+    }
+
+    fn set_axis_at(
+        fx: &TiledFixture,
+        cx: &mut gpui::VisualTestContext,
+        axis: Axis,
+        revision: u64,
+        what: &'static str,
+    ) -> u64 {
+        use lotus_session::telemetry::Actor;
+        let next = fx
+            .host
+            .update_workspace(&Operation::SetAxis { axis }, Some(revision), Actor::Mcp)
+            .expect(what);
+        let next_revision = next.revision;
+        tiled_wait(&fx.view, cx, what, &|view: &LotusWindow| {
+            view.workspace.revision == next_revision
         });
-        let (axis, ratio, tiles) = cx.update(|_, cx| {
-            let view = view.read(cx);
+        tiled_draw_and_poll(&fx.view, cx);
+        next_revision
+    }
+
+    fn swap_at(fx: &TiledFixture, cx: &mut gpui::VisualTestContext, revision: u64) -> u64 {
+        use lotus_session::telemetry::Actor;
+        let swapped = fx
+            .host
+            .update_workspace(&Operation::Swap, Some(revision), Actor::Mcp)
+            .expect("swap");
+        let swapped_revision = swapped.revision;
+        tiled_wait(&fx.view, cx, "swap", &|view: &LotusWindow| {
+            view.workspace.revision == swapped_revision
+        });
+        tiled_draw_and_poll(&fx.view, cx);
+        swapped_revision
+    }
+
+    /// Replay horizontal -> vertical -> swap -> auto, the public journey
+    /// the shrink, grow and stall scenarios start from.
+    fn advance_to_auto(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) -> u64 {
+        let tiled = tile_horizontal(fx, cx);
+        let vertical = set_axis_at(fx, cx, Axis::Vertical, tiled, "vertical");
+        let swapped = swap_at(fx, cx, vertical);
+        set_axis_at(fx, cx, Axis::Auto, swapped, "auto")
+    }
+
+    fn shrink_to_focused(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) {
+        use gpui::{px, size};
+        cx.simulate_resize(size(px(300.), px(300.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        tiled_wait(&fx.view, cx, "focus fallback", &|view: &LotusWindow| {
+            view.controller
+                .as_ref()
+                .is_some_and(|controller| controller.visible_sessions().0.len() == 1)
+        });
+    }
+
+    fn grow_to_full(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) {
+        use gpui::{px, size};
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        tiled_wait(
+            &fx.view,
+            cx,
+            "both consoles recovered",
+            &|view: &LotusWindow| {
+                let revision = view.workspace.revision;
+                view.consoles
+                    .borrow()
+                    .observations()
+                    .filter(|row| row.layout_revision == revision)
+                    .count()
+                    == 2
+            },
+        );
+    }
+
+    fn hold_guest_input(
+        fx: &TiledFixture,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (Option<String>, String) {
+        cx.update(|_, cx| {
+            fx.view.update(cx, |view, _| {
+                // A pointer held on the second console must be released when
+                // that pane stops being drawn; a key held on the focused one
+                // must survive, because its worker is still shown.
+                guest_key(view, &fx.a, "z", GuestKeyEdge::Press { held: false });
+                assert!(view.input.is_held("z"), "key z held on focused console");
+                view.touch_at(&fx.b, Some((10, 10)));
+                assert_eq!(
+                    view.input.touch_session(),
+                    Some(fx.b.as_str()),
+                    "touch held on second console"
+                );
+                (
+                    view.keyboard_target(),
+                    view.selection.inspected().to_string(),
+                )
+            })
+        })
+    }
+
+    fn split_axis_ratio_groups(
+        fx: &TiledFixture,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (silvestris::tiling::model::SplitAxis, f32, usize) {
+        cx.update(|_, cx| {
+            let view = fx.view.read(cx);
             let tiled = view.tiled.clone().expect("mounted workspace");
             let controller = tiled.read(cx).controller();
             let split = controller.workspace().splits().next().expect("a split");
             let groups = controller.workspace().groups().count();
-            let observations: Vec<_> = view
+            (split.axis(), split.ratio().get(), groups)
+        })
+    }
+
+    fn painted_screens(
+        fx: &TiledFixture,
+        cx: &mut gpui::VisualTestContext,
+        session: &str,
+    ) -> lotus_session::workspace::ScreenLayout {
+        cx.update(|_, cx| {
+            fx.view
+                .read(cx)
                 .consoles
                 .borrow()
                 .observations()
-                .map(|row| {
-                    (
-                        row.session.clone(),
-                        row.requested_screens,
-                        row.painted_screens,
-                        row.scale,
-                    )
-                })
-                .collect();
-            (split.axis(), split.ratio().get(), (groups, observations))
+                .find(|row| row.session == session)
+                .expect("painted console")
+                .painted_screens
+        })
+    }
+
+    fn worker_pid(fx: &TiledFixture, cx: &mut gpui::VisualTestContext, session: &str) -> u32 {
+        cx.update(|_, cx| {
+            fx.view
+                .read(cx)
+                .sessions
+                .iter()
+                .find(|row| row.info.id == session)
+                .and_then(|row| row.telemetry.pid)
+                .expect("worker pid")
+        })
+    }
+
+    #[test]
+    fn two_sessions_play_in_distinct_worker_processes() {
+        let (fx, cx) = open_tiled_fixture();
+        let pids: Vec<u32> = cx.update(|_, cx| {
+            fx.view
+                .read(cx)
+                .sessions
+                .iter()
+                .filter_map(|s| s.telemetry.pid)
+                .collect()
         });
+        assert_eq!(pids.len(), 2, "two worker processes: {pids:?}");
+    }
+
+    #[test]
+    fn horizontal_tile_keeps_axis_ratio_groups_and_per_console_screens() {
+        use lotus_session::workspace::ScreenLayout as SessionScreens;
+        let (fx, cx) = open_tiled_fixture();
+        tile_horizontal(&fx, cx);
+        let (axis, ratio, groups) = split_axis_ratio_groups(&fx, cx);
         assert_eq!(
             axis,
             silvestris::tiling::model::SplitAxis::Columns,
             "horizontal means columns"
         );
         assert!((ratio - 0.3).abs() < 1e-3, "ratio {ratio}");
-        let (groups, observations) = tiles;
-        assert_eq!(groups, 2);
-        let painted = |session: &str| {
-            observations
-                .iter()
-                .find(|row| row.0 == session)
-                .map(|row| (row.2, row.3))
-                .expect("painted console")
-        };
+        assert_eq!(groups, 2, "two groups in the split workspace");
         assert_eq!(
-            painted(&a).0,
+            painted_screens(&fx, cx, &fx.a),
             SessionScreens::Stacked,
             "first console keeps its own arrangement"
         );
         assert_eq!(
-            painted(&b).0,
+            painted_screens(&fx, cx, &fx.b),
             SessionScreens::SideBySide,
             "second console keeps its own arrangement"
         );
-        wait(cx, "both previews installed", &|view: &LotusWindow| {
-            view.tiles
-                .get(&a)
-                .is_some_and(|tile| tile.preview.is_some())
-                && view
-                    .tiles
-                    .get(&b)
+    }
+
+    #[test]
+    fn horizontal_tile_paints_both_previews_and_reports_measured_rows() {
+        let (fx, cx) = open_tiled_fixture();
+        let tiled = tile_horizontal(&fx, cx);
+        tiled_wait(
+            &fx.view,
+            cx,
+            "both previews installed",
+            &|view: &LotusWindow| {
+                view.tiles
+                    .get(&fx.a)
                     .is_some_and(|tile| tile.preview.is_some())
-        });
-        draw_and_poll(cx);
+                    && view
+                        .tiles
+                        .get(&fx.b)
+                        .is_some_and(|tile| tile.preview.is_some())
+            },
+        );
+        tiled_draw_and_poll(&fx.view, cx);
         // The measured render record comes from the console paint boundary,
         // not the logical split tree.
         let rendered = cx.update(|_, cx| {
-            view.read(cx)
+            fx.view
+                .read(cx)
                 .controller
                 .as_ref()
                 .expect("controller")
@@ -4240,50 +4416,69 @@ mod tests {
                 .snapshot()["rendered_workspace"]
                 .clone()
         });
-        assert_eq!(rendered["revision"], tiled.revision);
+        assert_eq!(rendered["revision"], tiled, "render record revision");
         let rows = rendered["tiles"].as_array().expect("painted tiles");
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["session"], a);
-        assert_eq!(rows[1]["session"], b);
+        assert_eq!(rows.len(), 2, "two painted tile rows");
+        assert_eq!(rows[0]["session"], fx.a, "first tile row is session a");
+        assert_eq!(rows[1]["session"], fx.b, "second tile row is session b");
         for row in rows {
-            assert!(row["measured"]["width"].as_f64().unwrap_or(0.0) > 0.0);
-            assert!(row["measured"]["height"].as_f64().unwrap_or(0.0) > 0.0);
-            assert_eq!(row["painted"], serde_json::json!([true, true]));
-            assert_eq!(row["committed_layout_revision"], tiled.revision);
-            assert!(matches!(
-                row["painted_screens"].as_str(),
-                Some("stacked" | "side_by_side")
-            ));
+            let session = row["session"].as_str().unwrap_or("?");
+            assert!(
+                row["measured"]["width"].as_f64().unwrap_or(0.0) > 0.0,
+                "tile {session} measured a positive width"
+            );
+            assert!(
+                row["measured"]["height"].as_f64().unwrap_or(0.0) > 0.0,
+                "tile {session} measured a positive height"
+            );
+            assert_eq!(
+                row["painted"],
+                serde_json::json!([true, true]),
+                "tile {session} painted both screens"
+            );
+            assert_eq!(
+                row["committed_layout_revision"], tiled,
+                "tile {session} committed at the tiled revision"
+            );
+            assert!(
+                matches!(
+                    row["painted_screens"].as_str(),
+                    Some("stacked" | "side_by_side")
+                ),
+                "tile {session} painted a concrete screens value"
+            );
         }
-        wait(cx, "measured report", &|_| {
-            host.workspace().resolved.is_some()
+    }
+
+    #[test]
+    fn measured_workspace_report_matches_public_split_and_screens() {
+        use lotus_session::workspace::ScreenLayout as SessionScreens;
+        let (fx, cx) = open_tiled_fixture();
+        let tiled = tile_horizontal(&fx, cx);
+        tiled_draw_and_poll(&fx.view, cx);
+        tiled_wait(&fx.view, cx, "measured report", &|_| {
+            fx.host.workspace().resolved.is_some()
         });
         // The measured report matches the public split and per-console screens.
-        let status = host.workspace();
+        let status = fx.host.workspace();
         let resolved = status.resolved.expect("a measured split");
-        assert_eq!(resolved.revision, tiled.revision);
-        assert_eq!(resolved.axis, SessionAxis::Horizontal);
+        assert_eq!(resolved.revision, tiled, "resolved revision");
+        assert_eq!(resolved.axis, Axis::Horizontal, "resolved axis");
         assert_eq!(
             resolved.screens,
-            [SessionScreens::Stacked, SessionScreens::SideBySide]
+            [SessionScreens::Stacked, SessionScreens::SideBySide],
+            "resolved per-console screens"
         );
+    }
 
-        // Vertical keeps each session's screens and its worker.
-        let vertical = host
-            .update_workspace(
-                &Operation::SetAxis {
-                    axis: SessionAxis::Vertical,
-                },
-                Some(tiled.revision),
-                Actor::Mcp,
-            )
-            .expect("vertical");
-        wait(cx, "vertical", &|view: &LotusWindow| {
-            view.workspace.revision == vertical.revision
-        });
-        draw_and_poll(cx);
+    #[test]
+    fn vertical_axis_keeps_each_console_screens() {
+        use lotus_session::workspace::ScreenLayout as SessionScreens;
+        let (fx, cx) = open_tiled_fixture();
+        let tiled = tile_horizontal(&fx, cx);
+        set_axis_at(&fx, cx, Axis::Vertical, tiled, "vertical");
         cx.update(|_, cx| {
-            let view = view.read(cx);
+            let view = fx.view.read(cx);
             let tiled = view.tiled.clone().expect("mounted workspace");
             let axis = tiled
                 .read(cx)
@@ -4293,27 +4488,37 @@ mod tests {
                 .next()
                 .expect("a split")
                 .axis();
-            assert_eq!(axis, silvestris::tiling::model::SplitAxis::Rows);
+            assert_eq!(
+                axis,
+                silvestris::tiling::model::SplitAxis::Rows,
+                "vertical means rows"
+            );
             let observations: Vec<_> = view
                 .consoles
                 .borrow()
                 .observations()
                 .map(|row| (row.session.clone(), row.painted_screens))
                 .collect();
-            assert!(observations.contains(&(a.clone(), SessionScreens::Stacked)));
-            assert!(observations.contains(&(b.clone(), SessionScreens::SideBySide)));
+            assert!(
+                observations.contains(&(fx.a.clone(), SessionScreens::Stacked)),
+                "session a keeps Stacked after the axis change"
+            );
+            assert!(
+                observations.contains(&(fx.b.clone(), SessionScreens::SideBySide)),
+                "session b keeps SideBySide after the axis change"
+            );
         });
+    }
 
-        // Swap exchanges placements, keeps screens by session and inverts 0.3.
-        let swapped = host
-            .update_workspace(&Operation::Swap, Some(vertical.revision), Actor::Mcp)
-            .expect("swap");
-        wait(cx, "swap", &|view: &LotusWindow| {
-            view.workspace.revision == swapped.revision
-        });
-        draw_and_poll(cx);
+    #[test]
+    fn swap_inverts_ratio_and_keeps_screens_by_session() {
+        use lotus_session::workspace::ScreenLayout as SessionScreens;
+        let (fx, cx) = open_tiled_fixture();
+        let tiled = tile_horizontal(&fx, cx);
+        let vertical = set_axis_at(&fx, cx, Axis::Vertical, tiled, "vertical");
+        swap_at(&fx, cx, vertical);
         cx.update(|_, cx| {
-            let view = view.read(cx);
+            let view = fx.view.read(cx);
             let tiled = view.tiled.clone().expect("mounted workspace");
             let controller = tiled.read(cx).controller();
             let workspace = controller.workspace();
@@ -4329,81 +4534,63 @@ mod tests {
                         .collect()
                 })
                 .collect();
-            assert_eq!(groups.len(), 2);
+            assert_eq!(groups.len(), 2, "swap keeps two groups");
             let split = workspace.splits().next().expect("a split");
-            assert!((split.ratio().get() - 0.7).abs() < 1e-3);
+            assert!(
+                (split.ratio().get() - 0.7).abs() < 1e-3,
+                "swap inverts the 0.3 ratio to 0.7, got {}",
+                split.ratio().get()
+            );
         });
         assert_eq!(
-            host.workspace().snapshot.layout.screens_of(&a),
-            Some(SessionScreens::Stacked)
+            fx.host.workspace().snapshot.layout.screens_of(&fx.a),
+            Some(SessionScreens::Stacked),
+            "session a screens after swap"
         );
         assert_eq!(
-            host.workspace().snapshot.layout.screens_of(&b),
-            Some(SessionScreens::SideBySide)
+            fx.host.workspace().snapshot.layout.screens_of(&fx.b),
+            Some(SessionScreens::SideBySide),
+            "session b screens after swap"
         );
+    }
 
-        // Auto keeps the public axis while the window draws a measured one.
-        let auto = host
-            .update_workspace(
-                &Operation::SetAxis {
-                    axis: SessionAxis::Auto,
-                },
-                Some(swapped.revision),
-                Actor::Mcp,
-            )
-            .expect("auto");
-        wait(cx, "auto", &|view: &LotusWindow| {
-            view.workspace.revision == auto.revision
-        });
-        draw_and_poll(cx);
+    #[test]
+    fn auto_axis_is_drawn_concrete_without_changing_public_layout() {
+        let (fx, cx) = open_tiled_fixture();
+        advance_to_auto(&fx, cx);
         cx.update(|_, cx| {
-            let view = view.read(cx);
-            assert!(matches!(
-                view.workspace.layout,
-                SessionLayout::Split {
-                    axis: SessionAxis::Auto,
-                    ..
-                }
-            ));
+            let view = fx.view.read(cx);
+            assert!(
+                matches!(
+                    view.workspace.layout,
+                    Layout::Split {
+                        axis: Axis::Auto,
+                        ..
+                    }
+                ),
+                "public layout stays Auto"
+            );
             assert_ne!(
                 view.workspace_bridge.measured_axis(),
-                SessionAxis::Auto,
+                Axis::Auto,
                 "Auto is drawn as a concrete orientation"
             );
             assert_eq!(
-                host.workspace().snapshot.layout,
+                fx.host.workspace().snapshot.layout,
                 view.workspace.layout,
                 "measuring Auto never changes the public arrangement"
             );
         });
+    }
 
-        // Shrink below both consoles' minimums: the model keeps the split and
-        // shows the focused pane; the hidden console stops painting.
-        let (focused_before, inspected_before, controllers_before) = cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                // A pointer held on the second console must be released when
-                // that pane stops being drawn; a key held on the focused one
-                // must survive, because its worker is still shown.
-                guest_key(view, &a, "z", GuestKeyEdge::Press { held: false });
-                assert!(view.input.is_held("z"));
-                view.touch_at(&b, Some((10, 10)));
-                assert_eq!(view.input.touch_session(), Some(b.as_str()));
-                (
-                    view.keyboard_target(),
-                    view.selection.inspected().to_string(),
-                    view.controllers.clone(),
-                )
-            })
-        });
-        cx.simulate_resize(size(px(300.), px(300.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        wait(cx, "focus fallback", &|view: &LotusWindow| {
-            view.controller
-                .as_ref()
-                .is_some_and(|controller| controller.visible_sessions().0.len() == 1)
-        });
+    #[test]
+    fn shrink_to_one_pane_releases_touch_keeps_focused_key_and_focus() {
+        let (fx, cx) = open_tiled_fixture();
+        advance_to_auto(&fx, cx);
+        let (focused_before, _inspected) = hold_guest_input(&fx, cx);
+        shrink_to_focused(&fx, cx);
         cx.update(|_, cx| {
-            let view = view.read(cx);
+            let view = fx.view.read(cx);
             let tiled = view.tiled.clone().expect("mounted workspace");
             let geometry = tiled
                 .read(cx)
@@ -4416,23 +4603,23 @@ mod tests {
                         geometry.mode,
                         silvestris::tiling::model::LayoutMode::Focused(_)
                     ),
-                "{:?}",
+                "shrunk geometry hides a pane or focuses one: {:?}",
                 geometry.mode
             );
         });
-        assert!(matches!(
-            host.workspace().snapshot.layout,
-            SessionLayout::Split { .. }
-        ));
+        assert!(
+            matches!(fx.host.workspace().snapshot.layout, Layout::Split { .. }),
+            "public layout keeps the split while shrunk"
+        );
         assert_eq!(
-            cx.update(|_, cx| view.read(cx).keyboard_target()),
+            cx.update(|_, cx| fx.view.read(cx).keyboard_target()),
             focused_before,
             "a hidden pane is still placed and keeps focus"
         );
         // The pointer held on the hidden console is lifted; the key held on
         // the focused console is still aimed at the worker that accepted it.
         cx.update(|_, cx| {
-            let view = view.read(cx);
+            let view = fx.view.read(cx);
             assert!(
                 view.input.touch_session().is_none(),
                 "held touch released: touch={:?} vis={:?} hidden={:?}",
@@ -4440,40 +4627,44 @@ mod tests {
                 view.console_visibility,
                 view.workspace.layout
             );
-            assert!(view.input.touching().is_none());
+            assert!(view.input.touching().is_none(), "no touch contact held");
             assert!(
                 view.input.is_held("z"),
                 "the hidden sibling dropped the key"
             );
         });
         cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                guest_key(view, &a, "z", GuestKeyEdge::Release);
-                assert!(!view.input.is_held("z"));
-            });
+            fx.view.update(cx, |view, _| {
+                guest_key(view, &fx.a, "z", GuestKeyEdge::Release);
+                assert!(
+                    !view.input.is_held("z"),
+                    "key z released on focused console"
+                );
+            })
         });
-        draw_and_poll(cx);
-        let sequence = |view: &LotusWindow, session: &str| {
-            view.tiles
-                .get(session)
-                .and_then(|tile| tile.preview)
-                .map(|preview| preview.sequence)
-                .unwrap_or(0)
-        };
+    }
+
+    #[test]
+    fn grow_restores_both_consoles_and_advances_previews() {
+        let (fx, cx) = open_tiled_fixture();
+        advance_to_auto(&fx, cx);
+        let (focused_before, inspected_before) = hold_guest_input(&fx, cx);
+        let controllers_before = cx.update(|_, cx| fx.view.read(cx).controllers.clone());
+        shrink_to_focused(&fx, cx);
+        tiled_draw_and_poll(&fx.view, cx);
         let hidden_sequences = cx.update(|_, cx| {
-            let view = view.read(cx);
-            (sequence(view, &a), sequence(view, &b))
+            let view = fx.view.read(cx);
+            (preview_sequence(view, &fx.a), preview_sequence(view, &fx.b))
         });
         // While hidden, the second console stops receiving captures; the
-        // visible one keeps advancing. A late reply from before the hide is
-        // discarded by its visible generation.
+        // visible one keeps advancing.
         for _ in 0..4 {
             std::thread::sleep(Duration::from_millis(100));
-            draw_and_poll(cx);
+            tiled_draw_and_poll(&fx.view, cx);
         }
         let (visible_after, hidden_after) = cx.update(|_, cx| {
-            let view = view.read(cx);
-            (sequence(view, &a), sequence(view, &b))
+            let view = fx.view.read(cx);
+            (preview_sequence(view, &fx.a), preview_sequence(view, &fx.b))
         });
         assert!(
             visible_after > hidden_sequences.0,
@@ -4483,27 +4674,34 @@ mod tests {
             hidden_after, hidden_sequences.1,
             "the hidden console receives no new preview"
         );
-
-        // Grow: both consoles paint again at the committed revision.
-        cx.simulate_resize(size(px(1280.), px(880.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        wait(cx, "both consoles recovered", &|view: &LotusWindow| {
-            let revision = view.workspace.revision;
-            view.consoles
-                .borrow()
-                .observations()
-                .filter(|row| row.layout_revision == revision)
-                .count()
-                == 2
-        });
-        wait(cx, "visible previews restored", &|view: &LotusWindow| {
-            sequence(view, &a) > visible_after && sequence(view, &b) > hidden_after
-        });
+        grow_to_full(&fx, cx);
+        let a_clone = fx.a.clone();
+        let b_clone = fx.b.clone();
+        tiled_wait(
+            &fx.view,
+            cx,
+            "visible previews restored",
+            &|view: &LotusWindow| {
+                preview_sequence(view, &a_clone) > visible_after
+                    && preview_sequence(view, &b_clone) > hidden_after
+            },
+        );
         cx.update(|_, cx| {
-            let view = view.read(cx);
-            assert_eq!(view.keyboard_target(), focused_before);
-            assert_eq!(view.selection.inspected(), inspected_before);
-            assert_eq!(view.controllers, controllers_before);
+            let view = fx.view.read(cx);
+            assert_eq!(
+                view.keyboard_target(),
+                focused_before,
+                "keyboard target restored after grow"
+            );
+            assert_eq!(
+                view.selection.inspected(),
+                inspected_before.as_str(),
+                "inspected session restored after grow"
+            );
+            assert_eq!(
+                view.controllers, controllers_before,
+                "controller pairing restored after grow"
+            );
             assert_eq!(
                 view.controller
                     .as_ref()
@@ -4511,110 +4709,63 @@ mod tests {
                     .visible_sessions()
                     .0
                     .len(),
-                2
+                2,
+                "both sessions visible after grow"
             );
         });
+    }
 
-        // A capture stalled across a visible-set change must be dropped rather
-        // than published. Stop the other session while the first holds a late
-        // reply; the survivor resumes, and a replacement worker can rejoin.
-        let (a_pid, b_pid) = cx.update(|_, cx| {
-            let view = view.read(cx);
-            let pid = |session: &str| {
-                view.sessions
-                    .iter()
-                    .find(|row| row.info.id == session)
-                    .and_then(|row| row.telemetry.pid)
-                    .expect("worker pid")
-            };
-            (pid(&a), pid(&b))
-        });
-        assert_ne!(a_pid, b_pid);
-        std::fs::write(
-            test_host
-                .storage_root()
-                .join("scratch")
-                .join(&a)
-                .join("mock-stall-ms"),
-            "2500 capture",
-        )
-        .expect("stall");
-        wait(cx, "stalled capture in flight", &|_| {
-            host.frontend_metrics()["pending"]
-                .as_array()
-                .is_some_and(|rows| {
-                    rows.iter().any(|row| {
-                        row["kind"] == "preview"
-                            && row["session"] == a.as_str()
-                            && row["age_ms"].as_f64().unwrap_or(0.0) > 500.0
-                    })
-                })
-        });
-        let stalled_sequence = cx.update(|_, cx| sequence(view.read(cx), &a));
-        let stale_before = host.frontend_metrics()["stale_dropped"]
-            .as_u64()
-            .unwrap_or(0);
-        cx.update(|_, cx| {
-            view.update(cx, |view, _| view.send(Command::Stop(b.clone())));
-        });
-        wait(
-            cx,
-            "stopped session leaves the split",
-            &|view: &LotusWindow| {
-                let visible = view.workspace.layout.visible();
-                view.sessions.len() == 1 && visible.len() == 1 && visible[0] == a
-            },
-        );
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        wait(cx, "late stalled frame discarded", &|_| {
-            host.frontend_metrics()["stale_dropped"]
-                .as_u64()
-                .unwrap_or(0)
-                > stale_before
-        });
-        wait(cx, "surviving preview resumes", &|view: &LotusWindow| {
-            sequence(view, &a) > stalled_sequence
-        });
+    /// Create a replacement session, start it, and retile it beside the
+    /// survivor, asserting it runs in its own process and paints.
+    fn rejoin_replacement(
+        fx: &TiledFixture,
+        cx: &mut gpui::VisualTestContext,
+        a_pid: u32,
+        b_pid: u32,
+    ) {
+        use lotus_session::telemetry::Actor;
 
         cx.update(|_, cx| {
-            view.update(cx, |view, _| {
+            fx.view.update(cx, |view, _| {
                 view.send(Command::Create {
                     kind: SessionKind::Secondary { parent: None },
                     asset: Some("demo".into()),
                 });
             });
         });
-        wait(cx, "replacement session", &|view: &LotusWindow| {
-            view.sessions.len() == 2 && view.pending == 0
-        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "replacement session",
+            &|view: &LotusWindow| view.sessions.len() == 2 && view.pending == 0,
+        );
         let c = cx.update(|_, cx| {
-            view.read(cx)
+            fx.view
+                .read(cx)
                 .sessions
                 .iter()
                 .map(|row| row.info.id.clone())
-                .find(|id| id != &a && id != &b)
+                .find(|id| id != &fx.a && id != &fx.b)
                 .expect("replacement id")
         });
-        let c_pid = cx.update(|_, cx| {
-            view.read(cx)
-                .sessions
-                .iter()
-                .find(|row| row.info.id == c)
-                .and_then(|row| row.telemetry.pid)
-                .expect("replacement pid")
-        });
-        assert_ne!(c_pid, a_pid);
-        assert_ne!(c_pid, b_pid);
+        let c_pid = worker_pid(fx, cx, &c);
+        assert_ne!(c_pid, a_pid, "replacement runs in its own process");
+        assert_ne!(
+            c_pid, b_pid,
+            "replacement pid differs from the stopped worker"
+        );
         cx.update(|_, cx| {
-            view.update(cx, |view, _| view.send(Command::Play(c.clone())));
+            fx.view
+                .update(cx, |view, _| view.send(Command::Play(c.clone())));
         });
-        let revision = host.workspace().snapshot.revision;
-        let retiled = host
+        let revision = fx.host.workspace().snapshot.revision;
+        let retiled = fx
+            .host
             .update_workspace(
                 &Operation::Tile {
-                    first: a.clone(),
+                    first: fx.a.clone(),
                     second: c.clone(),
-                    axis: Some(SessionAxis::Horizontal),
+                    axis: Some(Axis::Horizontal),
                     ratio: Some(0.5),
                     screens: None,
                 },
@@ -4622,61 +4773,142 @@ mod tests {
                 Actor::Mcp,
             )
             .expect("retile replacement");
-        wait(cx, "replacement split", &|view: &LotusWindow| {
-            view.workspace.revision == retiled.revision
+        let retiled_revision = retiled.revision;
+        tiled_wait(&fx.view, cx, "replacement split", &|view: &LotusWindow| {
+            view.workspace.revision == retiled_revision
         });
-        wait(
+        let a_wait = fx.a.clone();
+        let c_wait = c.clone();
+        tiled_wait(
+            &fx.view,
             cx,
             "replacement paints and previews",
             &|view: &LotusWindow| {
-                sequence(view, &a) > 0
-                    && sequence(view, &c) > 0
+                preview_sequence(view, &a_wait) > 0
+                    && preview_sequence(view, &c_wait) > 0
                     && view
                         .consoles
                         .borrow()
                         .observations()
-                        .filter(|row| row.layout_revision == retiled.revision)
+                        .filter(|row| row.layout_revision == retiled_revision)
                         .count()
                         == 2
             },
         );
+    }
 
+    #[test]
+    fn stalled_capture_across_visibility_change_is_discarded_and_replacement_rejoins() {
+        let (fx, cx) = open_tiled_fixture();
+        advance_to_auto(&fx, cx);
+        shrink_to_focused(&fx, cx);
+        grow_to_full(&fx, cx);
+        // A capture stalled across a visible-set change must be dropped rather
+        // than published. Stop the other session while the first holds a late
+        // reply; the survivor resumes, and a replacement worker can rejoin.
+        let a_pid = worker_pid(&fx, cx, &fx.a);
+        let b_pid = worker_pid(&fx, cx, &fx.b);
+        assert_ne!(a_pid, b_pid, "workers run in distinct processes");
+        std::fs::write(
+            fx.test_host
+                .storage_root()
+                .join("scratch")
+                .join(&fx.a)
+                .join("mock-stall-ms"),
+            "2500 capture",
+        )
+        .expect("stall");
+        tiled_wait(&fx.view, cx, "stalled capture in flight", &|_| {
+            fx.host.frontend_metrics()["pending"]
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter().any(|row| {
+                        row["kind"] == "preview"
+                            && row["session"] == fx.a.as_str()
+                            && row["age_ms"].as_f64().unwrap_or(0.0) > 500.0
+                    })
+                })
+        });
+        let stalled_sequence = cx.update(|_, cx| preview_sequence(fx.view.read(cx), &fx.a));
+        let stale_before = fx.host.frontend_metrics()["stale_dropped"]
+            .as_u64()
+            .unwrap_or(0);
+        cx.update(|_, cx| {
+            fx.view
+                .update(cx, |view, _| view.send(Command::Stop(fx.b.clone())));
+        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "stopped session leaves the split",
+            &|view: &LotusWindow| {
+                let visible = view.workspace.layout.visible();
+                view.sessions.len() == 1 && visible.len() == 1 && visible[0] == fx.a
+            },
+        );
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        tiled_wait(&fx.view, cx, "late stalled frame discarded", &|_| {
+            fx.host.frontend_metrics()["stale_dropped"]
+                .as_u64()
+                .unwrap_or(0)
+                > stale_before
+        });
+        let a_for_wait = fx.a.clone();
+        tiled_wait(
+            &fx.view,
+            cx,
+            "surviving preview resumes",
+            &|view: &LotusWindow| preview_sequence(view, &a_for_wait) > stalled_sequence,
+        );
+        rejoin_replacement(&fx, cx, a_pid, b_pid);
+    }
+
+    #[test]
+    fn untile_keeps_both_workers_registered_and_advancing() {
+        use lotus_session::telemetry::Actor;
+        let (fx, cx) = open_tiled_fixture();
+        tile_horizontal(&fx, cx);
         // Untiling keeps both workers registered and advancing.
         let frames_before: BTreeMap<String, u64> = cx.update(|_, cx| {
-            view.read(cx)
+            fx.view
+                .read(cx)
                 .sessions
                 .iter()
                 .map(|s| (s.info.id.clone(), s.telemetry.frames))
                 .collect()
         });
-        let untiled = host
+        let untiled = fx
+            .host
             .update_workspace(
                 &Operation::Untile {
-                    keep: Some(a.clone()),
+                    keep: Some(fx.a.clone()),
                 },
-                Some(host.workspace().snapshot.revision),
+                Some(fx.host.workspace().snapshot.revision),
                 Actor::Mcp,
             )
             .expect("untile");
-        wait(cx, "untile", &|view: &LotusWindow| {
-            view.workspace.revision == untiled.revision
+        let untiled_revision = untiled.revision;
+        tiled_wait(&fx.view, cx, "untile", &|view: &LotusWindow| {
+            view.workspace.revision == untiled_revision
         });
-        wait(cx, "both workers still run", &|view: &LotusWindow| {
-            view.sessions.len() == 2
-                && view.sessions.iter().all(|s| {
-                    s.telemetry.state == lotus_session::SessionState::Running
-                        && s.telemetry.frames > *frames_before.get(&s.info.id).unwrap_or(&0)
-                })
-        });
-        assert_eq!(
-            cx.update(|_, cx| view.read(cx).workspace.layout.visible().len()),
-            1
+        tiled_wait(
+            &fx.view,
+            cx,
+            "both workers still run",
+            &|view: &LotusWindow| {
+                view.sessions.len() == 2
+                    && view.sessions.iter().all(|s| {
+                        s.telemetry.state == SessionState::Running
+                            && s.telemetry.frames > *frames_before.get(&s.info.id).unwrap_or(&0)
+                    })
+            },
         );
-
-        drop(view);
-        drop(test_host);
+        assert_eq!(
+            cx.update(|_, cx| fx.view.read(cx).workspace.layout.visible().len()),
+            1,
+            "one visible session after untile"
+        );
     }
-
     /// The shared workspace still shows Lotus's own empty state and its create
     /// actions; the provider does not invent a session.
     #[test]
