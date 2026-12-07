@@ -272,8 +272,8 @@ pub struct LotusWindow {
     consoles: std::rc::Rc<std::cell::RefCell<console::ConsoleViews>>,
     controller: Option<ControllerHandle>,
     startup_error: String,
-    /// This window's handle, so an activation request from another launch can restore it.
-    window_handle: gpui::AnyWindowHandle,
+    /// Last activation counter consumed from `Update` (E3).
+    activation_seen: u64,
     sessions: Arc<Vec<SessionSummary>>,
     cards: Arc<Vec<String>>,
     assets: Arc<Vec<String>>,
@@ -373,7 +373,6 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let window_handle = window.window_handle();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // The Settings window belongs to this one; it never outlives it (lotus#53).
@@ -492,7 +491,7 @@ impl LotusWindow {
             // in the same banner slot controller errors use.
             error: startup_error.clone(),
             startup_error,
-            window_handle,
+            activation_seen: 0,
             sessions: Arc::default(),
             cards: Arc::default(),
             assets: Arc::default(),
@@ -1513,12 +1512,7 @@ impl LotusWindow {
         let Some(controller) = &self.controller else {
             return;
         };
-        if controller.take_activation() {
-            let handle = self.window_handle;
-            handle
-                .update(cx, |_, window, _| window.activate_window())
-                .ok();
-        }
+        let mut activate_requested = false;
         let ui = controller.ui.clone();
         let latest = controller.latest.clone();
         let preview_visible = controller.preview_visible();
@@ -1541,6 +1535,12 @@ impl LotusWindow {
             targets_changed,
         ) = {
             let mut update = ui.lock_update(&latest);
+            // Activation arrives as a transport counter (E3); reopen
+            // through the lifecycle delegate once it advances.
+            if update.activation > self.activation_seen {
+                self.activation_seen = update.activation;
+                activate_requested = true;
+            }
             let cards_changed = !Arc::ptr_eq(&self.cards, &update.cards);
             let workspace_changed = self.workspace != update.workspace;
             let sessions_changed = !Arc::ptr_eq(&self.sessions, &update.sessions);
@@ -1727,6 +1727,9 @@ impl LotusWindow {
                 structure_changed,
             )
         };
+        if activate_requested {
+            silvestris::lifecycle::reopen(cx);
+        }
         if save_preferences {
             if let Layout::Split { axis, ratio, .. } = self.workspace.layout {
                 self.preferences.update(cx, |prefs, cx| {
@@ -4743,6 +4746,62 @@ mod tests {
                 }
             });
         });
+    }
+
+    /// E3: activation counters published in `Update` are consumed by
+    /// `poll` (reopen compare), with no filesystem nonce involved.
+    #[test]
+    fn activation_counter_published_in_update_is_consumed_by_poll() {
+        use crate::desktop_controller::{ControllerHandle, Update};
+        use gpui::{px, size, TestAppContext};
+        use silvestris::test_support::initialize;
+        use silvestris::{ThemeId, ThemePreference};
+        let (handle, detached) = ControllerHandle::detached();
+        let mut app = TestAppContext::single();
+        app.update(|cx| initialize(ThemePreference::explicit(ThemeId::GEIST_DARK), cx));
+        let (view, cx) = app.add_window_view(move |window, cx| {
+            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            view.controller = Some(handle.clone());
+            spawn_wake_loop(&handle, cx);
+            view
+        });
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).activation_seen),
+            0,
+            "no activation consumed yet"
+        );
+        detached.publish(Update {
+            activation: 2,
+            control: true,
+            ..Update::default()
+        });
+        // The wake loop throttles to one poll per 16 ms; park until it runs.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if cx.update(|_, cx| view.read(cx).activation_seen) == 2 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "poll consumed activation 2"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A stale (lower) counter never re-triggers.
+        detached.publish(Update {
+            activation: 1,
+            control: true,
+            ..Update::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).activation_seen),
+            2,
+            "stale counter ignored"
+        );
     }
 
     /// G2 regression trap: detached `publish` must wake `poll` through the

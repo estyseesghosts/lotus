@@ -36,6 +36,7 @@ use windows::Win32::{
     },
 };
 
+use crate::shared_host::handshake::{HandshakeError, HostOutcome, Intent};
 use crate::shared_host::{self, RequestPolicy};
 
 const MAX_CLIENTS: usize = 64;
@@ -79,10 +80,37 @@ impl Endpoint {
         &self.root
     }
 
-    /// Whether a live host currently accepts on this endpoint.
+    /// Whether a live host currently accepts on this endpoint and answers
+    /// a probe intent (E3).
     #[must_use]
     pub fn probe(&self) -> bool {
-        self.connect().ok().flatten().is_some()
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return false;
+        };
+        runtime
+            .block_on(async {
+                let mut pipe = self.connect().ok()??;
+                shared_host::handshake::client_exchange(&mut pipe, &Intent::Probe)
+                    .await
+                    .ok()
+            })
+            .is_some()
+    }
+
+    /// Ask the running host to activate its window (E3; replaces the
+    /// nonce file).
+    pub fn activate(&self) -> io::Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let mut pipe = self.connect_ready().await?;
+            shared_host::handshake::client_exchange(&mut pipe, &Intent::Activate).await?;
+            Ok(())
+        })
     }
 
     fn connect(&self) -> io::Result<Option<NamedPipeClient>> {
@@ -101,6 +129,9 @@ impl Endpoint {
     }
 
     /// Bridge stdin/stdout to the shared host, starting a detached host when needed.
+    /// The handshake completes (and the instance is verified against the
+    /// state file) before stdin is read, so an MCP client's opening
+    /// `initialize` simply waits in the pipe (E3).
     pub fn bridge(
         &self,
         config: &HostConfig,
@@ -116,19 +147,48 @@ impl Endpoint {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let result = runtime.block_on(async {
-            let mut pipe = self.connect_ready().await?;
-            let (mut read, mut write) = tokio::io::split(&mut pipe);
-            let mut input = tokio::io::stdin();
-            let mut output = tokio::io::stdout();
-            tokio::select! {
-                result = tokio::io::copy(&mut input, &mut write) => result?,
-                result = tokio::io::copy(&mut read, &mut output) => result?,
-            };
-            Ok(())
+        let root = self.root.clone();
+        let executable = executable.to_path_buf();
+        let arguments = arguments.to_vec();
+        let log = log.clone();
+        let result = runtime.block_on(async move {
+            let mut retried = false;
+            loop {
+                let mut stream = self.connect_ready().await?;
+                match shared_host::handshake::client_bridge(&mut stream, &policy, &root).await {
+                    Ok((mut read, mut write)) => {
+                        let mut input = tokio::io::stdin();
+                        let mut output = tokio::io::stdout();
+                        tokio::select! {
+                            result = tokio::io::copy(&mut input, &mut write) => result?,
+                            result = tokio::io::copy(&mut read, &mut output) => result?,
+                        };
+                        return Ok(());
+                    }
+                    Err(HandshakeError::Restarted) if !retried => {
+                        // The host restarted between the state read and the
+                        // connect: re-wait (spawning if needed) once, then
+                        // reconnect and re-verify the new instance.
+                        retried = true;
+                        let root = root.clone();
+                        let policy = policy.clone();
+                        let executable = executable.clone();
+                        let arguments = arguments.clone();
+                        let log = log.clone();
+                        tokio::task::spawn_blocking(move || {
+                            shared_host::wait_or_spawn(&root, &policy, || {
+                                spawn_host(&executable, &arguments, &log)
+                            })
+                        })
+                        .await
+                        .map_err(io::Error::other)??;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
         });
-        // Stdin uses a blocking read. An exiting desktop must also let the bridge exit when
-        // its stdio client is still holding that pipe open.
+        // Stdin is a blocking read; the desktop must still let the bridge exit when its
+        // client holds the pipe open.
         runtime.shutdown_background();
         result
     }
@@ -188,6 +248,8 @@ impl Endpoint {
         self,
         mut listener: NamedPipeServer,
         server: lotus_mcp::LotusServer,
+        policy: RequestPolicy,
+        activation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ) -> io::Result<()> {
         let mut clients = tokio::task::JoinSet::new();
         loop {
@@ -197,13 +259,26 @@ impl Endpoint {
             listener.connect().await?;
             // Keep an available instance named while another client connects.
             let next = self.listen(false)?;
-            let connection = std::mem::replace(&mut listener, next);
-            let server = server.for_connection();
-            clients.spawn(async move {
-                if let Ok(service) = server.serve(connection).await {
-                    let _ = service.waiting().await;
+            let mut connection = std::mem::replace(&mut listener, next);
+            // Handshake before any MCP byte moves (E3).
+            match shared_host::handshake::host_handshake(
+                &mut connection,
+                &policy,
+                &self.root,
+                &activation,
+            )
+            .await
+            {
+                Ok(HostOutcome::Bridge) => {
+                    let server = server.for_connection();
+                    clients.spawn(async move {
+                        if let Ok(service) = server.serve(connection).await {
+                            let _ = service.waiting().await;
+                        }
+                    });
                 }
-            });
+                Ok(HostOutcome::Done) | Err(_) => continue,
+            }
             while clients.try_join_next().is_some() {}
         }
     }

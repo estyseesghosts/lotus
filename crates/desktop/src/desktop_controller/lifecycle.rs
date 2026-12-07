@@ -89,6 +89,7 @@ impl DesktopController {
         let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         let shutdown_complete = Arc::new(AtomicBool::new(false));
+        let activation = Arc::new(AtomicU64::new(0));
         let handle = runtime.handle().clone();
         let context = Loops {
             controllers,
@@ -106,6 +107,7 @@ impl DesktopController {
             shutdown: shutdown.clone(),
             shutdown_report: Arc::new(Mutex::new(Some(shutdown_tx))),
             shutdown_complete: shutdown_complete.clone(),
+            activation: activation.clone(),
             pending: Arc::new(AtomicUsize::new(0)),
             selected: Arc::new(tokio::sync::watch::channel(String::new()).0),
             reveal: Arc::new(AtomicBool::new(false)),
@@ -140,7 +142,6 @@ impl DesktopController {
             shutdown,
             thread: Some(thread),
             root,
-            activation_seen: AtomicU64::new(0),
             shutdown_report_rx: Arc::new(Mutex::new(Some(shutdown_rx))),
             shutdown_complete,
         })
@@ -191,17 +192,6 @@ impl DesktopController {
     /// release the root last — E2) and return its report receiver.
     pub fn shutdown(&self) -> crate::shutdown::ShutdownReceiver {
         self.handle().shutdown()
-    }
-
-    /// Consume an activation request from another launch. The window restores and focuses
-    /// itself on the next poll.
-    pub fn take_activation(&self) -> bool {
-        let mut seen = self.activation_seen.load(Ordering::Relaxed);
-        if crate::shared_host::take_activation(&self.root, &mut seen) {
-            self.activation_seen.store(seen, Ordering::Relaxed);
-            return true;
-        }
-        false
     }
 
     /// The supervisor's runtime, for windows that await supervisor operations.

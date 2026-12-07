@@ -1,7 +1,7 @@
 //! Waiting for the shared host: bounded readiness waits and the one-time spawn
 //! coordination between bridges that might both start the host.
 
-use std::fs::{self, File, TryLockError};
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
 use std::process::Child;
@@ -15,33 +15,6 @@ use super::STARTUP_TIMEOUT;
 
 /// Grace for a root owner to publish `Starting` before it is reported as a non-desktop host.
 const OWNER_GRACE: Duration = Duration::from_secs(2);
-
-/// Ask a running host to show and focus its window. Written atomically; the host notices
-/// the nonce change on its next poll.
-pub fn request_activation(root: &Path) -> io::Result<()> {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos() as u64)
-        ^ u64::from(std::process::id());
-    let path = root.join("activate-request");
-    let temporary = root.join(format!(".activate-request.{}.tmp", std::process::id()));
-    fs::write(&temporary, format!("{nonce}\n"))?;
-    fs::rename(&temporary, &path)
-}
-
-/// Whether an activation was requested since `seen`; updates `seen` to the current nonce.
-pub fn take_activation(root: &Path, seen: &mut u64) -> bool {
-    let Ok(text) = fs::read_to_string(root.join("activate-request")) else {
-        return false;
-    };
-    let nonce = text.trim().parse::<u64>().unwrap_or(0);
-    if nonce != 0 && nonce != *seen {
-        *seen = nonce;
-        let _ = fs::remove_file(root.join("activate-request"));
-        return true;
-    }
-    false
-}
 
 /// Wait, bounded, for an already-owned host to become ready. Used by a second desktop
 /// launch and by bridge races; it never spawns.

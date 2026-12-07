@@ -4,7 +4,7 @@
 //! this handle (channel ends and `Arc`s), so tests can substitute a detached
 //! controller without a fake trait (GSG §Generics versus `dyn Trait`).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
@@ -33,15 +33,8 @@ pub struct ControllerHandle {
     routing: Arc<InputRouting>,
     host: Arc<Supervisor>,
     runtime: tokio::runtime::Handle,
-    activation: Arc<Activation>,
     shutdown_flag: Arc<AtomicBool>,
     shutdown_rx: Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>>,
-}
-
-/// Activation nonce consumption shared with the real controller's file check.
-struct Activation {
-    root: std::path::PathBuf,
-    seen: AtomicU64,
 }
 
 impl ControllerHandle {
@@ -59,10 +52,6 @@ impl ControllerHandle {
             routing: controller.input().clone(),
             host: controller.host().clone(),
             runtime: controller.runtime().clone(),
-            activation: Arc::new(Activation {
-                root: controller.root().to_path_buf(),
-                seen: AtomicU64::new(0),
-            }),
             shutdown_flag: controller.shutdown_flag_arc(),
             shutdown_rx: controller.shutdown_rx_arc(),
         }
@@ -136,16 +125,6 @@ impl ControllerHandle {
             .collect();
         (logical, generation, false)
     }
-
-    /// Consume an activation request, mirroring `DesktopController`.
-    pub(crate) fn take_activation(&self) -> bool {
-        let mut seen = self.activation.seen.load(Ordering::Relaxed);
-        if crate::shared_host::take_activation(&self.activation.root, &mut seen) {
-            self.activation.seen.store(seen, Ordering::Relaxed);
-            return true;
-        }
-        false
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -171,10 +150,6 @@ impl ControllerHandle {
             routing: InputRouting::new(host.clone()),
             host,
             runtime: detached_runtime(),
-            activation: Arc::new(Activation {
-                root: std::env::temp_dir(),
-                seen: AtomicU64::new(0),
-            }),
             shutdown_flag: Arc::new(AtomicBool::new(false)),
             shutdown_rx: {
                 let (tx, rx) = tokio::sync::oneshot::channel();

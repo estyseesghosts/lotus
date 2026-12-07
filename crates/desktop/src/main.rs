@@ -109,7 +109,7 @@ fn prepare_host(
             match shared_host::check_compatible(&document, &policy, &root) {
                 Ok(()) => {
                     if endpoint.probe() {
-                        activate_and_exit(&root);
+                        activate_and_exit(&endpoint);
                     }
                     // A recycled PID can name a process that never served this root.
                     // Fall through to the ownership test instead of activating nothing.
@@ -171,14 +171,14 @@ fn prepare_host(
     }
 }
 
-fn activate_and_exit(root: &Path) -> ! {
-    shared_host::request_activation(root).unwrap_or_else(|error| {
+fn activate_and_exit(endpoint: &shared_host::Endpoint) -> ! {
+    endpoint.activate().unwrap_or_else(|error| {
         eprintln!("LOTUS: cannot ask the running desktop to activate: {error}");
         std::process::exit(1);
     });
     eprintln!(
         "LOTUS is already running for {}; asked it to activate.",
-        root.display()
+        endpoint.root().display()
     );
     std::process::exit(0);
 }

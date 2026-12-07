@@ -341,6 +341,9 @@ pub struct Update {
     pub gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
     pub gdb_feedback: BTreeMap<SessionTarget, GdbFeedback>,
     pub error: String,
+    /// Activation requests received over the transport (E3); the window
+    /// reopens when this advances past what it last consumed.
+    pub activation: u64,
     /// Worker operations of this window pending longer than one second.
     pub waiting: Vec<String>,
     /// Artifact catalogue usage against the host quota; refreshed with the catalog.
@@ -375,8 +378,6 @@ pub struct DesktopController {
     thread: Option<JoinHandle<()>>,
     /// Canonical storage root this host owns; lifecycle state and activation live here.
     root: PathBuf,
-    /// Last activation nonce consumed from the root.
-    activation_seen: AtomicU64,
     /// Report receiver for the shutdown sequence, taken by the first
     /// `shutdown()` call (shared with the window's handle).
     shutdown_report_rx: Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>>,
@@ -475,6 +476,8 @@ struct Loops {
     shutdown_report:
         Arc<Mutex<Option<tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>>>>,
     shutdown_complete: Arc<AtomicBool>,
+    /// Activation requests from the transport, published in `Update`.
+    activation: Arc<AtomicU64>,
     pending: Arc<AtomicUsize>,
     /// The selected session, for the preview, inspector and audio tasks.
     selected: Arc<tokio::sync::watch::Sender<String>>,
@@ -523,8 +526,22 @@ impl Loops {
             lock(&self.published).mcp = McpLink::Shared;
             let server = windowed_mcp(self.gdb.clone());
             let published = self.published.clone();
+            // The published policy is authoritative for the handshake;
+            // recompute only when no Starting document is visible yet.
+            let served_policy = crate::shared_host::read_state(&self.host.config().storage_root)
+                .map(|document| document.policy)
+                .unwrap_or_else(|| {
+                    crate::shared_host::RequestPolicy::of(
+                        self.host.config(),
+                        crate::shared_host::BackendKind::Custom,
+                    )
+                });
+            let activation = self.activation.clone();
             serve_tasks.push(tokio::spawn(async move {
-                if let Err(error) = endpoint.serve(listener, server).await {
+                if let Err(error) = endpoint
+                    .serve(listener, server, served_policy, activation)
+                    .await
+                {
                     let mut update = lock(&published);
                     update.error = format!("Local MCP: {error}");
                     update.mcp = McpLink::Closed;
@@ -603,6 +620,7 @@ impl Loops {
                 if gdb_changed {
                     update.gdb_status = gdb_status;
                 }
+                update.activation = self.activation.load(Ordering::Relaxed);
                 update
                     .gdb_feedback
                     .retain(|target, _| target.resolve(&sessions).is_some());

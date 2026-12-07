@@ -16,6 +16,7 @@
 
 use std::time::Duration;
 
+pub(crate) mod handshake;
 mod process_liveness;
 mod request_policy;
 mod spawn;
@@ -29,7 +30,7 @@ pub use crate::local_socket::Endpoint;
 pub use process_liveness::effective_uid;
 pub use process_liveness::pid_alive;
 pub use request_policy::{check_compatible, BackendKind, Blocked, PolicyDigest, RequestPolicy};
-pub use spawn::{await_ready, request_activation, root_busy, take_activation, wait_or_spawn};
+pub use spawn::{await_ready, root_busy, wait_or_spawn};
 pub use state_document::{
     clear_state, current_instance, live_state, read_state, state_path, write_state, HostState,
     InstanceId, StateDocument,

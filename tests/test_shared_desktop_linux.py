@@ -140,9 +140,12 @@ def main():
         assert "activate" in duplicate.stderr, duplicate.stderr
         assert state(storage)["state"] == "ready"
         assert live[0].tool("lotus_status", {})["frontend_pid"] == host_pid
-        # The live window consumed the request and ran its activation path.
-        until("activation request consumed",
-              lambda: not (storage / "activate-request").exists(), 5)
+        # Activation rode the transport (E3): no nonce file is ever
+        # written, and the live host is untouched (same pid, still ready).
+        assert not (storage / "activate-request").exists(), (
+            "activation must not use the removed nonce file")
+        assert state(storage)["state"] == "ready"
+        assert live[0].tool("lotus_status", {})["frontend_pid"] == host_pid
         # The losing launch left the live host's leased capture untouched.
         (artifact,) = (storage / "artifacts").glob(f"{name}.*")
         assert artifact.read_bytes() == original
@@ -173,8 +176,9 @@ def main():
         duplicate = subprocess.run([desktop, config], capture_output=True, text=True, timeout=20)
         assert duplicate.returncode == 0 and "activate" in duplicate.stderr, duplicate.stderr
         assert state(storage)["pid"] == live[-1].tool("lotus_status", {})["frontend_pid"]
-        until("activation request consumed after reacquisition",
-              lambda: not (storage / "activate-request").exists(), 5)
+        assert not (storage / "activate-request").exists(), (
+            "activation must not use the removed nonce file")
+        assert state(storage)["state"] == "ready"
 
         # An explicitly isolated stdio host owns the root without serving a shared
         # desktop; a new launch must say so promptly instead of timing out.

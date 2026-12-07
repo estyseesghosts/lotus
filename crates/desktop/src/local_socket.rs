@@ -19,6 +19,7 @@ use rmcp::ServiceExt;
 use sha2::{Digest, Sha256};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::shared_host::handshake::{HandshakeError, HostOutcome, Intent};
 use crate::shared_host::{self, RequestPolicy};
 
 /// Matches the Windows transport's bound on concurrent bridges.
@@ -65,12 +66,39 @@ impl Endpoint {
         ))
     }
 
-    /// Whether a live host currently accepts on this endpoint. A recorded state is not
-    /// proof by itself: a recycled PID can leave a document naming a process that never
+    /// Whether a live host currently accepts on this endpoint and answers
+    /// a probe intent (E3). A recorded state is not proof by itself: a
+    /// recycled PID can leave a document naming a process that never
     /// served this root.
     #[must_use]
     pub fn probe(&self) -> bool {
-        std::os::unix::net::UnixStream::connect(self.socket_path()).is_ok()
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return false;
+        };
+        runtime
+            .block_on(async {
+                let mut stream = UnixStream::connect(self.socket_path()).await.ok()?;
+                shared_host::handshake::client_exchange(&mut stream, &Intent::Probe)
+                    .await
+                    .ok()
+            })
+            .is_some()
+    }
+
+    /// Ask the running host to activate its window (E3; replaces the
+    /// nonce file). Connects, handshakes, sends the activate intent.
+    pub fn activate(&self) -> io::Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            let mut stream = self.connect().await?;
+            shared_host::handshake::client_exchange(&mut stream, &Intent::Activate).await?;
+            Ok(())
+        })
     }
 
     /// Bind the per-user socket. A stale path may only be removed by a process that owns
@@ -95,17 +123,21 @@ impl Endpoint {
     }
 
     /// Serve every connection with its own investigation selection over the shared host.
+    /// Each connection handshakes first (E3): only a policy-matching bridge
+    /// intent reaches the MCP server; activate/probe are answered inline.
     pub async fn serve(
         &self,
         listener: UnixListener,
         server: lotus_mcp::LotusServer,
+        policy: RequestPolicy,
+        activation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ) -> io::Result<()> {
         let mut clients = tokio::task::JoinSet::new();
         loop {
             while clients.len() >= MAX_CLIENTS {
                 clients.join_next().await;
             }
-            let (stream, _) = listener.accept().await?;
+            let (mut stream, _) = listener.accept().await?;
             // The directory and mode already restrict access; refuse a peer the kernel
             // reports as another user rather than trusting the path alone.
             let uid = shared_host::effective_uid();
@@ -115,17 +147,32 @@ impl Endpoint {
             {
                 continue;
             }
-            let server = server.for_connection();
-            clients.spawn(async move {
-                if let Ok(service) = server.serve(stream).await {
-                    let _ = service.waiting().await;
+            match shared_host::handshake::host_handshake(
+                &mut stream,
+                &policy,
+                &self.root,
+                &activation,
+            )
+            .await
+            {
+                Ok(HostOutcome::Bridge) => {
+                    let server = server.for_connection();
+                    clients.spawn(async move {
+                        if let Ok(service) = server.serve(stream).await {
+                            let _ = service.waiting().await;
+                        }
+                    });
                 }
-            });
+                Ok(HostOutcome::Done) | Err(_) => continue,
+            }
             while clients.try_join_next().is_some() {}
         }
     }
 
     /// Bridge stdin/stdout to the shared host, starting a detached host when needed.
+    /// The handshake completes (and the instance is verified against the
+    /// state file) before stdin is read, so an MCP client's opening
+    /// `initialize` simply waits in the pipe (E3).
     pub fn bridge(
         &self,
         config: &HostConfig,
@@ -141,16 +188,45 @@ impl Endpoint {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let result = runtime.block_on(async {
-            let stream = self.connect().await?;
-            let (mut read, mut write) = tokio::io::split(stream);
-            let mut input = tokio::io::stdin();
-            let mut output = tokio::io::stdout();
-            tokio::select! {
-                result = tokio::io::copy(&mut input, &mut write) => result?,
-                result = tokio::io::copy(&mut read, &mut output) => result?,
-            };
-            Ok(())
+        let root = self.root.clone();
+        let executable = executable.to_path_buf();
+        let arguments = arguments.to_vec();
+        let log = log.clone();
+        let result = runtime.block_on(async move {
+            let mut retried = false;
+            loop {
+                let mut stream = self.connect().await?;
+                match shared_host::handshake::client_bridge(&mut stream, &policy, &root).await {
+                    Ok((mut read, mut write)) => {
+                        let mut input = tokio::io::stdin();
+                        let mut output = tokio::io::stdout();
+                        tokio::select! {
+                            result = tokio::io::copy(&mut input, &mut write) => result?,
+                            result = tokio::io::copy(&mut read, &mut output) => result?,
+                        };
+                        return Ok(());
+                    }
+                    Err(HandshakeError::Restarted) if !retried => {
+                        // The host restarted between the state read and the
+                        // connect: re-wait (spawning if needed) once, then
+                        // reconnect and re-verify the new instance.
+                        retried = true;
+                        let root = root.clone();
+                        let policy = policy.clone();
+                        let executable = executable.clone();
+                        let arguments = arguments.clone();
+                        let log = log.clone();
+                        tokio::task::spawn_blocking(move || {
+                            shared_host::wait_or_spawn(&root, &policy, || {
+                                spawn_host(&executable, &arguments, &log)
+                            })
+                        })
+                        .await
+                        .map_err(io::Error::other)??;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
         });
         // Stdin is a blocking read; the desktop must still let the bridge exit when its
         // client holds the pipe open.
