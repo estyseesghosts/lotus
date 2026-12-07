@@ -348,14 +348,14 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 21
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 66
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 184
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 183
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 20
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 56
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 3017
-"S05 crates/desktop/src/lotus_window/console.rs production-lines" = 920
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 2992
+"S05 crates/desktop/src/lotus_window/console.rs production-lines" = 918
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -614,6 +614,7 @@
 "S17 crates/desktop/src/lotus_window/event_timeline.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/gdb_panel.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/gpu_capture.rs LotusWindow" = 1
+"S17 crates/desktop/src/lotus_window/input.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/inspector.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/kernel_panel.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/memory_panel.rs LotusWindow" = 1
@@ -1027,7 +1028,7 @@
 "unused_qualifications crates/desktop/src/desktop_preferences.rs" = 9
 "unused_qualifications crates/desktop/src/input_routing.rs" = 2
 "unused_qualifications crates/desktop/src/inspection/trace.rs" = 2
-"unused_qualifications crates/desktop/src/lotus_window.rs" = 53
+"unused_qualifications crates/desktop/src/lotus_window.rs" = 45
 "unused_qualifications crates/desktop/src/lotus_window/breakpoints.rs" = 10
 "unused_qualifications crates/desktop/src/lotus_window/builds_panel.rs" = 2
 "unused_qualifications crates/desktop/src/lotus_window/cpu_panel.rs" = 2

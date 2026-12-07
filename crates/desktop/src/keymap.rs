@@ -92,9 +92,9 @@ mod tests {
     use super::{install, ALIASES, CONSOLE, MAIN, SETTINGS};
     use crate::desktop_controller::DetachedController;
     use crate::lotus_window::{
-        control_of, error_text, focus_console, preferences_of, registry_of, seed_one_session,
-        seed_two_sessions_view, sessions_of, set_control, test_preview, test_preview_detached,
-        workspace_of, LotusWindow,
+        control_of, error_text, focus_console, held_keys_of, preferences_of, registry_of,
+        seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of, set_control,
+        set_controller, test_preview, test_preview_detached, workspace_of, LotusWindow,
     };
 
     fn harness() -> (gpui::Entity<LotusWindow>, &'static mut VisualTestContext) {
@@ -475,8 +475,18 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         install_ok(&view, cx);
         cx.update(|window, cx| focus_console(&view, window, cx, "b"));
+        cx.simulate_keystrokes("z");
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| held_keys_of(&view, cx)).contains("z"),
+            "z held on B before Space"
+        );
         cx.simulate_keystrokes("space");
         cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| held_keys_of(&view, cx)).is_empty(),
+            "Space invocation released the held key exactly once"
+        );
         let sent = detached.commands();
         assert!(
             sent.len() == 1 && matches!(sent.first(), Some(Command::Play(id)) if id == "b"),
@@ -548,5 +558,114 @@ mod tests {
             detached.commands().is_empty(),
             "escape did not move focus to the console"
         );
+    }
+
+    /// Live two-session window on a TestHost (real routing submit path).
+    fn live_two() -> (
+        gpui::Entity<LotusWindow>,
+        &'static mut VisualTestContext,
+        crate::test_host::TestHost,
+        (String, String),
+    ) {
+        use crate::desktop_controller::Command;
+        use lotus_session::supervisor::SessionKind;
+        let test_host = crate::test_host::TestHost::new();
+        let handle = test_host.handle();
+        let create = handle.clone();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(move |window, cx| {
+            let mut view = test_preview(window, cx);
+            set_controller(&mut view, handle.clone());
+            crate::lotus_window::spawn_wake_loop(&handle, cx);
+            view
+        });
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        for _ in 0..2 {
+            create
+                .commands
+                .send(Command::Create {
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("demo".into()),
+                })
+                .expect("create queued");
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            cx.run_until_parked();
+            if cx.update(|_, cx| sessions_of(&view, cx).len()) >= 2 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "live sessions appeared"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let ids = cx.update(|_, cx| seed_live_two(&view, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (view, cx, test_host, ids)
+    }
+
+    /// D4: a guest key pressed in console B reaches B only, even though A
+    /// is the sidebar selection.
+    #[test]
+    fn guest_key_reaches_only_the_receiving_console() {
+        let (view, cx, test_host, (a, b)) = live_two();
+        cx.update(|window, cx| focus_console(&view, window, cx, &b));
+        cx.simulate_keystrokes("z");
+        cx.run_until_parked();
+        let trace = test_host.handle().input().clone();
+        assert_ne!(
+            trace.guest_state(&b).buttons & lotus_input::router::bits::A,
+            0,
+            "z pressed on B"
+        );
+        assert_eq!(
+            trace.guest_state(&a).buttons,
+            0,
+            "z never reaches selected A"
+        );
+    }
+
+    /// D4: holding z in B, then focusing A, releases z on B and the later
+    /// key-up never presses it on A.
+    #[test]
+    fn moving_console_focus_releases_held_key_on_source() {
+        let (view, cx, test_host, (a, b)) = live_two();
+        let trace = test_host.handle().input().clone();
+        cx.update(|window, cx| focus_console(&view, window, cx, &b));
+        cx.simulate_keystrokes("z");
+        cx.run_until_parked();
+        assert_ne!(
+            trace.guest_state(&b).buttons & lotus_input::router::bits::A,
+            0
+        );
+        let tile_a = cx
+            .debug_bounds("tile-0")
+            .expect("first console tile")
+            .center();
+        cx.simulate_click(tile_a, gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(trace.guest_state(&b).buttons, 0, "blur released z on B");
+        assert_eq!(trace.guest_state(&a).buttons, 0, "z never pressed on A");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("z").expect("z keystroke"),
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            trace.guest_state(&a).buttons,
+            0,
+            "late key-up does not press A"
+        );
+        assert_eq!(trace.guest_state(&b).buttons, 0);
     }
 }

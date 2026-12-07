@@ -401,6 +401,12 @@ impl Router {
         changed
     }
 
+    /// The session keyboard input currently targets, if any.
+    #[must_use]
+    pub fn keyboard_target(&self) -> Option<&str> {
+        self.keyboard.as_ref().map(|(session, _)| session.as_str())
+    }
+
     /// Keyboard buttons held for `session` (`None`: no session takes keyboard input), as
     /// guest bits, bypassing the layout.
     pub fn keyboard(&mut self, session: Option<&str>, buttons: u32) -> Vec<(String, GuestState)> {

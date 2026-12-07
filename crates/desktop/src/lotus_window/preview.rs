@@ -215,6 +215,62 @@ pub(crate) fn focus_console(
     });
 }
 
+/// Tile the first two live sessions A|B (B focused, A selected) and
+/// reconcile. Returns their ids in tile order.
+#[cfg(test)]
+pub(crate) fn seed_live_two(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &mut gpui::App,
+) -> (String, String) {
+    use lotus_session::workspace::Operation;
+    use lotus_session::workspace::Viewport;
+    use lotus_session::workspace::Workspace;
+    let mut ids = (String::new(), String::new());
+    view.update(cx, |view, cx| {
+        let (a, b) = (
+            view.sessions[0].info.id.clone(),
+            view.sessions[1].info.id.clone(),
+        );
+        let mut workspace = Workspace::default();
+        workspace
+            .apply(
+                &Operation::Tile {
+                    first: a.clone(),
+                    second: b.clone(),
+                    axis: None,
+                    ratio: None,
+                    screens: None,
+                },
+                None,
+                |_| true,
+            )
+            .expect("tile");
+        workspace
+            .apply(
+                &Operation::FocusViewport {
+                    viewport: Viewport::Second,
+                },
+                None,
+                |_| true,
+            )
+            .expect("focus second");
+        view.workspace = workspace.snapshot();
+        view.workspace_bridge
+            .acknowledge(view.workspace.clone(), view.workspace.revision);
+        view.tiled_stale = true;
+        view.poll(cx);
+        view.selection.select(&a);
+        ids = (a, b);
+    });
+    ids
+}
+
+/// Replace a preview's detached handle with a live one (construction-time).
+#[cfg(test)]
+pub(crate) fn set_controller(view: &mut LotusWindow, handle: ControllerHandle) {
+    view.controller = Some(handle);
+}
+
 /// Seed one paused session in a single workspace with host control on.
 #[cfg(test)]
 pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {
@@ -258,4 +314,12 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
         view.sessions = seeded_sessions;
         view.control = true;
     });
+}
+
+#[cfg(test)]
+pub(crate) fn held_keys_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> std::collections::BTreeSet<String> {
+    view.read(cx).input.held_keys().clone()
 }

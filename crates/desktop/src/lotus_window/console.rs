@@ -218,6 +218,22 @@ pub(crate) struct PaintObservation {
     pub(crate) paints: u64,
 }
 
+/// Mouse-down on a tile focuses it and releases the previous console's
+/// held guest keys (D4): a held key never follows the user across tiles.
+fn focus_and_release(
+    view: &mut ConsoleView,
+    window: &mut Window,
+    cx: &mut Context<'_, ConsoleView>,
+) {
+    window.focus(&view.focus, cx);
+    let session = view.session.clone();
+    if let Some(parent) = view.parent.upgrade() {
+        parent.update(cx, |view, _| {
+            super::input::release_other_guest_keys(view, &session)
+        });
+    }
+}
+
 /// Forward guest keys from a console tile to its owner session (D4):
 /// modified chords and reserved keys never reach the guest.
 fn guest_listeners(
@@ -239,7 +255,8 @@ fn guest_listeners(
         let key = event.keystroke.key.clone();
         let held = event.is_held;
         match down_parent.update(cx, |view, _| {
-            view.guest_key(
+            super::input::guest_key(
+                view,
                 &down_session,
                 &key,
                 super::input::GuestKeyEdge::Press { held },
@@ -254,26 +271,11 @@ fn guest_listeners(
         }
         let key = event.keystroke.key.clone();
         match parent.update(cx, |view, _| {
-            view.guest_key(&session, &key, super::input::GuestKeyEdge::Release)
+            super::input::guest_key(view, &session, &key, super::input::GuestKeyEdge::Release)
         }) {
             Ok(()) | Err(_) => {}
         }
     }))
-}
-
-/// Release held guest keys when the console owning `focus` loses it (D3).
-fn release_on_blur(
-    focus: &FocusHandle,
-    parent: gpui::WeakEntity<LotusWindow>,
-    window: &mut Window,
-    cx: &mut Context<'_, ConsoleView>,
-) {
-    cx.on_blur(focus, window, move |_view, _, cx| {
-        match parent.update(cx, |view, _| view.release_input()) {
-            Ok(()) | Err(_) => {}
-        }
-    })
-    .detach();
 }
 
 /// One presented session. Dropping it releases only references to the images
@@ -302,12 +304,9 @@ impl ConsoleView {
         data: ConsoleData,
         parent: gpui::WeakEntity<LotusWindow>,
         views: Weak<RefCell<ConsoleViews>>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        // Losing console focus releases its held guest keys (D3 step 2).
-        release_on_blur(&focus, parent.clone(), window, cx);
         Self {
             session: data.session.clone(),
             view,
@@ -443,7 +442,7 @@ impl ConsoleView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseDownEvent, window, cx| {
-                    window.focus(&view.focus, cx);
+                    focus_and_release(view, window, cx);
                 }),
             )
             .child(
@@ -903,7 +902,7 @@ impl ConsoleProvider {
 }
 
 impl ViewProvider for ConsoleProvider {
-    fn content(&mut self, id: ViewInstanceId, window: &mut Window, cx: &mut App) -> ViewContent {
+    fn content(&mut self, id: ViewInstanceId, _window: &mut Window, cx: &mut App) -> ViewContent {
         if let Some(existing) = self.views.borrow().get(id) {
             let focus = existing.read(cx).focus.clone();
             return ViewContent {
@@ -926,7 +925,6 @@ impl ViewProvider for ConsoleProvider {
                 data,
                 self.parent.clone(),
                 Rc::downgrade(&self.views),
-                window,
                 cx,
             )
         });

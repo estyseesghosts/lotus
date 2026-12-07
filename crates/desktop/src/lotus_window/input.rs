@@ -7,11 +7,55 @@
 
 use std::collections::BTreeSet;
 
+use super::LotusWindow;
+
 /// One guest-key edge from a console tile (D4).
 #[derive(Clone, Copy)]
 pub(super) enum GuestKeyEdge {
     Press { held: bool },
     Release,
+}
+
+/// Release held guest keys when focus moves to another console (D4):
+/// a held key never follows the user across tiles.
+pub(super) fn release_other_guest_keys(view: &mut LotusWindow, session: &str) {
+    if view.input.held_keys().is_empty() {
+        return;
+    }
+    let Some(controller) = &view.controller else {
+        return;
+    };
+    let previous = controller
+        .input()
+        .keyboard_target()
+        .filter(|previous| previous != session);
+    if let Some(previous) = previous {
+        view.input.release_all();
+        view.publish_input_to(Some(&previous));
+    }
+}
+
+/// A guest key press/release received by `session`'s console (D4):
+/// reserved keys and held repeats of unheld keys never reach the guest.
+pub(super) fn guest_key(view: &mut LotusWindow, session: &str, key: &str, edge: GuestKeyEdge) {
+    if lotus_input::layout::reserved_key(key).is_some() {
+        return;
+    }
+    if matches!(edge, GuestKeyEdge::Press { .. }) {
+        release_other_guest_keys(view, session);
+    }
+    let changed = match edge {
+        GuestKeyEdge::Press { held } => {
+            if held && !view.input.is_held(key) {
+                return;
+            }
+            view.input.press(key)
+        }
+        GuestKeyEdge::Release => view.input.release_key(key),
+    };
+    if changed {
+        view.publish_input_to(Some(session));
+    }
 }
 
 #[derive(Default)]

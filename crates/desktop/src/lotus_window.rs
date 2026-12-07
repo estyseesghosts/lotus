@@ -43,6 +43,8 @@ use crate::screen_geometry::TouchTransform;
 use crate::session_tree;
 use crate::theme;
 use crate::ui_metrics::PreviewIdentity;
+#[cfg(test)]
+use input::{guest_key, GuestKeyEdge};
 use lotus_protocol::debug::{DebugCommand as D, GpuCapture};
 
 /// A modal Open result can arrive after a reset, stop or session replacement.
@@ -81,9 +83,9 @@ mod selection;
 
 #[cfg(test)]
 pub(crate) use preview::{
-    control_of, error_text, focus_console, preferences_of, registry_of, seed_one_session,
-    seed_two_sessions_view, sessions_of, set_control, test_preview, test_preview_detached,
-    workspace_of,
+    control_of, error_text, focus_console, held_keys_of, preferences_of, registry_of,
+    seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of, set_control,
+    set_controller, spawn_wake_loop, test_preview, test_preview_detached, workspace_of,
 };
 mod shared_commands;
 mod shared_navigation;
@@ -2029,26 +2031,6 @@ impl LotusWindow {
         self.publish_input();
     }
 
-    /// A guest key press/release received by `session`'s console (D4):
-    /// reserved keys and held repeats of unheld keys never reach the guest.
-    fn guest_key(&mut self, session: &str, key: &str, edge: input::GuestKeyEdge) {
-        if lotus_input::layout::reserved_key(key).is_some() {
-            return;
-        }
-        let changed = match edge {
-            input::GuestKeyEdge::Press { held } => {
-                if held && !self.input.is_held(key) {
-                    return;
-                }
-                self.input.press(key)
-            }
-            input::GuestKeyEdge::Release => self.input.release_key(key),
-        };
-        if changed {
-            self.publish_input_to(Some(session));
-        }
-    }
-
     /// Touch already inverted through the drawn bottom screen. `None` means the
     /// pointer missed the console body; a held touch is lifted.
     fn touch_at(&mut self, session: &str, coordinate: Option<(u16, u16)>) {
@@ -2121,7 +2103,7 @@ impl LotusWindow {
     }
 
     /// A `lotus.desktop.*` value from `desktop.json` (default when unset or unknown).
-    pub(crate) fn preference(&self, key: &str, cx: &App) -> serde_json::Value {
+    pub(crate) fn preference(&self, key: &str, cx: &App) -> Value {
         let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
         serde_json::to_value(self.preferences.read(cx).values())
             .ok()
@@ -2132,12 +2114,7 @@ impl LotusWindow {
     /// Change one `lotus.desktop.*` value after checking it against the registry, save
     /// `desktop.json` and apply it. Rich Presence stays off while the application ID is
     /// unusable, as the popover it replaces did.
-    pub(crate) fn set_preference(
-        &mut self,
-        key: &str,
-        value: serde_json::Value,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_preference(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
         let Some(descriptor) = lotus_settings::Registry::builtin().get(key) else {
             return;
         };
@@ -2145,19 +2122,19 @@ impl LotusWindow {
             return;
         }
         if key == "lotus.desktop.discord_presence"
-            && value == serde_json::Value::Bool(true)
+            && value == Value::Bool(true)
             && crate::presence::application_id(self.preferences.read(cx).values()).is_none()
         {
             return;
         }
         let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
-        let Ok(serde_json::Value::Object(mut values)) =
+        let Ok(Value::Object(mut values)) =
             serde_json::to_value(self.preferences.read(cx).values())
         else {
             return;
         };
         values.insert(field.to_string(), value);
-        let Ok(updated) = serde_json::from_value(serde_json::Value::Object(values)) else {
+        let Ok(updated) = serde_json::from_value(Value::Object(values)) else {
             return;
         };
         self.preferences.update(cx, |prefs, cx| {
@@ -4403,7 +4380,7 @@ mod tests {
                 // A pointer held on the second console must be released when
                 // that pane stops being drawn; a key held on the focused one
                 // must survive, because its worker is still shown.
-                view.guest_key(&a, "z", input::GuestKeyEdge::Press { held: false });
+                guest_key(view, &a, "z", GuestKeyEdge::Press { held: false });
                 assert!(view.input.is_held("z"));
                 view.touch_at(&b, Some((10, 10)));
                 assert_eq!(view.input.touch_session(), Some(b.as_str()));
@@ -4467,7 +4444,7 @@ mod tests {
         });
         cx.update(|_, cx| {
             view.update(cx, |view, _| {
-                view.guest_key(&a, "z", input::GuestKeyEdge::Release);
+                guest_key(view, &a, "z", GuestKeyEdge::Release);
                 assert!(!view.input.is_held("z"));
             });
         });

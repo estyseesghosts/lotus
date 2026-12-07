@@ -287,6 +287,12 @@ impl InputRouting {
         refused
     }
 
+    /// The session keyboard input currently targets, if any.
+    #[must_use]
+    pub(crate) fn keyboard_target(&self) -> Option<String> {
+        lock(&self.router).keyboard_target().map(str::to_string)
+    }
+
     /// Keyboard buttons (3DS bits) for the session keyboard input targets, if any.
     pub fn keyboard(&self, session: Option<&str>, buttons: u32) {
         self.route(|router| router.keyboard(session, buttons));
