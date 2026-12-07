@@ -3,6 +3,15 @@ use std::io;
 
 use lotus_protocol::control::{self, Method, Reply, Request, Status};
 
+#[cfg(windows)]
+fn hide_console(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(0x0800_0000);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut std::process::Command) {}
+
 fn main() -> io::Result<()> {
     let mode = std::env::args().nth(1).unwrap_or_default();
     if mode == "descendant" {
@@ -12,11 +21,7 @@ fn main() -> io::Result<()> {
     if mode == "spawn_descendant" {
         let mut command = std::process::Command::new(std::env::current_exe()?);
         command.arg("descendant");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        hide_console(&mut command);
         let descendant = command.spawn()?;
         let root = std::env::var_os("LOTUS_STORAGE_ROOT").expect("supervisor supplies root");
         std::fs::write(

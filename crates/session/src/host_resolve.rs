@@ -209,33 +209,36 @@ fn data_root(launch: &Launch, package: &Path, locations: &Locations) -> io::Resu
     if let Some(directory) = &launch.data_dir {
         return absolute(directory);
     }
-    #[cfg(windows)]
-    {
-        let portable = package.join("lotus.json");
-        if let Some(directory) = data_dir_in(&portable)? {
+    data_root_impl(package, locations)
+}
+
+#[cfg(windows)]
+fn data_root_impl(package: &Path, locations: &Locations) -> io::Result<PathBuf> {
+    let portable = package.join("lotus.json");
+    if let Some(directory) = data_dir_in(&portable)? {
+        return Ok(directory);
+    }
+    if let Some(appdata) = &locations.appdata {
+        let user = appdata.join("LOTUS").join("lotus.json");
+        if let Some(directory) = data_dir_in(&user)? {
             return Ok(directory);
         }
-        if let Some(appdata) = &locations.appdata {
-            let user = appdata.join("LOTUS").join("lotus.json");
-            if let Some(directory) = data_dir_in(&user)? {
-                return Ok(directory);
-            }
-        }
-        Ok(package.join("data"))
     }
-    #[cfg(not(windows))]
-    {
-        if let Some(directory) = &locations.env_data_dir {
-            return absolute(directory);
-        }
-        let home = locations.home.as_ref().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "HOME is not set; pass --data-dir or set LOTUS_DATA_DIR",
-            )
-        })?;
-        Ok(home.join(".local/lotus"))
+    Ok(package.join("data"))
+}
+
+#[cfg(not(windows))]
+fn data_root_impl(_package: &Path, locations: &Locations) -> io::Result<PathBuf> {
+    if let Some(directory) = &locations.env_data_dir {
+        return absolute(directory);
     }
+    let home = locations.home.as_ref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "HOME is not set; pass --data-dir or set LOTUS_DATA_DIR",
+        )
+    })?;
+    Ok(home.join(".local/lotus"))
 }
 
 fn default_preferences(data_root: &Path) -> PathBuf {

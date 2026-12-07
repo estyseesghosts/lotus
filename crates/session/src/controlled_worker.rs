@@ -333,9 +333,7 @@ impl ControlledWorker {
 
     fn release_resources(&mut self) {
         #[cfg(windows)]
-        {
-            self.job.take();
-        }
+        self.job.take();
         self.retire_group();
         self.root_lock.take();
     }

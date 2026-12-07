@@ -84,6 +84,16 @@ pub struct WorkerProcess {
     executable: PathBuf,
 }
 
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    // Do not let the worker pop a console window on Windows.
+    command.creation_flags(0x0800_0000);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
+
 impl WorkerProcess {
     /// Start a worker.
     pub fn spawn(spec: &WorkerSpec) -> Result<Self, WorkerLaunchError> {
@@ -100,12 +110,7 @@ impl WorkerProcess {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // Do not let the worker pop a console window on Windows.
-            command.creation_flags(0x0800_0000);
-        }
+        hide_console(&mut command);
 
         let child = command.spawn().map_err(WorkerLaunchError::Launch)?;
         Ok(Self {

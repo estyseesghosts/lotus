@@ -16,19 +16,24 @@ use std::path::{Path, PathBuf};
 pub(crate) const SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
 
 pub(crate) fn try_lock(file: &File) -> Result<(), TryLockError> {
-    #[cfg(unix)]
-    {
-        let start = std::time::Instant::now();
-        loop {
-            match file.try_lock() {
-                Err(TryLockError::WouldBlock) if start.elapsed() < SETTLE => {
-                    std::thread::sleep(std::time::Duration::from_micros(200));
-                }
-                result => return result,
+    try_lock_impl(file)
+}
+
+#[cfg(unix)]
+fn try_lock_impl(file: &File) -> Result<(), TryLockError> {
+    let start = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) if start.elapsed() < SETTLE => {
+                std::thread::sleep(std::time::Duration::from_micros(200));
             }
+            result => return result,
         }
     }
-    #[cfg(not(unix))]
+}
+
+#[cfg(not(unix))]
+fn try_lock_impl(file: &File) -> Result<(), TryLockError> {
     file.try_lock()
 }
 
