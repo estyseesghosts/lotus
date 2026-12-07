@@ -455,4 +455,39 @@ mod tests {
         assert!(catalog.directories().is_empty());
         cleanup(&base);
     }
+
+    #[test]
+    fn unreadable_approvals_document_is_refused_not_defaulted() {
+        let base = base("unreadable");
+        fs::create_dir_all(base.join("assets.json")).unwrap();
+        let error = AssetCatalog::open(&base)
+            .expect_err("a directory where the document belongs is refused");
+        assert!(
+            error.to_string().contains("assets.json"),
+            "error names the document: {error}"
+        );
+        cleanup(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_name_with_a_separator_is_refused() {
+        let base = base("separator");
+        let dir = base.join("a\\b");
+        fs::create_dir_all(&dir).unwrap();
+        let catalog = AssetCatalog::open(&base).unwrap();
+        let error = catalog
+            .approve_directory(&dir)
+            .expect_err("a separator in the directory name is refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            error.to_string().contains("named directory"),
+            "error says a named directory is required: {error}"
+        );
+        assert!(
+            catalog.directories().is_empty(),
+            "refused approval is not kept"
+        );
+        cleanup(&base);
+    }
 }
