@@ -1960,332 +1960,548 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
             .is_some_and(|request| matches!(&request.status, DebugStatus::Finished { .. }))
     });
 }
+/// Shared-debugger fixture (G3): one paused primary session, CPU panel
+/// showing registers/PC, Settings first page captured (target, next
+/// offset, first row key).
+struct SharedInspectorFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    id: String,
+    target: SessionTarget,
+    pc: u32,
+    next: u64,
+    first_setting: String,
+}
+
+fn open_inspector(new: bool) -> SharedInspectorFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_FIXTURE").expect("fixture"));
+    let root = std::env::temp_dir().join(format!("lotus-inspect-{}", SessionUuid::generate()));
+    let mut config = HostConfig::new(&worker, &root);
+    config.allow_control = true;
+    config.policy.gpu_capture_sessions = Some(1);
+    config.assets = BTreeMap::from([("fixture".into(), fixture)]);
+    config.profile.insert(
+        "is_new_3ds".into(),
+        lotus_protocol::debug::SettingValue::Boolean(new),
+    );
+    config.profile.insert(
+        "use_hw_shader".into(),
+        lotus_protocol::debug::SettingValue::Boolean(false),
+    );
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Primary {
+                card: "inspect".into(),
+            },
+            asset: Some("fixture".into()),
+        })
+        .expect("create primary");
+    wait(&controller, |update| !update.selected.is_empty());
+    let id = controller.latest.lock().expect("snapshot").selected.clone();
+    controller
+        .commands
+        .send(Command::Pause(id.clone()))
+        .expect("pause");
+    controller.inspector.store(true, Ordering::Release);
+    wait(&controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .target
+                .as_ref()
+                .is_some_and(|target| target.is_current(&update.inspected, &update.sessions))
+                && snapshot.panel == Panel::Cpu
+                && snapshot.view.rows.iter().any(|r| r.key == "r15")
+                && snapshot.view.rows.iter().any(|r| r.key == "CPSR")
+                && snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .any(|r| r.key == "instruction" && r.lane == "PC")
+        })
+    });
+    let pc = {
+        let update = controller.latest.lock().expect("snapshot");
+        let view = &update.inspection.as_ref().expect("cpu inspection").view;
+        u32::from_str_radix(
+            &view
+                .rows
+                .iter()
+                .find(|r| r.key == "r15")
+                .expect("r15 row")
+                .value,
+            16,
+        )
+        .expect("r15 value parses")
+    };
+    controller.select_inspection(InspectionSelection::first_page(Panel::Threads));
+    wait(&controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.panel == Panel::Threads
+                && snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .any(|r| r.key.starts_with(".threads["))
+        })
+    });
+    controller.select_inspection(InspectionSelection::first_page(Panel::Settings));
+    wait(&controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.panel == Panel::Settings
+                && snapshot.offset == Some(0)
+                && snapshot.view.next.is_some()
+        })
+    });
+    let (target, next, first_setting) = {
+        let update = controller.latest.lock().expect("snapshot");
+        let snapshot = update.inspection.as_ref().expect("settings inspection");
+        (
+            snapshot.target.clone().expect("settings target"),
+            snapshot.view.next.expect("settings next page"),
+            snapshot.view.rows[0].key.clone(),
+        )
+    };
+    SharedInspectorFixture {
+        root,
+        controller,
+        id,
+        target,
+        pc,
+        next,
+        first_setting,
+    }
+}
+
+fn close_shared(fx: SharedInspectorFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove inspector root");
+}
+
+fn select_settings_offset(fx: &SharedInspectorFixture) {
+    fx.controller
+        .select_inspection(InspectionSelection::with_offset(
+            Panel::Settings,
+            &fx.target,
+            fx.next,
+        ));
+    wait(&fx.controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.panel == Panel::Settings
+                && snapshot.target.as_ref() == Some(&fx.target)
+                && snapshot.offset == Some(fx.next)
+                && snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .all(|row| row.key != fx.first_setting)
+                && !snapshot.view.rows.is_empty()
+        })
+    });
+}
+
+fn gpu_configure_draws() -> D {
+    D::GpuConfigure {
+        enabled: true,
+        stop_events: vec![],
+        capture: Some(GpuCapture::Draws),
+        draw_range: Some([0, u64::MAX]),
+        max_draws: Some(8),
+        resources: Some(false),
+    }
+}
+
+fn gpu_configure_send_wait(fx: &SharedInspectorFixture, configure: &D) {
+    fx.controller
+        .commands
+        .send(Command::DebugAt {
+            target: fx.target.clone(),
+            panel: Panel::Gpu,
+            command: configure.clone(),
+        })
+        .expect("send gpu configure");
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        update
+            .debug_result(Panel::Gpu)
+            .is_some_and(|request| matches!(&request.status, DebugStatus::Finished { .. }))
+            && target
+                .resolve(&update.sessions)
+                .and_then(|summary| summary.telemetry.gpu_capture.as_ref())
+                .is_some_and(|ack| {
+                    ack.epoch == target.epoch
+                        && ack.enabled
+                        && ack.capture == GpuCapture::Draws
+                        && ack.draw_range == Some([0, u64::MAX])
+                        && ack.max_draws == 8
+                        && !ack.resources
+                })
+    });
+}
+
+fn gpu_initial_view(fx: &SharedInspectorFixture) {
+    fx.controller
+        .select_inspection(InspectionSelection::first_page(Panel::Gpu));
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        update
+            .inspection
+            .as_ref()
+            .and_then(|snapshot| snapshot.view.gpu.as_ref())
+            .is_some_and(|gpu| gpu.command_path == "batched" && gpu.snapshots_taken == Some(0))
+            && target
+                .resolve(&update.sessions)
+                .is_some_and(|summary| summary.telemetry.gpu_capture.is_none())
+    });
+}
+
+fn gpu_mcp_ack_matches(fx: &SharedInspectorFixture, configure: &D) {
+    let runtime = thread_runtime();
+    let server = fx.controller.mcp_server();
+    let accepted = fx
+        .target
+        .resolve(&fx.controller.latest.lock().expect("snapshot").sessions)
+        .expect("target summary")
+        .telemetry
+        .gpu_capture
+        .clone()
+        .expect("gpu capture ack");
+    let mcp_ack = tool_json(runtime.block_on(server.lotus_debug(Parameters(DebugArgs {
+        session: fx.id.clone(),
+        command: configure.clone(),
+    }))));
+    assert_eq!(
+        mcp_ack["enabled"], accepted.enabled,
+        "mcp ack enabled matches"
+    );
+    assert_eq!(
+        mcp_ack["capture"],
+        serde_json::to_value(accepted.capture).expect("capture value"),
+        "mcp ack capture matches"
+    );
+    assert_eq!(
+        mcp_ack["stop_events"],
+        serde_json::json!(accepted.stop_events),
+        "mcp ack stop_events matches"
+    );
+    assert_eq!(
+        mcp_ack["draw_range"],
+        serde_json::json!(accepted.draw_range),
+        "mcp ack draw_range matches"
+    );
+    assert_eq!(
+        mcp_ack["max_draws"], accepted.max_draws,
+        "mcp ack max_draws matches"
+    );
+    assert_eq!(
+        mcp_ack["resources"], accepted.resources,
+        "mcp ack resources matches"
+    );
+    assert_eq!(mcp_ack["epoch"], accepted.epoch, "mcp ack epoch matches");
+    drop(server);
+    drop(runtime);
+}
+
+fn gpu_advance_captures(fx: &SharedInspectorFixture) {
+    fx.controller
+        .commands
+        .send(Command::DebugAt {
+            target: fx.target.clone(),
+            panel: Panel::Gpu,
+            command: D::Advance { frames: 30 },
+        })
+        .expect("send advance");
+    wait(&fx.controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.panel == Panel::Gpu
+                && snapshot.view.draws.as_ref().is_some_and(|draws| {
+                    !draws.is_empty()
+                        && draws.iter().all(|draw| {
+                            draw.command.is_some()
+                                && draw.vertices.is_some()
+                                && draw.snapshot.is_some()
+                        })
+                })
+                && snapshot.view.gpu.as_ref().is_some_and(|gpu| {
+                    gpu.command_path == "per_command"
+                        && gpu.snapshots_taken == Some(8)
+                        && gpu.snapshots_skipped_budget.is_some_and(|count| count > 0)
+                })
+        })
+    });
+}
+
+fn gpu_draw_loads_first(fx: &SharedInspectorFixture) {
+    let command = {
+        let update = fx.controller.latest.lock().expect("snapshot");
+        update
+            .inspection
+            .as_ref()
+            .expect("gpu inspection")
+            .view
+            .draws
+            .as_ref()
+            .expect("draws list")
+            .iter()
+            .map(|header| D::GpuDraw { draw: header.draw })
+            .next()
+            .expect("first draw header")
+    };
+    assert!(
+        matches!(command, D::GpuDraw { .. }),
+        "first capture is a gpu draw command"
+    );
+    fx.controller
+        .commands
+        .send(Command::DebugAt {
+            target: fx.target.clone(),
+            panel: Panel::Gpu,
+            command,
+        })
+        .expect("send gpu draw");
+    wait(&fx.controller, |update| {
+        update.debug_result(Panel::Gpu).is_some_and(|request| {
+            matches!(request.native_command(), Some(D::GpuDraw { .. }))
+                && matches!(&request.status, DebugStatus::Finished { view, .. }
+                    if view.rows.iter().any(|row| row.key.starts_with(".capture.")))
+        })
+    });
+    assert_eq!(
+        fx.controller.inspection_selection().panel,
+        Panel::Gpu,
+        "selection stays on the GPU panel"
+    );
+}
+
+fn timeline_event_kinds(fx: &SharedInspectorFixture) {
+    use lotus_protocol::debug::EventCategory;
+    let timeline = |command| {
+        completed(desktop_command(
+            &fx.controller,
+            &fx.target,
+            Panel::Timeline,
+            command,
+        ))
+    };
+    let config = timeline(D::EventsConfigure {
+        notify: None,
+        history: Some(vec![EventCategory::Pica, EventCategory::Ipc]),
+    });
+    let mut after = config.data.as_ref().expect("events configure reply")["latest"]
+        .as_u64()
+        .expect("latest event sequence");
+    timeline(D::Trace { enabled: true });
+    timeline(D::Advance { frames: 2 });
+    let mut kinds = std::collections::BTreeSet::new();
+    for _ in 0..8 {
+        let page = timeline(D::Events { after, limit: 128 });
+        let data = page.data.as_ref().expect("events page reply");
+        for event in data["events"].as_array().expect("events array") {
+            if let Some(kind) = event["kind"].as_str() {
+                kinds.insert(kind.to_owned());
+            }
+        }
+        after = data["next"].as_u64().expect("next event sequence");
+        if data["latest"] == after {
+            break;
+        }
+    }
+    timeline(D::Trace { enabled: false });
+    assert!(
+        kinds.contains("pica") && kinds.contains("ipc"),
+        "timeline kinds include pica and ipc: {kinds:?}"
+    );
+}
+
 #[test]
 #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
-fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_FIXTURE").unwrap());
+fn cpu_panel_shows_registers_and_pc_instruction() {
     for new in [false, true] {
-        let root = std::env::temp_dir().join(format!("lotus-inspect-{}", SessionUuid::generate()));
-        let mut config = HostConfig::new(&worker, &root);
-        config.allow_control = true;
-        config.policy.gpu_capture_sessions = Some(1);
-        config.assets = BTreeMap::from([("fixture".into(), fixture.clone())]);
-        config.profile.insert(
-            "is_new_3ds".into(),
-            lotus_protocol::debug::SettingValue::Boolean(new),
+        let fx = open_inspector(new);
+        let update = fx.controller.latest.lock().expect("snapshot");
+        let rows = &update
+            .inspection
+            .as_ref()
+            .expect("cpu inspection")
+            .view
+            .rows;
+        assert!(
+            rows.iter().any(|r| r.key == "r15"),
+            "cpu rows include r15 (new_3ds={new})"
         );
-        config.profile.insert(
-            "use_hw_shader".into(),
-            lotus_protocol::debug::SettingValue::Boolean(false),
+        assert!(
+            rows.iter().any(|r| r.key == "CPSR"),
+            "cpu rows include CPSR (new_3ds={new})"
         );
-        let controller = DesktopController::start(config, McpMode::Off).unwrap();
-        controller
-            .commands
-            .send(Command::Create {
-                kind: SessionKind::Primary {
-                    card: "inspect".into(),
-                },
-                asset: Some("fixture".into()),
-            })
-            .unwrap();
-        wait(&controller, |update| !update.selected.is_empty());
-        let id = controller.latest.lock().unwrap().selected.clone();
-        controller
-            .commands
-            .send(Command::Pause(id.clone()))
-            .unwrap();
-        controller.inspector.store(true, Ordering::Release);
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| target.is_current(&update.inspected, &update.sessions))
-                    && snapshot.panel == Panel::Cpu
-                    && snapshot.view.rows.iter().any(|r| r.key == "r15")
-                    && snapshot.view.rows.iter().any(|r| r.key == "CPSR")
-                    && snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .any(|r| r.key == "instruction" && r.lane == "PC")
-            })
-        });
-        let pc = {
-            let update = controller.latest.lock().unwrap();
-            let view = &update.inspection.as_ref().unwrap().view;
-            u32::from_str_radix(
-                &view.rows.iter().find(|r| r.key == "r15").unwrap().value,
-                16,
-            )
-            .unwrap()
-        };
-        controller.select_inspection(InspectionSelection::first_page(Panel::Threads));
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.panel == Panel::Threads
-                    && snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .any(|r| r.key.starts_with(".threads["))
-            })
-        });
-        controller.select_inspection(InspectionSelection::first_page(Panel::Settings));
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.panel == Panel::Settings
-                    && snapshot.offset == Some(0)
-                    && snapshot.view.next.is_some()
-            })
-        });
-        let (target, next, first_setting) = {
-            let update = controller.latest.lock().unwrap();
-            let snapshot = update.inspection.as_ref().unwrap();
-            (
-                snapshot.target.clone().unwrap(),
-                snapshot.view.next.unwrap(),
-                snapshot.view.rows[0].key.clone(),
-            )
-        };
-        controller.select_inspection(InspectionSelection::with_offset(
-            Panel::Settings,
-            &target,
-            next,
-        ));
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.panel == Panel::Settings
-                    && snapshot.target.as_ref() == Some(&target)
-                    && snapshot.offset == Some(next)
-                    && snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .all(|row| row.key != first_setting)
-                    && !snapshot.view.rows.is_empty()
-            })
-        });
-        controller.select_inspection(InspectionSelection::first_page(Panel::Result));
-        controller
+        assert!(
+            rows.iter()
+                .any(|r| r.key == "instruction" && r.lane == "PC"),
+            "cpu rows include the PC instruction (new_3ds={new})"
+        );
+        drop(update);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn settings_panels_page_by_offset() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        select_settings_offset(&fx);
+        let update = fx.controller.latest.lock().expect("snapshot");
+        let snapshot = update.inspection.as_ref().expect("settings inspection");
+        assert_eq!(
+            snapshot.offset,
+            Some(fx.next),
+            "second settings page offset (new_3ds={new})"
+        );
+        assert!(
+            snapshot
+                .view
+                .rows
+                .iter()
+                .all(|row| row.key != fx.first_setting),
+            "second page excludes the first row (new_3ds={new})"
+        );
+        drop(update);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn result_and_commands_panels_read_memory() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        fx.controller
+            .select_inspection(InspectionSelection::first_page(Panel::Result));
+        fx.controller
             .commands
             .send(Command::DebugAt {
-                target: target.clone(),
+                target: fx.target.clone(),
                 panel: Panel::Result,
                 command: D::ReadMemory {
-                    address: pc,
+                    address: fx.pc,
                     length: 16,
                 },
             })
-            .unwrap();
-        wait(&controller, |update| {
+            .expect("send result read_memory");
+        wait(&fx.controller, |update| {
             update.debug_result(Panel::Result).is_some_and(|request| {
                 matches!(&request.status, DebugStatus::Finished { view, .. }
                     if view.rows.iter().any(|r| r.key == ".bytes[15]"))
             })
         });
-        {
-            controller.select_inspection(InspectionSelection::first_page(Panel::Commands));
-            controller
-                .commands
-                .send(Command::DebugAt {
-                    target: target.clone(),
-                    panel: Panel::Commands,
-                    command: D::ReadMemory {
-                        address: pc,
-                        length: 8,
-                    },
-                })
-                .unwrap();
-            wait(&controller, |update| {
-                update.debug_result(Panel::Commands).is_some_and(|request| {
-                    request.target == target
-                        && request.operation == "read_memory"
-                        && matches!(&request.status, DebugStatus::Finished { view, .. }
-                            if view.rows.iter().any(|row| row.key == ".bytes[7]"))
-                })
-            });
-        }
-        controller.select_inspection(InspectionSelection::first_page(Panel::Gpu));
-        wait(&controller, |update| {
-            update
-                .inspection
-                .as_ref()
-                .and_then(|snapshot| snapshot.view.gpu.as_ref())
-                .is_some_and(|gpu| gpu.command_path == "batched" && gpu.snapshots_taken == Some(0))
-                && target
-                    .resolve(&update.sessions)
-                    .is_some_and(|summary| summary.telemetry.gpu_capture.is_none())
-        });
-        let configure = D::GpuConfigure {
-            enabled: true,
-            stop_events: vec![],
-            capture: Some(GpuCapture::Draws),
-            draw_range: Some([0, u64::MAX]),
-            max_draws: Some(8),
-            resources: Some(false),
-        };
-        controller
+        fx.controller
+            .select_inspection(InspectionSelection::first_page(Panel::Commands));
+        fx.controller
             .commands
             .send(Command::DebugAt {
-                target: target.clone(),
-                panel: Panel::Gpu,
-                command: configure.clone(),
+                target: fx.target.clone(),
+                panel: Panel::Commands,
+                command: D::ReadMemory {
+                    address: fx.pc,
+                    length: 8,
+                },
             })
-            .unwrap();
-        wait(&controller, |update| {
-            update
-                .debug_result(Panel::Gpu)
-                .is_some_and(|request| matches!(&request.status, DebugStatus::Finished { .. }))
-                && target
-                    .resolve(&update.sessions)
-                    .and_then(|summary| summary.telemetry.gpu_capture.as_ref())
-                    .is_some_and(|ack| {
-                        ack.epoch == target.epoch
-                            && ack.enabled
-                            && ack.capture == GpuCapture::Draws
-                            && ack.draw_range == Some([0, u64::MAX])
-                            && ack.max_draws == 8
-                            && !ack.resources
-                    })
-        });
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let server = controller.mcp_server();
-        let accepted = target
-            .resolve(&controller.latest.lock().unwrap().sessions)
-            .unwrap()
-            .telemetry
-            .gpu_capture
-            .clone()
-            .unwrap();
-        let mcp_ack = tool_json(runtime.block_on(server.lotus_debug(Parameters(DebugArgs {
-            session: id.clone(),
-            command: configure,
-        }))));
-        assert_eq!(mcp_ack["enabled"], accepted.enabled);
-        assert_eq!(
-            mcp_ack["capture"],
-            serde_json::to_value(accepted.capture).unwrap()
-        );
-        assert_eq!(
-            mcp_ack["stop_events"],
-            serde_json::json!(accepted.stop_events)
-        );
-        assert_eq!(
-            mcp_ack["draw_range"],
-            serde_json::json!(accepted.draw_range)
-        );
-        assert_eq!(mcp_ack["max_draws"], accepted.max_draws);
-        assert_eq!(mcp_ack["resources"], accepted.resources);
-        assert_eq!(mcp_ack["epoch"], accepted.epoch);
-        drop(server);
-        drop(runtime);
-        controller
-            .commands
-            .send(Command::DebugAt {
-                target: target.clone(),
-                panel: Panel::Gpu,
-                command: D::Advance { frames: 30 },
-            })
-            .unwrap();
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.panel == Panel::Gpu
-                    && snapshot.view.draws.as_ref().is_some_and(|draws| {
-                        !draws.is_empty()
-                            && draws.iter().all(|draw| {
-                                draw.command.is_some()
-                                    && draw.vertices.is_some()
-                                    && draw.snapshot.is_some()
-                            })
-                    })
-                    && snapshot.view.gpu.as_ref().is_some_and(|gpu| {
-                        gpu.command_path == "per_command"
-                            && gpu.snapshots_taken == Some(8)
-                            && gpu.snapshots_skipped_budget.is_some_and(|count| count > 0)
-                    })
-            })
-        });
-        let command = {
-            let update = controller.latest.lock().unwrap();
-            update
-                .inspection
-                .as_ref()
-                .unwrap()
-                .view
-                .draws
-                .as_ref()
-                .unwrap()
-                .iter()
-                .map(|header| D::GpuDraw { draw: header.draw })
-                .next()
-                .unwrap()
-        };
-        assert!(matches!(command, D::GpuDraw { .. }));
-        controller
-            .commands
-            .send(Command::DebugAt {
-                target: target.clone(),
-                panel: Panel::Gpu,
-                command,
-            })
-            .unwrap();
-        wait(&controller, |update| {
-            update.debug_result(Panel::Gpu).is_some_and(|request| {
-                matches!(request.native_command(), Some(D::GpuDraw { .. }))
+            .expect("send commands read_memory");
+        let target = fx.target.clone();
+        wait(&fx.controller, |update| {
+            update.debug_result(Panel::Commands).is_some_and(|request| {
+                request.target == target
+                    && request.operation == "read_memory"
                     && matches!(&request.status, DebugStatus::Finished { view, .. }
-                        if view.rows.iter().any(|row| row.key.starts_with(".capture.")))
+                        if view.rows.iter().any(|row| row.key == ".bytes[7]"))
             })
         });
-        assert_eq!(controller.inspection_selection().panel, Panel::Gpu);
-        check_gpu_capture_budget(&controller, &target);
-        check_gpu_comparison(&controller, &target);
-        check_gpu_saved_texture(&controller, &target);
-        {
-            use lotus_protocol::debug::EventCategory;
-            let timeline = |command| {
-                completed(desktop_command(
-                    &controller,
-                    &target,
-                    Panel::Timeline,
-                    command,
-                ))
-            };
-            let config = timeline(D::EventsConfigure {
-                notify: None,
-                history: Some(vec![EventCategory::Pica, EventCategory::Ipc]),
-            });
-            let mut after = config.data.as_ref().unwrap()["latest"].as_u64().unwrap();
-            timeline(D::Trace { enabled: true });
-            timeline(D::Advance { frames: 2 });
-            let mut kinds = std::collections::BTreeSet::new();
-            for _ in 0..8 {
-                let page = timeline(D::Events { after, limit: 128 });
-                let data = page.data.as_ref().unwrap();
-                for event in data["events"].as_array().unwrap() {
-                    if let Some(kind) = event["kind"].as_str() {
-                        kinds.insert(kind.to_owned());
-                    }
-                }
-                after = data["next"].as_u64().unwrap();
-                if data["latest"] == after {
-                    break;
-                }
-            }
-            timeline(D::Trace { enabled: false });
-            assert!(kinds.contains("pica") && kinds.contains("ipc"), "{kinds:?}");
-        }
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let server = controller.mcp_server();
+        let update = fx.controller.latest.lock().expect("snapshot");
+        let request = update
+            .debug_result(Panel::Commands)
+            .expect("commands read result");
+        assert_eq!(
+            request.operation, "read_memory",
+            "commands panel read_memory operation (new_3ds={new})"
+        );
+        drop(update);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn gpu_panel_starts_batched_without_capture() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        gpu_initial_view(&fx);
+        let update = fx.controller.latest.lock().expect("snapshot");
+        assert!(
+            fx.target
+                .resolve(&update.sessions)
+                .is_some_and(|summary| summary.telemetry.gpu_capture.is_none()),
+            "no gpu capture before configure (new_3ds={new})"
+        );
+        drop(update);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn gpu_configure_ack_matches_over_desktop_and_mcp() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        gpu_initial_view(&fx);
+        let configure = gpu_configure_draws();
+        gpu_configure_send_wait(&fx, &configure);
+        gpu_mcp_ack_matches(&fx, &configure);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn gpu_advance_captures_draws_and_loads_first_draw() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        gpu_initial_view(&fx);
+        gpu_configure_send_wait(&fx, &gpu_configure_draws());
+        gpu_advance_captures(&fx);
+        gpu_draw_loads_first(&fx);
+        check_gpu_capture_budget(&fx.controller, &fx.target);
+        check_gpu_comparison(&fx.controller, &fx.target);
+        check_gpu_saved_texture(&fx.controller, &fx.target);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn timeline_events_collect_pica_and_ipc_kinds() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        timeline_event_kinds(&fx);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn gpu_reconfigure_over_mcp_then_disable_returns_batched() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        gpu_initial_view(&fx);
+        gpu_configure_send_wait(&fx, &gpu_configure_draws());
+        let runtime = thread_runtime();
+        let server = fx.controller.mcp_server();
         let reply = tool_json(runtime.block_on(server.lotus_debug(Parameters(DebugArgs {
-            session: id.clone(),
+            session: fx.id.clone(),
             command: D::GpuConfigure {
                 enabled: true,
                 stop_events: vec![2, 7],
@@ -2295,7 +2511,8 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                 resources: Some(true),
             },
         }))));
-        wait(&controller, |update| {
+        let target = fx.target.clone();
+        wait(&fx.controller, |update| {
             target
                 .resolve(&update.sessions)
                 .and_then(|summary| summary.telemetry.gpu_capture.as_ref())
@@ -2309,11 +2526,17 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                         && ack.epoch == target.epoch
                 })
         });
-        assert_eq!(reply["stop_events"], serde_json::json!([2, 7]));
-        controller
+        assert_eq!(
+            reply["stop_events"],
+            serde_json::json!([2, 7]),
+            "MCP reconfigure stop_events (new_3ds={new})"
+        );
+        drop(server);
+        drop(runtime);
+        fx.controller
             .commands
             .send(Command::DebugAt {
-                target: target.clone(),
+                target: fx.target.clone(),
                 panel: Panel::Gpu,
                 command: D::GpuConfigure {
                     enabled: false,
@@ -2324,8 +2547,9 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                     resources: None,
                 },
             })
-            .unwrap();
-        wait(&controller, |update| {
+            .expect("send gpu disable");
+        let target = fx.target.clone();
+        wait(&fx.controller, |update| {
             target
                 .resolve(&update.sessions)
                 .and_then(|summary| summary.telemetry.gpu_capture.as_ref())
@@ -2336,118 +2560,171 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                     .and_then(|snapshot| snapshot.view.gpu.as_ref())
                     .is_some_and(|gpu| gpu.command_path == "batched")
         });
-        check_gdb_ownership(&controller, &target, pc);
-        gdb_action(&controller, &target, GdbAction::Start { port: 0 });
-        let before_reset = listener(&controller, &target);
-        controller
-            .commands
-            .send(Command::Reset(id.clone()))
-            .unwrap();
-        wait(&controller, |update| {
-            target.resolve(&update.sessions).is_none()
-        });
-        wait_port_closed(before_reset);
-        gdb_action(&controller, &target, GdbAction::Start { port: 0 });
-        let replacement = {
-            let update = controller.latest.lock().unwrap();
-            update
-                .gdb_status
-                .keys()
-                .find(|current| current.id == id)
-                .unwrap()
-                .clone()
-        };
-        assert_ne!(replacement.epoch, target.epoch);
-        wait(&controller, |update| {
-            update
-                .gdb_status
-                .get(&replacement)
-                .is_some_and(|status| status.state == lotus_gdb::State::Stopped)
-        });
-        gdb_action(&controller, &replacement, GdbAction::Start { port: 0 });
-        let until_stop = listener(&controller, &replacement);
-        controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
-        controller
-            .commands
-            .send(Command::Pause(id.clone()))
-            .unwrap();
-        wait(&controller, |update| {
-            replacement
-                .resolve(&update.sessions)
-                .is_some_and(|session| {
-                    session.telemetry.state == lotus_session::SessionState::Paused
-                        && !session.telemetry.playing
+        close_shared(fx);
+    }
+}
+
+/// GDB ownership, then reset: the replacement session (new epoch) starts
+/// stopped, accepts a listener, and a register write to 0 leaves it
+/// paused at an unmapped PC. Returns the replacement listener address.
+fn gdb_reset_replacement(fx: &SharedInspectorFixture) -> SocketAddr {
+    check_gdb_ownership(&fx.controller, &fx.target, fx.pc);
+    gdb_action(&fx.controller, &fx.target, GdbAction::Start { port: 0 });
+    let before_reset = listener(&fx.controller, &fx.target);
+    fx.controller
+        .commands
+        .send(Command::Reset(fx.id.clone()))
+        .expect("send reset");
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        target.resolve(&update.sessions).is_none()
+    });
+    wait_port_closed(before_reset);
+    gdb_action(&fx.controller, &fx.target, GdbAction::Start { port: 0 });
+    let replacement = {
+        let update = fx.controller.latest.lock().expect("snapshot");
+        update
+            .gdb_status
+            .keys()
+            .find(|current| current.id == fx.id)
+            .expect("replacement gdb status")
+            .clone()
+    };
+    assert_ne!(
+        replacement.epoch, fx.target.epoch,
+        "replacement session has a new epoch"
+    );
+    wait(&fx.controller, |update| {
+        update
+            .gdb_status
+            .get(&replacement)
+            .is_some_and(|status| status.state == lotus_gdb::State::Stopped)
+    });
+    gdb_action(&fx.controller, &replacement, GdbAction::Start { port: 0 });
+    let until_stop = listener(&fx.controller, &replacement);
+    fx.controller
+        .select_inspection(InspectionSelection::first_page(Panel::Cpu));
+    fx.controller
+        .commands
+        .send(Command::Pause(fx.id.clone()))
+        .expect("send pause");
+    wait(&fx.controller, |update| {
+        replacement
+            .resolve(&update.sessions)
+            .is_some_and(|session| {
+                session.telemetry.state == lotus_session::SessionState::Paused
+                    && !session.telemetry.playing
+            })
+    });
+    fx.controller
+        .commands
+        .send(Command::DebugAt {
+            target: replacement.clone(),
+            panel: Panel::Cpu,
+            command: D::WriteRegister {
+                core: 0,
+                register: 15,
+                value: 0,
+            },
+        })
+        .expect("send pc write");
+    wait(&fx.controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.target.as_ref() == Some(&replacement)
+                && snapshot.panel == Panel::Cpu
+                && snapshot.view.rows.iter().any(|row| {
+                    row.key == "Disassembly unavailable" && row.value.contains("unmapped")
                 })
-        });
-        controller
-            .commands
-            .send(Command::DebugAt {
-                target: replacement.clone(),
-                panel: Panel::Cpu,
-                command: D::WriteRegister {
-                    core: 0,
-                    register: 15,
-                    value: 0,
-                },
-            })
-            .unwrap();
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.target.as_ref() == Some(&replacement)
-                    && snapshot.panel == Panel::Cpu
-                    && snapshot.view.rows.iter().any(|row| {
-                        row.key == "Disassembly unavailable" && row.value.contains("unmapped")
-                    })
-                    && snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .any(|row| row.key == "r15" && row.value == "00000000")
-                    && !snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .any(|row| row.key == "instruction")
-            })
-        });
-        controller.inspector.store(false, Ordering::Release);
-        controller.select_inspection(InspectionSelection::first_page(Panel::Result));
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("large.jsonl");
+                && snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .any(|row| row.key == "r15" && row.value == "00000000")
+                && !snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .any(|row| row.key == "instruction")
+        })
+    });
+    until_stop
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn gdb_reset_replacement_reports_unmapped_pc() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        gdb_reset_replacement(&fx);
+        close_shared(fx);
+    }
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
+fn large_trace_parses_in_background_and_manifest_closes() {
+    for new in [false, true] {
+        let fx = open_inspector(new);
+        let until_stop = gdb_reset_replacement(&fx);
+        fx.controller.inspector.store(false, Ordering::Release);
+        fx.controller
+            .select_inspection(InspectionSelection::first_page(Panel::Result));
+        std::fs::create_dir_all(&fx.root).expect("root dir");
+        let path = fx.root.join("large.jsonl");
         std::fs::write(
             &path,
             "{\"kind\":\"ipc\",\"sequence\":1,\"guest_ticks\":100}\n".repeat(100000),
         )
-        .unwrap();
-        controller
+        .expect("large trace file");
+        fx.controller
             .commands
             .send(Command::OpenTrace { path })
-            .unwrap();
-        wait(&controller, |update| {
+            .expect("open trace");
+        wait(&fx.controller, |update| {
             update.inspection.as_ref().is_some_and(|snapshot| {
                 snapshot.target.is_none()
                     && snapshot.view.rows.len() == 100000
                     && snapshot.view.lost == 0
             })
         });
-        controller.commands.send(Command::Stop(id)).unwrap();
-        wait(&controller, |update| {
+        fx.controller
+            .commands
+            .send(Command::Stop(fx.id.clone()))
+            .expect("stop session");
+        wait(&fx.controller, |update| {
             update.sessions.is_empty() && update.pending == 0
         });
         wait_port_closed(until_stop);
-        assert!(controller.latest.lock().unwrap().error.is_empty());
-        drop(controller);
+        assert!(
+            fx.controller
+                .latest
+                .lock()
+                .expect("snapshot")
+                .error
+                .is_empty(),
+            "no controller error after stop (new_3ds={new})"
+        );
+        let root = fx.root.clone();
+        drop(fx.controller);
         let metadata: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(root.join("cards/inspect/native-manifest.json")).unwrap(),
+            &std::fs::read(root.join("cards/inspect/native-manifest.json")).expect("manifest"),
         )
-        .unwrap();
-        assert_eq!(metadata["lifecycle"], "closed");
-        assert!(metadata["pid"].is_null());
-        assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-        std::fs::remove_dir_all(root).unwrap();
+        .expect("manifest json");
+        assert_eq!(
+            metadata["lifecycle"], "closed",
+            "manifest lifecycle is closed"
+        );
+        assert!(
+            metadata["pid"].is_null(),
+            "manifest pid is null after close"
+        );
+        assert!(
+            root.is_absolute() && root.starts_with(std::env::temp_dir()),
+            "root is a temp dir"
+        );
+        std::fs::remove_dir_all(&root).expect("remove inspector root");
     }
 }
-
 /// AZAHAR gdb fixture (G3): one session on the Azahar worker with its
 /// gdb status published.
 struct AzaharGdbFixture {
