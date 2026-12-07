@@ -1497,6 +1497,12 @@ impl LotusWindow {
         self.controller.is_some()
     }
 
+    /// Cloned controller ends, for the app-level shutdown wiring (E2).
+    #[must_use]
+    pub fn controller_handle(&self) -> Option<ControllerHandle> {
+        self.controller.clone()
+    }
+
     /// Cause when the controller failed to start; empty when it started.
     #[must_use]
     pub fn startup_error_text(&self) -> &str {

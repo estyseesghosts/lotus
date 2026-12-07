@@ -729,3 +729,43 @@ fn closing_window_with_sheet_open_cancels_without_dispatch() {
         "cancelled sheet dispatched nothing"
     );
 }
+
+/// E2.4: app.quit drives the QuitCoordinator: should_terminate defers to
+/// the Shutdown sequence, and finishing it terminates the quit.
+#[test]
+fn quit_command_runs_the_coordinator_sequence() {
+    let (view, cx, _detached) = detached_stop_window();
+    let shutdown = std::rc::Rc::new(std::cell::RefCell::new(crate::shutdown::Shutdown::new()));
+    let (detached_handle, _ends) = crate::desktop_controller::ControllerHandle::detached();
+    shutdown.borrow_mut().set_controller(detached_handle);
+    cx.update(|_, cx| {
+        cx.set_global(crate::shutdown::ShutdownGlobal(shutdown.clone()));
+        let delegate = std::rc::Rc::new(std::cell::RefCell::new(crate::lotus_app::LotusApp::new(
+            shutdown.clone(),
+        )));
+        silvestris::lifecycle::install(delegate.clone(), cx);
+        let coordinator = silvestris::lifecycle::QuitCoordinator::new(Box::new(delegate));
+        cx.set_global(crate::lotus_app::QuitCoordinatorGlobal(std::rc::Rc::new(
+            std::cell::RefCell::new(coordinator),
+        )));
+    });
+    cx.update(|window, cx| {
+        let registry = view.read(cx).shared_commands.registry.clone();
+        assert_eq!(
+            silvestris::command::dispatch(
+                &registry,
+                None,
+                &CommandId::new(GlobalCommand::Quit.id()),
+                window,
+                cx,
+            ),
+            Invocation::Dispatched,
+            "app.quit dispatched to its handler"
+        );
+    });
+    cx.run_until_parked();
+    assert!(
+        shutdown.borrow().is_done(),
+        "coordinator finished the shutdown sequence"
+    );
+}

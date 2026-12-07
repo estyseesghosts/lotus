@@ -41,7 +41,7 @@ impl LotusWindow {
             GlobalCommand::Settings => {
                 self.open_settings(crate::settings_window::Target::Global, cx)
             }
-            GlobalCommand::Quit => cx.quit(),
+            GlobalCommand::Quit => request_quit(cx),
             GlobalCommand::Open => {
                 let target = self
                     .focused_summary()
@@ -503,6 +503,57 @@ impl LotusWindow {
             menu.open(position, window, cx);
         });
     }
+}
+
+/// `app.quit` (E2.4): drive the lifecycle coordinator installed by
+/// `run_window`. On Deferred, await the shutdown task, then finish the
+/// quit; a 45-second timer (the startup wait bound) forces the issue if
+/// the sequence is stuck. Without a coordinator (tests, previews) this
+/// is a plain quit.
+fn request_quit(cx: &mut Context<'_, LotusWindow>) {
+    use silvestris::lifecycle::QuitStep;
+
+    use crate::lotus_app::QuitCoordinatorGlobal;
+
+    let Some(coordinator) = cx
+        .try_global::<QuitCoordinatorGlobal>()
+        .map(|global| global.0.clone())
+    else {
+        cx.quit();
+        return;
+    };
+    let step = coordinator.borrow_mut().request_quit(cx);
+    let deferred = match step {
+        QuitStep::Terminate => {
+            cx.quit();
+            return;
+        }
+        QuitStep::Deferred => coordinator.borrow_mut().take_deferred(),
+        _ => return,
+    };
+    let timer_coordinator = coordinator.clone();
+    cx.spawn(async move |_, cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(45))
+            .await;
+        cx.update(|cx| {
+            if timer_coordinator.borrow_mut().timeout_elapsed() == QuitStep::Terminate {
+                cx.quit();
+            }
+        });
+    })
+    .detach();
+    cx.spawn(async move |_, cx| {
+        if let Some(task) = deferred {
+            task.await;
+        }
+        cx.update(|cx| {
+            if coordinator.borrow_mut().deferred_finished(cx) == QuitStep::Terminate {
+                cx.quit();
+            }
+        });
+    })
+    .detach();
 }
 
 /// Generated keyboard help as menu rows (D6): one heading per section,

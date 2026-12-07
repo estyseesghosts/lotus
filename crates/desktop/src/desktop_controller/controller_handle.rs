@@ -20,7 +20,7 @@ use crate::ui_metrics::UiMetrics;
 /// [`DesktopController::handle`]; the controller itself is owned by the app
 /// (E2) / `main.rs` startup path.
 #[derive(Clone)]
-pub(crate) struct ControllerHandle {
+pub struct ControllerHandle {
     pub(crate) commands: std::sync::mpsc::SyncSender<Command>,
     pub(crate) latest: Arc<Mutex<Update>>,
     pub(crate) window_updates: tokio::sync::watch::Receiver<()>,

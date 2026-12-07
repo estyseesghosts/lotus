@@ -60,7 +60,7 @@ fn flush_preferences(cx: &mut App) -> Result<(), String> {
 
 /// Owns the quit sequence. `begin` is idempotent: the first call runs the
 /// steps, later calls (in flight or done) resolve with the same report.
-pub(crate) struct Shutdown {
+pub struct Shutdown {
     phase: Arc<Mutex<ShutdownPhase>>,
     flush_step: FlushStep,
     stop_host: Option<StopHost>,

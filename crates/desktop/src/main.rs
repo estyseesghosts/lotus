@@ -219,7 +219,11 @@ fn run_window(
     initial_theme: Option<InitialTheme>,
     preferences_path: PathBuf,
 ) {
-    gpui_platform::application().run(move |cx: &mut App| {
+    let application = gpui_platform::application();
+    application.on_reopen(silvestris::lifecycle::reopen);
+    application.run(move |cx: &mut App| {
+        // One quit sequence (E2): install delegate + coordinator.
+        let delegate = lotus_desktop::lotus_app::install(cx);
         if let Err(error) =
             lotus_desktop::ui_framework::initialize_with(Some(preferences_path), initial_theme, cx)
         {
@@ -262,6 +266,7 @@ fn run_window(
                 return;
             }
         };
+        delegate.borrow_mut().set_window(handle);
         let (started, startup_error) = handle
             .update(cx, |view, _, _| {
                 (
@@ -270,6 +275,9 @@ fn run_window(
                 )
             })
             .unwrap_or((false, "the LOTUS window closed during startup".to_string()));
+        if let Ok(Some(controller)) = handle.update(cx, |view, _, _| view.controller_handle()) {
+            delegate.borrow_mut().set_controller(controller);
+        }
         if let (Some(root), Some(policy)) = (&root, &policy) {
             if started {
                 let _ = shared_host::write_state(root, policy, HostState::Ready, None);

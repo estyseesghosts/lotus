@@ -19,6 +19,7 @@ mod investigation_window;
 pub(crate) mod keymap;
 pub mod launch_args;
 pub(crate) mod layout;
+pub mod lotus_app;
 pub mod lotus_window;
 mod pica_texture;
 pub mod preferences;
@@ -32,7 +33,7 @@ pub mod screen_geometry;
 pub(crate) mod session_tree;
 pub(crate) mod settings_window;
 pub mod shared_host;
-pub(crate) mod shutdown;
+pub mod shutdown;
 #[cfg(test)]
 pub(crate) mod test_host;
 pub(crate) mod theme;

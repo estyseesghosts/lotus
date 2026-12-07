@@ -350,7 +350,7 @@ pub struct Update {
     pub pending: usize,
 }
 
-pub(crate) use controller_handle::ControllerHandle;
+pub use controller_handle::ControllerHandle;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use controller_handle::DetachedController;
 

@@ -31,10 +31,23 @@ pub fn initialize_with(
     silvestris::init(silvestris::ThemePreference::explicit(theme), cx)
         .map_err(|error| format!("{error:#}"))?;
     apply_saved(side, scale, cx);
-    // Flush the newest document from every real Quit path, including the
-    // shared-host `app.quit` chord (`ctrl-shift-q`, keymap::install).
+    // Guard for quit paths that bypass the coordinator (E2.5): the
+    // Shutdown sequence flushes preferences as its first step.
     cx.on_app_quit(|cx| {
-        crate::desktop_preferences::flush_on_quit(cx);
+        // Guard only (E2.5): the coordinator path flushes as its step 1.
+        // If quit reached us without it, flush synchronously and say so;
+        // never try to stop workers from here.
+        match cx.try_global::<crate::shutdown::ShutdownGlobal>() {
+            Some(global) if global.0.borrow().is_done() => {}
+            Some(global) => {
+                tracing::warn!(
+                    "quit bypassed the quit coordinator at phase {:?}; flushing preferences synchronously",
+                    global.0.borrow().phase()
+                );
+                crate::desktop_preferences::flush_on_quit(cx);
+            }
+            None => crate::desktop_preferences::flush_on_quit(cx),
+        }
         async {}
     })
     .detach();
