@@ -237,18 +237,6 @@ impl Store {
             bytes: serde_json::to_vec_pretty(&document)?,
         }))
     }
-
-    /// Write synchronously. Production uses the background queue in
-    /// [`crate::desktop_preferences`]; tests and migrations may call this.
-    pub fn save(&self) {
-        let result = self
-            .snapshot()
-            .map_err(std::io::Error::other)
-            .and_then(|snapshot| snapshot.map_or(Ok(()), |snapshot| write_atomic(&snapshot)));
-        if let Err(error) = result {
-            tracing::warn!(path = ?self.path, %error, "cannot save desktop preferences");
-        }
-    }
 }
 
 /// One prepared `desktop.json` document.
@@ -300,6 +288,14 @@ pub fn write_atomic(snapshot: &Snapshot) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    fn save_for_test(store: &Store) {
+        // Mirrors the deleted `save` contract: saving disabled is a no-op
+        // (unreadable-file tests pin this); real failures fail the test.
+        if let Some(snapshot) = store.snapshot().expect("snapshot serializes for test save") {
+            write_atomic(&snapshot).expect("test save writes the preferences file");
+        }
+    }
+
     fn test_directory(name: &str) -> PathBuf {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -329,7 +325,7 @@ mod tests {
                 .ui
                 .extra
                 .insert("future".into(), serde_json::json!({"a": [1, 2]}));
-            store.save();
+            save_for_test(&store);
             let bytes = std::fs::read(&path).unwrap();
             let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             for (key, value) in old.as_object().unwrap() {
@@ -339,7 +335,7 @@ mod tests {
             assert_eq!(loaded.ui.inspector_pinned, open);
             assert_eq!(loaded.ui.inspector_panel, "gpu");
             assert_eq!(loaded.ui.extra, store.ui.extra);
-            loaded.save();
+            save_for_test(&loaded);
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
         std::fs::remove_file(path).unwrap();
@@ -393,7 +389,7 @@ mod tests {
             let mut store = Store::load(Some(path.clone()));
             store.ui.theme_family = id.family;
             store.ui.appearance = id.appearance;
-            store.save();
+            save_for_test(&store);
             let loaded = Store::load(Some(path.clone()));
             assert_eq!(loaded.ui.theme_id(), id);
             assert_eq!(loaded.ui.extra["future"], serde_json::json!([1, 2]));
@@ -418,7 +414,7 @@ mod tests {
         assert!(store.ui.set_window_control_side(WindowControlSide::Left));
         assert!(!store.ui.set_window_control_side(WindowControlSide::Left));
         store.ui.theme_family = silvestris::ThemeFamily::Geist;
-        store.save();
+        save_for_test(&store);
         let loaded = Store::load(Some(path.clone()));
         assert_eq!(loaded.ui.window_control_side, WindowControlSide::Left);
         assert_eq!(loaded.ui.theme_family, silvestris::ThemeFamily::Geist);
@@ -435,7 +431,7 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         let store = Store::load(Some(path.clone()));
         assert!(store.path.is_none(), "invalid side must disable saving");
-        store.save();
+        save_for_test(&store);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -455,7 +451,7 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             let store = Store::load(Some(path.clone()));
             assert!(store.path.is_none());
-            store.save();
+            save_for_test(&store);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         std::fs::remove_file(path).unwrap();
@@ -483,7 +479,7 @@ mod tests {
         let mut edited = serde_json::to_value(&store.values).unwrap();
         edited["sessions_open"] = true.into();
         store.values = serde_json::from_value(edited).unwrap();
-        store.save();
+        save_for_test(&store);
         let first = std::fs::read(&path).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&first).unwrap();
         assert_eq!(saved["sessions_open"], true);
@@ -497,7 +493,7 @@ mod tests {
         ] {
             assert_eq!(saved.get(key), original.get(key), "{key}");
         }
-        Store::load(Some(path.clone())).save();
+        save_for_test(&Store::load(Some(path.clone())));
         assert_eq!(std::fs::read(&path).unwrap(), first, "idempotent save");
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
@@ -515,7 +511,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             let store = Store::load(Some(path.clone()));
             assert!(store.path.is_none());
-            store.save();
+            save_for_test(&store);
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
         std::fs::remove_file(path).unwrap();
@@ -530,7 +526,7 @@ mod tests {
         let store = Store::load(Some(dir.clone()));
         assert!(store.path.is_none());
         std::fs::remove_dir(&dir).unwrap();
-        store.save();
+        save_for_test(&store);
         assert!(!dir.exists());
         assert!(!dir.with_extension("json.tmp").exists());
     }
@@ -591,7 +587,7 @@ mod tests {
         assert_eq!(store.values, Preferences::default());
         assert!(!store.values.discord_presence, "presence is opt-in");
         store.values.inspector_width = 512.0;
-        store.save();
+        save_for_test(&store);
         assert_eq!(
             Store::load(Some(path.clone())).values.inspector_width,
             512.0
@@ -604,7 +600,7 @@ mod tests {
         std::fs::write(&path, b"not json").unwrap();
         let broken = Store::load(Some(path.clone()));
         assert!(broken.path.is_none());
-        broken.save();
+        save_for_test(&broken);
         assert_eq!(std::fs::read(&path).unwrap(), b"not json");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -626,7 +622,7 @@ mod tests {
             .with_font_percent(ScalePercent::try_from(130).unwrap());
         let mut store = Store::load(Some(path.clone()));
         store.ui.scale = independent;
-        store.save();
+        save_for_test(&store);
         let loaded = Store::load(Some(path.clone()));
         assert_eq!(loaded.ui.scale, independent);
         assert_eq!(
@@ -649,7 +645,7 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             let store = Store::load(Some(path.clone()));
             assert!(store.path.is_none(), "{text} must disable saving");
-            store.save();
+            save_for_test(&store);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         std::fs::remove_file(path).unwrap();

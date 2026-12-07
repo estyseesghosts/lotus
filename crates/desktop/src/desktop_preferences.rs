@@ -239,6 +239,12 @@ pub(crate) fn flush_on_quit(cx: &mut App) {
 mod tests {
     use super::*;
 
+    fn save_for_test(store: &Store) {
+        let snapshot = store.snapshot().expect("snapshot serializes for test save");
+        let snapshot = snapshot.expect("writable store has a snapshot path");
+        write_atomic(&snapshot).expect("test save writes the preferences file");
+    }
+
     fn temp_path(name: &str) -> PathBuf {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -382,7 +388,7 @@ mod tests {
     fn a_failed_write_keeps_the_last_file_and_retry_recovers() {
         let app = gpui::TestAppContext::single();
         let path = temp_path("retry");
-        crate::preferences::Store::load(Some(path.clone())).save();
+        save_for_test(&crate::preferences::Store::load(Some(path.clone())));
         let before = std::fs::read(&path).unwrap();
         let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer_attempts = attempts.clone();
