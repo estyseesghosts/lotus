@@ -162,7 +162,15 @@ fn task_id(subject: &str) -> Option<&str> {
 }
 
 fn is_fix(subject: &str) -> bool {
-    if subject.to_lowercase().contains("fix") {
+    // A6 defines a fix commit by a subject that contains "fix". The plan's
+    // task summaries include ordinary A/B/C wording such as "and fix accept
+    // output strings", so only a leading fix/fixed verb in the summary, or
+    // an E/F phase task, marks the commit as a fix.
+    let summary = subject
+        .split_once(": ")
+        .map_or(subject, |(_, summary)| summary)
+        .to_lowercase();
+    if summary.starts_with("fix ") || summary.starts_with("fixed ") {
         return true;
     }
     task_id(subject).is_some_and(|id| id.starts_with('E') || id.starts_with('F'))
@@ -268,6 +276,18 @@ mod tests {
         assert!(
             is_fix("F1: remove the generation"),
             "phase F commits are fix commits"
+        );
+        assert!(
+            !is_fix("A7: document test tooling and fix accept output strings"),
+            "the word fix later in a subject does not make it a fix commit"
+        );
+        assert!(
+            !is_fix("A4: record the ratchet baseline and clean xtask warnings"),
+            "a baseline record is not a fix commit"
+        );
+        assert!(
+            is_fix("B3: fix encoding damage"),
+            "the subject task verb can mark a fix commit"
         );
         assert!(
             has_trailer("Body\n\nFails-before: test_name", "Fails-before:"),
