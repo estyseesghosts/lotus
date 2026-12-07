@@ -301,7 +301,6 @@
 "S03 crates/desktop/tests/responsive_controller.rs tile_inspector_targets_its_own_session_and_never_changes_selection" = 135
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
-"S03 crates/mcp/src/main.rs main" = 82
 "S03 crates/mcp/src/server.rs record_test_operation" = 85
 "S03 crates/mcp/tests/native_parity.rs mcp_matches_native_api_and_scopes_assets_sessions_resources" = 157
 "S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
@@ -337,7 +336,7 @@
 "S03 crates/session/src/supervisor/supervision.rs poll" = 82
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
-"S03 crates/session/tests/settings_layers.rs cards_inherit_global_and_secondaries_keep_their_snapshot" = 141
+"S03 crates/session/tests/settings_layers.rs cards_inherit_global_and_secondaries_keep_their_snapshot" = 143
 "S03 crates/session/tests/workspace_ab.rs Workspace::apply" = 138
 "S03 crates/settings/src/azahar.rs group" = 124
 "S03 crates/settings/src/lib.rs Descriptor::validate" = 116
@@ -358,7 +357,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2455
+"S05 crates/session/src/supervisor.rs production-lines" = 2465
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1

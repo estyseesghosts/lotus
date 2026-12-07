@@ -201,6 +201,8 @@ async fn cards_inherit_global_and_secondaries_keep_their_snapshot() {
         fixture.host.stop(&name, Actor::Host).await.unwrap();
     }
     fixture.host.close().await;
+    // close() no longer releases the root; release explicitly before restart (E2).
+    drop(fixture.host.release_root());
     let restarted = Supervisor::new({
         let mut config = HostConfig::new(
             env!("CARGO_BIN_EXE_lotus-mock-native"),

@@ -1947,10 +1947,20 @@ impl Supervisor {
             ));
         }
         self.builds.close().await;
-        // Sessions and builds are gone; release the root now so a restarted host can claim
-        // it while the closing frontend still holds this value.
-        drop(lock(&self.ownership).take());
+        // The root lock is deliberately still held: `close` does not decide
+        // when it is released. The owner of the host-state file releases it
+        // last (desktop shutdown clears state first, then drops the lock
+        // returned by `release_root`).
         outcomes
+    }
+
+    /// Take the storage-root lock out of this host and return it; the caller
+    /// drops it to release the root. Call after `close` and after any
+    /// cleanup that relies on owning the root (for example clearing
+    /// `host-state.json`): releasing earlier would let a successor claim
+    /// the root and publish its own state under the same path.
+    pub fn release_root(&self) -> Option<crate::root_lock::HostLock> {
+        lock(&self.ownership).take()
     }
 
     /// Replace the frontend's self-reported loop metrics (desktop only).
@@ -2796,14 +2806,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn close_releases_the_root_before_the_host_value_drops() {
+    async fn close_keeps_the_root_until_release_root_drops_it() {
         let base =
             std::env::temp_dir().join(format!("lotus-host-close-{}", SessionUuid::generate()));
         let store = base.join("store");
         let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
         let host = Arc::new(Supervisor::new(config.clone()).expect("first host"));
         host.close().await;
-        let restarted = Supervisor::new(config).expect("close released the root");
+        assert!(
+            Supervisor::new(config.clone()).is_err(),
+            "close alone must not release the root (E2)"
+        );
+        let lock = host.release_root().expect("root still held after close");
+        drop(lock);
+        let restarted = Supervisor::new(config).expect("release_root freed the root");
         drop(restarted);
         drop(host);
         let _ = fs::remove_dir_all(base);

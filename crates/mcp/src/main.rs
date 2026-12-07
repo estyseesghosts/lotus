@@ -78,19 +78,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(host) = host {
         let outcomes = host.close().await;
-        let failed: Vec<String> = outcomes
-            .iter()
-            .filter_map(|(id, result)| result.as_ref().err().map(|e| format!("{id}: {e}")))
-            .collect();
-        eprintln!(
-            "LOTUS closed {} session(s), {} not cleanly; primary cards retained, secondary guest data discarded. Session handles expire with this server.",
-            outcomes.len(),
-            failed.len()
-        );
-        for line in failed {
-            eprintln!("  {line}");
-        }
+        report_closed(&host, &outcomes);
     }
     result?;
     Ok(())
+}
+
+/// Report the close outcomes, then release the storage root last (E2):
+/// sessions are stopped, so nothing still relies on owning the root.
+fn report_closed(
+    host: &lotus_session::supervisor::Supervisor,
+    outcomes: &[(String, std::io::Result<()>)],
+) {
+    let failed: Vec<String> = outcomes
+        .iter()
+        .filter_map(|(id, result)| result.as_ref().err().map(|e| format!("{id}: {e}")))
+        .collect();
+    eprintln!(
+        "LOTUS closed {} session(s), {} not cleanly; primary cards retained, secondary guest data discarded. Session handles expire with this server.",
+        outcomes.len(),
+        failed.len()
+    );
+    for line in failed {
+        eprintln!("  {line}");
+    }
+    drop(host.release_root());
 }
