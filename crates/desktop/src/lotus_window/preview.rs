@@ -222,7 +222,7 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
     use lotus_session::supervisor::SessionKind;
     use lotus_session::supervisor::SessionSummary;
     use lotus_session::telemetry::Telemetry;
-    view.update(cx, |view, _| {
+    view.update(cx, |view, cx| {
         let mut telemetry = Telemetry::new();
         telemetry.state = lotus_session::SessionState::Paused;
         telemetry.epoch = 1;
@@ -246,7 +246,16 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
             )
             .expect("single");
         view.workspace = workspace.snapshot();
+        view.workspace_bridge
+            .acknowledge(view.workspace.clone(), view.workspace.revision);
         view.selection.select("a");
+        view.control = true;
+        // Poll reconciles the tiled widget; it reads the detached snapshot
+        // (empty sessions, no control), so restore the seeded facts after.
+        let seeded_sessions = view.sessions.clone();
+        view.tiled_stale = true;
+        view.poll(cx);
+        view.sessions = seeded_sessions;
         view.control = true;
     });
 }

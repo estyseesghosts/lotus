@@ -323,24 +323,6 @@ impl LotusWindow {
             },
         )
         .geometry(SHELL_GEOMETRY)
-        .on_inspector_key_down({
-            let owner = cx.entity();
-            move |event, window, cx| {
-                owner.update(cx, |view, cx| {
-                    if event.keystroke.modifiers.control {
-                        if event.keystroke.key == "," {
-                            view.open_settings(crate::settings_window::Target::Global, cx);
-                        } else {
-                            view.key_down(event, window, cx);
-                        }
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                })
-            }
-        })
         .on_sidebar_change(cx.listener(|view, preference: &SidebarPreference, _, cx| {
             view.set_pane(
                 Pane::Sessions,

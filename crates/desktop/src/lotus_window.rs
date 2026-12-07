@@ -18,9 +18,9 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     div, px, relative, AnyElement, App, AppContext, ClickEvent, Context, Div, DragMoveEvent,
-    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
-    RenderImage, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathPromptOptions, Render, RenderImage, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window,
 };
 use lotus_session::supervisor::{HostConfig, SessionKind, SessionSummary};
 use lotus_session::workspace::{self, Axis, Layout, Operation, Snapshot, Viewport};
@@ -414,8 +414,6 @@ impl LotusWindow {
             }
             true
         });
-        cx.on_blur(&focus, window, |view, _, _| view.release_input())
-            .detach();
         cx.observe_window_activation(window, |view, window, cx| {
             if let Some(controller) = &view.controller {
                 controller.ui.activation(window.is_window_active());
@@ -2003,10 +2001,18 @@ impl LotusWindow {
     /// Keyboard goes to [`Self::keyboard_target`] and pointer touch to the tile it started
     /// on; controllers keep their own assignment, so nothing here releases them.
     fn publish_input(&mut self) {
+        self.publish_input_to(None);
+    }
+
+    /// Publish held keys to `target` (the console that received the event),
+    /// or to the keyboard target when `None`.
+    fn publish_input_to(&mut self, target: Option<&str>) {
         let Some(controller) = &self.controller else {
             return;
         };
-        let keyboard = self.keyboard_target();
+        let keyboard = target
+            .map(str::to_string)
+            .or_else(|| self.keyboard_target());
         let pointer = self
             .input
             .touch_session()
@@ -2023,84 +2029,23 @@ impl LotusWindow {
         self.publish_input();
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // The confirmation sheet is keyboard-modal. In particular, Escape must
-        // reach its alert handler instead of Lotus's root key handler, which
-        // would move focus back to the workspace before the sheet can cancel.
-        if self.has_confirmation() {
+    /// A guest key press/release received by `session`'s console (D4):
+    /// reserved keys and held repeats of unheld keys never reach the guest.
+    fn guest_key(&mut self, session: &str, key: &str, edge: input::GuestKeyEdge) {
+        if lotus_input::layout::reserved_key(key).is_some() {
             return;
         }
-        let modifiers = &event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-        if modifiers.control && modifiers.shift && self.split() && self.split_shortcut(key) {
-            return;
-        }
-        if modifiers.control {
-            match key {
-                "b" => self.toggle_pane(Pane::Sessions, window, cx),
-                "i" => self.toggle_pane(Pane::Inspector, window, cx),
-                "[" | "]" => self.show_panel(self.inspection_panel.cycle(key == "]"), cx),
-                digit => {
-                    if let Some(panel) = digit
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|n| n.checked_sub(1))
-                        .and_then(|n| Panel::RAIL.get(n))
-                    {
-                        self.show_panel(*panel, cx);
-                    }
+        let changed = match edge {
+            input::GuestKeyEdge::Press { held } => {
+                if held && !self.input.is_held(key) {
+                    return;
                 }
+                self.input.press(key)
             }
-            // Ctrl+O needs a context and is handled in the root listener.
-            cx.notify();
-            return;
-        }
-        match key {
-            "tab" => {
-                if modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-                self.release_input();
-                return;
-            }
-            "escape" => {
-                // Cancels a drag-and-drop or divider drag without committing it.
-                if cx.stop_active_drag(window) {
-                    cx.notify();
-                }
-                cx.notify();
-                window.focus(&self.focus, cx);
-                return;
-            }
-            _ => {}
-        }
-        // A focused control owns Enter/Space; game keys apply only while the
-        // window itself has focus (Esc or a click on the screens returns it).
-        if !self.focus.is_focused(window) {
-            return;
-        }
-        // Keys handled here are `lotus_input::layout::RESERVED_KEYS`, which bindings may
-        // not use; a held repeat of one must not reach the session either.
-        match key {
-            key if lotus_input::layout::reserved_key(key).is_some() => {}
-            // A repeat can arrive after focus returns from Settings or another app.
-            // Only a fresh press may start a game binding in this window.
-            key if !event.is_held || self.input.is_held(key) => self.button(key, true),
-            _ => {}
-        }
-    }
-
-    /// A game key went down or up. Which 3DS input it means is the target session's layout.
-    fn button(&mut self, key: &str, down: bool) {
-        let changed = if down {
-            self.input.press(key)
-        } else {
-            self.input.release_key(key)
+            input::GuestKeyEdge::Release => self.input.release_key(key),
         };
         if changed {
-            self.publish_input();
+            self.publish_input_to(Some(session));
         }
     }
 
@@ -2287,55 +2232,6 @@ impl LotusWindow {
             ratio: None,
             screens: None,
         })
-    }
-
-    /// Keyboard equivalents of the drag actions in a split (lotus#68): Ctrl+Shift+H/V
-    /// left/right or top/bottom, R swap, W return the unfocused tile to the sidebar,
-    /// Left/Up and Right/Down move the divider by 5%, D equalizes it. Shifted symbols are
-    /// avoided: GPUI on Windows reports Ctrl+Shift+, as "<" without shift.
-    fn split_shortcut(&mut self, key: &str) -> bool {
-        let Layout::Split {
-            first,
-            second,
-            ratio,
-            ..
-        } = &self.workspace.layout
-        else {
-            return false;
-        };
-        let keep = match self.workspace.focused_viewport {
-            Viewport::First => first.clone(),
-            Viewport::Second => second.clone(),
-        };
-        let step = |delta: f32| Operation::SetRatio {
-            ratio: (ratio + delta).clamp(workspace::RATIO_MIN, workspace::RATIO_MAX),
-        };
-        let operation = match key.to_ascii_lowercase().as_str() {
-            "h" => Operation::SetAxis {
-                axis: Axis::Horizontal,
-            },
-            "v" => Operation::SetAxis {
-                axis: Axis::Vertical,
-            },
-            "r" => Operation::Swap,
-            "w" => {
-                self.send(Command::WorkspaceAt(
-                    Operation::Untile { keep: Some(keep) },
-                    self.workspace.revision,
-                ));
-                return true;
-            }
-            "left" | "up" => step(-0.05),
-            "right" | "down" => step(0.05),
-            "d" => Operation::SetRatio {
-                ratio: workspace::RATIO_DEFAULT,
-            },
-            _ => return false,
-        };
-        // Keyboard actions commit against the revision they were invoked at;
-        // a newer layout is never overwritten by a stale key.
-        self.send(Command::WorkspaceAt(operation, self.workspace.revision));
-        true
     }
 
     /// The sidebar as a drop target: a tile dragged here leaves the split, still running.
@@ -2981,25 +2877,6 @@ impl Render for LotusWindow {
                     cx.notify();
                 }),
             )
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.modifiers.control && event.keystroke.key == "," {
-                    view.open_settings(crate::settings_window::Target::Global, cx);
-                    return;
-                }
-                if event.keystroke.modifiers.control && event.keystroke.key == "o" {
-                    let target = view
-                        .focused_summary()
-                        .filter(|summary| summary.telemetry.state.is_active())
-                        .map(|summary| OpenTarget::existing(SessionTarget::from_summary(summary)))
-                        .unwrap_or_default();
-                    view.open_file(window, target, cx);
-                    return;
-                }
-                view.key_down(event, window, cx);
-            }))
-            .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, _| {
-                view.button(&event.keystroke.key, false)
-            }))
             .child(content)
             // Silvestris menus.md: mount once as a priority-1 deferred overlay.
             .children(menu_overlay)
@@ -4526,7 +4403,7 @@ mod tests {
                 // A pointer held on the second console must be released when
                 // that pane stops being drawn; a key held on the focused one
                 // must survive, because its worker is still shown.
-                view.button("z", true);
+                view.guest_key(&a, "z", input::GuestKeyEdge::Press { held: false });
                 assert!(view.input.is_held("z"));
                 view.touch_at(&b, Some((10, 10)));
                 assert_eq!(view.input.touch_session(), Some(b.as_str()));
@@ -4590,7 +4467,7 @@ mod tests {
         });
         cx.update(|_, cx| {
             view.update(cx, |view, _| {
-                view.button("z", false);
+                view.guest_key(&a, "z", input::GuestKeyEdge::Release);
                 assert!(!view.input.is_held("z"));
             });
         });

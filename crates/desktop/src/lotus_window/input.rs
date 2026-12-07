@@ -7,6 +7,13 @@
 
 use std::collections::BTreeSet;
 
+/// One guest-key edge from a console tile (D4).
+#[derive(Clone, Copy)]
+pub(super) enum GuestKeyEdge {
+    Press { held: bool },
+    Release,
+}
+
 #[derive(Default)]
 pub(super) struct InputState {
     /// Game keys held, in the input router's GPUI key names.

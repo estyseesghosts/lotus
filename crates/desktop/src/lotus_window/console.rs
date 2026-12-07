@@ -18,9 +18,10 @@ use std::sync::{Arc, Mutex};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, AnyElement, App, AppContext, Context, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Render,
-    SharedString, Size, StatefulInteractiveElement, Styled, Window,
+    div, px, AnyElement, App, AppContext, Context, Div, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Render, SharedString, Size, Stateful, StatefulInteractiveElement,
+    Styled, Window,
 };
 use silvestris::tiling::model::{Extent, ViewInstanceId};
 use silvestris::tiling::{TileDrag, ViewContent, ViewPresentation, ViewProvider};
@@ -217,6 +218,64 @@ pub(crate) struct PaintObservation {
     pub(crate) paints: u64,
 }
 
+/// Forward guest keys from a console tile to its owner session (D4):
+/// modified chords and reserved keys never reach the guest.
+fn guest_listeners(
+    tile: Stateful<Div>,
+    session: String,
+    parent: gpui::WeakEntity<LotusWindow>,
+    cx: &mut Context<'_, ConsoleView>,
+) -> Stateful<Div> {
+    let down_parent = parent.clone();
+    let down_session = session.clone();
+    tile.on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+        if !view.focus.is_focused(window) {
+            return;
+        }
+        let modifiers = &event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        let key = event.keystroke.key.clone();
+        let held = event.is_held;
+        match down_parent.update(cx, |view, _| {
+            view.guest_key(
+                &down_session,
+                &key,
+                super::input::GuestKeyEdge::Press { held },
+            )
+        }) {
+            Ok(()) | Err(_) => {}
+        }
+    }))
+    .on_key_up(cx.listener(move |view, event: &KeyUpEvent, window, cx| {
+        if !view.focus.is_focused(window) {
+            return;
+        }
+        let key = event.keystroke.key.clone();
+        match parent.update(cx, |view, _| {
+            view.guest_key(&session, &key, super::input::GuestKeyEdge::Release)
+        }) {
+            Ok(()) | Err(_) => {}
+        }
+    }))
+}
+
+/// Release held guest keys when the console owning `focus` loses it (D3).
+fn release_on_blur(
+    focus: &FocusHandle,
+    parent: gpui::WeakEntity<LotusWindow>,
+    window: &mut Window,
+    cx: &mut Context<'_, ConsoleView>,
+) {
+    cx.on_blur(focus, window, move |_view, _, cx| {
+        match parent.update(cx, |view, _| view.release_input()) {
+            Ok(()) | Err(_) => {}
+        }
+    })
+    .detach();
+}
+
 /// One presented session. Dropping it releases only references to the images
 /// and labels; the worker and the public session are owned elsewhere.
 pub(crate) struct ConsoleView {
@@ -243,14 +302,18 @@ impl ConsoleView {
         data: ConsoleData,
         parent: gpui::WeakEntity<LotusWindow>,
         views: Weak<RefCell<ConsoleViews>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
+        // Losing console focus releases its held guest keys (D3 step 2).
+        release_on_blur(&focus, parent.clone(), window, cx);
         Self {
             session: data.session.clone(),
             view,
             data,
             held_screens: None,
-            focus: cx.focus_handle(),
+            focus,
             touch: Arc::new(Mutex::new(None)),
             parent,
             views,
@@ -384,9 +447,7 @@ impl ConsoleView {
                 }),
             )
             .child(
-                // The paint callback is the only place the console records its
-                // actual bounds and what it drew. It never notifies, so painting
-                // cannot feed the next frame.
+                // The paint callback records bounds/draws; it never notifies, so painting cannot feed the next frame.
                 gpui::canvas(
                     move |bounds, _, _| {
                         let Some(views) = views.upgrade() else {
@@ -426,6 +487,7 @@ impl ConsoleView {
             )
             .child(header)
             .child(body);
+        let tile = guest_listeners(tile, self.session.clone(), self.parent.clone(), cx);
         let gauges = self.gauges(side, metrics, height, cx);
         match side {
             GaugeSide::LeadingColumn => div()
@@ -841,7 +903,7 @@ impl ConsoleProvider {
 }
 
 impl ViewProvider for ConsoleProvider {
-    fn content(&mut self, id: ViewInstanceId, _window: &mut Window, cx: &mut App) -> ViewContent {
+    fn content(&mut self, id: ViewInstanceId, window: &mut Window, cx: &mut App) -> ViewContent {
         if let Some(existing) = self.views.borrow().get(id) {
             let focus = existing.read(cx).focus.clone();
             return ViewContent {
@@ -864,6 +926,7 @@ impl ViewProvider for ConsoleProvider {
                 data,
                 self.parent.clone(),
                 Rc::downgrade(&self.views),
+                window,
                 cx,
             )
         });

@@ -35,7 +35,6 @@ pub(super) struct SharedCommands {
     pub(super) popup_ids: Vec<silvestris::core::command::CommandId>,
     /// Where the Actions menu last opened; Load reopens the menu there.
     pub(super) anchor: gpui::Point<gpui::Pixels>,
-    pub(super) bound: bool,
     pub(super) native_menu_state: Vec<CommandDescriptor>,
 }
 
@@ -45,9 +44,14 @@ impl SharedCommands {
         for command in GlobalCommand::ALL {
             let owner = cx.weak_entity();
             registry.update(cx, |registry, cx| {
+                let mut descriptor =
+                    CommandDescriptor::action(command.id(), command.id()).enabled(false);
+                if let Some(shortcut) = command.shortcut() {
+                    descriptor = descriptor.shortcut(shortcut);
+                }
                 registry
                     .register(
-                        CommandDescriptor::action(command.id(), command.id()).enabled(false),
+                        descriptor,
                         move |_, window, cx| {
                             let _ = owner
                                 .update(cx, |view, cx| view.invoke_global(command, window, cx));
@@ -67,7 +71,11 @@ impl SharedCommands {
                 registry
                     .register(
                         CommandDescriptor::action(command.focused_id().as_str(), label)
-                            .enabled(false),
+                            .enabled(false)
+                            .shortcut(match command {
+                                SessionCommand::Run => "space",
+                                _ => ".",
+                            }),
                         move |_, window, cx| {
                             drop(owner.update(cx, |view, cx| {
                                 if let Some(target) =
@@ -87,9 +95,7 @@ impl SharedCommands {
         // and View edits the same descriptors as the keyboard chords.
         silvestris::command::set_application_registry(registry.clone(), cx);
         silvestris::scale_commands::install(&registry, cx);
-        if let Err(error) = silvestris::scale_commands::bind_keys(COMMAND_CONTEXT, cx) {
-            tracing::warn!("scaling shortcuts not installed: {error}");
-        }
+        crate::keymap::install(&registry, cx).expect("keymap installs");
         let menu = cx.new(|cx| {
             PopupMenu::new(
                 MenuModel {
@@ -110,7 +116,6 @@ impl SharedCommands {
             session_ids: Vec::new(),
             popup_ids: Vec::new(),
             anchor: gpui::Point::default(),
-            bound: false,
             native_menu_state: Vec::new(),
         }
     }

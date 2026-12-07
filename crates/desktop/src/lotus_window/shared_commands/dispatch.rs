@@ -2,7 +2,7 @@
 //! invokes the same handler for a command; nothing here re-implements an
 //! action or rebuilds a target.
 
-use gpui::{px, ClickEvent, Context, Window};
+use gpui::{px, ClickEvent, Context, Focusable as _, Window};
 use lotus_protocol::debug::DebugCommand as D;
 use silvestris::core::command::CommandId;
 use silvestris::core::command::MenuEntry;
@@ -19,6 +19,7 @@ use crate::lotus_window::LotusWindow;
 use crate::lotus_window::KEYS;
 use crate::session_tree;
 use lotus_session::supervisor::SessionKind;
+use lotus_session::workspace::{Axis, Operation};
 use silvestris::controls::ConfirmationFocus;
 use silvestris::core::command::CommandDescriptor;
 
@@ -58,46 +59,9 @@ impl LotusWindow {
             GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands, cx),
             GlobalCommand::Gdb => self.show_panel(Panel::Gdb, cx),
             #[cfg(windows)]
-            GlobalCommand::Investigations => {
-                self.release_input();
-                if let Some(controller) = &self.controller {
-                    let host = controller.host().clone();
-                    let target = self.inspection_target().map(|target| {
-                        lotus_session::investigation::SessionReference {
-                            session: target.id,
-                            created_unix_ms: target.created_unix_ms,
-                            epoch: target.epoch,
-                        }
-                    });
-                    cx.defer(move |cx| crate::investigation_window::open(cx, host, target));
-                }
-            }
-            #[cfg(windows)]
-            GlobalCommand::RegressionHistory => {
-                self.release_input();
-                if let Some(controller) = &self.controller {
-                    let root = controller
-                        .host()
-                        .config()
-                        .storage_root
-                        .join(lotus_runner::history::HISTORY_DIRECTORY);
-                    cx.defer(move |cx| crate::regression_window::open(cx, root));
-                }
-            }
-            #[cfg(windows)]
-            GlobalCommand::RecordTest => {
-                self.release_input();
-                // The window keeps this session; later selection changes do not move it.
-                if let (Some(controller), Some(target)) =
-                    (&self.controller, self.inspection_target())
-                {
-                    let host = controller.host().clone();
-                    let runtime = controller.runtime().clone();
-                    cx.defer(move |cx| {
-                        crate::record_test_window::open(cx, host, runtime, target.id)
-                    });
-                }
-            }
+            GlobalCommand::Investigations
+            | GlobalCommand::RegressionHistory
+            | GlobalCommand::RecordTest => invoke_windows(self, command, window, cx),
             GlobalCommand::Minimize => window.minimize_window(),
             GlobalCommand::ZoomWindow => silvestris::native::zoom_window(window),
             GlobalCommand::Keyboard => {
@@ -116,6 +80,25 @@ impl LotusWindow {
             GlobalCommand::ScreensNext => self.set_focused_screens(self.focused_screens().other()),
             GlobalCommand::Zoom(zoom) => self.zoom = zoom,
             GlobalCommand::Screens(layout) => self.set_focused_screens(layout),
+            GlobalCommand::InspectorView(_)
+            | GlobalCommand::InspectorPrev
+            | GlobalCommand::InspectorNext => invoke_inspector(self, command, cx),
+            GlobalCommand::SplitColumns
+            | GlobalCommand::SplitRows
+            | GlobalCommand::SplitSwap
+            | GlobalCommand::SplitUntileUnfocused
+            | GlobalCommand::SplitShrink
+            | GlobalCommand::SplitGrow
+            | GlobalCommand::SplitEqualize => invoke_split(self, command),
+            GlobalCommand::FocusNext => {
+                window.focus_next(cx);
+                self.release_input();
+            }
+            GlobalCommand::FocusPrevious => {
+                window.focus_prev(cx);
+                self.release_input();
+            }
+            GlobalCommand::FocusConsole => focus_console(self, window, cx),
         }
         cx.notify();
     }
@@ -487,5 +470,133 @@ impl LotusWindow {
             menu.set_model(model, window, cx);
             menu.open(position, window, cx);
         });
+    }
+}
+
+/// Inspector rail/cycle commands (D3 table).
+fn invoke_inspector(
+    view: &mut LotusWindow,
+    command: GlobalCommand,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    match command {
+        GlobalCommand::InspectorView(n) => {
+            if let Some(panel) = Panel::RAIL.get(usize::from(n.wrapping_sub(1))) {
+                view.show_panel(*panel, cx);
+            }
+        }
+        GlobalCommand::InspectorPrev => view.show_panel(view.inspection_panel.cycle(false), cx),
+        GlobalCommand::InspectorNext => view.show_panel(view.inspection_panel.cycle(true), cx),
+        _ => {}
+    }
+}
+
+#[cfg(windows)]
+fn invoke_windows(
+    view: &mut LotusWindow,
+    command: GlobalCommand,
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    match command {
+        GlobalCommand::Investigations => {
+            view.release_input();
+            if let Some(controller) = &view.controller {
+                let host = controller.host().clone();
+                let target = view.inspection_target().map(|target| {
+                    lotus_session::investigation::SessionReference {
+                        session: target.id,
+                        created_unix_ms: target.created_unix_ms,
+                        epoch: target.epoch,
+                    }
+                });
+                cx.defer(move |cx| crate::investigation_window::open(cx, host, target));
+            }
+        }
+        GlobalCommand::RegressionHistory => {
+            view.release_input();
+            if let Some(controller) = &view.controller {
+                let root = controller
+                    .host()
+                    .config()
+                    .storage_root
+                    .join(lotus_runner::history::HISTORY_DIRECTORY);
+                cx.defer(move |cx| crate::regression_window::open(cx, root));
+            }
+        }
+        GlobalCommand::RecordTest => {
+            view.release_input();
+            // The window keeps this session; later selection changes do not move it.
+            if let (Some(controller), Some(target)) = (&view.controller, view.inspection_target()) {
+                let host = controller.host().clone();
+                let runtime = controller.runtime().clone();
+                cx.defer(move |cx| crate::record_test_window::open(cx, host, runtime, target.id));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Split keyboard operations (D3): commit against the invoked revision so
+/// a newer layout is never overwritten by a stale key.
+fn invoke_split(view: &mut LotusWindow, command: GlobalCommand) {
+    let lotus_session::workspace::Layout::Split {
+        first,
+        second,
+        ratio,
+        ..
+    } = &view.workspace.layout
+    else {
+        return;
+    };
+    let (first, second, ratio) = (first.clone(), second.clone(), *ratio);
+    let clamped = |value: f32| {
+        value.clamp(
+            lotus_session::workspace::RATIO_MIN,
+            lotus_session::workspace::RATIO_MAX,
+        )
+    };
+    let operation = match command {
+        GlobalCommand::SplitColumns => Operation::SetAxis {
+            axis: Axis::Horizontal,
+        },
+        GlobalCommand::SplitRows => Operation::SetAxis {
+            axis: Axis::Vertical,
+        },
+        GlobalCommand::SplitSwap => Operation::Swap,
+        GlobalCommand::SplitUntileUnfocused => Operation::Untile {
+            keep: Some(match view.workspace.focused_viewport {
+                lotus_session::workspace::Viewport::First => first,
+                lotus_session::workspace::Viewport::Second => second,
+            }),
+        },
+        GlobalCommand::SplitShrink => Operation::SetRatio {
+            ratio: clamped(ratio - 0.05),
+        },
+        GlobalCommand::SplitGrow => Operation::SetRatio {
+            ratio: clamped(ratio + 0.05),
+        },
+        GlobalCommand::SplitEqualize => Operation::SetRatio {
+            ratio: lotus_session::workspace::RATIO_DEFAULT,
+        },
+        _ => return,
+    };
+    view.send(Command::WorkspaceAt(operation, view.workspace.revision));
+}
+
+/// Cancel any active drag, then focus the focused console's tile (D3).
+/// Bound only in the console context: with a transient menu focused the
+/// binding is inactive, so the menu's own Escape handling wins.
+fn focus_console(view: &mut LotusWindow, window: &mut Window, cx: &mut Context<'_, LotusWindow>) {
+    if cx.stop_active_drag(window) {
+        cx.notify();
+    }
+    let Some(id) = view.targeting().focused else {
+        return;
+    };
+    let view_id = view.workspace_bridge.ids_mut().view(&id);
+    if let Some(console) = view.consoles.borrow().get(view_id) {
+        let handle = console.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
     }
 }

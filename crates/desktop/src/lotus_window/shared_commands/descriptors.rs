@@ -6,9 +6,44 @@ use silvestris::core::command::CommandDescriptor;
 use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
 
+use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::LotusWindow;
 use crate::lotus_window::{ScreenLayout, Zoom};
+
+/// Inspector rail/cycle descriptors share one checked-state rule.
+fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow) -> CommandDescriptor {
+    match command {
+        GlobalCommand::InspectorView(n) => {
+            let panel = Panel::RAIL
+                .get(usize::from(n.wrapping_sub(1)))
+                .copied()
+                .unwrap_or(Panel::Cpu);
+            CommandDescriptor::radio(
+                command.id(),
+                panel.label(),
+                "inspector-view",
+                view.inspection_panel == panel,
+            )
+        }
+        GlobalCommand::InspectorPrev => {
+            CommandDescriptor::action(command.id(), view.inspection_panel.cycle(false).label())
+        }
+        GlobalCommand::InspectorNext => {
+            CommandDescriptor::action(command.id(), view.inspection_panel.cycle(true).label())
+        }
+        _ => CommandDescriptor::action(command.id(), command.id()),
+    }
+}
+
+/// Split-operation descriptors share one enabled rule (D3 table).
+fn split_descriptor(
+    command: GlobalCommand,
+    view: &LotusWindow,
+    label: &'static str,
+) -> CommandDescriptor {
+    CommandDescriptor::action(command.id(), label).enabled(view.split() && view.control)
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::lotus_window) enum GlobalCommand {
@@ -33,9 +68,22 @@ pub(in crate::lotus_window) enum GlobalCommand {
     ScreensNext,
     Zoom(Zoom),
     Screens(ScreenLayout),
+    InspectorView(u8),
+    InspectorPrev,
+    InspectorNext,
+    SplitColumns,
+    SplitRows,
+    SplitSwap,
+    SplitUntileUnfocused,
+    SplitShrink,
+    SplitGrow,
+    SplitEqualize,
+    FocusNext,
+    FocusPrevious,
+    FocusConsole,
 }
 impl GlobalCommand {
-    pub(in crate::lotus_window) const ALL: [Self; 18 + 3 * cfg!(windows) as usize] = [
+    pub(in crate::lotus_window) const ALL: [Self; 37 + 3 * cfg!(windows) as usize] = [
         Self::Sidebar,
         Self::Inspector,
         Self::Settings,
@@ -60,14 +108,33 @@ impl GlobalCommand {
         Self::Zoom(Zoom::Double),
         Self::Screens(ScreenLayout::Stacked),
         Self::Screens(ScreenLayout::SideBySide),
+        Self::InspectorView(1),
+        Self::InspectorView(2),
+        Self::InspectorView(3),
+        Self::InspectorView(4),
+        Self::InspectorView(5),
+        Self::InspectorView(6),
+        Self::InspectorView(7),
+        Self::InspectorPrev,
+        Self::InspectorNext,
+        Self::SplitColumns,
+        Self::SplitRows,
+        Self::SplitSwap,
+        Self::SplitUntileUnfocused,
+        Self::SplitShrink,
+        Self::SplitGrow,
+        Self::SplitEqualize,
+        Self::FocusNext,
+        Self::FocusPrevious,
+        Self::FocusConsole,
     ];
     pub fn id(self) -> &'static str {
         match self {
             Self::Sidebar => "view.sidebar",
             Self::Inspector => "view.inspector",
-            Self::Settings => "app.settings",
-            Self::Quit => "app.quit",
-            Self::Open => "file.open",
+            Self::Settings => silvestris::standard_menus::ids::PREFERENCES,
+            Self::Quit => silvestris::standard_menus::ids::QUIT,
+            Self::Open => silvestris::standard_menus::ids::OPEN,
             Self::OpenTrace => "debug.trace.open",
             Self::DebuggerCommands => "debug.commands",
             Self::Gdb => "debug.gdb",
@@ -77,8 +144,8 @@ impl GlobalCommand {
             Self::RegressionHistory => "debug.regressions",
             #[cfg(windows)]
             Self::RecordTest => "debug.record-test",
-            Self::Minimize => "window.minimize",
-            Self::ZoomWindow => "window.zoom",
+            Self::Minimize => silvestris::standard_menus::ids::MINIMIZE,
+            Self::ZoomWindow => silvestris::standard_menus::ids::ZOOM,
             Self::Keyboard => "help.keyboard",
             Self::ZoomNext => "view.zoom.next",
             Self::ScreensNext => "view.screens.next",
@@ -87,7 +154,60 @@ impl GlobalCommand {
             Self::Zoom(Zoom::Double) => "view.zoom.double",
             Self::Screens(ScreenLayout::Stacked) => "view.screens.stacked",
             Self::Screens(ScreenLayout::SideBySide) => "view.screens.side-by-side",
+            Self::InspectorView(1) => "inspector.view.1",
+            Self::InspectorView(2) => "inspector.view.2",
+            Self::InspectorView(3) => "inspector.view.3",
+            Self::InspectorView(4) => "inspector.view.4",
+            Self::InspectorView(5) => "inspector.view.5",
+            Self::InspectorView(6) => "inspector.view.6",
+            Self::InspectorView(7) => "inspector.view.7",
+            Self::InspectorView(_) => "inspector.view.1",
+            Self::InspectorPrev => "inspector.view.previous",
+            Self::InspectorNext => "inspector.view.next",
+            Self::SplitColumns => "workspace.split.columns",
+            Self::SplitRows => "workspace.split.rows",
+            Self::SplitSwap => "workspace.split.swap",
+            Self::SplitUntileUnfocused => "workspace.split.untile_unfocused",
+            Self::SplitShrink => "workspace.split.shrink",
+            Self::SplitGrow => "workspace.split.grow",
+            Self::SplitEqualize => "workspace.split.equalize",
+            Self::FocusNext => "focus.next",
+            Self::FocusPrevious => "focus.previous",
+            Self::FocusConsole => "workspace.focus_console",
         }
+    }
+    /// The startup chord for this command, if any (R3/R4 in keymap-spec.md).
+    pub(in crate::lotus_window) fn shortcut(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Sidebar => "secondary-b",
+            Self::Inspector => "secondary-i",
+            Self::Settings => "secondary-,",
+            Self::Open => "secondary-o",
+            #[cfg(windows)]
+            Self::Investigations => "secondary-shift-i",
+            #[cfg(windows)]
+            Self::RegressionHistory => "secondary-shift-r",
+            Self::InspectorView(1) => "ctrl-1",
+            Self::InspectorView(2) => "ctrl-2",
+            Self::InspectorView(3) => "ctrl-3",
+            Self::InspectorView(4) => "ctrl-4",
+            Self::InspectorView(5) => "ctrl-5",
+            Self::InspectorView(6) => "ctrl-6",
+            Self::InspectorView(7) => "ctrl-7",
+            Self::InspectorPrev => "ctrl-[",
+            Self::InspectorNext => "ctrl-]",
+            Self::SplitColumns => "ctrl-shift-h",
+            Self::SplitRows => "ctrl-shift-v",
+            Self::SplitSwap => "ctrl-shift-r",
+            Self::SplitUntileUnfocused => "ctrl-shift-w",
+            Self::SplitShrink => "ctrl-shift-left",
+            Self::SplitGrow => "ctrl-shift-right",
+            Self::SplitEqualize => "ctrl-shift-d",
+            Self::FocusNext => "tab",
+            Self::FocusPrevious => "shift-tab",
+            Self::FocusConsole => "escape",
+            _ => return None,
+        })
     }
     pub(in crate::lotus_window) fn descriptor(
         self,
@@ -100,21 +220,16 @@ impl GlobalCommand {
                 self.id(),
                 "Sidebar",
                 view.preferences.read(cx).values().sessions_open,
-            )
-            .shortcut("secondary-b"),
+            ),
             Self::Inspector => CommandDescriptor::toggle(
                 self.id(),
                 "Inspector",
                 view.preferences.read(cx).values().inspector_open,
-            )
-            .shortcut("secondary-i"),
-            Self::Settings => CommandDescriptor::action(self.id(), "Settings")
-                .needs_input()
-                .shortcut("secondary-,"),
+            ),
+            Self::Settings => CommandDescriptor::action(self.id(), "Settings").needs_input(),
             Self::Quit => CommandDescriptor::action(self.id(), "Quit Lotus"),
             Self::Open => CommandDescriptor::action(self.id(), "Open")
                 .needs_input()
-                .shortcut("secondary-o")
                 .enabled(started && view.control),
             Self::OpenTrace => CommandDescriptor::action(self.id(), "Open JSONL Trace")
                 .needs_input()
@@ -125,12 +240,10 @@ impl GlobalCommand {
             #[cfg(windows)]
             Self::Investigations => CommandDescriptor::action(self.id(), "Investigations")
                 .needs_input()
-                .shortcut("secondary-shift-i")
                 .enabled(started),
             #[cfg(windows)]
             Self::RegressionHistory => CommandDescriptor::action(self.id(), "Regression History")
                 .needs_input()
-                .shortcut("secondary-shift-r")
                 .enabled(started),
             #[cfg(windows)]
             Self::RecordTest => CommandDescriptor::action(self.id(), "Record Test")
@@ -154,10 +267,26 @@ impl GlobalCommand {
                 "screens",
                 view.focused_screens() == layout,
             ),
+            Self::InspectorView(_) | Self::InspectorPrev | Self::InspectorNext => {
+                inspector_descriptor(self, view)
+            }
+            Self::SplitColumns => split_descriptor(self, view, "Columns"),
+            Self::SplitRows => split_descriptor(self, view, "Rows"),
+            Self::SplitSwap => split_descriptor(self, view, "Swap Tiles"),
+            Self::SplitUntileUnfocused => split_descriptor(self, view, "Untile Unfocused"),
+            Self::SplitShrink => split_descriptor(self, view, "Shrink Split"),
+            Self::SplitGrow => split_descriptor(self, view, "Grow Split"),
+            Self::SplitEqualize => split_descriptor(self, view, "Equalize Split"),
+            Self::FocusNext => CommandDescriptor::action(self.id(), "Next Control"),
+            Self::FocusPrevious => CommandDescriptor::action(self.id(), "Previous Control"),
+            Self::FocusConsole => CommandDescriptor::action(self.id(), "Focus Console"),
         };
         // A window whose controller failed to start has no host behind any
         // command; view/window-cosmetic commands disable with the rest.
         let mut descriptor = descriptor;
+        if let Some(shortcut) = self.shortcut() {
+            descriptor = descriptor.shortcut(shortcut);
+        }
         descriptor.enabled = descriptor.enabled && started;
         descriptor
     }

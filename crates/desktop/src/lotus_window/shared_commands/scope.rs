@@ -175,11 +175,6 @@ impl LotusWindow {
                     .expect("registered focused session UI command")
             });
         }
-        if !self.shared_commands.bound {
-            self.shared_commands.bound = true;
-            // Installed once from the registry snapshot (keymap R7).
-            crate::keymap::install(&registry, cx).expect("keymap installs");
-        }
         if cfg!(target_os = "macos") {
             let descriptors = registry.read(cx).descriptors();
             let state: Vec<_> = descriptors

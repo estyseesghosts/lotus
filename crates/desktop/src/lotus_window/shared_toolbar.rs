@@ -492,7 +492,7 @@ mod tests {
     ) -> LotusWindow {
         use lotus_session::supervisor::{SessionInfo, SessionKind};
         use lotus_session::telemetry::Telemetry;
-        let (mut view, detached) = preview::test_preview_detached(window, cx);
+        let (mut view, detached) = test_preview_detached(window, cx);
         *slot.lock().expect("detached slot") = Some(detached);
         let summary = SessionSummary {
             info: SessionInfo {
@@ -509,7 +509,7 @@ mod tests {
         let mut workspace = workspace::Workspace::default();
         workspace
             .apply(
-                &workspace::Operation::Single {
+                &Operation::Single {
                     session: "fixture".into(),
                 },
                 None,
@@ -522,11 +522,7 @@ mod tests {
 
     /// Detached dispatch only sends the workspace op; ack it back through
     /// the same watch publish the real controller uses.
-    fn ack_screens(
-        view: &gpui::Entity<LotusWindow>,
-        slot: &DetachedSlot,
-        cx: &mut VisualTestContext,
-    ) {
+    fn ack_screens(view: &Entity<LotusWindow>, slot: &DetachedSlot, cx: &mut VisualTestContext) {
         use crate::desktop_controller::Update;
         use lotus_session::workspace::{Layout, ScreenLayout};
         let (sessions, workspace) = cx.update(|_, cx| {
@@ -735,7 +731,7 @@ mod tests {
     /// The checked state of a toggle through the same registry the toolbar
     /// and its overflow menu dispatch.
     fn toggle_checked(
-        view: &gpui::Entity<LotusWindow>,
+        view: &Entity<LotusWindow>,
         cx: &mut VisualTestContext,
         command: GlobalCommand,
     ) -> bool {
@@ -795,7 +791,9 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(test_preview);
         cx.simulate_resize(size(px(1280.), px(880.)));
+        cx.update(|_, cx| seed_one_session(&view, cx));
         draw(cx);
+        cx.update(|window, cx| focus_console(&view, window, cx, "a"));
         let press = |cx: &mut VisualTestContext| {
             cx.simulate_event(gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke::parse("z").expect("z keystroke"),
@@ -805,7 +803,7 @@ mod tests {
             draw(cx);
         };
 
-        // With the window's own focus handle, a game key reaches guest input.
+        // With a console focused, a game key reaches guest input (D4).
         press(cx);
         cx.update(|_, cx| assert!(view.read(cx).input.is_held("z")));
         cx.simulate_event(gpui::KeyUpEvent {
