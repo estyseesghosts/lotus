@@ -5607,20 +5607,22 @@ fn same_outcome(
     }
 }
 
-/// Session controls and Result-panel commands against `lotus_debug` and the MCP session
-/// tools (#154). The desktop drives card `desk` and MCP drives card `agent`. Both boot the
-/// owned fixture with deterministic async operations, so equal operations give equal
-/// guest state; a worker without `state_hash` must refuse it the same way in both clients.
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
-fn session_controls_and_reads_match_mcp() {
-    use lotus_mcp::tool_arguments::{
-        AdvanceArgs, ControlArgs, ControlOperation, CreateArgs, KindArg, LoadArgs, SessionArgs,
-    };
-    use lotus_protocol::debug::{Predicate, SettingValue};
-    use lotus_session::SessionState;
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
+/// Session-controls fixture (G3): desktop card `desk` session A and MCP
+/// card `agent` session B created but not yet loaded.
+struct SessionControlsFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    a: String,
+    b: String,
+}
+
+fn open_session_controls() -> SessionControlsFixture {
+    use lotus_mcp::tool_arguments::{CreateArgs, KindArg};
+    use lotus_protocol::debug::SettingValue;
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
     let root = std::env::temp_dir().join(format!("lotus-session-{}", SessionUuid::generate()));
     let mut config = HostConfig::new(worker, &root);
     config.allow_control = true;
@@ -5630,108 +5632,228 @@ fn session_controls_and_reads_match_mcp() {
         "deterministic_async_operations".into(),
         SettingValue::Boolean(true),
     );
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
     // Sessions created through MCP spawn their supervision on this runtime; worker threads
     // keep those tasks running between calls, as the window's MCP runtime does.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let mcp = controller.mcp_server();
-    let send = |command| controller.commands.send(command).unwrap();
-    let call = |result: CallToolResult| {
-        let text = result.content[0].as_text().unwrap().text.clone();
-        if result.is_error == Some(true) {
-            Err(text)
-        } else {
-            Ok(serde_json::from_str::<Value>(&text).unwrap())
-        }
-    };
-    let debug = |session: &str, command| {
-        call(runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
-            session: session.into(),
-            command,
-        }))))
-    };
-    let control = |session: &str, operation| {
-        call(runtime.block_on(mcp.lotus_control(Parameters(ControlArgs {
-            session: session.into(),
-            operation,
-        }))))
-        .unwrap()
-    };
-    let target = |id: &str| {
-        let update = controller.latest.lock().unwrap();
-        let summary = update.sessions.iter().find(|s| s.info.id == id).unwrap();
-        SessionTarget {
-            id: summary.info.id.clone(),
-            created_unix_ms: summary.info.created_unix_ms,
-            epoch: summary.telemetry.epoch,
-        }
-    };
-    let desktop =
-        |id: &str, panel, command| desktop_command(&controller, &target(id), panel, command);
-    let telemetry = |id: &str, check: &dyn Fn(SessionState, bool, u64) -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            {
-                let update = controller.latest.lock().unwrap();
-                let s = update.sessions.iter().find(|s| s.info.id == id);
-                let seen = s.map(|s| {
-                    let t = &s.telemetry;
-                    (t.state, t.playing, t.frames, t.epoch)
-                });
-                if seen.is_some_and(|(state, playing, frames, _)| check(state, playing, frames)) {
-                    return;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "{id}: {seen:?} · {}",
-                    update.error
-                );
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    let paused_at = |id: &str, frames: u64| {
-        telemetry(id, &|state, playing, at| {
-            state == SessionState::Paused && !playing && at == frames
-        })
-    };
-
     // Create: the desktop's card and an MCP card, then the listings both clients read.
-    send(Command::Create {
-        kind: SessionKind::Primary {
-            card: "desk".into(),
-        },
-        asset: None,
-    });
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Primary {
+                card: "desk".into(),
+            },
+            asset: None,
+        })
+        .expect("create desk primary");
     wait(&controller, |update| update.sessions.len() == 1);
-    let a = controller.latest.lock().unwrap().sessions[0]
+    let a = controller.latest.lock().expect("snapshot").sessions[0]
         .info
         .id
         .clone();
-    let b = call(
-        runtime.block_on(mcp.lotus_create_session(Parameters(CreateArgs {
+    let b = call_result(
+        &runtime.block_on(mcp.lotus_create_session(Parameters(CreateArgs {
             kind: KindArg::Primary,
             card: Some("agent".into()),
             asset: None,
         }))),
     )
-    .unwrap()["session"]
+    .expect("create agent session")["session"]
         .as_str()
-        .unwrap()
+        .expect("agent session id")
         .to_owned();
     wait(&controller, |update| {
         update.sessions.iter().any(|s| s.info.id == b) && update.cards.len() == 2
     });
+    SessionControlsFixture {
+        root,
+        controller,
+        runtime,
+        mcp,
+        a,
+        b,
+    }
+}
+
+fn close_session_controls(fx: SessionControlsFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove session-controls root");
+}
+
+fn session_debug(fx: &SessionControlsFixture, session: &str, command: D) -> Result<Value, String> {
+    call_result(
+        &fx.runtime
+            .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
+                session: session.into(),
+                command,
+            }))),
+    )
+}
+
+fn session_control(
+    fx: &SessionControlsFixture,
+    session: &str,
+    operation: lotus_mcp::tool_arguments::ControlOperation,
+) -> Value {
+    call_result(&fx.runtime.block_on(fx.mcp.lotus_control(Parameters(
+        lotus_mcp::tool_arguments::ControlArgs {
+            session: session.into(),
+            operation,
+        },
+    ))))
+    .expect("mcp control")
+}
+
+fn target_of(fx: &SessionControlsFixture, id: &str) -> SessionTarget {
+    let update = fx.controller.latest.lock().expect("snapshot");
+    let summary = update
+        .sessions
+        .iter()
+        .find(|s| s.info.id == id)
+        .expect("session summary");
+    SessionTarget {
+        id: summary.info.id.clone(),
+        created_unix_ms: summary.info.created_unix_ms,
+        epoch: summary.telemetry.epoch,
+    }
+}
+
+fn desktop_result(fx: &SessionControlsFixture, id: &str, panel: Panel, command: D) -> DebugStatus {
+    desktop_command(&fx.controller, &target_of(fx, id), panel, command)
+}
+
+fn wait_telemetry(
+    fx: &SessionControlsFixture,
+    id: &str,
+    check: &dyn Fn(lotus_session::SessionState, bool, u64) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        {
+            let update = fx.controller.latest.lock().expect("snapshot");
+            let s = update.sessions.iter().find(|s| s.info.id == id);
+            let seen = s.map(|s| {
+                let t = &s.telemetry;
+                (t.state, t.playing, t.frames, t.epoch)
+            });
+            if seen.is_some_and(|(state, playing, frames, _)| check(state, playing, frames)) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{id}: {seen:?} · {}",
+                update.error
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_paused_at(fx: &SessionControlsFixture, id: &str, frames: u64) {
+    wait_telemetry(fx, id, &|state, playing, at| {
+        state == lotus_session::SessionState::Paused && !playing && at == frames
+    })
+}
+
+fn send_command(fx: &SessionControlsFixture, command: Command) {
+    fx.controller.commands.send(command).expect("command");
+}
+
+/// Load the fixture into both sessions and reset each to the boot state,
+/// paused at frame 0 (desktop Load/Reset for A, MCP load/reset for B).
+fn load_both_paused(fx: &SessionControlsFixture) {
+    use lotus_mcp::tool_arguments::LoadArgs;
+    send_command(
+        fx,
+        Command::Load {
+            target: target_of(fx, &fx.a.clone()),
+            asset: "fixture".into(),
+        },
+    );
+    wait_telemetry(fx, &fx.a.clone(), &|_, playing, _| playing);
+    let loaded = target_of(fx, &fx.a.clone()).epoch;
+    send_command(fx, Command::Reset(fx.a.clone()));
+    wait(&fx.controller, |update| {
+        update
+            .sessions
+            .iter()
+            .any(|s| s.info.id == fx.a && s.telemetry.epoch > loaded)
+    });
+    wait_paused_at(fx, &fx.a.clone(), 0);
+    let info = call_result(&fx.runtime.block_on(fx.mcp.lotus_load(Parameters(LoadArgs {
+        session: fx.b.clone(),
+        asset: "fixture".into(),
+    }))))
+    .expect("load agent fixture");
+    assert_eq!(
+        info["asset"], "fixture",
+        "MCP load reports the fixture asset"
+    );
+    assert_eq!(
+        session_debug(fx, &fx.b.clone(), D::Reset).expect("reset via mcp")["frames"],
+        0,
+        "MCP reset returns to frame 0"
+    );
+    wait_paused_at(fx, &fx.b.clone(), 0);
+}
+
+/// Advance A three steps and B run_until(2)+Advance(1), paused at frame 3.
+fn advance_both_to_three(fx: &SessionControlsFixture) {
+    for _ in 0..3 {
+        send_command(fx, Command::Step(fx.a.clone()));
+    }
+    wait_paused_at(fx, &fx.a.clone(), 3);
+    let advanced = call_result(&fx.runtime.block_on(fx.mcp.lotus_run_until(Parameters(
+        lotus_mcp::tool_arguments::AdvanceArgs {
+            session: fx.b.clone(),
+            frames: 2,
+        },
+    ))))
+    .expect("run_until agent");
+    assert_eq!(advanced["frames"], 2, "run_until advanced two frames");
+    assert_eq!(
+        session_debug(fx, &fx.b.clone(), D::Advance { frames: 1 }).expect("advance agent")
+            ["frames"],
+        3,
+        "advance reached frame 3"
+    );
+    wait_paused_at(fx, &fx.b.clone(), 3);
+}
+
+fn state_hash() -> D {
+    D::StateHash {
+        chunk_kib: 256,
+        sections: false,
+        dump: None,
+    }
+}
+
+/// Session controls and Result-panel commands against `lotus_debug` and the MCP session
+/// tools (#154). The desktop drives card `desk` and MCP drives card `agent`. Both boot the
+/// owned fixture with deterministic async operations, so equal operations give equal
+/// guest state; a worker without `state_hash` must refuse it the same way in both clients.
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn listings_match_across_clients_after_create() {
+    let fx = open_session_controls();
     {
         // Read MCP first: windowed lotus_status locks the same published state.
-        let cards = call(runtime.block_on(mcp.lotus_list_cards())).unwrap();
-        let sessions = call(runtime.block_on(mcp.lotus_list_sessions())).unwrap();
-        let status: Value = serde_json::from_str(&runtime.block_on(mcp.lotus_status())).unwrap();
-        let update = controller.latest.lock().unwrap();
+        let cards =
+            call_result(&fx.runtime.block_on(fx.mcp.lotus_list_cards())).expect("list cards");
+        let sessions =
+            call_result(&fx.runtime.block_on(fx.mcp.lotus_list_sessions())).expect("list sessions");
+        let status: Value =
+            serde_json::from_str(&fx.runtime.block_on(fx.mcp.lotus_status())).expect("status json");
+        let update = fx.controller.latest.lock().expect("snapshot");
         let ids = update
             .sessions
             .iter()
@@ -5740,84 +5862,90 @@ fn session_controls_and_reads_match_mcp() {
         let listed = |value: &Value| {
             value
                 .as_array()
-                .unwrap()
+                .expect("listed array")
                 .iter()
-                .map(|s| s["id"].as_str().unwrap().to_owned())
+                .map(|s| s["id"].as_str().expect("listed id").to_owned())
                 .collect::<std::collections::BTreeSet<_>>()
         };
         let mut desktop_cards = update.cards.to_vec();
         desktop_cards.sort();
-        assert_eq!(cards["cards"], serde_json::json!(desktop_cards));
-        assert_eq!(cards["mounted"]["desk"], a.as_str());
-        assert_eq!(cards["mounted"]["agent"], b.as_str());
-        assert_eq!(listed(&sessions), ids);
-        assert_eq!(status["control"], update.control);
-        assert_eq!(status["max_sessions"], update.max_sessions);
-        assert_eq!(listed(&status["sessions"]), ids);
+        assert_eq!(
+            cards["cards"],
+            serde_json::json!(desktop_cards),
+            "cards match"
+        );
+        assert_eq!(
+            cards["mounted"]["desk"],
+            fx.a.as_str(),
+            "desk mounted session"
+        );
+        assert_eq!(
+            cards["mounted"]["agent"],
+            fx.b.as_str(),
+            "agent mounted session"
+        );
+        assert_eq!(listed(&sessions), ids, "listed sessions match");
+        assert_eq!(status["control"], update.control, "control flag matches");
+        assert_eq!(
+            status["max_sessions"], update.max_sessions,
+            "max sessions matches"
+        );
+        assert_eq!(listed(&status["sessions"]), ids, "status sessions match");
     }
+    close_session_controls(fx);
+}
 
-    // Load, then reset to the boot state: the desktop's Load runs, MCP's stays paused.
-    send(Command::Load {
-        target: target(&a),
-        asset: "fixture".into(),
-    });
-    telemetry(&a, &|_, playing, _| playing);
-    let loaded = target(&a).epoch;
-    send(Command::Reset(a.clone()));
-    wait(&controller, |update| {
-        update
-            .sessions
-            .iter()
-            .any(|s| s.info.id == a && s.telemetry.epoch > loaded)
-    });
-    paused_at(&a, 0);
-    let info = call(runtime.block_on(mcp.lotus_load(Parameters(LoadArgs {
-        session: b.clone(),
-        asset: "fixture".into(),
-    }))))
-    .unwrap();
-    assert_eq!(info["asset"], "fixture");
-    assert_eq!(debug(&b, D::Reset).unwrap()["frames"], 0);
-    paused_at(&b, 0);
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn load_and_reset_leave_both_paused_at_zero() {
+    let fx = open_session_controls();
+    load_both_paused(&fx);
+    close_session_controls(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn advance_three_frames_each_way_and_state_hash_matches() {
+    use lotus_mcp::tool_arguments::SessionArgs;
+    let fx = open_session_controls();
+    load_both_paused(&fx);
     // Advance three frames each way; equal operations give equal state.
-    for _ in 0..3 {
-        send(Command::Step(a.clone()));
-    }
-    paused_at(&a, 3);
-    let advanced = call(
-        runtime.block_on(mcp.lotus_run_until(Parameters(AdvanceArgs {
-            session: b.clone(),
-            frames: 2,
-        }))),
-    )
-    .unwrap();
-    assert_eq!(advanced["frames"], 2);
-    assert_eq!(debug(&b, D::Advance { frames: 1 }).unwrap()["frames"], 3);
-    paused_at(&b, 3);
-    let hash = D::StateHash {
-        chunk_kib: 256,
-        sections: false,
-        dump: None,
-    };
+    advance_both_to_three(&fx);
+    let hash = state_hash();
     let hashed = same_outcome(
-        desktop(&a, Panel::Result, hash.clone()),
-        debug(&b, hash.clone()),
+        desktop_result(&fx, &fx.a.clone(), Panel::Result, hash.clone()),
+        session_debug(&fx, &fx.b.clone(), hash.clone()),
         SESSION_VOLATILE,
     );
-    let session_status = call(
-        runtime.block_on(mcp.lotus_session_status(Parameters(SessionArgs { session: b.clone() }))),
-    )
-    .unwrap();
-    assert_eq!(session_status["status"]["frames"], 3);
-    assert_eq!(session_status["session"]["telemetry"]["frames"], 3);
+    let session_status = call_result(&fx.runtime.block_on(fx.mcp.lotus_session_status(
+        Parameters(SessionArgs {
+            session: fx.b.clone(),
+        }),
+    )))
+    .expect("agent session status");
+    assert_eq!(session_status["status"]["frames"], 3, "status frames at 3");
+    assert_eq!(
+        session_status["session"]["telemetry"]["frames"], 3,
+        "session telemetry frames at 3"
+    );
     let deterministic = session_status["status"]["features"]
         .as_array()
-        .unwrap()
+        .expect("features array")
         .iter()
         .any(|feature| feature == "state_hash");
-    assert_eq!(hashed.is_some(), deterministic);
+    assert_eq!(
+        hashed.is_some(),
+        deterministic,
+        "state_hash available iff the worker features it"
+    );
+    close_session_controls(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn reads_of_paused_session_match_across_clients() {
+    let fx = open_session_controls();
+    load_both_paused(&fx);
     // Reads of one paused session through both clients.
     for command in [
         D::Status,
@@ -5841,15 +5969,24 @@ fn session_controls_and_reads_match_mcp() {
             limit: 20,
         },
         D::CaptureScaled { scale: 1 },
-        hash.clone(),
+        state_hash(),
     ] {
         same_outcome(
-            desktop(&a, Panel::Result, command.clone()),
-            debug(&a, command),
+            desktop_result(&fx, &fx.a.clone(), Panel::Result, command.clone()),
+            session_debug(&fx, &fx.a.clone(), command),
             READ_VOLATILE,
         );
     }
+    close_session_controls(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn run_until_and_fork_match_across_clients() {
+    use lotus_protocol::debug::Predicate;
+    let fx = open_session_controls();
+    load_both_paused(&fx);
+    advance_both_to_three(&fx);
     // run_until to frame 5 on both, then fork each and compare the forks.
     let until = D::RunUntil {
         predicate: Predicate::Frame { frame: 5 },
@@ -5857,48 +5994,65 @@ fn session_controls_and_reads_match_mcp() {
         timeout_ms: 20_000,
     };
     let ran = same_outcome(
-        desktop(&a, Panel::Result, until.clone()),
-        debug(&b, until),
+        desktop_result(&fx, &fx.a.clone(), Panel::Result, until.clone()),
+        session_debug(&fx, &fx.b.clone(), until),
         SESSION_VOLATILE,
     );
     // A worker that refuses run_until refuses it identically in both clients (checked
     // above) and both sessions stay at frame 3.
     let frames = if ran.is_some() { 5 } else { 3 };
-    paused_at(&a, frames);
-    paused_at(&b, frames);
+    wait_paused_at(&fx, &fx.a.clone(), frames);
+    wait_paused_at(&fx, &fx.b.clone(), frames);
     let fork = D::Fork {
         count: 1,
         overrides: Default::default(),
     };
     let forked = same_outcome(
-        desktop(&a, Panel::Result, fork.clone()),
-        debug(&b, fork),
+        desktop_result(&fx, &fx.a.clone(), Panel::Result, fork.clone()),
+        session_debug(&fx, &fx.b.clone(), fork),
         SESSION_VOLATILE,
     );
     if let Some(agent) = forked {
-        let agent_fork = agent["forks"][0]["id"].as_str().unwrap().to_owned();
-        wait(&controller, |update| update.sessions.len() == 4);
-        let desk_fork = controller
+        let agent_fork = agent["forks"][0]["id"]
+            .as_str()
+            .expect("agent fork id")
+            .to_owned();
+        wait(&fx.controller, |update| update.sessions.len() == 4);
+        let desk_fork = fx
+            .controller
             .latest
             .lock()
-            .unwrap()
+            .expect("snapshot")
             .sessions
             .iter()
-            .find(|s| s.info.id != a && s.info.id != b && s.info.id != agent_fork)
-            .unwrap()
+            .find(|s| s.info.id != fx.a && s.info.id != fx.b && s.info.id != agent_fork)
+            .expect("desk fork session")
             .info
             .id
             .clone();
         same_outcome(
-            desktop(&desk_fork, Panel::Result, hash.clone()),
-            debug(&agent_fork, hash.clone()),
+            desktop_result(&fx, &desk_fork, Panel::Result, state_hash()),
+            session_debug(&fx, &agent_fork, state_hash()),
             SESSION_VOLATILE,
         );
-        send(Command::Stop(desk_fork.clone()));
-        assert_eq!(debug(&agent_fork, D::Stop).unwrap()["state"], "stopped");
-        wait(&controller, |update| update.sessions.len() == 2);
+        send_command(&fx, Command::Stop(desk_fork.clone()));
+        assert_eq!(
+            session_debug(&fx, &agent_fork, D::Stop).expect("stop agent fork")["state"],
+            "stopped",
+            "agent fork stop state"
+        );
+        wait(&fx.controller, |update| update.sessions.len() == 2);
     }
+    close_session_controls(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn settings_set_and_readback_match_across_clients() {
+    use lotus_protocol::debug::SettingValue;
+    let fx = open_session_controls();
+    load_both_paused(&fx);
+    advance_both_to_three(&fx);
     // A refused and an accepted live setting, then the value each client reads back.
     for value in [9999, 150] {
         let set = D::SettingsSet {
@@ -5906,8 +6060,8 @@ fn session_controls_and_reads_match_mcp() {
             value: SettingValue::Integer(value),
         };
         same_outcome(
-            desktop(&a, Panel::Settings, set.clone()),
-            debug(&b, set),
+            desktop_result(&fx, &fx.a.clone(), Panel::Settings, set.clone()),
+            session_debug(&fx, &fx.b.clone(), set),
             SESSION_VOLATILE,
         );
     }
@@ -5915,14 +6069,22 @@ fn session_controls_and_reads_match_mcp() {
         name: "cpu_clock_percentage".into(),
     };
     let read = same_outcome(
-        desktop(&a, Panel::Result, clock.clone()),
-        debug(&b, clock),
+        desktop_result(&fx, &fx.a.clone(), Panel::Result, clock.clone()),
+        session_debug(&fx, &fx.b.clone(), clock),
         SESSION_VOLATILE,
     );
     if let Some(read) = read {
-        assert_eq!(read["value"], 150);
+        assert_eq!(read["value"], 150, "accepted clock value reads back");
     }
+    close_session_controls(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn rewind_step_and_reverse_execution_match() {
+    let fx = open_session_controls();
+    load_both_paused(&fx);
+    advance_both_to_three(&fx);
     // Rewind, instruction steps and reverse execution from the Snapshots route.
     let rewind = D::RewindConfigure {
         enabled: true,
@@ -5934,8 +6096,8 @@ fn session_controls_and_reads_match_mcp() {
     };
     for command in [rewind, D::Step { core: 0, count: 4 }] {
         same_outcome(
-            desktop(&a, Panel::States, command.clone()),
-            debug(&b, command),
+            desktop_result(&fx, &fx.a.clone(), Panel::States, command.clone()),
+            session_debug(&fx, &fx.b.clone(), command),
             SESSION_VOLATILE,
         );
     }
@@ -5943,34 +6105,35 @@ fn session_controls_and_reads_match_mcp() {
     // the desktop withholds the reply as stale (`SessionTarget::accepts_reply`) while MCP
     // returns it; the effects are compared on the new epoch instead.
     for command in [D::ReverseStep { core: 0 }, D::ReverseContinue] {
-        let before = target(&a).epoch;
+        let before = target_of(&fx, &fx.a.clone()).epoch;
         match (
-            desktop(&a, Panel::States, command.clone()),
-            debug(&b, command),
+            desktop_result(&fx, &fx.a.clone(), Panel::States, command.clone()),
+            session_debug(&fx, &fx.b.clone(), command),
         ) {
             (DebugStatus::Failed { message, .. }, Err(text)) => assert_eq!(message, text),
             (DebugStatus::Expired, Ok(reply)) => {
-                assert_eq!(reply["reverse"], true);
-                wait(&controller, |update| {
+                assert_eq!(reply["reverse"], true, "reverse reply flag");
+                let a_id = fx.a.clone();
+                wait(&fx.controller, |update| {
                     update
                         .sessions
                         .iter()
-                        .any(|s| s.info.id == a && s.telemetry.epoch > before)
+                        .any(|s| s.info.id == a_id && s.telemetry.epoch > before)
                 });
                 same_outcome(
-                    desktop(&a, Panel::Result, hash.clone()),
-                    debug(&b, hash.clone()),
+                    desktop_result(&fx, &fx.a.clone(), Panel::Result, state_hash()),
+                    session_debug(&fx, &fx.b.clone(), state_hash()),
                     SESSION_VOLATILE,
                 );
                 // Status also reports audio focus, which one session holds at a time
                 // (supervisor `audio_focus`); its guest fields are compared across sessions.
                 let shown = same_outcome(
-                    desktop(&a, Panel::Result, D::Status),
-                    debug(&a, D::Status),
+                    desktop_result(&fx, &fx.a.clone(), Panel::Result, D::Status),
+                    session_debug(&fx, &fx.a.clone(), D::Status),
                     READ_VOLATILE,
                 )
-                .unwrap();
-                let agent = debug(&b, D::Status).unwrap();
+                .expect("status matches");
+                let agent = session_debug(&fx, &fx.b.clone(), D::Status).expect("agent status");
                 for key in ["paused", "stop", "worker_frame", "guest_ticks"] {
                     let strip = |value: &Value| {
                         let mut value = value[key].clone();
@@ -5985,41 +6148,58 @@ fn session_controls_and_reads_match_mcp() {
             (desktop, mcp) => panic!("desktop {desktop:?} · MCP {mcp:?}"),
         }
     }
+    close_session_controls(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn play_pause_and_reload_match_across_clients() {
+    use lotus_mcp::tool_arguments::ControlOperation;
+    let fx = open_session_controls();
+    load_both_paused(&fx);
+    advance_both_to_three(&fx);
     // Continue and pause: the desktop's Play/Pause and MCP's debug/control operations.
-    send(Command::Play(a.clone()));
-    debug(&b, D::Continue).unwrap();
-    for id in [&a, &b] {
-        telemetry(id, &|state, playing, _| {
-            playing && state == SessionState::Running
+    send_command(&fx, Command::Play(fx.a.clone()));
+    session_debug(&fx, &fx.b.clone(), D::Continue).expect("continue agent");
+    for id in [&fx.a, &fx.b] {
+        wait_telemetry(&fx, id, &|state, playing, _| {
+            playing && state == lotus_session::SessionState::Running
         });
     }
-    send(Command::Pause(a.clone()));
-    control(&b, ControlOperation::Pause);
-    for id in [&a, &b] {
-        telemetry(id, &|state, playing, _| {
-            !playing && state == SessionState::Paused
+    send_command(&fx, Command::Pause(fx.a.clone()));
+    session_control(&fx, &fx.b.clone(), ControlOperation::Pause);
+    for id in [&fx.a, &fx.b] {
+        wait_telemetry(&fx, id, &|state, playing, _| {
+            !playing && state == lotus_session::SessionState::Paused
         });
     }
 
     // Reload: a new epoch with the content still loaded.
-    let (before_a, before_b) = (target(&a).epoch, target(&b).epoch);
-    send(Command::Load {
-        target: target(&a),
-        asset: "fixture".into(),
-    });
+    let (before_a, before_b) = (
+        target_of(&fx, &fx.a.clone()).epoch,
+        target_of(&fx, &fx.b.clone()).epoch,
+    );
+    send_command(
+        &fx,
+        Command::Load {
+            target: target_of(&fx, &fx.a.clone()),
+            asset: "fixture".into(),
+        },
+    );
     assert_eq!(
-        debug(
-            &b,
+        session_debug(
+            &fx,
+            &fx.b.clone(),
             D::Load {
                 asset: "fixture".into()
             }
         )
-        .unwrap()["frames"],
-        0
+        .expect("load agent")["frames"],
+        0,
+        "MCP reload returns to frame 0"
     );
-    for (id, before) in [(&a, before_a), (&b, before_b)] {
-        wait(&controller, |update| {
+    for (id, before) in [(&fx.a, before_a), (&fx.b, before_b)] {
+        wait(&fx.controller, |update| {
             update.sessions.iter().any(|s| {
                 &s.info.id == id
                     && s.telemetry.epoch > before
@@ -6027,20 +6207,29 @@ fn session_controls_and_reads_match_mcp() {
             })
         });
     }
-
-    // Stop: the desktop's Stop and MCP's control operation; neither session is listed.
-    send(Command::Stop(a.clone()));
-    assert_eq!(control(&b, ControlOperation::Stop)["state"], "stopped");
-    wait(&controller, |update| update.sessions.is_empty());
-    assert_eq!(
-        call(runtime.block_on(mcp.lotus_list_sessions())).unwrap(),
-        serde_json::json!([])
-    );
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    close_session_controls(fx);
 }
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn stop_removes_sessions_from_both_clients() {
+    use lotus_mcp::tool_arguments::ControlOperation;
+    let fx = open_session_controls();
+    // Stop: the desktop's Stop and MCP's control operation; neither session is listed.
+    send_command(&fx, Command::Stop(fx.a.clone()));
+    assert_eq!(
+        session_control(&fx, &fx.b.clone(), ControlOperation::Stop)["state"],
+        "stopped",
+        "MCP stop state"
+    );
+    wait(&fx.controller, |update| update.sessions.is_empty());
+    assert_eq!(
+        call_result(&fx.runtime.block_on(fx.mcp.lotus_list_sessions())).expect("list sessions"),
+        serde_json::json!([]),
+        "no sessions listed over MCP after stop"
+    );
+    close_session_controls(fx);
+}
 /// Saved-defaults fixture (G3): desktop-created card `desk` session A and
 /// MCP-created card `agent` session B, both loaded with the fixture and paused.
 struct SavedDefaultsFixture {
