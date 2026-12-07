@@ -2,10 +2,13 @@
 
 `cargo xtask` owns the test entry points. This record says what each one
 runs, what counts as a pass, and what this host could not run.
-Toolchain for every recorded run: `rustc 1.98.1 (48a229cea 2026-09-01)`,
-host `x86_64-unknown-linux-gnu`, `RUSTUP_TOOLCHAIN` unset. **Verified
-compiled**: the commands below were built and exercised on that host;
-**source inspected** marks harness arguments read from each script.
+Toolchain for every recorded run on this host: the system
+`rustc 1.100.0`, host `x86_64-unknown-linux-gnu`; no rustup is
+installed here, so the pinned 1.98.1 toolchain is **not** met on
+this host (toolchain acceptance is a Phase J item). **Verified
+compiled**: the commands below were built and exercised on that
+host; **source inspected** marks harness arguments read from each
+script.
 
 ## `cargo xtask accept linux [--native] [--display x11|wayland]`
 
@@ -66,7 +69,47 @@ in A7). Every missed mutant must be killed by a test or listed in
 `xtask/mutants-allow.toml` with the reason it is equivalent; unexplained
 survivors fail the command.
 
-**Not run on this host:** `cargo-mutants` is not installed, so
-`cargo xtask mutants` prints `install: cargo install cargo-mutants` and
-exits 1. No survivors are known yet and `xtask/mutants-allow.toml` does
-not exist; G4 drives unexplained survivors to zero.
+**Verified compiled** with cargo-mutants 27.1.0 (G4), run through
+`cargo xtask mutants`, which drives unexplained survivors to zero.
+`--in-place` is required: copying sources to a temp dir breaks the
+detached-host tests, which locate `lotus-mock-native` under the
+checkout's `target/debug`. The gate counts only `Missed` summaries;
+a `Timeout` mutant hangs under test and counts as killed.
+
+First-run counts per target file (tested / caught / unviable /
+missed / timeout), and how each miss was closed:
+
+| File | Counts | Closure |
+|---|---|---|
+| `session/src/root_lock.rs` | 12 / 5 / 3 / 3 / 1 | All 3 misses allowlisted (below). |
+| `session/src/workspace.rs` | 81 / 68 / 5 / 8 / 0 | 6 killed by new tests (`screens_of` guards, `defaults()`, deleted Split-ratio arm); 2 allowlisted. |
+| `session/src/host_resolve.rs` | 55 / 25 / 5 / 25 / 0 | 19 killed by new direct tests; 6 in `cfg(windows)` bodies allowlisted. |
+| `session/src/asset_catalog.rs` | 48 / 35 / 10 / 2 / 1 | Both misses killed by new tests; the timeout (`unique` suffix `*=`) never terminates, killed by hang. |
+| `desktop/src/workspace_bridge.rs` | 86 / 71 / 12 / 3 / 0 | All 3 `translate` misses killed by new tests. |
+| `desktop/src/lotus_window/console_policy.rs` | 50 / 44 / 3 / 3 / 0 | 1 killed by test (zero-extent guard case); 2 allowlisted. |
+| `desktop/src/lotus_window/targeting.rs` | 8 / 6 / 2 / 0 / 0 | Absent-focused-session test added before the run. |
+| `desktop/src/shared_host/request_policy.rs` | 24 / 17 / 7 / 0 / 0 | New unit tests added before the run. |
+
+Equivalent mutants are listed in `xtask/mutants-allow.toml` by file
+and function name; the listing granularity is the function, so each
+entry names the single mutant it excuses and the tests kill the
+rest. Current entries:
+
+- `root_lock.rs`: `try_lock_impl` (`<` → `<=` differs only at the
+  equality instant; the `cfg(not(unix))` body does not compile on
+  Linux) and `<impl Drop for HostLock>::drop` (explicit `unlock()`
+  is redundant with close-on-drop).
+- `console_policy.rs`: `pane_bounds` (first fault-guard `||` → `&&`
+  at line 57: every differing input has a non-finite extent the
+  model solver rejects — probe-verified, `solve()` errs for
+  negative/infinite/NaN extents and accepts only zero) and
+  `split_plan` (common-scale `<` → `<=` at line 171: f32 ratio
+  differences near 0.5 lie on a 2^-24 grid that never equals
+  fl(1e-3)).
+- `workspace.rs`: `Workspace::apply` (line 634 Auto-check mutant:
+  model orientation never reaches the Snapshot) and
+  `Workspace::remove` (line 707 focus comparison: layout always
+  changes when a shown session is removed).
+- `host_resolve.rs`: `expand_env` and `data_root_impl` — only
+  their `cfg(windows)` bodies (Phase K); the non-windows bodies
+  are test-killed.
