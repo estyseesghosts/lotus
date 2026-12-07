@@ -112,11 +112,18 @@ fn selected_target(controller: &DesktopController) -> SessionTarget {
     }
 }
 
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
-fn kernel_explorer_observes_thread_identity_and_native_deadlock() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
+/// Kernel fixture (G3): one paused session with the Threads inspector open.
+struct KernelFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    target: SessionTarget,
+    thread: u32,
+    process: u32,
+}
+
+fn open_kernel() -> KernelFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
     let root = std::env::temp_dir().join(format!("lotus-kernel-{}", SessionUuid::generate()));
     let mut config = HostConfig::new(worker, &root);
     config.allow_control = true;
@@ -124,12 +131,14 @@ fn kernel_explorer_observes_thread_identity_and_native_deadlock() {
         ("fixture".into(), fixture.clone()),
         ("elf".into(), fixture.with_extension("elf")),
     ]);
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let send = |command| controller.commands.send(command).unwrap();
-    send(Command::Create {
-        kind: SessionKind::Secondary { parent: None },
-        asset: Some("fixture".into()),
-    });
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some("fixture".into()),
+        })
+        .expect("create");
     wait(&controller, |update| {
         update
             .sessions
@@ -137,41 +146,107 @@ fn kernel_explorer_observes_thread_identity_and_native_deadlock() {
             .any(|summary| summary.info.id == update.selected)
     });
     let target = selected_target(&controller);
-    send(Command::Pause(target.id.clone()));
+    controller
+        .commands
+        .send(Command::Pause(target.id.clone()))
+        .expect("pause");
     wait(&controller, |update| {
         target.resolve(&update.sessions).is_some_and(|summary| {
             !summary.telemetry.playing
                 && summary.telemetry.state == lotus_session::SessionState::Paused
         })
     });
-    let desktop = |command| desktop_command(&controller, &target, Panel::Threads, command);
-    completed(desktop(D::Advance { frames: 1 }));
+    completed(desktop_command(
+        &controller,
+        &target,
+        Panel::Threads,
+        D::Advance { frames: 1 },
+    ));
     controller.select_inspection(InspectionSelection::first_page(Panel::Threads));
     controller.inspector.store(true, Ordering::Release);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let mcp = controller.mcp_server();
-    let debug = |command| {
-        tool_json(runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
-            session: target.id.clone(),
+    KernelFixture {
+        root,
+        controller,
+        target,
+        thread: 0,
+        process: 0,
+    }
+}
+
+fn close_kernel(fx: KernelFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove kernel root");
+}
+
+fn threads_command(fx: &KernelFixture, command: D) -> DebugStatus {
+    desktop_command(&fx.controller, &fx.target, Panel::Threads, command)
+}
+
+fn scoped_threads(fx: &KernelFixture, process: u32, command: D) -> DebugStatus {
+    desktop_request(
+        &fx.controller,
+        &fx.target,
+        Panel::Threads,
+        Command::KernelAt {
+            target: fx.target.clone(),
+            process,
+            thread: fx.thread,
             command,
-        }))))
-    };
-    let native = debug(D::Registers { core: 0 });
-    let thread = native["thread"].as_u64().unwrap() as u32;
-    assert_ne!(thread, 0);
-    let expected = debug(D::Processes);
-    let process = expected["threads"]
+        },
+    )
+}
+
+/// Resolve the running thread id and its owning process via MCP.
+fn resolve_thread_ids(
+    fx: &mut KernelFixture,
+    runtime: &tokio::runtime::Runtime,
+    mcp: &lotus_mcp::LotusServer,
+) {
+    let native = mcp_debug(runtime, mcp, &fx.target, D::Registers { core: 0 });
+    fx.thread = native["thread"].as_u64().expect("thread id") as u32;
+    let expected = mcp_debug(runtime, mcp, &fx.target, D::Processes);
+    fx.process = expected["threads"]
         .as_array()
-        .unwrap()
+        .expect("threads array")
         .iter()
-        .find(|entry| entry["id"] == thread)
-        .unwrap()["process"]
+        .find(|entry| entry["id"] == fx.thread)
+        .expect("thread entry")["process"]
         .as_u64()
-        .unwrap() as u32;
-    wait(&controller, |update| {
+        .expect("process id") as u32;
+}
+
+fn wait_thread_suspended(fx: &KernelFixture, expected: bool) {
+    let thread = fx.thread;
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.target.as_ref() == Some(&target)
+                && snapshot.view.data.as_ref().is_some_and(|data| {
+                    data["threads"].as_array().is_some_and(|threads| {
+                        threads
+                            .iter()
+                            .any(|entry| entry["id"] == thread && entry["suspended"] == expected)
+                    })
+                })
+        })
+    });
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn thread_identity_matches_desktop_inspection() {
+    let mut fx = open_kernel();
+    let runtime = thread_runtime();
+    let mcp = fx.controller.mcp_server();
+    resolve_thread_ids(&mut fx, &runtime, &mcp);
+    assert_ne!(fx.thread, 0, "running thread id is nonzero");
+    let expected = mcp_debug(&runtime, &mcp, &fx.target, D::Processes);
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
             snapshot.target.as_ref() == Some(&target)
                 && snapshot.view.data.as_ref().is_some_and(|data| {
@@ -180,115 +255,206 @@ fn kernel_explorer_observes_thread_identity_and_native_deadlock() {
                 })
         })
     });
-    let scoped = |pid, command| {
-        desktop_request(
-            &controller,
-            &target,
-            Panel::Threads,
-            Command::KernelAt {
-                target: target.clone(),
-                process: pid,
-                thread,
-                command,
-            },
-        )
-    };
-    let registers = D::ThreadRegisters { thread };
-    let data = completed(scoped(process, registers.clone()));
+    drop(mcp);
+    close_kernel(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn scoped_thread_registers_and_backtrace_match_mcp() {
+    let mut fx = open_kernel();
+    let runtime = thread_runtime();
+    let mcp = fx.controller.mcp_server();
+    resolve_thread_ids(&mut fx, &runtime, &mcp);
+    let registers = D::ThreadRegisters { thread: fx.thread };
+    let data = completed(scoped_threads(&fx, fx.process, registers.clone()));
     assert_eq!(
-        data.data.as_ref().unwrap()["registers"],
-        debug(registers)["registers"]
+        data.data.as_ref().expect("thread registers reply")["registers"],
+        mcp_debug(&runtime, &mcp, &fx.target, registers)["registers"],
+        "scoped registers match MCP"
     );
-    let backtrace = completed(scoped(process, D::Backtrace { core: 0, limit: 8 }));
+    let backtrace = completed(scoped_threads(
+        &fx,
+        fx.process,
+        D::Backtrace { core: 0, limit: 8 },
+    ));
     assert_eq!(
-        backtrace.data.as_ref().unwrap()["frames"],
-        debug(D::Backtrace { core: 0, limit: 8 })["frames"]
+        backtrace.data.as_ref().expect("backtrace reply")["frames"],
+        mcp_debug(
+            &runtime,
+            &mcp,
+            &fx.target,
+            D::Backtrace { core: 0, limit: 8 }
+        )["frames"],
+        "scoped backtrace matches MCP"
     );
-    let old_r0 = native["registers"][0].as_u64().unwrap() as u32;
+    drop(mcp);
+    close_kernel(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn scoped_register_write_wrong_process_refused_and_restores() {
+    let mut fx = open_kernel();
+    let runtime = thread_runtime();
+    let mcp = fx.controller.mcp_server();
+    resolve_thread_ids(&mut fx, &runtime, &mcp);
+    let native = mcp_debug(&runtime, &mcp, &fx.target, D::Registers { core: 0 });
+    let old_r0 = native["registers"][0].as_u64().expect("r0 value") as u32;
     let write = |value| D::WriteThreadRegister {
-        thread,
+        thread: fx.thread,
         register: 0,
         value,
     };
-    assert!(matches!(
-        scoped(process.wrapping_add(1), write(!old_r0)),
-        DebugStatus::Failed {
-            kind: ErrorKind::NotFound,
-            ..
-        }
-    ));
-    completed(scoped(process, write(!old_r0)));
-    let readback = debug(D::ThreadRegisters { thread });
-    assert_eq!(readback["registers"][0], !old_r0);
-    completed(scoped(process, write(old_r0)));
+    assert!(
+        matches!(
+            scoped_threads(&fx, fx.process.wrapping_add(1), write(!old_r0)),
+            DebugStatus::Failed {
+                kind: ErrorKind::NotFound,
+                ..
+            }
+        ),
+        "write under the wrong process is NotFound"
+    );
+    completed(scoped_threads(&fx, fx.process, write(!old_r0)));
+    let readback = mcp_debug(
+        &runtime,
+        &mcp,
+        &fx.target,
+        D::ThreadRegisters { thread: fx.thread },
+    );
+    assert_eq!(
+        readback["registers"][0], !old_r0,
+        "scoped write landed in the thread registers"
+    );
+    completed(scoped_threads(&fx, fx.process, write(old_r0)));
+    drop(mcp);
+    close_kernel(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn suspend_resumes_thread_in_inspection() {
+    let mut fx = open_kernel();
+    let runtime = thread_runtime();
+    let mcp = fx.controller.mcp_server();
+    resolve_thread_ids(&mut fx, &runtime, &mcp);
     let suspended = |suspended| D::Suspend {
-        thread: Some(thread),
+        thread: Some(fx.thread),
         suspended,
     };
-    completed(scoped(process, suspended(true)));
-    let check_suspended = |expected| {
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.target.as_ref() == Some(&target)
-                    && snapshot.view.data.as_ref().is_some_and(|data| {
-                        data["threads"].as_array().is_some_and(|threads| {
-                            threads.iter().any(|entry| {
-                                entry["id"] == thread && entry["suspended"] == expected
-                            })
-                        })
-                    })
-            })
-        });
-    };
-    check_suspended(true);
-    completed(scoped(process, suspended(false)));
-    check_suspended(false);
-    let _ = debug(D::LoadSymbols {
-        asset: "elf".into(),
-    });
-    let mode = debug(D::ResolveSymbol {
-        query: "mode".into(),
-    })["addresses"][0]
+    completed(scoped_threads(&fx, fx.process, suspended(true)));
+    wait_thread_suspended(&fx, true);
+    completed(scoped_threads(&fx, fx.process, suspended(false)));
+    wait_thread_suspended(&fx, false);
+    drop(mcp);
+    close_kernel(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn deadlocks_and_handles_match_mcp_after_mode_write() {
+    let mut fx = open_kernel();
+    let runtime = thread_runtime();
+    let mcp = fx.controller.mcp_server();
+    resolve_thread_ids(&mut fx, &runtime, &mcp);
+    let _ = mcp_debug(
+        &runtime,
+        &mcp,
+        &fx.target,
+        D::LoadSymbols {
+            asset: "elf".into(),
+        },
+    );
+    let mode = mcp_debug(
+        &runtime,
+        &mcp,
+        &fx.target,
+        D::ResolveSymbol {
+            query: "mode".into(),
+        },
+    )["addresses"][0]
         .as_u64()
-        .unwrap() as u32;
-    let _ = debug(D::WriteMemory {
-        address: mode,
-        bytes: 6_u32.to_le_bytes().to_vec(),
-    });
-    completed(desktop(D::Advance { frames: 1 }));
-    let deadlocks = completed(desktop(D::Deadlocks));
-    let deadlocks = deadlocks.data.as_ref().unwrap();
+        .expect("mode address") as u32;
+    let _ = mcp_debug(
+        &runtime,
+        &mcp,
+        &fx.target,
+        D::WriteMemory {
+            address: mode,
+            bytes: 6_u32.to_le_bytes().to_vec(),
+        },
+    );
+    completed(threads_command(&fx, D::Advance { frames: 1 }));
+    let deadlocks = completed(threads_command(&fx, D::Deadlocks));
+    let deadlocks = deadlocks.data.as_ref().expect("deadlocks reply");
     assert!(
         deadlocks["mutex_cycles"]
             .as_array()
-            .unwrap()
+            .expect("mutex cycles")
             .iter()
-            .any(|cycle| cycle.as_array().unwrap().len() == 2),
-        "{deadlocks}"
+            .any(|cycle| cycle.as_array().expect("cycle").len() == 2),
+        "a two-thread mutex cycle exists: {deadlocks}"
     );
-    assert_eq!(deadlocks["wait_edges"], debug(D::Deadlocks)["wait_edges"]);
-    let handles = completed(desktop(D::Handles));
-    let handles = handles.data.as_ref().unwrap();
-    assert!(handles["handles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["process"] == process && entry["type"] == "Mutex"));
-    assert_eq!(handles["handles"], debug(D::Handles)["handles"]);
-    send(Command::Reset(target.id.clone()));
-    wait(&controller, |update| {
-        target.resolve(&update.sessions).is_none()
-    });
-    assert!(matches!(
-        scoped(process, write(!old_r0)),
-        DebugStatus::Expired
-    ));
+    assert_eq!(
+        deadlocks["wait_edges"],
+        mcp_debug(&runtime, &mcp, &fx.target, D::Deadlocks)["wait_edges"],
+        "wait edges match MCP"
+    );
+    let handles = completed(threads_command(&fx, D::Handles));
+    let handles = handles.data.as_ref().expect("handles reply");
+    assert!(
+        handles["handles"]
+            .as_array()
+            .expect("handles array")
+            .iter()
+            .any(|entry| entry["process"] == fx.process && entry["type"] == "Mutex"),
+        "a mutex handle for the process exists"
+    );
+    assert_eq!(
+        handles["handles"],
+        mcp_debug(&runtime, &mcp, &fx.target, D::Handles)["handles"],
+        "handles match MCP"
+    );
     drop(mcp);
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    close_kernel(fx);
 }
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn reset_expires_scoped_thread_writes() {
+    let mut fx = open_kernel();
+    let runtime = thread_runtime();
+    let mcp = fx.controller.mcp_server();
+    resolve_thread_ids(&mut fx, &runtime, &mcp);
+    let native = mcp_debug(&runtime, &mcp, &fx.target, D::Registers { core: 0 });
+    let old_r0 = native["registers"][0].as_u64().expect("r0 value") as u32;
+    fx.controller
+        .commands
+        .send(Command::Reset(fx.target.id.clone()))
+        .expect("reset");
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        target.resolve(&update.sessions).is_none()
+    });
+    assert!(
+        matches!(
+            scoped_threads(
+                &fx,
+                fx.process,
+                D::WriteThreadRegister {
+                    thread: fx.thread,
+                    register: 0,
+                    value: !old_r0,
+                }
+            ),
+            DebugStatus::Expired
+        ),
+        "scoped write after reset is Expired"
+    );
+    drop(mcp);
+    close_kernel(fx);
+}
 /// Timeline fixture (G3): controller with a paused sibling session and a
 /// paused target session (created second).
 struct TimelineFixture {

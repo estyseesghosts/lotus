@@ -268,7 +268,6 @@
 "S03 crates/desktop/tests/native_inspector.rs cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture" = 363
 "S03 crates/desktop/tests/native_inspector.rs devkitpro_builds_relaunch_in_the_window_host" = 245
 "S03 crates/desktop/tests/native_inspector.rs inspectors_use_shared_debugger_and_parse_large_traces_in_background" = 483
-"S03 crates/desktop/tests/native_inspector.rs kernel_explorer_observes_thread_identity_and_native_deadlock" = 172
 "S03 crates/desktop/tests/native_inspector.rs peripheral_and_system_operations_match_mcp" = 366
 "S03 crates/desktop/tests/native_inspector.rs saved_debugger_defaults_reach_the_worker_from_both_clients" = 210
 "S03 crates/desktop/tests/native_inspector.rs session_controls_and_reads_match_mcp" = 425
@@ -799,7 +798,7 @@
 "clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 4
 "clippy::too_many_lines crates/desktop/src/workspace_bridge.rs" = 4
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
-"clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 13
+"clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 12
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::too_many_lines crates/gdb/src/lib.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
