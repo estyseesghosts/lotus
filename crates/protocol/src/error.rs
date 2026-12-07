@@ -3,7 +3,7 @@
 use thiserror::Error;
 
 /// Result alias for protocol operations.
-pub type Result<T> = std::result::Result<T, ProtocolError>;
+pub(crate) type Result<T> = std::result::Result<T, ProtocolError>;
 
 /// Errors raised by the protocol layer.
 #[derive(Debug, Error, PartialEq, Eq)]

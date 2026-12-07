@@ -7,8 +7,8 @@
 
 pub mod capabilities;
 pub mod envelope;
-pub mod error;
-pub mod ffi;
+pub(crate) mod error;
+pub(crate) mod ffi;
 
 /// Major protocol version. A worker that speaks a different major version is
 /// refused at handshake instead of being coerced.

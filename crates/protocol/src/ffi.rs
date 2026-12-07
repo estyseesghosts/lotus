@@ -5,7 +5,7 @@
 //! host pointers or C++ internal layouts.
 
 /// Number of bytes in a raw SHA-256 digest.
-pub const SHA256_LEN: usize = 32;
+pub(crate) const SHA256_LEN: usize = 32;
 
 /// Shared-memory frame slot header.
 ///
@@ -13,7 +13,7 @@ pub const SHA256_LEN: usize = 32;
 /// validate `struct_size` before reading the rest of the header.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct FrameHeader {
+pub(crate) struct FrameHeader {
     /// Monotonic slot generation; incremented when the slot is recycled.
     pub generation: u64,
     /// Worker-local sequence number of the frame in this slot.
@@ -38,15 +38,15 @@ pub struct FrameHeader {
 
 impl FrameHeader {
     /// Byte size of the header as laid out in shared memory.
-    pub const STRUCT_SIZE: usize = std::mem::size_of::<FrameHeader>();
+    pub(crate) const STRUCT_SIZE: usize = std::mem::size_of::<FrameHeader>();
 
     /// Bytes of pixel data described by this header.
-    pub fn pixel_bytes(&self) -> usize {
+    pub(crate) fn pixel_bytes(&self) -> usize {
         self.stride as usize * self.height as usize
     }
 
     /// Whether the header describes a usable frame.
-    pub fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         self.width > 0
             && self.height > 0
             && self.stride >= self.width * 4
@@ -57,15 +57,15 @@ impl FrameHeader {
 }
 
 /// Top screen.
-pub const SCREEN_TOP: u16 = 0;
+pub(crate) const SCREEN_TOP: u16 = 0;
 /// Bottom screen.
-pub const SCREEN_BOTTOM: u16 = 1;
+pub(crate) const SCREEN_BOTTOM: u16 = 1;
 /// Left eye of a stereoscopic frame.
-pub const EYE_LEFT: u16 = 0;
+pub(crate) const EYE_LEFT: u16 = 0;
 /// Right eye of a stereoscopic frame.
-pub const EYE_RIGHT: u16 = 1;
+pub(crate) const EYE_RIGHT: u16 = 1;
 /// 8 bit RGBA, four bytes per pixel.
-pub const PIXEL_FORMAT_RGBA8: u32 = 0;
+pub(crate) const PIXEL_FORMAT_RGBA8: u32 = 0;
 
 /// Handshake exchanged when a client attaches to a worker.
 ///
@@ -73,7 +73,7 @@ pub const PIXEL_FORMAT_RGBA8: u32 = 0;
 /// other request.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorkerHello {
+pub(crate) struct WorkerHello {
     /// Size of this struct, for forward-compatible reads.
     pub struct_size: u32,
     /// ABI version of the shared-memory layout.
@@ -92,10 +92,10 @@ pub struct WorkerHello {
 
 impl WorkerHello {
     /// ABI version implemented by this build of the protocol crate.
-    pub const ABI_VERSION: u32 = 1;
+    pub(crate) const ABI_VERSION: u32 = 1;
 
     /// Build a handshake payload for a worker at `commit_sha256`.
-    pub fn new(
+    pub(crate) fn new(
         commit_sha256: [u8; SHA256_LEN],
         max_memory_read_bytes: u64,
         max_trace_bytes: u64,
@@ -112,7 +112,7 @@ impl WorkerHello {
     }
 
     /// Whether the peer speaks a compatible protocol version.
-    pub fn is_compatible(&self) -> bool {
+    pub(crate) fn is_compatible(&self) -> bool {
         crate::is_compatible(self.protocol_version_major, self.protocol_version_minor)
     }
 }
@@ -123,7 +123,7 @@ impl WorkerHello {
 /// defined by the event category, never by the raw bytes alone.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EventHeader {
+pub(crate) struct EventHeader {
     /// Size of this header.
     pub struct_size: u32,
     /// Event category identifier.
