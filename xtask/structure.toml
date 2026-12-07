@@ -4,6 +4,7 @@
 # Files allowed to install raw key handlers. Phase D shrinks this to
 # keymap.rs, console.rs and settings_window/bindings.rs.
 files = [
+    "crates/desktop/src/keymap.rs",
     "crates/desktop/src/lotus_window.rs",
     "crates/desktop/src/lotus_window/shared_commands/mod.rs",
     "crates/desktop/src/lotus_window/shared_commands/scope.rs",

@@ -24,7 +24,7 @@ use crate::lotus_window::LotusWindow;
 
 /// Key context of the main window's command scope. Silvestris adds its own
 /// text-editing exclusion to this context (silvestris commands.md).
-pub(super) const COMMAND_CONTEXT: &str = "LotusCommands";
+pub(super) const COMMAND_CONTEXT: &str = crate::keymap::MAIN;
 
 pub(super) struct SharedCommands {
     pub registry: Entity<CommandRegistry>,

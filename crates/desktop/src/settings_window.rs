@@ -328,7 +328,33 @@ impl SettingsWindow {
         view.refresh(cx);
         view
     }
+}
 
+#[cfg(test)]
+impl SettingsWindow {
+    /// Test construction matching `shared.rs` tests (global target, no host).
+    pub(crate) fn new_for_test(
+        lotus: WeakEntity<LotusWindow>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        Self::new(lotus, None, true, Target::Global, window, cx)
+    }
+
+    /// Focus the settings search field (created during first render).
+    pub(crate) fn focus_search_for_test(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use gpui::Focusable as _;
+        if let Some(search) = self.prefs.search.clone() {
+            window.focus(&search.read(cx).focus_handle(cx), cx);
+        }
+    }
+}
+
+impl SettingsWindow {
     fn drain_control_side(&mut self, cx: &mut Context<Self>) {
         while let Ok(side) = self.control_side_rx.try_recv() {
             self.apply_window_control_side(side, cx);

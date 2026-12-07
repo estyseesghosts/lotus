@@ -80,7 +80,10 @@ mod preview;
 mod selection;
 
 #[cfg(test)]
-pub(crate) use preview::test_preview;
+pub(crate) use preview::{
+    control_of, error_text, preferences_of, registry_of, seed_one_session, sessions_of,
+    set_control, test_preview, test_preview_detached, workspace_of,
+};
 mod shared_commands;
 mod shared_navigation;
 mod shared_shell;

@@ -125,3 +125,5 @@ Owner task: Not in C2-C4 spec lists; record-only. Delete only with its owning ta
   record-test path (`dispatch.rs`) and by tests, so they are dead in the
   non-Windows lib target. Keep until the record-test spawn moves to a
   non-Windows-compiled reader.
+- `crates/desktop/src/keymap.rs` counts 3 `dead_code` (D1): `CONSOLE`,
+  `SETTINGS` and `ALIASES` are consumed from D2/D6 onward.

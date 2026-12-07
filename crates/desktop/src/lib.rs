@@ -16,6 +16,7 @@ pub mod input_routing;
 pub mod inspection;
 #[cfg(windows)]
 mod investigation_window;
+pub(crate) mod keymap;
 pub(crate) mod layout;
 pub mod lotus_window;
 mod pica_texture;

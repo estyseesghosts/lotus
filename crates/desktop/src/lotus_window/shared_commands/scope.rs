@@ -6,7 +6,6 @@ use gpui::{Context, IntoElement, Window};
 use lotus_protocol::debug::DebugCommand as D;
 use silvestris::core::command::CommandId;
 
-use super::COMMAND_CONTEXT;
 use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::{DebugRequest, DebugStatus};
 use crate::inspection::Panel;
@@ -147,21 +146,8 @@ impl LotusWindow {
         }
         if !self.shared_commands.bound {
             self.shared_commands.bound = true;
-            // Global shortcuts only: session IDs change with every target, and
-            // Space/period (reserved keys) stay with the root key handler, which
-            // acts only while the window itself is focused so a focused control
-            // keeps Space (key_down; lotus_input::layout::RESERVED_KEYS).
-            // Silvestris isolates the whole text-editing family from bindings;
-            // Lotus only supplies its application context.
-            let bindings = registry.read(cx).bindings_where(
-                COMMAND_CONTEXT,
-                |d| !d.id.as_str().starts_with("session."),
-                cx,
-            );
-            match bindings {
-                Ok(bindings) => cx.bind_keys(bindings),
-                Err(error) => tracing::warn!("command shortcuts not installed: {error}"),
-            }
+            // Installed once from the registry snapshot (keymap R7).
+            crate::keymap::install(&registry, cx).expect("keymap installs");
         }
         if cfg!(target_os = "macos") {
             let descriptors = registry.read(cx).descriptors();

@@ -258,7 +258,6 @@
 "S03 crates/desktop/src/lotus_window/memory_panel.rs LotusWindow::render_memory_panel" = 236
 "S03 crates/desktop/src/lotus_window/memory_search.rs LotusWindow::render_memory_search" = 258
 "S03 crates/desktop/src/lotus_window/shared_commands/dispatch.rs LotusWindow::invoke_global" = 89
-"S03 crates/desktop/src/lotus_window/shared_commands/scope.rs LotusWindow::sync_shared_commands" = 83
 "S03 crates/desktop/src/lotus_window/shared_commands/tests.rs view_menu_and_chords_share_the_application_scale_commands" = 129
 "S03 crates/desktop/src/lotus_window/shared_navigation.rs mounted_source_drag_commits_the_previewed_edge_and_shares_its_revision" = 149
 "S03 crates/desktop/src/lotus_window/shared_navigation.rs mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback" = 140
@@ -912,6 +911,7 @@
 "clippy::wildcard_imports crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::wildcard_imports crates/session/src/supervisor/experiments.rs" = 1
 "dead_code crates/desktop/src/desktop_controller/controller_handle.rs" = 2
+"dead_code crates/desktop/src/keymap.rs" = 3
 "dead_code crates/desktop/src/layout.rs" = 3
 "dead_code crates/desktop/src/workspace_bridge.rs" = 5
 "dead_code crates/protocol/src/ffi.rs" = 11
@@ -1040,7 +1040,7 @@
 "unused_qualifications crates/desktop/src/lotus_window/memory_panel.rs" = 2
 "unused_qualifications crates/desktop/src/lotus_window/shared_navigation.rs" = 3
 "unused_qualifications crates/desktop/src/lotus_window/shared_shell.rs" = 6
-"unused_qualifications crates/desktop/src/lotus_window/shared_toolbar.rs" = 7
+"unused_qualifications crates/desktop/src/lotus_window/shared_toolbar.rs" = 4
 "unused_qualifications crates/desktop/src/settings_window/shared.rs" = 2
 "unused_qualifications crates/desktop/src/shared_host.rs" = 3
 "unused_qualifications crates/desktop/src/workspace_bridge.rs" = 14

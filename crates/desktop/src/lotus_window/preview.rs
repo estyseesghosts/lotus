@@ -84,3 +84,88 @@ pub(crate) fn test_preview(window: &mut Window, cx: &mut Context<'_, LotusWindow
     std::mem::forget(detached);
     view
 }
+
+/// Test accessors for suites outside `lotus_window` (keymap conformance):
+/// the fields stay private, these read/seed them under `cfg(test)`.
+#[cfg(test)]
+pub(crate) fn registry_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> gpui::Entity<silvestris::command::CommandRegistry> {
+    view.read(cx).shared_commands.registry.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn preferences_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> gpui::Entity<crate::desktop_preferences::DesktopPreferences> {
+    view.read(cx).preferences.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn error_text(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> String {
+    view.read(cx).error.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn control_of(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> bool {
+    view.read(cx).control
+}
+
+#[cfg(test)]
+pub(crate) fn set_control(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App, control: bool) {
+    view.update(cx, |view, _| view.control = control);
+}
+
+#[cfg(test)]
+pub(crate) fn workspace_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> lotus_session::workspace::Snapshot {
+    view.read(cx).workspace.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn sessions_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Vec<lotus_session::supervisor::SessionSummary> {
+    view.read(cx).sessions.as_ref().clone()
+}
+
+/// Seed one paused session in a single workspace with host control on.
+#[cfg(test)]
+pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::supervisor::SessionKind;
+    use lotus_session::supervisor::SessionSummary;
+    use lotus_session::telemetry::Telemetry;
+    view.update(cx, |view, _| {
+        let mut telemetry = Telemetry::new();
+        telemetry.state = lotus_session::SessionState::Paused;
+        telemetry.epoch = 1;
+        view.sessions = std::sync::Arc::new(vec![SessionSummary {
+            info: SessionInfo {
+                id: "a".into(),
+                kind: SessionKind::Secondary { parent: None },
+                asset: Some("fixture.3dsx".into()),
+                created_unix_ms: 1,
+            },
+            telemetry,
+        }]);
+        let mut workspace = lotus_session::workspace::Workspace::default();
+        workspace
+            .apply(
+                &lotus_session::workspace::Operation::Single {
+                    session: "a".into(),
+                },
+                None,
+                |_| true,
+            )
+            .expect("single");
+        view.workspace = workspace.snapshot();
+        view.selection.select("a");
+        view.control = true;
+    });
+}
