@@ -241,7 +241,7 @@ fn run_harness(
     session: &DisplaySession,
 ) -> Result<Entry> {
     let command = format!("python3 tests/{name} {}", args.join(" "));
-    crate::report::say("$ {command}");
+    crate::report::say(&format!("$ {command}"));
     let log_path = paths
         .output
         .join(format!("{}.log", name.trim_end_matches(".py")));
@@ -454,12 +454,16 @@ pub(crate) fn coverage(root: &Path, record: bool) -> Result<bool> {
     for (package, percentage) in &percentages {
         match baseline.coverage.get(package) {
             Some(base) if *percentage + 0.5 < *base => {
-                crate::report::say("{package}: {percentage:.2}% is below the {base:.2}% baseline");
+                crate::report::say(&format!(
+                    "{package}: {percentage:.2}% is below the {base:.2}% baseline"
+                ));
                 passed = false;
             }
             Some(_) => {}
             None => {
-                crate::report::say("{package}: no baseline; run cargo xtask coverage --record");
+                crate::report::say(&format!(
+                    "{package}: no baseline; run cargo xtask coverage --record"
+                ));
                 passed = false;
             }
         }
@@ -556,7 +560,9 @@ pub(crate) fn mutants(root: &Path) -> Result<bool> {
             {
                 continue;
             }
-            crate::report::say("MUTANT {mutant_file} {function}: survived with no explanation");
+            crate::report::say(&format!(
+                "MUTANT {mutant_file} {function}: survived with no explanation"
+            ));
             unexplained += 1;
         }
         if !status && !outcomes.exists() {

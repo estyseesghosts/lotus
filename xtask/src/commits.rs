@@ -19,7 +19,7 @@ pub(crate) fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
     if commits.is_empty() {
-        crate::report::say("no commits in {range}");
+        crate::report::say(&format!("no commits in {range}"));
         return Ok(true);
     }
     let worktree = prepare_worktree(root)?;
@@ -48,7 +48,7 @@ pub(crate) fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
             ));
         }
         let start = Instant::now();
-        crate::report::say("== {sha} {subject}");
+        crate::report::say(&format!("== {sha} {subject}"));
         let status = Command::new(&exe)
             .arg("--root")
             .arg(&worktree)
