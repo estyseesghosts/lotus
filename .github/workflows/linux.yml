@@ -5,7 +5,7 @@ name: Linux
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -36,28 +36,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config cmake mold \
+            build-essential pkg-config cmake mold mingw64 \
             libfontconfig-dev libudev-dev libwayland-dev \
             libxkbcommon-x11-dev libx11-xcb-dev
       - name: Toolchain
         run: |
           rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
+          rustup target add x86_64-pc-windows-gnu --toolchain 1.98.1
           rustc -vV
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: linux-lint-v1
-      - name: fmt and clippy
+          prefix-key: linux-lint-v2
+      - name: xtask ci
         run: |
-          cargo fmt -- --check
-          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo xtask ci
           python3 tests/test_build_config.py
           python3 tests/test_package_linux.py
-      - name: Desktop unit and interaction tests
-        # GPUI only records debug selectors with debug assertions enabled.
-        run: |
-          cargo build --locked -p lotus-session --bin lotus-mock-native
-          cargo test --locked -p lotus-desktop --lib --bins
-          cargo test --locked -p lotus-desktop --doc
 
   rust:
     runs-on: ubuntu-24.04
