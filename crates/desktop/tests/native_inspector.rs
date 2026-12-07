@@ -5370,23 +5370,31 @@ fn session_controls_and_reads_match_mcp() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// Saved debugger defaults on a native worker (#56): card `desk` is configured the way
-/// the Settings window writes (`Supervisor::set_setting` as the desktop) and card `agent`
-/// through `lotus_settings_change`. Rewind and GPU requests that omit the fields then
-/// carry the card and global values on both clients; the worker echoes them
-/// (`ctr_worker/debug.h` `HistoryStatus`, `debug_gpu.h` `gpu_configure`). A worker
-/// without rewind must refuse it the same way in both clients.
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
-fn saved_debugger_defaults_reach_the_worker_from_both_clients() {
-    use lotus_mcp::tool_arguments::{
-        CreateArgs, KindArg, LoadArgs, SettingsArgs, SettingsChangeArgs, SettingsOperation,
-        SettingsTargetArg,
-    };
-    use lotus_session::supervisor::SettingsTarget;
-    use lotus_session::telemetry::Actor;
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
+/// Saved-defaults fixture (G3): desktop-created card `desk` session A and
+/// MCP-created card `agent` session B, both loaded with the fixture and paused.
+struct SavedDefaultsFixture {
+    root: PathBuf,
+    runtime: tokio::runtime::Runtime,
+    controller: DesktopController,
+    mcp: lotus_mcp::LotusServer,
+    host: std::sync::Arc<lotus_session::supervisor::Supervisor>,
+    a: String,
+    b: String,
+}
+
+fn call_result(result: &CallToolResult) -> Result<Value, String> {
+    let text = result.content[0].as_text().expect("tool text").text.clone();
+    if result.is_error == Some(true) {
+        Err(text)
+    } else {
+        Ok(serde_json::from_str::<Value>(&text).expect("tool json"))
+    }
+}
+
+fn open_saved_defaults() -> SavedDefaultsFixture {
+    use lotus_mcp::tool_arguments::{CreateArgs, KindArg, LoadArgs};
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
     let root = std::env::temp_dir().join(format!("lotus-defaults-{}", SessionUuid::generate()));
     let mut config = HostConfig::new(worker, &root);
     config.allow_control = true;
@@ -5402,59 +5410,10 @@ fn saved_debugger_defaults_reach_the_worker_from_both_clients() {
         .worker_threads(2)
         .enable_all()
         .build()
-        .unwrap();
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
+        .expect("runtime");
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
     let mcp = controller.mcp_server();
     let host = controller.host().clone();
-    let call = |result: CallToolResult| {
-        let text = result.content[0].as_text().unwrap().text.clone();
-        if result.is_error == Some(true) {
-            Err(text)
-        } else {
-            Ok(serde_json::from_str::<Value>(&text).unwrap())
-        }
-    };
-    let debug = |session: &str, command| {
-        let operation = format!("{session} {command:?}");
-        call(native_tool_call(
-            &runtime,
-            &operation,
-            mcp.lotus_debug(Parameters(DebugArgs {
-                session: session.into(),
-                command,
-            })),
-        ))
-    };
-    let target = |id: &str| {
-        let update = controller.latest.lock().unwrap();
-        let summary = update.sessions.iter().find(|s| s.info.id == id).unwrap();
-        SessionTarget {
-            id: summary.info.id.clone(),
-            created_unix_ms: summary.info.created_unix_ms,
-            epoch: summary.telemetry.epoch,
-        }
-    };
-    let desktop =
-        |id: &str, panel, command| desktop_command(&controller, &target(id), panel, command);
-    let desktop_set = |target: SettingsTarget, key: &str, value: Option<Value>| {
-        runtime
-            .block_on(host.set_setting(&target, key, value, Actor::Desktop))
-            .unwrap()
-    };
-    let mcp_set = |card: &str, key: &str, value: Value| {
-        call(native_tool_call(
-            &runtime,
-            "lotus_settings_change",
-            mcp.lotus_settings_change(Parameters(SettingsChangeArgs {
-                target: SettingsTargetArg::Card { card: card.into() },
-                operation: SettingsOperation::Set,
-                key: Some(key.into()),
-                value: Some(value),
-            })),
-        ))
-        .unwrap()
-    };
-
     controller
         .commands
         .send(Command::Create {
@@ -5463,13 +5422,13 @@ fn saved_debugger_defaults_reach_the_worker_from_both_clients() {
             },
             asset: None,
         })
-        .unwrap();
+        .expect("create desk primary");
     wait(&controller, |update| update.sessions.len() == 1);
-    let a = controller.latest.lock().unwrap().sessions[0]
+    let a = controller.latest.lock().expect("snapshot").sessions[0]
         .info
         .id
         .clone();
-    let b = call(native_tool_call(
+    let b = call_result(&native_tool_call(
         &runtime,
         "lotus_create_session",
         mcp.lotus_create_session(Parameters(CreateArgs {
@@ -5478,102 +5437,266 @@ fn saved_debugger_defaults_reach_the_worker_from_both_clients() {
             asset: None,
         })),
     ))
-    .unwrap()["session"]
+    .expect("create agent session")["session"]
         .as_str()
-        .unwrap()
+        .expect("agent session id")
         .to_owned();
     wait(&controller, |update| {
         update.sessions.iter().any(|s| s.info.id == b)
     });
-    for id in [&a, &b] {
-        call(native_tool_call(
-            &runtime,
+    let fx = SavedDefaultsFixture {
+        root,
+        runtime,
+        controller,
+        mcp,
+        host,
+        a,
+        b,
+    };
+    for id in [&fx.a.clone(), &fx.b.clone()] {
+        call_result(&native_tool_call(
+            &fx.runtime,
             "lotus_load",
-            mcp.lotus_load(Parameters(LoadArgs {
+            fx.mcp.lotus_load(Parameters(LoadArgs {
                 session: id.clone(),
                 asset: "fixture".into(),
             })),
         ))
-        .unwrap();
-        debug(id, D::Pause).unwrap();
+        .expect("load fixture");
+        mcp_debug_result(&fx, id, D::Pause).expect("pause via mcp");
     }
+    fx
+}
 
-    let interval = "lotus.debug.rewind.interval_frames";
-    let level = "lotus.debug.rewind.compression_level";
-    let capture = "lotus.debug.gpu.capture";
-    desktop_set(SettingsTarget::Global, interval, Some(10.into()));
-    desktop_set(SettingsTarget::Global, capture, Some("events".into()));
-    let desk = || SettingsTarget::Card {
+fn close_saved_defaults(fx: SavedDefaultsFixture) {
+    drop(fx.mcp);
+    drop(fx.host);
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root).expect("remove defaults root");
+}
+
+fn session_target_of(fx: &SavedDefaultsFixture, id: &str) -> SessionTarget {
+    let update = fx.controller.latest.lock().expect("snapshot");
+    let summary = update
+        .sessions
+        .iter()
+        .find(|s| s.info.id == id)
+        .expect("session summary");
+    SessionTarget {
+        id: summary.info.id.clone(),
+        created_unix_ms: summary.info.created_unix_ms,
+        epoch: summary.telemetry.epoch,
+    }
+}
+
+fn mcp_debug_result(fx: &SavedDefaultsFixture, session: &str, command: D) -> Result<Value, String> {
+    let operation = format!("{session} {command:?}");
+    call_result(&native_tool_call(
+        &fx.runtime,
+        &operation,
+        fx.mcp.lotus_debug(Parameters(DebugArgs {
+            session: session.into(),
+            command,
+        })),
+    ))
+}
+
+fn desktop_debug(fx: &SavedDefaultsFixture, id: &str, panel: Panel, command: D) -> DebugStatus {
+    desktop_command(&fx.controller, &session_target_of(fx, id), panel, command)
+}
+
+fn desktop_set(
+    fx: &SavedDefaultsFixture,
+    target: &lotus_session::supervisor::SettingsTarget,
+    key: &str,
+    value: Option<Value>,
+) {
+    fx.runtime
+        .block_on(
+            fx.host
+                .set_setting(target, key, value, lotus_session::telemetry::Actor::Desktop),
+        )
+        .expect("desktop set");
+}
+
+fn mcp_set(fx: &SavedDefaultsFixture, card: &str, key: &str, value: Value) {
+    use lotus_mcp::tool_arguments::{SettingsChangeArgs, SettingsOperation, SettingsTargetArg};
+    call_result(&native_tool_call(
+        &fx.runtime,
+        "lotus_settings_change",
+        fx.mcp.lotus_settings_change(Parameters(SettingsChangeArgs {
+            target: SettingsTargetArg::Card { card: card.into() },
+            operation: SettingsOperation::Set,
+            key: Some(key.into()),
+            value: Some(value),
+        })),
+    ))
+    .expect("mcp set");
+}
+
+const REWIND_INTERVAL: &str = "lotus.debug.rewind.interval_frames";
+const REWIND_LEVEL: &str = "lotus.debug.rewind.compression_level";
+const GPU_CAPTURE: &str = "lotus.debug.gpu.capture";
+
+fn desk_card() -> lotus_session::supervisor::SettingsTarget {
+    lotus_session::supervisor::SettingsTarget::Card {
         card: "desk".into(),
-    };
-    desktop_set(desk(), interval, Some(7.into()));
-    desktop_set(desk(), level, Some((-3).into()));
-    mcp_set("agent", interval, 7.into());
-    mcp_set("agent", level, (-3).into());
-    for card in ["desk", "agent"] {
-        let saved = call(native_tool_call(
-            &runtime,
-            "lotus_settings",
-            mcp.lotus_settings(Parameters(SettingsArgs {
-                target: SettingsTargetArg::Card { card: card.into() },
-            })),
-        ))
-        .unwrap();
-        assert_eq!(saved["settings"][interval]["source"], "card", "{card}");
-        assert_eq!(saved["settings"][capture]["source"], "global", "{card}");
     }
+}
 
-    let rewind = D::RewindConfigure {
+/// Save the same interval/level on both cards (desktop resp. MCP) and the
+/// global interval/capture defaults.
+fn save_card_defaults(fx: &SavedDefaultsFixture) {
+    desktop_set(
+        fx,
+        &lotus_session::supervisor::SettingsTarget::Global,
+        REWIND_INTERVAL,
+        Some(10.into()),
+    );
+    desktop_set(
+        fx,
+        &lotus_session::supervisor::SettingsTarget::Global,
+        GPU_CAPTURE,
+        Some("events".into()),
+    );
+    desktop_set(fx, &desk_card(), REWIND_INTERVAL, Some(7.into()));
+    desktop_set(fx, &desk_card(), REWIND_LEVEL, Some((-3).into()));
+    mcp_set(fx, "agent", REWIND_INTERVAL, 7.into());
+    mcp_set(fx, "agent", REWIND_LEVEL, (-3).into());
+}
+
+fn saved_card_settings(fx: &SavedDefaultsFixture, card: &str) -> Value {
+    use lotus_mcp::tool_arguments::{SettingsArgs, SettingsTargetArg};
+    call_result(&native_tool_call(
+        &fx.runtime,
+        "lotus_settings",
+        fx.mcp.lotus_settings(Parameters(SettingsArgs {
+            target: SettingsTargetArg::Card { card: card.into() },
+        })),
+    ))
+    .expect("card settings")
+}
+
+fn backend_of(fx: &SavedDefaultsFixture, target: &SessionTarget) -> String {
+    fx.controller.latest.lock().expect("snapshot").gdb_status[target]
+        .backend
+        .clone()
+}
+
+/// Run one omitted-fields command on desktop (A) and MCP (B) and compare:
+/// AZAHAR must refuse Unsupported on desktop; on CITnLO the outcomes match.
+fn check_configuration(
+    fx: &SavedDefaultsFixture,
+    backend: &str,
+    panel: Panel,
+    command: D,
+) -> Option<Value> {
+    let reply = desktop_debug(fx, &fx.a.clone(), panel, command.clone());
+    if backend == "AZAHAR" {
+        assert!(
+            matches!(
+                reply,
+                DebugStatus::Failed {
+                    kind: ErrorKind::Unsupported,
+                    ..
+                }
+            ),
+            "{command:?}: {reply:?} (backend {backend})"
+        );
+    }
+    let result = same_outcome(
+        reply,
+        mcp_debug_result(fx, &fx.b.clone(), command),
+        SESSION_VOLATILE,
+    );
+    assert_eq!(
+        result.is_some(),
+        backend == "CITnLO",
+        "{backend}: outcomes match only on CITnLO: {result:?}"
+    );
+    result
+}
+
+fn rewind_saved_defaults() -> D {
+    D::RewindConfigure {
         enabled: true,
         capacity: 8,
         budget_mib: 64,
         interval_frames: None,
         compression_level: None,
         compression_queue: None,
-    };
-    let desktop_target = target(&a);
-    let backend = controller.latest.lock().unwrap().gdb_status[&desktop_target]
-        .backend
-        .clone();
-    let check_configuration = |panel, command: D| {
-        let reply = desktop(&a, panel, command.clone());
-        if backend == "AZAHAR" {
-            assert!(
-                matches!(
-                    reply,
-                    DebugStatus::Failed {
-                        kind: ErrorKind::Unsupported,
-                        ..
-                    }
-                ),
-                "{command:?}: {reply:?}"
-            );
-        }
-        let result = same_outcome(reply, debug(&b, command), SESSION_VOLATILE);
+    }
+}
+
+/// Saved debugger defaults on a native worker (#56): card `desk` is configured the way
+/// the Settings window writes (`Supervisor::set_setting` as the desktop) and card `agent`
+/// through `lotus_settings_change`. Rewind and GPU requests that omit the fields then
+/// carry the card and global values on both clients; the worker echoes them
+/// (`ctr_worker/debug.h` `HistoryStatus`, `debug_gpu.h` `gpu_configure`). A worker
+/// without rewind must refuse it the same way in both clients.
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn saved_card_settings_report_card_and_global_sources() {
+    let fx = open_saved_defaults();
+    save_card_defaults(&fx);
+    for card in ["desk", "agent"] {
+        let saved = saved_card_settings(&fx, card);
         assert_eq!(
-            result.is_some(),
-            backend == "CITnLO",
-            "{backend}: {result:?}"
+            saved["settings"][REWIND_INTERVAL]["source"], "card",
+            "{card} interval source"
         );
-        result
-    };
-    let configured = check_configuration(Panel::States, rewind.clone());
+        assert_eq!(
+            saved["settings"][GPU_CAPTURE]["source"], "global",
+            "{card} capture source"
+        );
+    }
+    close_saved_defaults(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn rewind_configure_inherits_saved_defaults() {
+    let fx = open_saved_defaults();
+    save_card_defaults(&fx);
+    let target = session_target_of(&fx, &fx.a.clone());
+    let backend = backend_of(&fx, &target);
+    let rewind = rewind_saved_defaults();
+    let configured = check_configuration(&fx, &backend, Panel::States, rewind.clone());
     if let Some(configured) = configured {
         assert_eq!(configured["interval_frames"], 7, "{configured}");
         assert_eq!(configured["compression_level"], -3, "{configured}");
 
         // The next request inherits the global value without restarting.
-        desktop_set(desk(), interval, None);
-        let inherited = completed(desktop(&a, Panel::States, rewind.clone()));
+        desktop_set(&fx, &desk_card(), REWIND_INTERVAL, None);
+        let inherited = completed(desktop_debug(
+            &fx,
+            &fx.a.clone(),
+            Panel::States,
+            rewind.clone(),
+        ));
         let rows = result_rows(&inherited, ".interval_frames");
         assert_eq!(
             rows.get(".interval_frames"),
             Some(&Value::from(10)),
-            "{rows:?}"
+            "desktop inherits the global interval: {rows:?}"
         );
-        assert_eq!(debug(&b, rewind).unwrap()["interval_frames"], 7);
+        assert_eq!(
+            mcp_debug_result(&fx, &fx.b.clone(), rewind).expect("mcp rewind configure")
+                ["interval_frames"],
+            7,
+            "MCP keeps the card interval"
+        );
     }
+    close_saved_defaults(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn gpu_configure_inherits_saved_capture_default() {
+    let fx = open_saved_defaults();
+    save_card_defaults(&fx);
+    let target = session_target_of(&fx, &fx.a.clone());
+    let backend = backend_of(&fx, &target);
     let gpu = D::GpuConfigure {
         enabled: true,
         stop_events: Vec::new(),
@@ -5582,15 +5705,11 @@ fn saved_debugger_defaults_reach_the_worker_from_both_clients() {
         max_draws: None,
         resources: None,
     };
-    if let Some(captured) = check_configuration(Panel::Gpu, gpu) {
+    if let Some(captured) = check_configuration(&fx, &backend, Panel::Gpu, gpu) {
         assert_eq!(captured["capture"], "events", "{captured}");
     }
-    drop(mcp);
-    drop(host);
-    drop(controller);
-    std::fs::remove_dir_all(&root).unwrap();
+    close_saved_defaults(fx);
 }
-
 fn native_tool_call(
     runtime: &tokio::runtime::Runtime,
     operation: &str,
