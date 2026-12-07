@@ -13,7 +13,6 @@
 "D02 crates/trace/Cargo.toml lotus-protocol" = 1
 "D02 crates/trace/Cargo.toml thiserror" = 1
 "D03 crates/desktop/Cargo.toml gpui_platform" = 1
-"D03 crates/desktop/Cargo.toml sha2" = 1
 "H03 docs/41-silvestris-migration-record.md 7085bc9a" = 1
 "H03 docs/silvestris-0.2.1/evidence/decomposition.md 7085bc9a" = 1
 "S01 crates/debugger/src/variables.rs Symbols" = 1
