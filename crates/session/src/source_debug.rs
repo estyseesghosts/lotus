@@ -581,7 +581,7 @@ pub(crate) async fn step(
     Ok(result)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "walk threads the image, session and budgets through one recursion")]
 async fn walk(
     image: &DebugImage,
     native: &mut NativeSession,

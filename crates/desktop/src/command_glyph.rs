@@ -21,7 +21,6 @@ pub(crate) enum CommandGlyph {
     Geist(GeistCommandIcon),
     /// A domain silhouette with no honest framework role. Kept for controls
     /// that still need a Lotus icon.
-    #[allow(dead_code)]
     Domain(Icon),
 }
 

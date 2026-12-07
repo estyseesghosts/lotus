@@ -122,6 +122,7 @@ fn main() {
     }
     if configure_only {
         match &resolved.config_path {
+            #[expect(clippy::print_stdout, reason = "configure-only prints the config path for scripts")]
             Some(path) => println!("{}", path.display()),
             None => eprintln!("LOTUS: no configuration file for this launch"),
         }

@@ -42,7 +42,7 @@ enum SourceAction {
 /// Aqua status artwork for a row. Geist uses a neutral dot instead, and the
 /// textual badge remains authoritative in both families.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(clippy::enum_variant_names)]
+#[expect(clippy::enum_variant_names, reason = "names mirror the artwork files one-to-one")]
 enum StatusArtwork {
     PowerOnGreen,
     PowerOnAmber,

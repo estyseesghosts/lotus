@@ -85,7 +85,7 @@ fn enums_by_package(context: &Context) -> BTreeMap<String, BTreeSet<String>> {
     enums
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the rule needs the file, counters, verdict and scope in one call")]
 fn check_tree(
     file: &str,
     counts: &mut BTreeMap<String, usize>,
