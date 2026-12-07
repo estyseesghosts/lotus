@@ -1269,7 +1269,7 @@ impl Supervisor {
         native.pause().await
     }
 
-    /// Advance exactly `frames` (1â€“600) and stay paused.
+    /// Advance exactly `frames` (1-600) and stay paused.
     pub async fn advance(
         &self,
         id: &str,
