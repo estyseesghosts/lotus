@@ -167,7 +167,10 @@ fn until_budget(target: Option<u64>, frames: Option<u64>, fps: f64) -> Next {
     if fps < 1.0 {
         return Next::Period;
     }
-    #[expect(clippy::cast_precision_loss, reason = "values are frame counts far below f64 exact-integer range")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "values are frame counts far below f64 exact-integer range"
+    )]
     let eta = Duration::from_secs_f64(target.saturating_sub(frames) as f64 / fps);
     if eta >= POLL_PERIOD {
         Next::Period

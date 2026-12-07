@@ -7,7 +7,10 @@ use serde_json::{json, Value};
 
 use crate::{Apply, Availability, Descriptor, Group, Kind, Owner, Scopes, SETTINGS_BOUNDS_KEY};
 
-#[expect(clippy::too_many_arguments, reason = "descriptor constructor mirrors the settings table columns")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "descriptor constructor mirrors the settings table columns"
+)]
 fn setting(
     key: &str,
     owner: Owner,
