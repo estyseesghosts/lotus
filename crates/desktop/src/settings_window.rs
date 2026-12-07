@@ -34,7 +34,7 @@ fn persist_scale(scale: silvestris::core::scale_preferences::ScalePreferences, c
     silvestris::scaling::set_preferences(scale, cx);
     if let Some(preferences) = crate::desktop_preferences::get(cx) {
         preferences.update(cx, |prefs, cx| {
-            prefs.mutate("scale", cx, |store| store.ui.scale = scale);
+            prefs.mutate(cx, |store| store.ui.scale = scale);
         });
     }
     if let Some(registry) = silvestris::command::application_registry(cx) {

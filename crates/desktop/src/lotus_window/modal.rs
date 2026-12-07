@@ -49,7 +49,7 @@ impl silvestris::file_panel::PanelStateStore for OpenPanelStates {
         let _ = self.owner.update(cx, move |view, cx| {
             view.preferences.update(cx, |prefs, cx| {
                 let state = state.clone();
-                prefs.mutate("open_content_panel", cx, |store| {
+                prefs.mutate(cx, |store| {
                     store.values.open_content_panel = state;
                 });
             });

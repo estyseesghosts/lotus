@@ -502,7 +502,6 @@
 "S11 crates/desktop/src/desktop_controller.rs Loops::serve_mcp@let-underscore" = 1
 "S11 crates/desktop/src/desktop_controller/lifecycle.rs DesktopController::drop@let-underscore" = 1
 "S11 crates/desktop/src/desktop_preferences.rs DesktopPreferences::install_notify@let-underscore" = 1
-"S11 crates/desktop/src/desktop_preferences.rs DesktopPreferences::schedule@let-underscore" = 1
 "S11 crates/desktop/src/investigation_window.rs InvestigationWindow::run@let-underscore" = 1
 "S11 crates/desktop/src/investigation_window.rs close@let-underscore" = 1
 "S11 crates/desktop/src/local_mcp.rs Endpoint::serve@let-underscore" = 1
@@ -775,7 +774,7 @@
 "clippy::let_underscore_untyped crates/cli/tests/cli_smoke.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/desktop_controller.rs" = 4
 "clippy::let_underscore_untyped crates/desktop/src/desktop_controller/lifecycle.rs" = 2
-"clippy::let_underscore_untyped crates/desktop/src/desktop_preferences.rs" = 11
+"clippy::let_underscore_untyped crates/desktop/src/desktop_preferences.rs" = 9
 "clippy::let_underscore_untyped crates/desktop/src/local_socket.rs" = 8
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window.rs" = 12
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/event_timeline.rs" = 4

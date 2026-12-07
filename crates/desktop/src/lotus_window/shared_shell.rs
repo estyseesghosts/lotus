@@ -152,7 +152,7 @@ impl LotusWindow {
 
     pub(crate) fn set_ui_theme(&mut self, id: silvestris::ThemeId, cx: &mut Context<Self>) {
         self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate("theme", cx, |store| {
+            prefs.mutate(cx, |store| {
                 store.ui.theme_family = id.family;
                 store.ui.appearance = id.appearance;
             });
@@ -170,7 +170,7 @@ impl LotusWindow {
             return;
         }
         self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate("scale", cx, |store| store.ui.scale = current);
+            prefs.mutate(cx, |store| store.ui.scale = current);
         });
     }
 
@@ -187,7 +187,7 @@ impl LotusWindow {
         cx: &mut Context<Self>,
     ) {
         let changed = self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate("window_control_side", cx, |store| {
+            prefs.mutate(cx, |store| {
                 store.ui.window_control_side = side;
             })
         });
@@ -360,7 +360,7 @@ impl LotusWindow {
         .on_inspector_change(
             cx.listener(|view, preference: &InspectorPreference, _, cx| {
                 view.preferences.update(cx, |prefs, cx| {
-                    prefs.mutate("inspector_pinned", cx, |store| {
+                    prefs.mutate(cx, |store| {
                         store.ui.inspector_pinned = preference.pinned;
                     });
                 });
@@ -728,7 +728,7 @@ mod tests {
             cx.update(|_, cx| {
                 view.update(cx, |view, cx| {
                     view.preferences.update(cx, |prefs, cx| {
-                        prefs.mutate("sessions_width", cx, |store| {
+                        prefs.mutate(cx, |store| {
                             store.values.sessions_width = width;
                         });
                     });
@@ -841,9 +841,7 @@ mod tests {
         cx.simulate_resize(size(px(1280.), px(880.)));
         draw(cx);
         prefs.update(cx, |prefs, cx| {
-            prefs.mutate("sessions_width", cx, |store| {
-                store.values.sessions_width = 401.0
-            });
+            prefs.mutate(cx, |store| store.values.sessions_width = 401.0);
             assert!(prefs.flush_now(cx).is_err());
         });
         draw(cx);
@@ -1212,7 +1210,7 @@ mod tests {
                 );
                 view.choose_inspection(Panel::Cpu);
                 view.preferences.update(cx, |prefs, cx| {
-                    prefs.mutate("pin", cx, |store| store.ui.inspector_pinned = true)
+                    prefs.mutate(cx, |store| store.ui.inspector_pinned = true)
                 });
                 cx.notify();
             })
@@ -1235,7 +1233,7 @@ mod tests {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.preferences.update(cx, |prefs, cx| {
-                    prefs.mutate("pin", cx, |store| store.ui.inspector_pinned = false)
+                    prefs.mutate(cx, |store| store.ui.inspector_pinned = false)
                 });
                 cx.notify();
             })

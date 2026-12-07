@@ -104,25 +104,20 @@ impl DesktopPreferences {
     /// observer or a redundant control commit cannot queue a save.
     pub(crate) fn mutate(
         &mut self,
-        key: &str,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Store),
     ) -> bool {
-        let before = (self.store.values.clone(), self.ui_before());
+        let before = (self.store.values.clone(), self.store.ui.clone());
         change(&mut self.store);
-        if self.store.values == before.0 && self.ui_before() == before.1 {
+        if self.store.values == before.0 && self.store.ui == before.1 {
             return false;
         }
-        self.schedule(cx, key);
+        self.schedule(cx);
         true
     }
 
-    fn ui_before(&self) -> Option<crate::preferences::SharedUiPreferences> {
-        Some(self.store.ui.clone())
-    }
-
     /// Publish the current document as the newest snapshot.
-    fn schedule(&mut self, cx: &mut Context<Self>, key: &str) {
+    fn schedule(&mut self, cx: &mut Context<Self>) {
         self.install_notify(cx);
         let Some(queue) = self.queue.as_mut() else {
             return;
@@ -132,7 +127,6 @@ impl DesktopPreferences {
             Ok(None) => {}
             Err(error) => self.report_error(error.to_string(), cx),
         }
-        let _ = key;
     }
 
     fn install_notify(&mut self, cx: &mut Context<Self>) {
@@ -241,7 +235,7 @@ impl DesktopPreferences {
         cx: &mut Context<Self>,
         preferences: silvestris::core::scale_preferences::ScalePreferences,
     ) -> bool {
-        self.mutate("scale", cx, |store| {
+        self.mutate(cx, |store| {
             store.ui.scale = preferences;
         })
     }
@@ -289,12 +283,10 @@ mod tests {
             let prefs = install(Some(path.clone()), cx);
             let other = prefs.clone();
             prefs.update(cx, |p, cx| {
-                p.mutate("sessions", cx, |store| store.values.sessions_open = false)
+                p.mutate(cx, |store| store.values.sessions_open = false)
             });
             other.update(cx, |p, cx| {
-                p.mutate("inspector", cx, |store| {
-                    store.values.inspector_width = 412.0
-                })
+                p.mutate(cx, |store| store.values.inspector_width = 412.0)
             });
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
             let fresh = crate::preferences::Store::load(Some(path.clone()));
@@ -314,13 +306,11 @@ mod tests {
             let prefs = install(Some(path.clone()), cx);
             for width in [350.0, 370.0, 390.0, 411.0] {
                 prefs.update(cx, |p, cx| {
-                    p.mutate("sessions_width", cx, |store| {
-                        store.values.sessions_width = width
-                    })
+                    p.mutate(cx, |store| store.values.sessions_width = width)
                 });
             }
             prefs.update(cx, |p, cx| {
-                p.mutate("theme", cx, |store| {
+                p.mutate(cx, |store| {
                     store.ui.theme_family = silvestris::ThemeFamily::Geist;
                     store.ui.appearance = silvestris::Appearance::Dark;
                 })
@@ -357,10 +347,10 @@ mod tests {
                 cx,
             );
             prefs.update(cx, |p, cx| {
-                p.mutate("older", cx, |store| store.values.sessions_width = 100.0)
+                p.mutate(cx, |store| store.values.sessions_width = 100.0)
             });
             prefs.update(cx, |p, cx| {
-                p.mutate("newer", cx, |store| store.values.sessions_width = 220.0)
+                p.mutate(cx, |store| store.values.sessions_width = 220.0)
             });
             prefs
         });
@@ -395,10 +385,10 @@ mod tests {
         app.update(|cx| {
             let prefs = install(Some(path.clone()), cx);
             prefs.update(cx, |p, cx| {
-                p.mutate("first", cx, |store| store.values.sessions_width = 100.0)
+                p.mutate(cx, |store| store.values.sessions_width = 100.0)
             });
             prefs.update(cx, |p, cx| {
-                p.mutate("second", cx, |store| store.values.sessions_width = 220.0)
+                p.mutate(cx, |store| store.values.sessions_width = 220.0)
             });
             // Quit publishes the current document as the newest revision.
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
@@ -432,7 +422,7 @@ mod tests {
                 cx,
             );
             prefs.update(cx, |p, cx| {
-                p.mutate("width", cx, |store| store.values.sessions_width = 500.0)
+                p.mutate(cx, |store| store.values.sessions_width = 500.0)
             });
             assert!(prefs.update(cx, |p, cx| p.flush_now(cx)).is_err());
             assert_eq!(std::fs::read(&path).unwrap(), before, "old file survives");
@@ -463,7 +453,7 @@ mod tests {
             let prefs = install(Some(path.clone()), cx);
             assert!(!prefs.read(cx).writable());
             prefs.update(cx, |p, cx| {
-                p.mutate("width", cx, |store| store.values.sessions_width = 999.0)
+                p.mutate(cx, |store| store.values.sessions_width = 999.0)
             });
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
             assert_eq!(
@@ -486,7 +476,7 @@ mod tests {
         app.update(|cx| {
             let prefs = install(Some(path.clone()), cx);
             prefs.update(cx, |p, cx| {
-                p.mutate("width", cx, |store| store.values.sessions_width = 333.0)
+                p.mutate(cx, |store| store.values.sessions_width = 333.0)
             });
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
         });

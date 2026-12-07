@@ -701,7 +701,7 @@ mod tests {
             let mut view = LotusWindow::test_preview(window, cx);
             view.controller = Some(DesktopController::start(config, McpMode::Off).unwrap());
             view.preferences.update(cx, |prefs, cx| {
-                prefs.mutate("test", cx, |store| {
+                prefs.mutate(cx, |store| {
                     store.values.sessions_open = true;
                     store.values.sessions_width = 264.;
                 });
@@ -850,7 +850,7 @@ mod tests {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.preferences.update(cx, |prefs, cx| {
-                prefs.mutate("test", cx, |store| {
+                prefs.mutate(cx, |store| {
                     store.values.sessions_open = true;
                     store.values.sessions_width = 264.;
                 });
@@ -998,7 +998,7 @@ mod tests {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.preferences.update(cx, |prefs, cx| {
-                prefs.mutate("test", cx, |store| {
+                prefs.mutate(cx, |store| {
                     store.values.sessions_open = true;
                     store.values.sessions_width = 264.;
                 });

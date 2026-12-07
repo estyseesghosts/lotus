@@ -1387,7 +1387,7 @@ impl LotusWindow {
         }
         let was_open = self.pane(pane, cx).open;
         self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate("pane", cx, |store| {
+            prefs.mutate(cx, |store| {
                 let values = &mut store.values;
                 match pane {
                     Pane::Sessions => {
@@ -1805,7 +1805,7 @@ impl LotusWindow {
         if save_preferences {
             if let Layout::Split { axis, ratio, .. } = self.workspace.layout {
                 self.preferences.update(cx, |prefs, cx| {
-                    prefs.mutate("split", cx, |store| {
+                    prefs.mutate(cx, |store| {
                         store.values.split_axis = axis;
                         store.values.split_ratio = ratio;
                     });
@@ -2322,7 +2322,7 @@ impl LotusWindow {
             return;
         };
         self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate("desktop", cx, |store| {
+            prefs.mutate(cx, |store| {
                 store.values = updated;
             });
         });
@@ -2731,7 +2731,7 @@ impl LotusWindow {
         {
             let panel = self.inspection_panel;
             self.preferences.update(cx, |prefs, cx| {
-                prefs.mutate("inspector_panel", cx, |store| {
+                prefs.mutate(cx, |store| {
                     store.ui.inspector_panel = panel.id().into();
                 });
             });
