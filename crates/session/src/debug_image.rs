@@ -209,7 +209,9 @@ pub(crate) async fn validate(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let epoch = native.epoch();
-    {
+    // Scope the guard so it ends before the await below (MutexGuard is not
+    // Send); the block scopes the borrow, not a bare statement.
+    let present = {
         let mut slot = lock();
         let Some(image) = &slot.image else {
             return Ok(false);
@@ -220,7 +222,9 @@ pub(crate) async fn validate(
             slot.dropped = reason;
             return Ok(false);
         }
-    }
+        true
+    };
+    debug_assert!(present);
     let map = native.debug(&DebugCommand::MemoryMap).await?;
     let mut slot = lock();
     let reason = slot

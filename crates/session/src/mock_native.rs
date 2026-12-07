@@ -229,11 +229,9 @@ impl Machine {
                         .as_bytes(),
                     );
                 }
-                {
-                    let mut reply = self.snapshot();
-                    reply["input_frame"] = serde_json::json!(self.frames);
-                    (Status::Ok, reply)
-                }
+                let mut reply = self.snapshot();
+                reply["input_frame"] = serde_json::json!(self.frames);
+                (Status::Ok, reply)
             }
             Method::Debug => {
                 let command = request.params["operation"].as_str().unwrap_or("");
