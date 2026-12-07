@@ -4057,14 +4057,98 @@ fn marker(name: &str) -> u32 {
         + 1
 }
 
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
-fn source_breakpoints_and_steps_follow_the_bound_build() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let clang = PathBuf::from(std::env::var_os("LOTUS_SOURCE_FIXTURE").unwrap());
-    let gcc = PathBuf::from(std::env::var_os("LOTUS_SOURCE_FIXTURE_GCC").unwrap());
-    let shifted = PathBuf::from(std::env::var_os("LOTUS_SOURCE_FIXTURE_SHIFTED").unwrap());
-    let c_fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
+/// Source-steps fixture (G3): three paused sessions (app/clang, gcc, C
+/// fixture) on one controller with an MCP server.
+struct SourceStepsFixture {
+    root: PathBuf,
+    app: PathBuf,
+    app_elf: PathBuf,
+    shifted: PathBuf,
+    shifted_elf: PathBuf,
+    clang_elf: PathBuf,
+    gcc_elf: PathBuf,
+    c_elf: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    a: SessionTarget,
+    b: SessionTarget,
+    c: SessionTarget,
+}
+
+fn dwarf_first_file(elf: &std::path::Path) -> String {
+    let (start, _) = sites_of(elf, marker("frame_first"));
+    addr2line(elf, start).0
+}
+
+fn create_paused_source(
+    controller: &DesktopController,
+    asset: &str,
+    known: &[String],
+) -> SessionTarget {
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some(asset.into()),
+        })
+        .expect("create session");
+    wait(controller, |update| {
+        !known.contains(&update.selected)
+            && update
+                .sessions
+                .iter()
+                .any(|summary| summary.info.id == update.selected)
+    });
+    let target = selected_target(controller);
+    controller
+        .commands
+        .send(Command::Pause(target.id.clone()))
+        .expect("pause session");
+    wait(controller, |update| {
+        target.resolve(&update.sessions).is_some_and(|summary| {
+            !summary.telemetry.playing
+                && summary.telemetry.state == lotus_session::SessionState::Paused
+        })
+    });
+    target
+}
+
+fn stripped_elf(
+    root: &std::path::Path,
+    clang_elf: &std::path::Path,
+    gcc_elf: &std::path::Path,
+) -> (PathBuf, String) {
+    let stripped = root.join("stripped.elf");
+    let status = std::process::Command::new("llvm-objcopy")
+        .arg("--strip-debug")
+        .arg(clang_elf)
+        .arg(&stripped)
+        .status()
+        .expect("llvm-objcopy runs");
+    assert!(status.success(), "llvm-objcopy strip-debug succeeded");
+    // Both compilers record the same DWARF directory for the fixture.
+    let dwarf_file = dwarf_first_file(clang_elf);
+    assert_eq!(
+        dwarf_file,
+        dwarf_first_file(gcc_elf),
+        "same DWARF directory for both builds"
+    );
+    let dwarf_dir = dwarf_file
+        .rsplit_once('/')
+        .expect("dwarf file path")
+        .0
+        .to_string();
+    (stripped, dwarf_dir)
+}
+
+fn open_source_steps() -> SourceStepsFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let clang = PathBuf::from(std::env::var_os("LOTUS_SOURCE_FIXTURE").expect("clang fixture"));
+    let gcc = PathBuf::from(std::env::var_os("LOTUS_SOURCE_FIXTURE_GCC").expect("gcc fixture"));
+    let shifted =
+        PathBuf::from(std::env::var_os("LOTUS_SOURCE_FIXTURE_SHIFTED").expect("shifted fixture"));
+    let c_fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("c fixture"));
     let (clang_elf, gcc_elf, shifted_elf, c_elf) = (
         clang.with_extension("elf"),
         gcc.with_extension("elf"),
@@ -4072,28 +4156,13 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
         c_fixture.with_extension("elf"),
     );
     let root = std::env::temp_dir().join(format!("lotus-source-step-{}", SessionUuid::generate()));
-    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
     // The worker re-reads content on reset and the host re-reads the ELF asset when it
     // re-binds, so overwriting both files is a rebuild.
     let (app, app_elf) = (root.join("app.3dsx"), root.join("app.elf"));
-    std::fs::copy(&clang, &app).unwrap();
-    std::fs::copy(&clang_elf, &app_elf).unwrap();
-    let stripped = root.join("stripped.elf");
-    let status = std::process::Command::new("llvm-objcopy")
-        .arg("--strip-debug")
-        .arg(&clang_elf)
-        .arg(&stripped)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    // Both compilers record the same DWARF directory for the fixture.
-    let first = |elf: &std::path::Path| {
-        let (start, _) = sites_of(elf, marker("frame_first"));
-        addr2line(elf, start).0
-    };
-    let dwarf_file = first(&clang_elf);
-    assert_eq!(dwarf_file, first(&gcc_elf));
-    let dwarf_dir = dwarf_file.rsplit_once('/').unwrap().0.to_string();
+    std::fs::copy(&clang, &app).expect("copy clang fixture");
+    std::fs::copy(&clang_elf, &app_elf).expect("copy clang elf");
+    let (stripped, dwarf_dir) = stripped_elf(&root, &clang_elf, &gcc_elf);
 
     let mut config = HostConfig::new(worker, root.join("host"));
     config.allow_control = true;
@@ -4104,7 +4173,7 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
         ("app_elf".into(), app_elf.clone()),
         ("gcc_elf".into(), gcc_elf.clone()),
         ("c_elf".into(), c_elf.clone()),
-        ("stripped_elf".into(), stripped.clone()),
+        ("stripped_elf".into(), stripped),
     ]);
     config.source_roots = BTreeMap::from([(
         "fixture".into(),
@@ -4113,124 +4182,191 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
             from: Some(dwarf_dir),
         },
     )]);
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let send = |command| controller.commands.send(command).unwrap();
-    let create = |asset: &str, known: &[String]| {
-        send(Command::Create {
-            kind: SessionKind::Secondary { parent: None },
-            asset: Some(asset.into()),
-        });
-        wait(&controller, |update| {
-            !known.contains(&update.selected)
-                && update
-                    .sessions
-                    .iter()
-                    .any(|summary| summary.info.id == update.selected)
-        });
-        let target = selected_target(&controller);
-        send(Command::Pause(target.id.clone()));
-        wait(&controller, |update| {
-            target.resolve(&update.sessions).is_some_and(|summary| {
-                !summary.telemetry.playing
-                    && summary.telemetry.state == lotus_session::SessionState::Paused
-            })
-        });
-        target
-    };
-    let a = create("app", &[]);
-    let b = create("gcc", std::slice::from_ref(&a.id));
-    let c = create("c", &[a.id.clone(), b.id.clone()]);
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    let a = create_paused_source(&controller, "app", &[]);
+    let known = vec![a.id.clone()];
+    let b = create_paused_source(&controller, "gcc", &known);
+    let known = vec![a.id.clone(), b.id.clone()];
+    let c = create_paused_source(&controller, "c", &known);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let mcp = controller.mcp_server();
-    let call = |target: &SessionTarget, command| {
-        runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
+    SourceStepsFixture {
+        root,
+        app,
+        app_elf,
+        shifted,
+        shifted_elf,
+        clang_elf,
+        gcc_elf,
+        c_elf,
+        controller,
+        runtime,
+        mcp,
+        a,
+        b,
+        c,
+    }
+}
+
+fn close_source_steps(fx: SourceStepsFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove source-steps root");
+}
+
+fn steps_call(fx: &SourceStepsFixture, target: &SessionTarget, command: D) -> CallToolResult {
+    fx.runtime
+        .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
             command,
         })))
-    };
-    let ok = |target: &SessionTarget, command| tool_json(call(target, command));
-    let load = |target: &SessionTarget, asset: &str| {
-        ok(
-            target,
-            D::LoadSymbols {
-                asset: asset.into(),
-            },
-        )
-    };
-    let set = |target: &SessionTarget, file: &str, line: u32| {
-        ok(
-            target,
-            D::SourceBreakpointSet {
-                file: file.into(),
-                line,
-            },
-        )
-    };
-    let step = |target: &SessionTarget, mode: SourceStepMode| {
-        ok(
-            target,
-            D::SourceStep {
-                core: 0,
-                mode,
-                max_instructions: 10_000,
-            },
-        )
-    };
-    let site_ids = |breakpoint: &Value| -> Vec<Value> {
-        breakpoint["sites"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|site| site["breakpoint"].clone())
-            .collect()
-    };
-    // Resume and wait for one of `ids` to stop the guest; returns the PC.
-    let run_to_hit = |target: &SessionTarget, ids: &[Value]| -> u32 {
-        ok(target, D::Continue);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let status = ok(target, D::Status);
-            if status["paused"] == true
-                && status["stop"]["reason"] == "breakpoint"
-                && ids.contains(&status["stop"]["breakpoint"])
-            {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no source breakpoint hit: {status}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        ok(target, D::Registers { core: 0 })["registers"][15]
-            .as_u64()
-            .unwrap() as u32
-    };
-    let cpp = "fixture.cpp";
+}
 
+fn source_ok(fx: &SourceStepsFixture, target: &SessionTarget, command: D) -> Value {
+    tool_json(steps_call(fx, target, command))
+}
+
+fn load_symbols_cmd(asset: &str) -> D {
+    D::LoadSymbols {
+        asset: asset.into(),
+    }
+}
+
+fn set_source_breakpoint(
+    fx: &SourceStepsFixture,
+    target: &SessionTarget,
+    file: &str,
+    line: u32,
+) -> Value {
+    source_ok(
+        fx,
+        target,
+        D::SourceBreakpointSet {
+            file: file.into(),
+            line,
+        },
+    )
+}
+
+fn source_step(fx: &SourceStepsFixture, target: &SessionTarget, mode: SourceStepMode) -> Value {
+    source_ok(
+        fx,
+        target,
+        D::SourceStep {
+            core: 0,
+            mode,
+            max_instructions: 10_000,
+        },
+    )
+}
+
+fn site_ids_of(breakpoint: &Value) -> Vec<Value> {
+    breakpoint["sites"]
+        .as_array()
+        .expect("breakpoint sites")
+        .iter()
+        .map(|site| site["breakpoint"].clone())
+        .collect()
+}
+
+/// Resume and wait for one of `ids` to stop the guest; returns the PC.
+fn run_to_hit(fx: &SourceStepsFixture, target: &SessionTarget, ids: &[Value]) -> u32 {
+    source_ok(fx, target, D::Continue);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let status = source_ok(fx, target, D::Status);
+        if status["paused"] == true
+            && status["stop"]["reason"] == "breakpoint"
+            && ids.contains(&status["stop"]["breakpoint"])
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no source breakpoint hit: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    source_ok(fx, target, D::Registers { core: 0 })["registers"][15]
+        .as_u64()
+        .expect("pc register") as u32
+}
+
+/// Assert a step result stopped at `marker_name`'s statement with the
+/// expected certainty, inline depth bookkeeping and register PC.
+fn expect_step(
+    fx: &SourceStepsFixture,
+    target: &SessionTarget,
+    elf: &std::path::Path,
+    result: &Value,
+    marker_name: &str,
+    label: &str,
+) {
+    let location = &result["location"];
+    let pc = location["pc"].as_u64().expect("location pc") as u32;
+    // Entering an inlined frame from its call site executes nothing.
+    match result["reason"].as_str().expect("step reason") {
+        "statement" => {}
+        "entered_inline" => assert_eq!(result["instructions"], 0, "{label}: {result}"),
+        other => panic!("{label}: {other}: {result}"),
+    }
+    assert_eq!(location["line"], marker(marker_name), "{label}: {result}");
+    // At an inlined subroutine's entry the stop shows its call site in the caller.
+    let hidden = location["hidden_inline_frames"]
+        .as_u64()
+        .expect("hidden inline frames") as usize;
+    let certainty = if hidden > 0 {
+        "inline_call_site"
+    } else {
+        "statement_start"
+    };
+    assert_eq!(location["certainty"], certainty, "{label}: {result}");
+    assert_eq!(
+        inline_frames(elf, pc)[hidden],
+        marker(marker_name),
+        "{label}"
+    );
+    assert_eq!(
+        source_ok(fx, target, D::Registers { core: 0 })["registers"][15],
+        pc,
+        "{label}"
+    );
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn source_breakpoint_without_binding_or_dwarf_is_refused() {
+    let fx = open_source_steps();
+    let cpp = "fixture.cpp";
     // Without a binding, and with a binding that has no DWARF, source requests refuse.
-    let unbound = tool_error(call(
-        &a,
+    let unbound = tool_error(steps_call(
+        &fx,
+        &fx.a,
         D::SourceBreakpointSet {
             file: cpp.into(),
             line: marker("frame_first"),
         },
     ));
     assert!(unbound.contains("load an approved ELF"), "{unbound}");
-    load(&a, "stripped_elf");
-    let no_lines = tool_error(call(
-        &a,
+    source_ok(&fx, &fx.a, load_symbols_cmd("stripped_elf"));
+    let no_lines = tool_error(steps_call(
+        &fx,
+        &fx.a,
         D::SourceBreakpointSet {
             file: cpp.into(),
             line: marker("frame_first"),
         },
     ));
     assert!(no_lines.contains("no DWARF line table"), "{no_lines}");
-    let no_step = tool_error(call(
-        &a,
+    let no_step = tool_error(steps_call(
+        &fx,
+        &fx.a,
         D::SourceStep {
             core: 0,
             mode: SourceStepMode::Over,
@@ -4238,175 +4374,252 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
         },
     ));
     assert!(no_step.contains("no DWARF line information"), "{no_step}");
+    close_source_steps(fx);
+}
 
-    load(&a, "app_elf");
-    load(&b, "gcc_elf");
+fn assert_desktop_step_line(fx: &SourceStepsFixture, target: &SessionTarget, label: &str) {
+    // Through the desktop request path the reply is the same typed result.
+    let desktop = completed(desktop_command(
+        &fx.controller,
+        target,
+        Panel::Result,
+        D::SourceStep {
+            core: 0,
+            mode: SourceStepMode::Over,
+            max_instructions: 10_000,
+        },
+    ));
+    let line = result_rows(&desktop, ".location.line")
+        .remove(".location.line")
+        .expect("desktop step line");
+    assert_eq!(line, marker("frame_store"), "{label} desktop step line");
+}
+
+fn hit_first_breakpoint(
+    fx: &SourceStepsFixture,
+    target: &SessionTarget,
+    elf: &std::path::Path,
+    label: &str,
+) {
+    let first = set_source_breakpoint(fx, target, "fixture.cpp", marker("frame_first"));
+    assert_eq!(first["state"], "armed", "{label} first breakpoint armed");
+    let (address, _) = sites_of(elf, marker("frame_first"));
+    assert_eq!(first["sites"][0]["address"], address, "{label}");
+    assert_eq!(
+        first["sites"].as_array().expect("first sites").len(),
+        1,
+        "{label} first breakpoint site count"
+    );
+    let listed = source_ok(fx, target, D::SourceBreakpoints);
+    let desktop = completed(desktop_command(
+        &fx.controller,
+        target,
+        Panel::Result,
+        D::SourceBreakpoints,
+    ));
+    assert_eq!(
+        result_rows(&desktop, ".source_breakpoints"),
+        flattened(&listed["source_breakpoints"], ".source_breakpoints"),
+        "{label} listed breakpoints match"
+    );
+    assert_eq!(
+        run_to_hit(fx, target, &site_ids_of(&first)),
+        address,
+        "{label}"
+    );
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn source_steps_over_into_and_out_match_both_builds() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    source_ok(&fx, &fx.b, load_symbols_cmd("gcc_elf"));
     // A line can be ambiguous across files; `fixture.cpp` names exactly one here.
-    for (target, elf) in [(&a, &clang_elf), (&b, &gcc_elf)] {
+    for (target, elf) in [(&fx.a, &fx.clang_elf), (&fx.b, &fx.gcc_elf)] {
         let label = elf.display().to_string();
-        let expect = |result: &Value, marker_name: &str| {
-            let location = &result["location"];
-            let pc = location["pc"].as_u64().unwrap() as u32;
-            // Entering an inlined frame from its call site executes nothing.
-            match result["reason"].as_str().unwrap() {
-                "statement" => {}
-                "entered_inline" => assert_eq!(result["instructions"], 0),
-                other => panic!("{label}: {other}: {result}"),
-            }
-            assert_eq!(location["line"], marker(marker_name), "{label}: {result}");
-            // At an inlined subroutine's entry the stop shows its call site in the caller.
-            let hidden = location["hidden_inline_frames"].as_u64().unwrap() as usize;
-            let certainty = if hidden > 0 {
-                "inline_call_site"
-            } else {
-                "statement_start"
-            };
-            assert_eq!(location["certainty"], certainty, "{label}: {result}");
-            assert_eq!(
-                inline_frames(elf, pc)[hidden],
-                marker(marker_name),
-                "{label}"
-            );
-            assert_eq!(
-                ok(target, D::Registers { core: 0 })["registers"][15],
-                pc,
-                "{label}"
-            );
-        };
-        let first = set(target, cpp, marker("frame_first"));
-        assert_eq!(first["state"], "armed");
-        let (address, _) = sites_of(elf, marker("frame_first"));
-        assert_eq!(first["sites"][0]["address"], address, "{label}");
-        assert_eq!(first["sites"].as_array().unwrap().len(), 1);
-        let listed = ok(target, D::SourceBreakpoints);
-        let desktop = completed(desktop_command(
-            &controller,
-            target,
-            Panel::Result,
-            D::SourceBreakpoints,
-        ));
+        hit_first_breakpoint(&fx, target, elf, &label);
+
+        let over = source_step(&fx, target, SourceStepMode::Over);
+        expect_step(&fx, target, elf, &over, "frame_call_thumb", &label);
         assert_eq!(
-            result_rows(&desktop, ".source_breakpoints"),
-            flattened(&listed["source_breakpoints"], ".source_breakpoints")
+            over["epoch"],
+            source_ok(&fx, target, D::Status)["epoch"],
+            "{label} epoch"
         );
-        assert_eq!(run_to_hit(target, &site_ids(&first)), address, "{label}");
-
-        let over = step(target, SourceStepMode::Over);
-        expect(&over, "frame_call_thumb");
-        assert_eq!(over["epoch"], ok(target, D::Status)["epoch"]);
-        assert!(over["thread"].as_u64().unwrap() > 0);
+        assert!(
+            over["thread"].as_u64().expect("step thread") > 0,
+            "{label} step thread id"
+        );
         // ARM calling Thumb: clang emits BLX, GCC's linker routes through a veneer.
-        let over = step(target, SourceStepMode::Over);
-        expect(&over, "frame_call_method");
+        let over = source_step(&fx, target, SourceStepMode::Over);
+        expect_step(&fx, target, elf, &over, "frame_call_method", &label);
         assert_eq!(over["calls_stepped_over"], 1, "{label}: {over}");
-        let into = step(target, SourceStepMode::Into);
-        expect(&into, "method_body");
-        assert!(into["location"]["function"]
-            .as_str()
-            .unwrap()
-            .contains("Accumulator3add"));
-        let out = step(target, SourceStepMode::Out);
+        let into = source_step(&fx, target, SourceStepMode::Into);
+        expect_step(&fx, target, elf, &into, "method_body", &label);
+        assert!(
+            into["location"]["function"]
+                .as_str()
+                .expect("method function")
+                .contains("Accumulator3add"),
+            "{label}: {into}"
+        );
+        let out = source_step(&fx, target, SourceStepMode::Out);
         assert_eq!(out["reason"], "returned", "{label}: {out}");
-        assert_eq!(out["location"]["line"], marker("frame_call_method"));
-        expect(&step(target, SourceStepMode::Over), "frame_inline");
-        let inlined = step(target, SourceStepMode::Into);
-        expect(&inlined, "inline_body");
-        assert_eq!(inlined["location"]["inline_depth"], 1, "{label}: {inlined}");
-        let inner = step(target, SourceStepMode::Over);
-        assert_eq!(inner["location"]["line"], marker("inline_body") + 1);
-        assert_eq!(inner["location"]["inline_depth"], 1);
-        let back = step(target, SourceStepMode::Over);
-        expect(&back, "frame_inline");
-        assert_eq!(back["location"]["inline_depth"], 0);
-        // Through the desktop request path the reply is the same typed result.
-        let desktop = completed(desktop_command(
-            &controller,
+        assert_eq!(
+            out["location"]["line"],
+            marker("frame_call_method"),
+            "{label} out line"
+        );
+        expect_step(
+            &fx,
             target,
-            Panel::Result,
-            D::SourceStep {
-                core: 0,
-                mode: SourceStepMode::Over,
-                max_instructions: 10_000,
-            },
-        ));
-        let line = result_rows(&desktop, ".location.line")
-            .remove(".location.line")
-            .unwrap();
-        assert_eq!(line, marker("frame_store"));
+            elf,
+            &source_step(&fx, target, SourceStepMode::Over),
+            "frame_inline",
+            &label,
+        );
+        let inlined = source_step(&fx, target, SourceStepMode::Into);
+        expect_step(&fx, target, elf, &inlined, "inline_body", &label);
+        assert_eq!(inlined["location"]["inline_depth"], 1, "{label}: {inlined}");
+        let inner = source_step(&fx, target, SourceStepMode::Over);
+        assert_eq!(
+            inner["location"]["line"],
+            marker("inline_body") + 1,
+            "{label} inner line"
+        );
+        assert_eq!(inner["location"]["inline_depth"], 1, "{label} inner depth");
+        let back = source_step(&fx, target, SourceStepMode::Over);
+        expect_step(&fx, target, elf, &back, "frame_inline", &label);
+        assert_eq!(back["location"]["inline_depth"], 0, "{label} back depth");
+        assert_desktop_step_line(&fx, target, &label);
+    }
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn inline_call_site_breakpoint_over_skips_and_into_enters() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    source_ok(&fx, &fx.b, load_symbols_cmd("gcc_elf"));
+    for (target, elf) in [(&fx.a, &fx.clang_elf), (&fx.b, &fx.gcc_elf)] {
+        let label = elf.display().to_string();
+        let first = set_source_breakpoint(&fx, target, "fixture.cpp", marker("frame_first"));
+        run_to_hit(&fx, target, &site_ids_of(&first));
         // Over from the inlined call skips the inlined body.
-        ok(
+        source_ok(
+            &fx,
             target,
             D::SourceBreakpointRemove {
-                id: first["id"].as_u64().unwrap(),
+                id: first["id"].as_u64().expect("first breakpoint id"),
             },
         );
         // GCC emits no row for this line before the inlined body; the site is the inline
         // entry, shown at its call site.
-        let inline_line = set(target, cpp, marker("frame_inline"));
+        let inline_line = set_source_breakpoint(&fx, target, "fixture.cpp", marker("frame_inline"));
         assert_eq!(
-            inline_line["sites"].as_array().unwrap().len(),
+            inline_line["sites"].as_array().expect("inline sites").len(),
             1,
             "{label}: {inline_line}"
         );
-        let ids = site_ids(&inline_line);
-        run_to_hit(target, &ids);
-        let skipped = step(target, SourceStepMode::Over);
-        expect(&skipped, "frame_store");
-        assert_eq!(skipped["location"]["inline_depth"], 0);
+        let ids = site_ids_of(&inline_line);
+        run_to_hit(&fx, target, &ids);
+        let skipped = source_step(&fx, target, SourceStepMode::Over);
+        expect_step(&fx, target, elf, &skipped, "frame_store", &label);
+        assert_eq!(
+            skipped["location"]["inline_depth"], 0,
+            "{label} skipped depth"
+        );
         // Into the inlined body, then out of it to the rest of its call line.
-        run_to_hit(target, &ids);
-        let entered = step(target, SourceStepMode::Into);
+        run_to_hit(&fx, target, &ids);
+        let entered = source_step(&fx, target, SourceStepMode::Into);
         assert_eq!(
             entered["location"]["line"],
             marker("inline_body"),
             "{label}: {entered}"
         );
-        assert_eq!(entered["location"]["inline_depth"], 1);
-        let left = step(target, SourceStepMode::Out);
+        assert_eq!(
+            entered["location"]["inline_depth"], 1,
+            "{label} entered depth"
+        );
+        let left = source_step(&fx, target, SourceStepMode::Out);
         assert_eq!(left["reason"], "returned", "{label}: {left}");
-        assert_eq!(left["location"]["inline_depth"], 0);
+        assert_eq!(left["location"]["inline_depth"], 0, "{label} left depth");
         assert_eq!(
             left["location"]["line"],
             marker("frame_inline"),
             "{label}: {left}"
         );
-        expect(&step(target, SourceStepMode::Over), "frame_store");
-        ok(
+        expect_step(
+            &fx,
+            target,
+            elf,
+            &source_step(&fx, target, SourceStepMode::Over),
+            "frame_store",
+            &label,
+        );
+        source_ok(
+            &fx,
             target,
             D::SourceBreakpointRemove {
-                id: inline_line["id"].as_u64().unwrap(),
+                id: inline_line["id"].as_u64().expect("inline breakpoint id"),
             },
         );
+    }
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn thumb_callee_step_lands_thumb_and_out_uses_debug_frame() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    source_ok(&fx, &fx.b, load_symbols_cmd("gcc_elf"));
+    for (target, elf) in [(&fx.a, &fx.clang_elf), (&fx.b, &fx.gcc_elf)] {
+        let label = elf.display().to_string();
         // Into the Thumb callee stops after its prologue, in Thumb state.
-        let call_line = set(target, cpp, marker("frame_call_thumb"));
-        run_to_hit(target, &site_ids(&call_line));
-        let thumb = step(target, SourceStepMode::Into);
-        expect(&thumb, "thumb_body");
-        assert_eq!(thumb["location"]["thumb"], true);
-        let cpsr = ok(target, D::Registers { core: 0 })["cpsr"]
+        let call_line =
+            set_source_breakpoint(&fx, target, "fixture.cpp", marker("frame_call_thumb"));
+        run_to_hit(&fx, target, &site_ids_of(&call_line));
+        let thumb = source_step(&fx, target, SourceStepMode::Into);
+        expect_step(&fx, target, elf, &thumb, "thumb_body", &label);
+        assert_eq!(thumb["location"]["thumb"], true, "{label} thumb location");
+        let cpsr = source_ok(&fx, target, D::Registers { core: 0 })["cpsr"]
             .as_u64()
-            .unwrap();
+            .expect("cpsr value");
         assert_ne!(cpsr & 0x20, 0, "{label}: CPSR T bit");
-        let out = step(target, SourceStepMode::Out);
+        let out = source_step(&fx, target, SourceStepMode::Out);
         assert_eq!(out["reason"], "returned", "{label}: {out}");
-        assert_eq!(out["location"]["line"], marker("frame_call_thumb"));
+        assert_eq!(
+            out["location"]["line"],
+            marker("frame_call_thumb"),
+            "{label} out line"
+        );
         // The return address comes from `.debug_frame`, not a frame-pointer walk.
         assert_eq!(out["unwind"], "debug_frame", "{label}: {out}");
-        assert_eq!(out["location"]["certainty"], "inside_statement");
+        assert_eq!(
+            out["location"]["certainty"], "inside_statement",
+            "{label} out certainty"
+        );
+    }
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn exhausted_budget_reports_inside_statement() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    source_ok(&fx, &fx.b, load_symbols_cmd("gcc_elf"));
+    for (target, elf) in [(&fx.a, &fx.clang_elf), (&fx.b, &fx.gcc_elf)] {
+        let label = elf.display().to_string();
         // An exhausted budget reports where it stopped, not a guessed line. `frame_first`
         // spans several instructions in both builds.
-        ok(
-            target,
-            D::SourceBreakpointRemove {
-                id: call_line["id"].as_u64().unwrap(),
-            },
-        );
-        let first = set(target, cpp, marker("frame_first"));
-        run_to_hit(target, &site_ids(&first));
-        let budget = ok(
+        let first = set_source_breakpoint(&fx, target, "fixture.cpp", marker("frame_first"));
+        run_to_hit(&fx, target, &site_ids_of(&first));
+        let budget = source_ok(
+            &fx,
             target,
             D::SourceStep {
                 core: 0,
@@ -4415,63 +4628,102 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
             },
         );
         assert_eq!(budget["reason"], "budget", "{label}: {budget}");
-        assert_eq!(budget["instructions"], 1);
-        assert_eq!(budget["location"]["certainty"], "inside_statement");
-        assert_eq!(budget["location"]["line"], marker("frame_first"));
-        ok(
+        assert_eq!(budget["instructions"], 1, "{label} budget instructions");
+        assert_eq!(
+            budget["location"]["certainty"], "inside_statement",
+            "{label} budget certainty"
+        );
+        assert_eq!(
+            budget["location"]["line"],
+            marker("frame_first"),
+            "{label} budget line"
+        );
+        source_ok(
+            &fx,
             target,
             D::SourceBreakpointRemove {
-                id: first["id"].as_u64().unwrap(),
+                id: first["id"].as_u64().expect("first breakpoint id"),
             },
         );
     }
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn excerpt_denied_outside_root_then_md5_verified_inside_root() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
     // Excerpts only from a configured root, checked against the DWARF 5 MD5 when present.
     let excerpt = D::SourceExcerpt {
-        file: cpp.into(),
+        file: "fixture.cpp".into(),
         line: marker("frame_inline"),
         context: 2,
     };
-    let denied = tool_error(call(&a, excerpt.clone()));
+    let denied = tool_error(steps_call(&fx, &fx.a, excerpt.clone()));
     assert!(
         denied.contains("not below a configured source root"),
-        "{denied}"
+        "excerpt outside the root refused: {denied}"
     );
-    let local = root.join("src/fixture.cpp");
+    let local = fx.root.join("src/fixture.cpp");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/source/fixture.cpp"),
         &local,
     )
-    .unwrap();
-    let text = ok(&a, excerpt.clone());
-    assert_eq!(text["checksum"], "md5_verified");
-    assert_eq!(text["lines"].as_array().unwrap().len(), 5);
-    assert!(text["lines"][2]["text"]
-        .as_str()
-        .unwrap()
-        .contains("// @frame_inline"));
+    .expect("copy fixture source");
+    let text = source_ok(&fx, &fx.a, excerpt.clone());
+    assert_eq!(
+        text["checksum"], "md5_verified",
+        "excerpt checksum verified"
+    );
+    assert_eq!(
+        text["lines"].as_array().expect("excerpt lines").len(),
+        5,
+        "excerpt line count"
+    );
+    assert!(
+        text["lines"][2]["text"]
+            .as_str()
+            .expect("excerpt line text")
+            .contains("// @frame_inline"),
+        "excerpt center line is the marked line"
+    );
     let desktop = completed(desktop_command(
-        &controller,
-        &a,
+        &fx.controller,
+        &fx.a,
         Panel::Result,
         excerpt.clone(),
     ));
     assert_eq!(
         result_rows(&desktop, ".lines"),
-        flattened(&text["lines"], ".lines")
+        flattened(&text["lines"], ".lines"),
+        "desktop excerpt matches MCP"
     );
+    close_source_steps(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn cpu_line_row_toggles_breakpoint() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
     // The CPU inspector shows the source of the PC's line; its row toggles a breakpoint.
-    send(Command::Select(a.id.clone()));
-    controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
-    controller.inspector.store(true, Ordering::Release);
-    let pc_now = ok(&a, D::Registers { core: 0 })["registers"][15]
+    fx.controller
+        .commands
+        .send(Command::Select(fx.a.id.clone()))
+        .expect("select target");
+    fx.controller
+        .select_inspection(InspectionSelection::first_page(Panel::Cpu));
+    fx.controller.inspector.store(true, Ordering::Release);
+    let pc_now = source_ok(&fx, &fx.a, D::Registers { core: 0 })["registers"][15]
         .as_u64()
-        .unwrap() as u32;
-    let pc_line = addr2line(&clang_elf, pc_now).1;
-    let line_row = |marked: Option<bool>| {
-        let mut row = None;
-        wait(&controller, |update| {
-            row = update
+        .expect("pc register") as u32;
+    let pc_line = addr2line(&fx.clang_elf, pc_now).1;
+    let line_row = |marked: Option<bool>| -> (String, Option<D>) {
+        let mut found: Option<(String, Option<D>)> = None;
+        let a = fx.a.clone();
+        wait(&fx.controller, |update| {
+            found = update
                 .inspection
                 .as_ref()
                 .filter(|snapshot| {
@@ -4479,125 +4731,231 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
                 })
                 .and_then(|snapshot| snapshot.view.rows.iter().find(|row| row.lane == "Line"))
                 .filter(|row| marked.is_none_or(|marked| row.key.starts_with("● ") == marked))
-                .cloned();
-            row.is_some()
+                .map(|row| (row.key.clone(), row.action.clone()));
+            found.is_some()
         });
-        let row = row.unwrap();
+        let (key, action) = found.expect("line row");
         assert_eq!(
-            row.key.trim_start_matches("● "),
+            key.trim_start_matches("● "),
             pc_line.to_string(),
-            "{row:?}"
+            "line row names the PC line: {key:?}"
         );
-        row
+        (key, action)
     };
-    let before = line_row(None);
-    let marked = before.key.starts_with("● ");
+    let (before, _) = line_row(None);
+    let marked = before.starts_with("● ");
     for expected in [!marked, marked] {
-        let row = line_row(Some(!expected));
-        let action = row.action.clone().unwrap();
-        assert!(matches!(
-            (&action, expected),
-            (D::SourceBreakpointSet { .. }, true) | (D::SourceBreakpointRemove { .. }, false)
-        ));
-        completed(desktop_command(&controller, &a, Panel::Cpu, action));
+        let (_key, action) = line_row(Some(!expected));
+        let action = action.expect("line row action");
+        assert!(
+            matches!(
+                (&action, expected),
+                (D::SourceBreakpointSet { .. }, true) | (D::SourceBreakpointRemove { .. }, false)
+            ),
+            "line row action toggles toward marked={expected}: {action:?}"
+        );
+        completed(desktop_command(&fx.controller, &fx.a, Panel::Cpu, action));
         line_row(Some(expected));
     }
-    controller.inspector.store(false, Ordering::Release);
-    // GCC's line table records no checksum; the excerpt says so instead of claiming one.
-    assert_eq!(ok(&b, excerpt.clone())["checksum"], "not_recorded");
-    let mut edited = std::fs::read(&local).unwrap();
-    edited.extend_from_slice(b"// edited after the build\n");
-    std::fs::write(&local, edited).unwrap();
-    let changed = tool_error(call(&a, excerpt));
-    assert!(changed.contains("MD5 differs"), "{changed}");
+    fx.controller.inspector.store(false, Ordering::Release);
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn gcc_excerpt_has_no_checksum_and_edited_source_md5_differs() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    let excerpt = D::SourceExcerpt {
+        file: "fixture.cpp".into(),
+        line: marker("frame_inline"),
+        context: 2,
+    };
+    let local = fx.root.join("src/fixture.cpp");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/source/fixture.cpp"),
+        &local,
+    )
+    .expect("copy fixture source");
+    // GCC's line table records no checksum; the excerpt says so instead of claiming one.
+    assert_eq!(
+        source_ok(&fx, &fx.b, excerpt.clone())["checksum"],
+        "not_recorded",
+        "gcc excerpt checksum not recorded"
+    );
+    let mut edited = std::fs::read(&local).expect("read fixture source");
+    edited.extend_from_slice(b"// edited after the build\n");
+    std::fs::write(&local, edited).expect("edit fixture source");
+    let changed = tool_error(steps_call(&fx, &fx.a, excerpt));
+    assert!(
+        changed.contains("MD5 differs"),
+        "edited source excerpt refused: {changed}"
+    );
+    close_source_steps(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn reset_rebinds_breakpoint_at_same_address() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
     // Restart: reset re-binds the same ELF and re-arms at the same address.
-    let armed = set(&a, cpp, marker("frame_inline"));
-    let (clang_address, _) = sites_of(&clang_elf, marker("frame_inline"));
-    assert_eq!(armed["sites"][0]["address"], clang_address);
+    let armed = set_source_breakpoint(&fx, &fx.a, "fixture.cpp", marker("frame_inline"));
+    let (clang_address, _) = sites_of(&fx.clang_elf, marker("frame_inline"));
+    assert_eq!(
+        armed["sites"][0]["address"], clang_address,
+        "armed at the clang frame_inline address"
+    );
     // Clang resumes this line after the inlined call with a second statement row in the
     // same scope; it is one breakpoint location, not two.
-    assert_eq!(armed["sites"].as_array().unwrap().len(), 1, "{armed}");
-    let reset = ok(&a, D::Reset);
-    let rebound = &reset["source_breakpoints"];
-    assert_eq!(rebound["rebound"], "app_elf", "{reset}");
-    let entry = &rebound["image"]["source_breakpoints"][0];
-    assert_eq!(entry["state"], "armed", "{reset}");
-    assert_eq!(entry["sites"][0]["address"], clang_address);
-    assert_ne!(
-        entry["sites"][0]["breakpoint"],
-        armed["sites"][0]["breakpoint"]
+    assert_eq!(
+        armed["sites"].as_array().expect("armed sites").len(),
+        1,
+        "one breakpoint location: {armed}"
     );
-    assert_eq!(run_to_hit(&a, &site_ids(entry)), clang_address);
+    let reset = source_ok(&fx, &fx.a, D::Reset);
+    let rebound = &reset["source_breakpoints"];
+    assert_eq!(
+        rebound["rebound"], "app_elf",
+        "reset rebinds app_elf: {reset}"
+    );
+    let entry = &rebound["image"]["source_breakpoints"][0];
+    assert_eq!(entry["state"], "armed", "rebound breakpoint armed: {reset}");
+    assert_eq!(
+        entry["sites"][0]["address"], clang_address,
+        "rebound address"
+    );
+    assert_ne!(
+        entry["sites"][0]["breakpoint"], armed["sites"][0]["breakpoint"],
+        "rebound breakpoint gets a fresh id"
+    );
+    assert_eq!(
+        run_to_hit(&fx, &fx.a, &site_ids_of(entry)),
+        clang_address,
+        "rebound breakpoint hits at the same address"
+    );
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn rebuild_moves_breakpoint_and_drops_old_address() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    set_source_breakpoint(&fx, &fx.a, "fixture.cpp", marker("frame_inline"));
+    let (clang_address, _) = sites_of(&fx.clang_elf, marker("frame_inline"));
     // Rebuild with a changed layout: the old address is not kept armed anywhere.
-    std::fs::copy(&shifted, &app).unwrap();
-    std::fs::copy(&shifted_elf, &app_elf).unwrap();
-    let reset = ok(&a, D::Reset);
+    std::fs::copy(&fx.shifted, &fx.app).expect("copy shifted fixture");
+    std::fs::copy(&fx.shifted_elf, &fx.app_elf).expect("copy shifted elf");
+    let reset = source_ok(&fx, &fx.a, D::Reset);
     let entry = reset["source_breakpoints"]["image"]["source_breakpoints"][0].clone();
-    let (shifted_address, _) = sites_of(&shifted_elf, marker("frame_inline"));
-    assert_ne!(shifted_address, clang_address);
-    assert_eq!(entry["sites"][0]["address"], shifted_address, "{reset}");
-    let worker = ok(&a, D::Breakpoints);
+    let (shifted_address, _) = sites_of(&fx.shifted_elf, marker("frame_inline"));
+    assert_ne!(
+        shifted_address, clang_address,
+        "shifted layout moved the address"
+    );
+    assert_eq!(
+        entry["sites"][0]["address"], shifted_address,
+        "rebound to the shifted address: {reset}"
+    );
+    let worker = source_ok(&fx, &fx.a, D::Breakpoints);
     let addresses: Vec<&Value> = worker["breakpoints"]
         .as_array()
-        .unwrap()
+        .expect("worker breakpoints")
         .iter()
         .map(|bp| &bp["address"])
         .collect();
     assert!(
         !addresses.contains(&&Value::from(clang_address)),
-        "{worker}"
+        "old clang address no longer armed: {worker}"
     );
-    assert_eq!(run_to_hit(&a, &site_ids(&entry)), shifted_address);
     assert_eq!(
-        addr2line(&shifted_elf, shifted_address).1,
-        marker("frame_inline")
+        run_to_hit(&fx, &fx.a, &site_ids_of(&entry)),
+        shifted_address,
+        "shifted breakpoint hits"
     );
+    assert_eq!(
+        addr2line(&fx.shifted_elf, shifted_address).1,
+        marker("frame_inline"),
+        "shifted address is on the marker line"
+    );
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn mismatched_elf_leaves_breakpoint_pending() {
+    let fx = open_source_steps();
+    source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
+    set_source_breakpoint(&fx, &fx.a, "fixture.cpp", marker("frame_inline"));
     // An ELF that no longer matches leaves the breakpoint pending with the reason.
-    std::fs::copy(&gcc_elf, &app_elf).unwrap();
-    let reset = ok(&a, D::Reset);
+    std::fs::copy(&fx.gcc_elf, &fx.app_elf).expect("copy gcc elf over app elf");
+    let reset = source_ok(&fx, &fx.a, D::Reset);
     let failed = reset["source_breakpoints"]["rebind_failed"]
         .as_str()
-        .unwrap();
-    assert!(failed.contains("differs from guest memory"), "{reset}");
-    let listed = ok(&a, D::SourceBreakpoints);
-    assert_eq!(listed["source_breakpoints"][0]["state"], "pending");
-    assert!(ok(&a, D::Breakpoints)["breakpoints"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+        .expect("rebind failure reason");
+    assert!(
+        failed.contains("differs from guest memory"),
+        "rebind failure reason: {reset}"
+    );
+    let listed = source_ok(&fx, &fx.a, D::SourceBreakpoints);
+    assert_eq!(
+        listed["source_breakpoints"][0]["state"], "pending",
+        "breakpoint pending after mismatch"
+    );
+    assert!(
+        source_ok(&fx, &fx.a, D::Breakpoints)["breakpoints"]
+            .as_array()
+            .expect("worker breakpoints")
+            .is_empty(),
+        "no worker breakpoint armed after mismatch"
+    );
+    close_source_steps(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER, LOTUS_SOURCE_FIXTURE(_GCC, _SHIFTED) and LOTUS_DEBUG_FIXTURE builds with adjacent ELFs"]
+fn c_fixture_thumb_breakpoint_and_step_match_line_table() {
+    let fx = open_source_steps();
     // The same commands on the -O1 C fixture: the ARM call into Thumb code.
-    load(&c, "c_elf");
+    source_ok(&fx, &fx.c, load_symbols_cmd("c_elf"));
     let source = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/debugger/fixture.c"),
     )
-    .unwrap();
+    .expect("read c fixture source");
     let thumb_line = source
         .lines()
         .position(|line| line.contains("thumb_counter = thumb_counter * 3 + 1;"))
-        .unwrap() as u32
+        .expect("thumb line in fixture.c") as u32
         + 1;
-    let c_bp = set(&c, "fixture.c", thumb_line);
-    let pc = run_to_hit(&c, &site_ids(&c_bp));
-    assert_eq!(c_bp["sites"][0]["thumb"], true);
-    assert_eq!(addr2line(&c_elf, pc).1, thumb_line);
-    let c_step = step(&c, SourceStepMode::Over);
-    let c_pc = c_step["location"]["pc"].as_u64().unwrap() as u32;
+    let c_bp = set_source_breakpoint(&fx, &fx.c, "fixture.c", thumb_line);
+    let pc = run_to_hit(&fx, &fx.c, &site_ids_of(&c_bp));
+    assert_eq!(
+        c_bp["sites"][0]["thumb"], true,
+        "c breakpoint is a thumb site"
+    );
+    assert_eq!(
+        addr2line(&fx.c_elf, pc).1,
+        thumb_line,
+        "hit PC is on the thumb line"
+    );
+    let c_step = source_step(&fx, &fx.c, SourceStepMode::Over);
+    let c_pc = c_step["location"]["pc"].as_u64().expect("c step pc") as u32;
     assert_eq!(c_step["reason"], "statement", "{c_step}");
-    assert_eq!(addr2line(&c_elf, c_pc).1, c_step["location"]["line"]);
-
-    for target in [&a, &b, &c] {
-        send(Command::Stop(target.id.clone()));
+    assert_eq!(
+        addr2line(&fx.c_elf, c_pc).1,
+        c_step["location"]["line"],
+        "stepped PC line matches the report"
+    );
+    for target in [&fx.a, &fx.b, &fx.c] {
+        fx.controller
+            .commands
+            .send(Command::Stop(target.id.clone()))
+            .expect("stop session");
     }
-    wait(&controller, |update| update.sessions.is_empty());
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    wait(&fx.controller, |update| update.sessions.is_empty());
+    close_source_steps(fx);
 }
-
 /// Statement-start addresses of `line` in `elf` from `llvm-objdump --line-numbers`
 /// (independent of Lotus's line table): the first address after each `fixture.cpp:line`
 /// annotation. Returns the first one and how many there are.
