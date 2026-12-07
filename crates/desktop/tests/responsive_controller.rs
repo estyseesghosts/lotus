@@ -534,45 +534,20 @@ fn reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel()
 
 /// lotus#45: with A's preview and inspector exchanges stalled, B's first preview and
 /// inspection arrive without waiting for A, and A's late replies never appear as B's.
-#[test]
-fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
-    let base = std::env::temp_dir().join(format!("lotus-hol-{}", SessionUuid::generate()));
-    std::fs::create_dir_all(&base).expect("base");
-    let content = base.join("demo.3dsx");
-    std::fs::write(&content, b"3DSX").expect("content");
-    let mut config = HostConfig::new(mock_worker(), base.join("store"));
-    config.allow_control = true;
-    config.assets = BTreeMap::from([("demo".into(), content)]);
-    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
-    for _ in 0..2 {
-        controller
-            .commands
-            .send(Command::Create {
-                kind: SessionKind::Secondary { parent: None },
-                asset: Some("demo".into()),
-            })
-            .expect("create");
-    }
-    wait(&controller, "two playing sessions", |update| {
-        update.sessions.len() == 2 && update.sessions.iter().all(|s| s.telemetry.playing)
-    });
-    let ids: Vec<String> = {
-        let update = controller.latest.lock().expect("snapshot");
-        update.sessions.iter().map(|s| s.info.id.clone()).collect()
-    };
-    let (a, b) = (ids[0].clone(), ids[1].clone());
-    controller.inspector.store(true, Ordering::Release);
-    controller
-        .commands
-        .send(Command::Select(a.clone()))
-        .expect("select a");
-    wait(&controller, "a live preview of A", |update| {
+/// Stall A's next capture for 5 s (selected, inspector on, live preview
+/// of A already published).
+fn stall_preview_a(fx: &ResponsiveFixture) {
+    use std::sync::atomic::Ordering;
+    fx.controller.inspector.store(true, Ordering::Release);
+    let a = fx.ids[0].clone();
+    send_command(fx, Command::Select(a.clone()));
+    wait(&fx.controller, "a live preview of A", |update| {
         update.previews.contains_key(&a)
     });
     // A's next capture stalls 5 s; its preview task holds the exchange.
-    std::fs::write(root(&base, &a).join("mock-stall-ms"), "5000 capture").expect("stall");
+    std::fs::write(root(&fx.base, &a).join("mock-stall-ms"), "5000 capture").expect("stall");
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !controller.host().frontend_metrics()["pending"]
+    while !fx.controller.host().frontend_metrics()["pending"]
         .as_array()
         .is_some_and(|pending| {
             pending.iter().any(|op| {
@@ -585,20 +560,24 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
         assert!(
             Instant::now() < deadline,
             "A's preview never stalled: {}",
-            controller.host().frontend_metrics()
+            fx.controller.host().frontend_metrics()
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn next_selection_preview_and_inspection_answer_during_a_stall() {
+    let fx = open_responsive(2);
+    stall_preview_a(&fx);
+    let b = fx.ids[1].clone();
     let started = Instant::now();
-    controller
-        .commands
-        .send(Command::Select(b.clone()))
-        .expect("select b");
-    wait(&controller, "B's first preview", |update| {
+    send_command(&fx, Command::Select(b.clone()));
+    wait(&fx.controller, "B's first preview", |update| {
         update.previews.contains_key(&b)
     });
     let preview_latency = started.elapsed();
-    wait(&controller, "B's first inspection", |update| {
+    wait(&fx.controller, "B's first inspection", |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
             snapshot
                 .target
@@ -609,25 +588,30 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
     let inspection_latency = started.elapsed();
     eprintln!(
         "B preview {preview_latency:?}, inspection {inspection_latency:?}; {}",
-        controller.host().frontend_metrics()
+        fx.controller.host().frontend_metrics()
     );
     // A 5 s stall on A; a loop awaiting A would take ~4.8 s here.
     assert!(
         preview_latency < Duration::from_millis(1000),
-        "{preview_latency:?}"
+        "B preview answered promptly during A's stall: {preview_latency:?}"
     );
     assert!(
         inspection_latency < Duration::from_millis(1000),
-        "{inspection_latency:?}"
+        "B inspection answered promptly during A's stall: {inspection_latency:?}"
     );
+    close_responsive(fx);
+}
+
+#[test]
+fn reselection_never_duplicates_a_pending_exchange_kind() {
+    let fx = open_responsive(2);
+    stall_preview_a(&fx);
+    let a = fx.ids[0].clone();
     // A -> B -> A -> B while A is still stalled: never a second exchange of a kind on A.
-    for target in [&a, &b, &a, &b] {
-        controller
-            .commands
-            .send(Command::Select(target.clone()))
-            .expect("select");
+    for target in [&fx.ids[0], &fx.ids[1], &fx.ids[0], &fx.ids[1]] {
+        send_command(&fx, Command::Select(target.clone()));
         std::thread::sleep(Duration::from_millis(60));
-        let metrics = controller.host().frontend_metrics();
+        let metrics = fx.controller.host().frontend_metrics();
         for kind in ["preview", "inspection", "registers"] {
             let on_a = metrics["pending"]
                 .as_array()
@@ -638,23 +622,36 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
             assert!(on_a <= 1, "{kind}: {metrics}");
         }
     }
+    close_responsive(fx);
+}
+
+#[test]
+fn late_a_results_dropped_and_no_operation_leaks() {
+    let fx = open_responsive(2);
+    stall_preview_a(&fx);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(&fx, Command::Select(b.clone()));
     // After A answers, its result is dropped: everything shown is B's.
     std::thread::sleep(Duration::from_millis(5500));
     {
-        let update = controller.latest.lock().expect("snapshot");
-        assert_eq!(update.selected, b);
+        let update = fx.controller.latest.lock().expect("snapshot");
+        assert_eq!(update.selected, b, "selection stays on B after A answers");
         assert!(
             !update.previews.contains_key(&a),
             "A's late preview shown after A left the view"
         );
         if let Some(snapshot) = &update.inspection {
-            assert_eq!(snapshot.target.as_ref().map(|target| &target.id), Some(&b));
+            assert_eq!(
+                snapshot.target.as_ref().map(|target| &target.id),
+                Some(&b),
+                "late A inspection published under B"
+            );
         }
     }
-    let metrics = controller.host().frontend_metrics();
+    let metrics = fx.controller.host().frontend_metrics();
     assert!(
         metrics["stale_dropped"].as_u64().unwrap_or(0) >= 1,
-        "{metrics}"
+        "late A result dropped as stale: {metrics}"
     );
     assert!(
         metrics["pending"]
@@ -664,13 +661,32 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
             .all(|op| op["age_ms"].as_f64().unwrap_or(0.0) < 2000.0),
         "leaked operation: {metrics}"
     );
+    close_responsive(fx);
+}
+
+#[test]
+fn newest_inspection_selection_wins_after_stall() {
+    use lotus_desktop::inspection::{InspectionSelection, Panel};
+    let fx = open_responsive(2);
+    stall_preview_a(&fx);
+    let b = fx.ids[1].clone();
+    send_command(&fx, Command::Select(b.clone()));
+    wait(&fx.controller, "B's first inspection", |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .target
+                .as_ref()
+                .is_some_and(|target| target.id == b)
+        })
+    });
     // F4: back-to-back selections coalesce to the newest through the
     // watch channel; once Cpu publishes, the superseded Memory
     // selection never appears.
-    use lotus_desktop::inspection::{InspectionSelection, Panel};
-    controller.select_inspection(InspectionSelection::first_page(Panel::Memory));
-    controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
-    wait(&controller, "newest selection published", |update| {
+    fx.controller
+        .select_inspection(InspectionSelection::first_page(Panel::Memory));
+    fx.controller
+        .select_inspection(InspectionSelection::first_page(Panel::Cpu));
+    wait(&fx.controller, "newest selection published", |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
             snapshot.panel == Panel::Cpu
                 && snapshot
@@ -681,7 +697,7 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
     });
     let watch_until = Instant::now() + Duration::from_millis(600);
     while Instant::now() < watch_until {
-        let update = controller.latest.lock().expect("snapshot");
+        let update = fx.controller.latest.lock().expect("snapshot");
         if let Some(snapshot) = &update.inspection {
             assert_ne!(
                 snapshot.panel,
@@ -697,10 +713,8 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
         drop(update);
         std::thread::sleep(Duration::from_millis(20));
     }
-    drop(controller);
-    let _ = std::fs::remove_dir_all(base);
+    close_responsive(fx);
 }
-
 /// lotus#65: both tiles of a split get their own previews. With A's capture stalled 5 s,
 /// B's preview keeps advancing; selecting A does not collapse the split; untiling A
 /// leaves both workers running and A's late preview is never published.
