@@ -228,7 +228,6 @@
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::publish_render_observations" = 100
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::render_controllers" = 125
 "S03 crates/desktop/src/lotus_window.rs mcp_single_presents_b_while_a_stays_selected_in_the_window" = 204
-"S03 crates/desktop/src/lotus_window.rs rendered_presentation_routes_to_focus_not_selection" = 128
 "S03 crates/desktop/src/lotus_window/breakpoints.rs Form::command" = 81
 "S03 crates/desktop/src/lotus_window/breakpoints.rs LotusWindow::open_breakpoint_form" = 83
 "S03 crates/desktop/src/lotus_window/breakpoints.rs LotusWindow::render_breakpoint_form" = 175
@@ -802,7 +801,7 @@
 "clippy::too_many_lines crates/desktop/src/gauges.rs" = 2
 "clippy::too_many_lines crates/desktop/src/inspection/decode.rs" = 4
 "clippy::too_many_lines crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 10
+"clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 9
 "clippy::too_many_lines crates/desktop/src/lotus_window/breakpoints.rs" = 9
 "clippy::too_many_lines crates/desktop/src/lotus_window/builds_panel.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/command_palette.rs" = 6

@@ -3690,19 +3690,20 @@ mod tests {
         }
     }
 
-    /// The rendered main window presents the focused tile while the sidebar keeps
-    /// its own selection. Global commands, the Screens radio and the inspector each
-    /// read their own routing fact, and the stage shows the focused tile's pixels.
-    #[test]
-    fn rendered_presentation_routes_to_focus_not_selection() {
-        use super::shared_commands::{GlobalCommand, SessionCommand};
+    /// Detached two-tile window for the rendered-presentation scenarios:
+    /// A selected/inspected and running, B focused and paused with
+    /// SideBySide screens, and distinct synthetic pixels per tile.
+    fn open_rendered_presentation() -> (
+        gpui::Entity<LotusWindow>,
+        &'static mut gpui::VisualTestContext,
+    ) {
         use gpui::{px, size, TestAppContext};
         use lotus_session::workspace::{
             Operation, ScreenLayout as SessionScreens, Viewport, Workspace,
         };
         use std::sync::Arc;
 
-        let mut app = TestAppContext::single();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
             silvestris::test_support::initialize(
                 silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
@@ -3766,7 +3767,15 @@ mod tests {
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        (view, cx)
+    }
 
+    /// The rendered main window presents the focused tile while the sidebar
+    /// keeps its own selection; keyboard, presentation and the Screens fact
+    /// each read the focused console, the inspector reads the selection.
+    #[test]
+    fn rendered_focus_keyboard_and_presented_follow_b_selection_stays_a() {
+        let (view, cx) = open_rendered_presentation();
         let (focused, keyboard, presented, selected, inspector, displayed, screens) =
             cx.update(|_, cx| {
                 let view = view.read(cx);
@@ -3781,14 +3790,31 @@ mod tests {
                     view.focused_screens(),
                 )
             });
-        assert_eq!(focused.as_deref(), Some("b"));
-        assert_eq!(keyboard.as_deref(), Some("b"));
-        assert_eq!(presented.as_deref(), Some("b"));
-        assert_eq!(selected, "a");
-        assert_eq!(inspector.as_deref(), Some("a"));
-        assert_eq!(displayed, [Some("a".into()), Some("b".into())]);
-        assert_eq!(screens, ScreenLayout::SideBySide);
+        assert_eq!(focused.as_deref(), Some("b"), "focused tile is B");
+        assert_eq!(keyboard.as_deref(), Some("b"), "keyboard target is B");
+        assert_eq!(presented.as_deref(), Some("b"), "presented summary is B");
+        assert_eq!(selected, "a", "sidebar selection stays A");
+        assert_eq!(
+            inspector.as_deref(),
+            Some("a"),
+            "inspector stays on selected A"
+        );
+        assert_eq!(
+            displayed,
+            [Some("a".into()), Some("b".into())],
+            "displayed tiles are A then B"
+        );
+        assert_eq!(
+            screens,
+            ScreenLayout::SideBySide,
+            "screens fact is B's SideBySide"
+        );
+    }
 
+    #[test]
+    fn run_command_and_screens_radio_follow_focused_b() {
+        use super::shared_commands::{GlobalCommand, SessionCommand};
+        let (view, cx) = open_rendered_presentation();
         cx.update(|_, cx| {
             let view = view.read(cx);
             // Global Run reads the paused focused console although A is playing.
@@ -3801,8 +3827,8 @@ mod tests {
                 .get(&run)
                 .cloned()
                 .expect("run descriptor");
-            assert!(descriptor.enabled);
-            assert_eq!(descriptor.label, "Run");
+            assert!(descriptor.enabled, "Run is enabled for paused B");
+            assert_eq!(descriptor.label, "Run", "Run label for focused B");
             // Screens radio follows B's committed arrangement, not A's.
             let descriptors = view.shared_commands.registry.read(cx);
             let checked = |layout: ScreenLayout| {
@@ -3811,8 +3837,22 @@ mod tests {
                     .get(&GlobalCommand::Screens(layout).id().into())
                     .is_some_and(|descriptor| descriptor.checked)
             };
-            assert!(checked(ScreenLayout::SideBySide));
-            assert!(!checked(ScreenLayout::Stacked));
+            assert!(
+                checked(ScreenLayout::SideBySide),
+                "SideBySide radio checked for B"
+            );
+            assert!(
+                !checked(ScreenLayout::Stacked),
+                "Stacked radio not checked for B"
+            );
+        });
+    }
+
+    #[test]
+    fn stage_shows_focused_b_pixels_not_a() {
+        let (view, cx) = open_rendered_presentation();
+        cx.update(|_, cx| {
+            let view = view.read(cx);
             // The stage carries B's pixels; A's distinct frame is not shown.
             let shown = view.tiles.get("b").expect("B tile").images[0]
                 .as_bytes(0)
@@ -3820,11 +3860,10 @@ mod tests {
             let other = view.tiles.get("a").expect("A tile").images[0]
                 .as_bytes(0)
                 .expect("top pixels");
-            assert_eq!(shown[0], 0x77);
-            assert_eq!(other[0], 0x11);
+            assert_eq!(shown[0], 0x77, "stage shows B's top pixel");
+            assert_eq!(other[0], 0x11, "A's top pixel differs");
         });
     }
-
     /// The A-selected/B-displayed controller scenario through the mounted main
     /// window: an MCP `single(B)` presents B, while selection, epochs, pixels,
     /// keyboard and the Screens radio all read their own committed fact.
