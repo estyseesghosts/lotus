@@ -263,7 +263,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::status_notes" = 83
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/desktop/tests/input_routing.rs controller_pairing_policy_against_running_sessions" = 160
 "S03 crates/desktop/tests/input_routing.rs two_pads_soak_without_crossover_or_stuck_input" = 201
 "S03 crates/desktop/tests/native_controller.rs controller_runs_primary_and_secondary_sessions_shared_with_mcp" = 207
 "S03 crates/desktop/tests/native_inspector.rs check_gdb_ownership" = 186
@@ -639,7 +638,7 @@
 "clippy::let_underscore_must_use crates/desktop/src/shared_host.rs" = 3
 "clippy::let_underscore_must_use crates/desktop/src/ui_framework.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/src/ui_metrics.rs" = 1
-"clippy::let_underscore_must_use crates/desktop/tests/input_routing.rs" = 7
+"clippy::let_underscore_must_use crates/desktop/tests/input_routing.rs" = 6
 "clippy::let_underscore_must_use crates/desktop/tests/native_inspector.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/record_test.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/responsive_controller.rs" = 6
@@ -698,7 +697,7 @@
 "clippy::let_underscore_untyped crates/desktop/src/shared_host.rs" = 3
 "clippy::let_underscore_untyped crates/desktop/src/ui_framework.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/src/ui_metrics.rs" = 1
-"clippy::let_underscore_untyped crates/desktop/tests/input_routing.rs" = 7
+"clippy::let_underscore_untyped crates/desktop/tests/input_routing.rs" = 6
 "clippy::let_underscore_untyped crates/desktop/tests/native_inspector.rs" = 7
 "clippy::let_underscore_untyped crates/desktop/tests/record_test.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/tests/responsive_controller.rs" = 6
@@ -809,7 +808,7 @@
 "clippy::too_many_lines crates/desktop/src/settings_window/editors.rs" = 4
 "clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 4
 "clippy::too_many_lines crates/desktop/src/workspace_bridge.rs" = 4
-"clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 4
+"clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 3
 "clippy::too_many_lines crates/desktop/tests/native_controller.rs" = 1
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 15
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 7
@@ -928,7 +927,7 @@
 "let_underscore_drop crates/desktop/src/shared_host.rs" = 3
 "let_underscore_drop crates/desktop/src/ui_framework.rs" = 1
 "let_underscore_drop crates/desktop/src/ui_metrics.rs" = 1
-"let_underscore_drop crates/desktop/tests/input_routing.rs" = 7
+"let_underscore_drop crates/desktop/tests/input_routing.rs" = 6
 "let_underscore_drop crates/desktop/tests/native_inspector.rs" = 7
 "let_underscore_drop crates/desktop/tests/record_test.rs" = 1
 "let_underscore_drop crates/desktop/tests/responsive_controller.rs" = 6

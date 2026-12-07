@@ -430,172 +430,233 @@ fn stopping_session_unassigns_its_pad() {
     });
     close_routing(fx);
 }
+/// lotus#62 pairing fixture (G3): three running sessions and three
+/// connected pads (pro, pad, pad), none assigned yet.
+fn pad_model(script: &Script, handle: usize, uuid: &str) {
+    script.connect(
+        handle,
+        DeviceInfo {
+            name: format!("Pad {uuid}"),
+            model_uuid: uuid.into(),
+            vendor_id: None,
+            product_id: None,
+            mapped: true,
+        },
+        InputSnapshot::default(),
+    );
+}
+
+fn open_pairing_fixture() -> (RoutingFixture, Vec<DeviceId>) {
+    let parts = routing_host(3);
+    let started = start_routing(&parts.host, &parts.runtime);
+    pad_model(&started.script, 0, "pro");
+    pad_model(&started.script, 1, "pad");
+    pad_model(&started.script, 2, "pad");
+    until("three pads", || {
+        started.routing.controllers().pads.len() == 3
+    });
+    let pads: Vec<DeviceId> = started
+        .routing
+        .controllers()
+        .pads
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    (
+        RoutingFixture {
+            base: parts.base,
+            store: parts.store,
+            host: parts.host,
+            runtime: parts.runtime,
+            routing: started.routing,
+            script: started.script,
+            shutdown: started.shutdown,
+            thread: Some(started.thread),
+            ids: parts.ids,
+            one: pads[0],
+            two: pads[1],
+            _teardown: started.teardown,
+        },
+        pads,
+    )
+}
+
+fn assign_pair(fx: &RoutingFixture, pads: &[DeviceId]) {
+    fx.routing
+        .assign(pads[0], Some(&fx.ids[0]), false)
+        .expect("pad 1 to A");
+    fx.routing
+        .assign(pads[1], Some(&fx.ids[1]), false)
+        .expect("pad 2 to B");
+}
+
 /// lotus#62: two pads paired with two sessions, a third that cannot bypass the policy,
 /// reconnect, and session teardown.
 #[test]
-fn controller_pairing_policy_against_running_sessions() {
-    let base = std::env::temp_dir().join(format!("lotus-pairing-{}", SessionUuid::generate()));
-    std::fs::create_dir_all(&base).expect("base");
-    let content = base.join("demo.3dsx");
-    std::fs::write(&content, b"3DSX").expect("content");
-    let mut config = HostConfig::new(mock_worker(), base.join("store"));
-    config.allow_control = true;
-    config.assets = BTreeMap::from([("demo".into(), content)]);
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    let host = Arc::new(Supervisor::new(config).expect("host"));
-    let ids: Vec<String> = (0..3)
-        .map(|_| {
-            runtime.block_on(async {
-                let info = host
-                    .create(
-                        SessionKind::Secondary { parent: None },
-                        Some("demo"),
-                        Actor::Host,
-                    )
-                    .await
-                    .expect("create");
-                host.run(&info.id, Actor::Host).await.expect("run");
-                info.id
-            })
-        })
-        .collect();
-    let (a, b, c) = (ids[0].as_str(), ids[1].as_str(), ids[2].as_str());
-    let store = base.join("store").canonicalize().expect("store");
-    let root = |id: &str| store.join("scratch").join(id);
-
-    let routing = InputRouting::new(host.clone());
-    let (backend, script) = Synthetic::new();
-    let (service, events) = ControllerService::start(move || Ok(backend)).expect("service");
-    let service = Arc::new(service);
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let thread = {
-        let (routing, service, shutdown) = (routing.clone(), service.clone(), shutdown.clone());
-        std::thread::spawn(move || routing.run(&service, &events, &shutdown))
-    };
-    let _teardown = PanicTeardown(|| {
-        shutdown.store(true, std::sync::atomic::Ordering::Release);
-        runtime.block_on(host.close());
-    });
-    let model = |handle: usize, uuid: &str| {
-        script.connect(
-            handle,
-            DeviceInfo {
-                name: format!("Pad {uuid}"),
-                model_uuid: uuid.into(),
-                vendor_id: None,
-                product_id: None,
-                mapped: true,
-            },
-            InputSnapshot::default(),
-        );
-    };
-    model(0, "pro");
-    model(1, "pad");
-    model(2, "pad");
-    until("three pads", || routing.controllers().pads.len() == 3);
-    let pads: Vec<DeviceId> = routing.controllers().pads.iter().map(|p| p.id).collect();
-
+fn identify_names_the_pressed_connection() {
+    let (fx, pads) = open_pairing_fixture();
     // Identify: the next press names its connection.
-    routing.identify();
-    script.button(2, Button::South, true);
-    script.button(2, Button::South, false);
+    fx.routing.identify();
+    fx.script.button(2, Button::South, true);
+    fx.script.button(2, Button::South, false);
     until("identified", || {
-        routing.controllers().identified == Some(pads[2])
+        fx.routing.controllers().identified == Some(pads[2])
     });
+    close_routing(fx);
+}
 
-    routing.assign(pads[0], Some(a), false).expect("pad 1 to A");
-    routing.assign(pads[1], Some(b), false).expect("pad 2 to B");
+#[test]
+fn third_pad_cannot_bypass_pairing_policy() {
+    let (fx, pads) = open_pairing_fixture();
+    assign_pair(&fx, &pads);
     // The third pad is listed but cannot take an occupied session or exceed two pairs.
-    assert!(routing
-        .assign(pads[2], Some(a), false)
-        .unwrap_err()
-        .contains("already has"));
-    assert!(routing
-        .assign(pads[2], Some(c), false)
-        .unwrap_err()
-        .contains("already assigned"));
-    assert!(routing
-        .assign(pads[2], Some("gone"), false)
-        .unwrap_err()
-        .contains("not running"));
+    assert!(
+        fx.routing
+            .assign(pads[2], Some(&fx.ids[0]), false)
+            .unwrap_err()
+            .contains("already has"),
+        "occupied session refused"
+    );
+    assert!(
+        fx.routing
+            .assign(pads[2], Some(&fx.ids[2]), false)
+            .unwrap_err()
+            .contains("already assigned"),
+        "third pair refused"
+    );
+    assert!(
+        fx.routing
+            .assign(pads[2], Some("gone"), false)
+            .unwrap_err()
+            .contains("not running"),
+        "stopped session refused"
+    );
+    close_routing(fx);
+}
 
+#[test]
+fn held_pad_and_taps_reach_only_their_own_workers() {
+    let (fx, pads) = open_pairing_fixture();
+    assign_pair(&fx, &pads);
     // Holding pad 1 while operating pad 2 reaches only the intended workers.
-    script.button(0, Button::East, true);
-    script.axis(0, Axis::LeftY, 1.0);
+    fx.script.button(0, Button::East, true);
+    fx.script.axis(0, Axis::LeftY, 1.0);
     for _ in 0..3 {
-        script.button(1, Button::South, true);
-        script.button(1, Button::South, false);
+        fx.script.button(1, Button::South, true);
+        fx.script.button(1, Button::South, false);
     }
     until("B taps", || {
-        buttons(&root(b))
+        buttons(&fx.root(&fx.ids[1]))
             .iter()
             .filter(|&&x| x == u64::from(bits::B))
             .count()
             == 3
     });
     until("A held", || {
-        inputs(&root(a)).last() == Some(&(u64::from(bits::A), serde_json::json!([0.0, 1.0])))
+        inputs(&fx.root(&fx.ids[0])).last()
+            == Some(&(u64::from(bits::A), serde_json::json!([0.0, 1.0])))
     });
-    assert!(buttons(&root(b))
-        .iter()
-        .all(|&x| x & u64::from(bits::A) == 0));
-    assert!(buttons(&root(c)).is_empty());
+    assert!(
+        buttons(&fx.root(&fx.ids[1]))
+            .iter()
+            .all(|&x| x & u64::from(bits::A) == 0),
+        "B never saw A's held button"
+    );
+    assert!(
+        buttons(&fx.root(&fx.ids[2])).is_empty(),
+        "unpaired session C saw nothing"
+    );
+    close_routing(fx);
+}
 
+#[test]
+fn disconnect_reconnect_waits_for_choice_and_unique_model_reattaches() {
+    let (fx, pads) = open_pairing_fixture();
+    assign_pair(&fx, &pads);
+    fx.script.button(0, Button::East, true);
     // Unplugging pad 2 releases B only; it reconnects as a new connection and, being the
     // only "pad" model entry while pad 3 ("pad" too) is unassigned, waits for a choice.
-    script.button(1, Button::East, true);
+    fx.script.button(1, Button::East, true);
     until("B pressed", || {
-        buttons(&root(b)).last() == Some(&u64::from(bits::A))
+        buttons(&fx.root(&fx.ids[1])).last() == Some(&u64::from(bits::A))
     });
-    script.disconnect(1);
-    until("B released", || buttons(&root(b)).last() == Some(&0));
+    fx.script.disconnect(1);
+    until("B released", || {
+        buttons(&fx.root(&fx.ids[1])).last() == Some(&0)
+    });
     assert_eq!(
-        inputs(&root(a)).last().map(|(x, _)| *x),
-        Some(u64::from(bits::A))
+        inputs(&fx.root(&fx.ids[0])).last().map(|(x, _)| *x),
+        Some(u64::from(bits::A)),
+        "A keeps its held button through B's unplug"
     );
-    model(1, "pad");
-    until("pad 2 back", || routing.controllers().pads.len() == 3);
+    pad_model(&fx.script, 1, "pad");
+    until("pad 2 back", || fx.routing.controllers().pads.len() == 3);
     std::thread::sleep(Duration::from_millis(100));
-    let listed = routing.controllers();
+    let listed = fx.routing.controllers();
     assert!(
         listed.pads.iter().filter(|p| p.session.is_some()).count() == 1,
         "{listed:?}"
     );
-    assert_eq!(listed.remembered.len(), 1);
+    assert_eq!(listed.remembered.len(), 1, "one remembered assignment");
 
     // The unique "pro" pad reconnects to A on its own.
-    script.button(0, Button::East, false);
-    script.disconnect(0);
-    until("A released", || buttons(&root(a)).last() == Some(&0));
-    model(0, "pro");
+    fx.script.button(0, Button::East, false);
+    fx.script.disconnect(0);
+    until("A released", || {
+        buttons(&fx.root(&fx.ids[0])).last() == Some(&0)
+    });
+    pad_model(&fx.script, 0, "pro");
+    let a = fx.ids[0].clone();
     until("pro back on A", || {
-        routing
+        fx.routing
             .controllers()
             .pads
             .iter()
-            .any(|p| p.model_uuid == "pro" && p.session.as_deref() == Some(a))
+            .any(|p| p.model_uuid == "pro" && p.session.as_deref() == Some(a.as_str()))
     });
+    close_routing(fx);
+}
 
+#[test]
+fn stopping_sessions_unassigns_and_forgets_pads() {
+    let (fx, pads) = open_pairing_fixture();
+    fx.routing
+        .assign(pads[0], Some(&fx.ids[0]), false)
+        .expect("pad 1 to A");
+    // The pro pad drops and uniquely reattaches to A, as in the reconnect scenario.
+    fx.script.button(0, Button::East, true);
+    fx.script.disconnect(0);
+    until("A released", || {
+        buttons(&fx.root(&fx.ids[0])).last() == Some(&0)
+    });
+    pad_model(&fx.script, 0, "pro");
+    let a = fx.ids[0].clone();
+    until("pro back on A", || {
+        fx.routing
+            .controllers()
+            .pads
+            .iter()
+            .any(|p| p.model_uuid == "pro" && p.session.as_deref() == Some(a.as_str()))
+    });
     // Stopping A unassigns its pad; B's remembered entry lasts until B ends.
-    runtime.block_on(host.stop(a, Actor::Host)).expect("stop a");
+    fx.runtime
+        .block_on(fx.host.stop(&fx.ids[0].clone(), Actor::Host))
+        .expect("stop a");
     until("A forgotten", || {
-        routing
+        fx.routing
             .controllers()
             .pads
             .iter()
             .all(|p| p.session.is_none())
     });
-    runtime.block_on(host.stop(b, Actor::Host)).expect("stop b");
+    fx.runtime
+        .block_on(fx.host.stop(&fx.ids[1].clone(), Actor::Host))
+        .expect("stop b");
     until("B forgotten", || {
-        routing.controllers().remembered.is_empty()
+        fx.routing.controllers().remembered.is_empty()
     });
-
-    shutdown.store(true, std::sync::atomic::Ordering::Release);
-    thread.join().expect("router thread");
-    runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    close_routing(fx);
 }
-
 /// Latency p95 of one controller from `InputRouting::device_metrics`.
 fn routing_p95(routing: &InputRouting, device: DeviceId) -> f64 {
     routing
