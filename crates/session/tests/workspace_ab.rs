@@ -268,6 +268,178 @@ mod legacy {
         }
     }
 
+    fn require_known(live: &dyn Fn(&str) -> bool, id: &str) -> Result<(), WorkspaceError> {
+        if live(id) {
+            Ok(())
+        } else {
+            Err(WorkspaceError::UnknownSession(id.to_string()))
+        }
+    }
+
+    struct TileInput<'a> {
+        first: &'a str,
+        second: &'a str,
+        axis: Option<Axis>,
+        ratio: Option<f32>,
+        screens: Option<[ScreenLayout; 2]>,
+    }
+
+    fn apply_tile(
+        layout: &mut Layout,
+        focused: &mut Viewport,
+        defaults: &SplitDefaults,
+        input: &TileInput<'_>,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<(), WorkspaceError> {
+        let TileInput {
+            first,
+            second,
+            axis,
+            ratio,
+            screens,
+        } = *input;
+        require_known(live, first)?;
+        require_known(live, second)?;
+        if first == second {
+            return Err(WorkspaceError::Duplicate(first.to_string()));
+        }
+        let ratio = ratio.map(check_ratio).transpose()?;
+        let (current_axis, current_ratio) = match &*layout {
+            Layout::Split { axis, ratio, .. } => (*axis, *ratio),
+            _ => (defaults.axis, defaults.ratio),
+        };
+        let carried = [
+            layout.screens_of(first).unwrap_or(ScreenLayout::Auto),
+            layout.screens_of(second).unwrap_or(ScreenLayout::Auto),
+        ];
+        let focused_session = layout.session_at(*focused).map(str::to_string);
+        if focused_session.as_deref() == Some(first) {
+            *focused = Viewport::First;
+        } else if focused_session.as_deref() == Some(second) {
+            *focused = Viewport::Second;
+        }
+        *layout = Layout::Split {
+            first: first.to_string(),
+            second: second.to_string(),
+            axis: axis.unwrap_or(current_axis),
+            ratio: ratio.unwrap_or(current_ratio),
+            screens: screens.unwrap_or(carried),
+        };
+        Ok(())
+    }
+
+    fn apply_single(
+        layout: &mut Layout,
+        focused: &mut Viewport,
+        session: &str,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<(), WorkspaceError> {
+        require_known(live, session)?;
+        let screens = layout.screens_of(session).unwrap_or(ScreenLayout::Auto);
+        *layout = Layout::Single {
+            session: session.to_string(),
+            screens,
+        };
+        *focused = Viewport::First;
+        Ok(())
+    }
+
+    fn apply_untile(
+        layout: &mut Layout,
+        focused: &mut Viewport,
+        keep: &Option<String>,
+    ) -> Result<(), WorkspaceError> {
+        let Layout::Split {
+            first,
+            second,
+            screens,
+            ..
+        } = &*layout
+        else {
+            return Err(WorkspaceError::NotSplit);
+        };
+        let keep = keep.as_deref().unwrap_or(first);
+        let index = if keep == first {
+            0
+        } else if keep == second {
+            1
+        } else {
+            return Err(WorkspaceError::NotVisible(keep.to_string()));
+        };
+        let session = keep.to_string();
+        let screens = screens[index];
+        *layout = Layout::Single { session, screens };
+        *focused = Viewport::First;
+        Ok(())
+    }
+
+    fn apply_swap(layout: &mut Layout, focused: &mut Viewport) -> Result<(), WorkspaceError> {
+        let Layout::Split {
+            first,
+            second,
+            screens,
+            ratio,
+            ..
+        } = layout
+        else {
+            return Err(WorkspaceError::NotSplit);
+        };
+        std::mem::swap(first, second);
+        screens.swap(0, 1);
+        *ratio = 1.0 - *ratio;
+        *focused = match *focused {
+            Viewport::First => Viewport::Second,
+            Viewport::Second => Viewport::First,
+        };
+        Ok(())
+    }
+
+    fn apply_set_axis(layout: &mut Layout, new: &Axis) -> Result<(), WorkspaceError> {
+        let Layout::Split { axis, .. } = layout else {
+            return Err(WorkspaceError::NotSplit);
+        };
+        *axis = *new;
+        Ok(())
+    }
+
+    fn apply_set_ratio(layout: &mut Layout, new: &f32) -> Result<(), WorkspaceError> {
+        let new = check_ratio(*new)?;
+        let Layout::Split { ratio, .. } = layout else {
+            return Err(WorkspaceError::NotSplit);
+        };
+        *ratio = new;
+        Ok(())
+    }
+
+    fn apply_set_screens(
+        layout: &mut Layout,
+        viewport: &Viewport,
+        screens: &ScreenLayout,
+    ) -> Result<(), WorkspaceError> {
+        match layout {
+            Layout::Split { screens: tiles, .. } => {
+                tiles[usize::from(*viewport == Viewport::Second)] = *screens;
+            }
+            Layout::Single { screens: tile, .. } if *viewport == Viewport::First => {
+                *tile = *screens;
+            }
+            _ => return Err(WorkspaceError::NotSplit),
+        }
+        Ok(())
+    }
+
+    fn apply_focus_viewport(
+        layout: &Layout,
+        focused: &mut Viewport,
+        viewport: &Viewport,
+    ) -> Result<(), WorkspaceError> {
+        if *viewport == Viewport::Second && !matches!(layout, Layout::Split { .. }) {
+            return Err(WorkspaceError::NotSplit);
+        }
+        *focused = *viewport;
+        Ok(())
+    }
+
     impl Workspace {
         fn snapshot(&self) -> Snapshot {
             Snapshot {
@@ -289,13 +461,6 @@ mod legacy {
                     current: self.revision,
                 });
             }
-            let known = |id: &str| {
-                if live(id) {
-                    Ok(())
-                } else {
-                    Err(WorkspaceError::UnknownSession(id.to_string()))
-                }
-            };
             let mut layout = self.layout.clone();
             let mut focused = self.focused;
             match operation {
@@ -305,114 +470,31 @@ mod legacy {
                     axis,
                     ratio,
                     screens,
-                } => {
-                    known(first)?;
-                    known(second)?;
-                    if first == second {
-                        return Err(WorkspaceError::Duplicate(first.clone()));
-                    }
-                    let ratio = ratio.map(check_ratio).transpose()?;
-                    let (current_axis, current_ratio) = match &layout {
-                        Layout::Split { axis, ratio, .. } => (*axis, *ratio),
-                        _ => (self.defaults.axis, self.defaults.ratio),
-                    };
-                    let carried = [
-                        layout.screens_of(first).unwrap_or(ScreenLayout::Auto),
-                        layout.screens_of(second).unwrap_or(ScreenLayout::Auto),
-                    ];
-                    let focused_session = layout.session_at(focused).map(str::to_string);
-                    if focused_session.as_deref() == Some(first.as_str()) {
-                        focused = Viewport::First;
-                    } else if focused_session.as_deref() == Some(second.as_str()) {
-                        focused = Viewport::Second;
-                    }
-                    layout = Layout::Split {
-                        first: first.clone(),
-                        second: second.clone(),
-                        axis: axis.unwrap_or(current_axis),
-                        ratio: ratio.unwrap_or(current_ratio),
-                        screens: screens.unwrap_or(carried),
-                    };
-                }
+                } => apply_tile(
+                    &mut layout,
+                    &mut focused,
+                    &self.defaults,
+                    &TileInput {
+                        first,
+                        second,
+                        axis: *axis,
+                        ratio: *ratio,
+                        screens: *screens,
+                    },
+                    &live,
+                )?,
                 Operation::Single { session } => {
-                    known(session)?;
-                    let screens = layout.screens_of(session).unwrap_or(ScreenLayout::Auto);
-                    layout = Layout::Single {
-                        session: session.clone(),
-                        screens,
-                    };
-                    focused = Viewport::First;
+                    apply_single(&mut layout, &mut focused, session, &live)?
                 }
-                Operation::Untile { keep } => {
-                    let Layout::Split {
-                        first,
-                        second,
-                        screens,
-                        ..
-                    } = &layout
-                    else {
-                        return Err(WorkspaceError::NotSplit);
-                    };
-                    let keep = keep.as_deref().unwrap_or(first);
-                    let index = if keep == first {
-                        0
-                    } else if keep == second {
-                        1
-                    } else {
-                        return Err(WorkspaceError::NotVisible(keep.to_string()));
-                    };
-                    layout = Layout::Single {
-                        session: keep.to_string(),
-                        screens: screens[index],
-                    };
-                    focused = Viewport::First;
+                Operation::Untile { keep } => apply_untile(&mut layout, &mut focused, keep)?,
+                Operation::Swap => apply_swap(&mut layout, &mut focused)?,
+                Operation::SetAxis { axis: new } => apply_set_axis(&mut layout, new)?,
+                Operation::SetRatio { ratio: new } => apply_set_ratio(&mut layout, new)?,
+                Operation::SetScreenLayout { viewport, screens } => {
+                    apply_set_screens(&mut layout, viewport, screens)?
                 }
-                Operation::Swap => {
-                    let Layout::Split {
-                        first,
-                        second,
-                        screens,
-                        ratio,
-                        ..
-                    } = &mut layout
-                    else {
-                        return Err(WorkspaceError::NotSplit);
-                    };
-                    std::mem::swap(first, second);
-                    screens.swap(0, 1);
-                    *ratio = 1.0 - *ratio;
-                    focused = match focused {
-                        Viewport::First => Viewport::Second,
-                        Viewport::Second => Viewport::First,
-                    };
-                }
-                Operation::SetAxis { axis: new } => {
-                    let Layout::Split { axis, .. } = &mut layout else {
-                        return Err(WorkspaceError::NotSplit);
-                    };
-                    *axis = *new;
-                }
-                Operation::SetRatio { ratio: new } => {
-                    let new = check_ratio(*new)?;
-                    let Layout::Split { ratio, .. } = &mut layout else {
-                        return Err(WorkspaceError::NotSplit);
-                    };
-                    *ratio = new;
-                }
-                Operation::SetScreenLayout { viewport, screens } => match &mut layout {
-                    Layout::Split { screens: tiles, .. } => {
-                        tiles[usize::from(*viewport == Viewport::Second)] = *screens;
-                    }
-                    Layout::Single { screens: tile, .. } if *viewport == Viewport::First => {
-                        *tile = *screens;
-                    }
-                    _ => return Err(WorkspaceError::NotSplit),
-                },
                 Operation::FocusViewport { viewport } => {
-                    if *viewport == Viewport::Second && !matches!(layout, Layout::Split { .. }) {
-                        return Err(WorkspaceError::NotSplit);
-                    }
-                    focused = *viewport;
+                    apply_focus_viewport(&layout, &mut focused, viewport)?
                 }
             }
             if layout != self.layout || focused != self.focused {

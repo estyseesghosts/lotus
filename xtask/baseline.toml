@@ -322,7 +322,6 @@
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
 "S03 crates/session/tests/settings_layers.rs cards_inherit_global_and_secondaries_keep_their_snapshot" = 143
-"S03 crates/session/tests/workspace_ab.rs Workspace::apply" = 138
 "S03 crates/settings/src/azahar.rs group" = 124
 "S03 crates/settings/src/lib.rs Descriptor::validate" = 116
 "S03 crates/settings/src/lotus.rs descriptors" = 456
@@ -845,7 +844,6 @@
 "clippy::too_many_lines crates/session/tests/settings_layers.rs" = 3
 "clippy::too_many_lines crates/session/tests/settings_registry.rs" = 1
 "clippy::too_many_lines crates/session/tests/supervision.rs" = 3
-"clippy::too_many_lines crates/session/tests/workspace_ab.rs" = 1
 "clippy::too_many_lines crates/settings/src/azahar.rs" = 2
 "clippy::too_many_lines crates/settings/src/lib.rs" = 2
 "clippy::too_many_lines crates/settings/src/lotus.rs" = 4
