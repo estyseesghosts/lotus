@@ -344,7 +344,7 @@ mod tests {
                 use lotus_session::supervisor::{SessionInfo, SessionKind};
                 use lotus_session::telemetry::Telemetry;
                 use lotus_session::workspace::{Operation, Workspace};
-                let mut view = LotusWindow::test_preview(window, cx);
+                let mut view = test_preview(window, cx);
                 let mut telemetry = Telemetry::new();
                 telemetry.epoch = 3;
                 let summary = SessionSummary {
@@ -480,6 +480,87 @@ mod tests {
         );
     }
 
+    type DetachedSlot =
+        Arc<std::sync::Mutex<Option<crate::desktop_controller::DetachedController>>>;
+
+    /// One fixture session in a single workspace, on a detached controller
+    /// whose ends escape into `slot` for ack publishes.
+    fn overflow_fixture(
+        window: &mut Window,
+        cx: &mut Context<'_, LotusWindow>,
+        slot: &DetachedSlot,
+    ) -> LotusWindow {
+        use lotus_session::supervisor::{SessionInfo, SessionKind};
+        use lotus_session::telemetry::Telemetry;
+        let (mut view, detached) = preview::test_preview_detached(window, cx);
+        *slot.lock().expect("detached slot") = Some(detached);
+        let summary = SessionSummary {
+            info: SessionInfo {
+                id: "fixture".into(),
+                kind: SessionKind::Secondary { parent: None },
+                asset: Some("fixture.3dsx".into()),
+                created_unix_ms: 1,
+            },
+            telemetry: Telemetry::new(),
+        };
+        view.selection.select(&summary.info.id);
+        view.selection.publish_inspected(&summary.info.id);
+        view.sessions = Arc::new(vec![summary]);
+        let mut workspace = workspace::Workspace::default();
+        workspace
+            .apply(
+                &workspace::Operation::Single {
+                    session: "fixture".into(),
+                },
+                None,
+                |_| true,
+            )
+            .expect("single");
+        view.workspace = workspace.snapshot();
+        view
+    }
+
+    /// Detached dispatch only sends the workspace op; ack it back through
+    /// the same watch publish the real controller uses.
+    fn ack_screens(
+        view: &gpui::Entity<LotusWindow>,
+        slot: &DetachedSlot,
+        cx: &mut VisualTestContext,
+    ) {
+        use crate::desktop_controller::Update;
+        use lotus_session::workspace::{Layout, ScreenLayout};
+        let (sessions, workspace) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let mut workspace = view.workspace.clone();
+            let flipped = |current: &mut ScreenLayout| {
+                *current = match current {
+                    ScreenLayout::Stacked | ScreenLayout::Auto => ScreenLayout::SideBySide,
+                    ScreenLayout::SideBySide => ScreenLayout::Stacked,
+                };
+            };
+            match &mut workspace.layout {
+                Layout::Empty => {}
+                Layout::Single {
+                    screens: current, ..
+                } => flipped(current),
+                Layout::Split { screens: tiles, .. } => flipped(&mut tiles[0]),
+            }
+            workspace.revision += 1;
+            (view.sessions.clone(), workspace)
+        });
+        slot.lock()
+            .expect("detached slot")
+            .as_ref()
+            .expect("detached ends")
+            .publish(Update {
+                sessions,
+                workspace,
+                control: true,
+                ..Update::default()
+            });
+        cx.run_until_parked();
+    }
+
     /// Overflow moves whole groups, keeps the required order at all three
     /// baseline widths, and its menu entries dispatch through the same registry
     /// as the direct buttons.
@@ -494,35 +575,9 @@ mod tests {
                     cx,
                 )
             });
-            let (view, cx) = app.add_window_view(|window, cx| {
-                use lotus_session::supervisor::{SessionInfo, SessionKind};
-                use lotus_session::telemetry::Telemetry;
-                let mut view = LotusWindow::test_preview(window, cx);
-                let summary = SessionSummary {
-                    info: SessionInfo {
-                        id: "fixture".into(),
-                        kind: SessionKind::Secondary { parent: None },
-                        asset: Some("fixture.3dsx".into()),
-                        created_unix_ms: 1,
-                    },
-                    telemetry: Telemetry::new(),
-                };
-                view.selection.select(&summary.info.id);
-                view.selection.publish_inspected(&summary.info.id);
-                view.sessions = std::sync::Arc::new(vec![summary]);
-                let mut workspace = lotus_session::workspace::Workspace::default();
-                workspace
-                    .apply(
-                        &lotus_session::workspace::Operation::Single {
-                            session: "fixture".into(),
-                        },
-                        None,
-                        |_| true,
-                    )
-                    .expect("single");
-                view.workspace = workspace.snapshot();
-                view
-            });
+            let detached_slot = DetachedSlot::default();
+            let (view, cx) =
+                app.add_window_view(|window, cx| overflow_fixture(window, cx, &detached_slot));
 
             for (width, height) in [(1280, 880), (1000, 880), (720, 560)] {
                 cx.simulate_resize(size(px(width as f32), px(height as f32)));
@@ -598,6 +653,7 @@ mod tests {
                     "{theme:?} at 720px: Sidebar overflow entry did not dispatch"
                 ),
                 None => {
+                    ack_screens(&view, &detached_slot, cx);
                     let after = cx.update(|_, cx| view.read(cx).focused_screens());
                     assert_eq!(
                         after,
@@ -666,6 +722,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{theme:?} at {width}px: Screens overflow entry"));
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
+            ack_screens(&view, &detached_slot, cx);
             let after = cx.update(|_, cx| view.read(cx).focused_screens());
             assert_eq!(
                 after,
@@ -707,7 +764,7 @@ mod tests {
                     cx,
                 )
             });
-            let (_, cx) = app.add_window_view(LotusWindow::test_preview);
+            let (_, cx) = app.add_window_view(test_preview);
             cx.simulate_resize(size(px(720.), px(560.)));
             draw(cx);
             let overflow = cx
@@ -736,7 +793,7 @@ mod tests {
                 cx,
             )
         });
-        let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+        let (view, cx) = app.add_window_view(test_preview);
         cx.simulate_resize(size(px(1280.), px(880.)));
         draw(cx);
         let press = |cx: &mut VisualTestContext| {
@@ -788,7 +845,7 @@ mod tests {
                     cx,
                 )
             });
-            let (_view, cx) = app.add_window_view(LotusWindow::test_preview);
+            let (_view, cx) = app.add_window_view(test_preview);
             cx.simulate_resize(size(px(1600.), px(880.)));
             draw(cx);
             for (selector, role) in [
@@ -838,7 +895,7 @@ mod tests {
                 cx,
             )
         });
-        let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+        let (view, cx) = app.add_window_view(test_preview);
         cx.simulate_resize(size(px(1280.), px(880.)));
         draw(cx);
 

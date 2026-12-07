@@ -1,0 +1,230 @@
+//! The window's cloned ends of the desktop controller.
+//!
+//! `DesktopController` owns the supervisor thread; the window holds only
+//! this handle (channel ends and `Arc`s), so tests can substitute a detached
+//! controller without a fake trait (GSG §Generics versus `dyn Trait`).
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
+
+use lotus_session::supervisor::Supervisor;
+
+use super::{Command, DesktopController, Update};
+use crate::input_routing::InputRouting;
+use crate::presence::Presence;
+use crate::ui_metrics::UiMetrics;
+
+/// Cloned controller ends the window needs. Built by
+/// [`DesktopController::handle`]; the controller itself is owned by the app
+/// (E2) / `main.rs` startup path.
+#[derive(Clone)]
+pub(crate) struct ControllerHandle {
+    pub(crate) commands: std::sync::mpsc::SyncSender<Command>,
+    pub(crate) latest: Arc<Mutex<Update>>,
+    pub(crate) window_updates: tokio::sync::watch::Receiver<()>,
+    pub(crate) inspector: Arc<AtomicBool>,
+    pub(crate) inspection_selection: Arc<Mutex<crate::inspection::InspectionSelection>>,
+    pub(crate) presence: Arc<Presence>,
+    pub(crate) ui: Arc<UiMetrics>,
+    preview_visible: Arc<AtomicBool>,
+    pub(crate) visible: Arc<Mutex<super::VisibleSet>>,
+    routing: Arc<InputRouting>,
+    host: Arc<Supervisor>,
+    runtime: tokio::runtime::Handle,
+    activation: Arc<Activation>,
+}
+
+/// Activation nonce consumption shared with the real controller's file check.
+struct Activation {
+    root: std::path::PathBuf,
+    seen: AtomicU64,
+}
+
+impl ControllerHandle {
+    pub(crate) fn from_controller(controller: &DesktopController) -> Self {
+        Self {
+            commands: controller.commands.clone(),
+            latest: controller.latest.clone(),
+            window_updates: controller.window_updates.clone(),
+            inspector: controller.inspector.clone(),
+            inspection_selection: controller.inspection_selection.clone(),
+            presence: controller.presence.clone(),
+            ui: controller.ui.clone(),
+            preview_visible: controller.preview_visible_arc(),
+            visible: controller.visible_arc(),
+            routing: controller.input().clone(),
+            host: controller.host().clone(),
+            runtime: controller.runtime().clone(),
+            activation: Arc::new(Activation {
+                root: controller.root().to_path_buf(),
+                seen: AtomicU64::new(0),
+            }),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn input(&self) -> &Arc<InputRouting> {
+        &self.routing
+    }
+
+    #[must_use]
+    pub(crate) fn host(&self) -> &Arc<Supervisor> {
+        &self.host
+    }
+
+    #[must_use]
+    pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
+    }
+
+    pub(crate) fn set_preview_visible(&self, visible: bool) {
+        self.preview_visible.store(visible, Ordering::Release);
+    }
+
+    #[must_use]
+    pub(crate) fn preview_visible(&self) -> bool {
+        self.preview_visible.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_visible_sessions(&self, sessions: Vec<String>) {
+        super::lock(&self.visible).update(sessions);
+    }
+
+    /// Measured visible set (test diagnostic, mirrors the controller).
+    #[cfg(test)]
+    pub(crate) fn visible_sessions(&self) -> (Vec<String>, u64, bool) {
+        let measured = super::lock(&self.visible);
+        if measured.measured {
+            return (measured.sessions.clone(), measured.generation, true);
+        }
+        let generation = measured.generation;
+        drop(measured);
+        let logical = self
+            .host
+            .workspace()
+            .snapshot
+            .layout
+            .visible()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        (logical, generation, false)
+    }
+
+    /// Consume an activation request, mirroring `DesktopController`.
+    pub(crate) fn take_activation(&self) -> bool {
+        let mut seen = self.activation.seen.load(Ordering::Relaxed);
+        if crate::shared_host::take_activation(&self.activation.root, &mut seen) {
+            self.activation.seen.store(seen, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ControllerHandle {
+    /// A handle wired to a [`DetachedController`] instead of a live thread.
+    pub(crate) fn detached() -> (Self, DetachedController) {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Command>(32);
+        let (watch_tx, watch_rx) = tokio::sync::watch::channel(());
+        let latest = Arc::new(Mutex::new(Update::default()));
+        let host = detached_host();
+        let handle = Self {
+            commands: tx,
+            latest: latest.clone(),
+            window_updates: watch_rx,
+            inspector: Arc::new(AtomicBool::new(false)),
+            inspection_selection: Arc::new(Mutex::new(
+                crate::inspection::InspectionSelection::first_page(crate::inspection::Panel::Cpu),
+            )),
+            presence: Arc::new(Presence::disabled()),
+            ui: Arc::new(UiMetrics::default()),
+            preview_visible: Arc::new(AtomicBool::new(true)),
+            visible: Arc::new(Mutex::new(super::VisibleSet::default())),
+            routing: InputRouting::new(host.clone()),
+            host,
+            runtime: detached_runtime(),
+            activation: Arc::new(Activation {
+                root: std::env::temp_dir(),
+                seen: AtomicU64::new(0),
+            }),
+        };
+        let detached = DetachedController {
+            receiver: Arc::new(Mutex::new(rx)),
+            latest: latest.clone(),
+            watch: watch_tx,
+            routing: handle.routing.clone(),
+        };
+        (handle, detached)
+    }
+}
+
+/// One mock-native host per process, shared by every detached handle.
+/// `Supervisor::new` claims the storage root and opens every store, so it
+/// cannot run per preview window; detached routing only records into it.
+#[cfg(any(test, feature = "test-support"))]
+fn detached_host() -> Arc<Supervisor> {
+    static HOST: OnceLock<Arc<Supervisor>> = OnceLock::new();
+    HOST.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!("lotus-detached-{}", std::process::id()));
+        let config = lotus_session::supervisor::HostConfig::new(crate::mock_native_worker(), root);
+        Arc::new(Supervisor::new(config).expect("detached mock host starts"))
+    })
+    .clone()
+}
+
+/// One leaked runtime per process for detached handles. Settings and
+/// record-test spawn on the handle's runtime; detached mode runs no tasks
+/// on it, so leaking the `Runtime` (keeping its handle valid) is inert.
+#[cfg(any(test, feature = "test-support"))]
+fn detached_runtime() -> tokio::runtime::Handle {
+    static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            let runtime = tokio::runtime::Runtime::new().expect("detached runtime starts");
+            let handle = runtime.handle().clone();
+            std::mem::forget(runtime);
+            handle
+        })
+        .clone()
+}
+
+/// Test double endpoints for a detached handle. Not a trait fake: the window
+/// talks to real channels, exactly as with the live controller.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) struct DetachedController {
+    receiver: Arc<Mutex<std::sync::mpsc::Receiver<Command>>>,
+    latest: Arc<Mutex<Update>>,
+    watch: tokio::sync::watch::Sender<()>,
+    routing: Arc<InputRouting>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl DetachedController {
+    /// Drain every queued command in send order.
+    pub(crate) fn commands(&self) -> Vec<Command> {
+        let receiver = self.receiver.lock().expect("detached receiver lock");
+        let mut out = Vec::new();
+        while let Ok(command) = receiver.try_recv() {
+            out.push(command);
+        }
+        out
+    }
+
+    /// Publish an update and wake the window the way `Loops::wake_window`
+    /// does (respecting preview visibility is the caller's concern in tests;
+    /// detached wake always fires so `poll` is exercised).
+    pub(crate) fn publish(&self, update: Update) {
+        *self.latest.lock().expect("detached latest lock") = update;
+        self.watch.send_replace(());
+    }
+
+    /// The recording routing built over the detached mock host.
+    #[must_use]
+    pub(crate) fn input_trace(&self) -> &Arc<InputRouting> {
+        &self.routing
+    }
+}

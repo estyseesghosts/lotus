@@ -627,7 +627,7 @@ mod tests {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.cards = std::sync::Arc::new(vec!["dev".into()]);
             view.sessions = std::sync::Arc::new(vec![summary(
                 "a",
@@ -677,19 +677,10 @@ mod tests {
     #[test]
     #[cfg(debug_assertions)]
     fn mounted_source_drag_commits_the_previewed_edge_and_shares_its_revision() {
-        use lotus_protocol::envelope::SessionUuid;
         use lotus_session::telemetry::Actor;
         use std::time::Instant;
 
-        let worker = crate::mock_native_worker();
-        let directory =
-            std::env::temp_dir().join(format!("lotus-drag-{}", SessionUuid::generate()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let asset = directory.join("drag.3dsx");
-        std::fs::write(&asset, b"3DSX").unwrap();
-        let mut config = HostConfig::new(worker, directory.join("store"));
-        config.allow_control = true;
-        config.assets.insert("demo".into(), asset);
+        let test_host = crate::test_host::TestHost::new();
         let mut app = TestAppContext::single();
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -698,8 +689,8 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
-            view.controller = Some(DesktopController::start(config, McpMode::Off).unwrap());
+            let mut view = test_preview(window, cx);
+            view.controller = Some(test_host.handle());
             view.preferences.update(cx, |prefs, cx| {
                 prefs.mutate(cx, |store| {
                     store.values.sessions_open = true;
@@ -834,8 +825,7 @@ mod tests {
             .unwrap();
         wait(cx, &|view| view.workspace == vertical);
         assert_eq!(host.workspace().snapshot, vertical);
-        cx.update(|_, cx| view.update(cx, |view, _| drop(view.controller.take())));
-        let _ = std::fs::remove_dir_all(directory);
+        drop(test_host);
     }
     #[test]
     fn mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback() {
@@ -847,7 +837,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.preferences.update(cx, |prefs, cx| {
                 prefs.mutate(cx, |store| {
@@ -995,7 +985,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.preferences.update(cx, |prefs, cx| {
                 prefs.mutate(cx, |store| {
@@ -1064,7 +1054,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.control = true;
             view.sessions = Arc::new(vec![summary(
@@ -1108,7 +1098,7 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut running = summary("a", SessionKind::Primary { card: "dev".into() });
             running.telemetry.state = SessionState::Running;
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.cards = Arc::new(vec!["dev".into()]);
             view.sessions = Arc::new(vec![running]);
             view.selection.select("a");

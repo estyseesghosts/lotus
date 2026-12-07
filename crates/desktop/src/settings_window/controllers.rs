@@ -189,6 +189,7 @@ impl SettingsWindow {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+    use crate::lotus_window::test_preview;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
     use lotus_input::{DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
@@ -267,7 +268,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             let mut view = SettingsWindow::new(
                 main.downgrade(),

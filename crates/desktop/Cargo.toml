@@ -69,6 +69,9 @@ xinput = ["lotus-input/xinput"]
 # Scripts that still spell `--features silvestris-ui` keep working; it selects
 # nothing, because Silvestris is now an unconditional dependency.
 silvestris-ui = []
+# Exposes the detached test controller (`ControllerHandle::detached`) outside
+# `cfg(test)` for downstream test harnesses. Empty: no production behaviour.
+test-support = []
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

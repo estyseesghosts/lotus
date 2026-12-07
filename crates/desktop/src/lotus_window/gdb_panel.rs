@@ -252,7 +252,7 @@ mod tests {
         });
         let address = "127.0.0.1:41009";
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             let mut telemetry = Telemetry::new();
             telemetry.state = SessionState::Paused;
             telemetry.epoch = 2;

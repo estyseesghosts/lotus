@@ -491,6 +491,7 @@ pub(super) fn subgroup_label(subgroup: &str) -> String {
 mod tests {
     use super::super::*;
     use super::*;
+    use crate::lotus_window::test_preview;
     use gpui::{Focusable, TestAppContext};
 
     /// Containment is the contract. Fractional scaling rounds the two right
@@ -596,7 +597,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             let mut view =
                 SettingsWindow::new(main.downgrade(), None, false, Target::Global, window, cx);
@@ -659,7 +660,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(main.downgrade(), None, false, Target::Global, window, cx)
         });
@@ -741,7 +742,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
                 main.downgrade(),
@@ -839,7 +840,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
                 main.downgrade(),
@@ -980,7 +981,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
                 main.downgrade(),

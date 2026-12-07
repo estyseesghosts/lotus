@@ -7,9 +7,8 @@ use lotus_session::SessionState;
 use silvestris::command::Invocation;
 use silvestris::core::command::{CommandId, MenuEntry};
 
-use super::super::{LotusWindow, Panel};
+use super::super::{test_preview, LotusWindow, Panel};
 use super::{GlobalCommand, SessionCommand};
-use crate::desktop_controller::McpMode;
 
 fn session(id: &str, epoch: u64) -> SessionSummary {
     let mut telemetry = Telemetry::new();
@@ -48,7 +47,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
             silvestris::test_support::initialize(silvestris::ThemePreference::explicit(theme), cx)
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.sessions = Arc::new(vec![session("a", 1)]);
             view.selection.select("a");
             focus_single(&mut view, "a");
@@ -113,7 +112,7 @@ fn destructive_commands_use_a_keyboard_modal_sheet() {
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
     let (view, cx) = app.add_window_view(|window, cx| {
-        let mut view = LotusWindow::test_preview(window, cx);
+        let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
         focus_single(&mut view, "a");
@@ -161,7 +160,7 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
     let (view, cx) = app.add_window_view(|window, cx| {
-        let mut view = LotusWindow::test_preview(window, cx);
+        let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
         view.selection.publish_inspected("a");
@@ -241,7 +240,7 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
         )
     });
     let (view, cx) = app.add_window_view(|window, cx| {
-        let mut view = LotusWindow::test_preview(window, cx);
+        let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
         focus_single(&mut view, "a");
@@ -312,7 +311,7 @@ fn view_menu_and_chords_share_the_application_scale_commands() {
             cx,
         )
     });
-    let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+    let (view, cx) = app.add_window_view(test_preview);
     cx.simulate_resize(gpui::size(px(1280.), px(880.)));
     draw(cx);
 
@@ -447,13 +446,12 @@ fn an_open_inactive_window_follows_a_scale_change_without_writing() {
             cx,
         )
     });
-    let (first, first_ctx) = app.add_window_view(LotusWindow::test_preview);
+    let (first, first_ctx) = app.add_window_view(test_preview);
     first_ctx.simulate_resize(gpui::size(px(1280.), px(880.)));
     draw(first_ctx);
     let first_handle = first_ctx.update(|window, _| window.window_handle());
     // The second window reuses the installed preferences entity.
-    let (second, second_cx) =
-        app.add_window_view(|window, cx| LotusWindow::new(None, McpMode::Off, window, cx));
+    let (second, second_cx) = app.add_window_view(test_preview);
     second_cx.simulate_resize(gpui::size(px(1280.), px(880.)));
     draw(second_cx);
     let before = second_cx
@@ -502,7 +500,7 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
     let (view, cx) = app.add_window_view(|window, cx| {
-        let mut view = LotusWindow::test_preview(window, cx);
+        let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1), session("b", 1)]);
         view.selection.select("a");
         focus_single(&mut view, "a");
@@ -570,7 +568,7 @@ fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
     let (view, cx) = app.add_window_view(|window, cx| {
-        let mut view = LotusWindow::test_preview(window, cx);
+        let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
         focus_single(&mut view, "a");

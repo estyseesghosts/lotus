@@ -120,3 +120,8 @@ Owner task: Not in C2-C4 spec lists; record-only. Delete only with its owning ta
   narrowing; confirm no same-crate caller before any deletion.
 - `crates/desktop/src/desktop_preferences.rs:62` `memory` is an additional
   orphan beyond the spec C4 list; handle with C4 item 2 review.
+- `crates/desktop/src/desktop_controller/controller_handle.rs` counts 2
+  `dead_code` (G2): the `runtime` field/getter are read only by the Windows
+  record-test path (`dispatch.rs`) and by tests, so they are dead in the
+  non-Windows lib target. Keep until the record-test spawn moves to a
+  non-Windows-compiled reader.

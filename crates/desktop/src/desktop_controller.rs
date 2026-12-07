@@ -222,14 +222,14 @@ pub struct WorkspaceRejection {
 /// first capture does not wait for a frame. `generation` changes whenever the
 /// set changes, so a late worker reply can be matched to its request.
 #[derive(Debug, Clone, Default)]
-struct VisibleSet {
+pub(crate) struct VisibleSet {
     sessions: Vec<String>,
     generation: u64,
     measured: bool,
 }
 
 impl VisibleSet {
-    fn update(&mut self, sessions: Vec<String>) {
+    pub(crate) fn update(&mut self, sessions: Vec<String>) {
         if self.measured && self.sessions == sessions {
             return;
         }
@@ -349,6 +349,10 @@ pub struct Update {
     /// Commands still in flight.
     pub pending: usize,
 }
+
+pub(crate) use controller_handle::ControllerHandle;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use controller_handle::DetachedController;
 
 pub struct DesktopController {
     pub commands: SyncSender<Command>,
@@ -828,6 +832,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 mod audio;
 mod commands;
+mod controller_handle;
 mod debug;
 mod lifecycle;
 mod polling;

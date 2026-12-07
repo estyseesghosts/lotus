@@ -94,7 +94,8 @@ impl GlobalCommand {
         view: &LotusWindow,
         cx: &App,
     ) -> CommandDescriptor {
-        match self {
+        let started = view.controller.is_some();
+        let descriptor = match self {
             Self::Sidebar => CommandDescriptor::toggle(
                 self.id(),
                 "Sidebar",
@@ -114,29 +115,29 @@ impl GlobalCommand {
             Self::Open => CommandDescriptor::action(self.id(), "Open")
                 .needs_input()
                 .shortcut("secondary-o")
-                .enabled(view.controller.is_some() && view.control),
+                .enabled(started && view.control),
             Self::OpenTrace => CommandDescriptor::action(self.id(), "Open JSONL Trace")
                 .needs_input()
-                .enabled(view.controller.is_some()),
+                .enabled(started),
             Self::DebuggerCommands => CommandDescriptor::action(self.id(), "Debugger Commands")
                 .needs_input()
-                .enabled(view.inspection_target().is_some()),
+                .enabled(started && view.inspection_target().is_some()),
             #[cfg(windows)]
             Self::Investigations => CommandDescriptor::action(self.id(), "Investigations")
                 .needs_input()
                 .shortcut("secondary-shift-i")
-                .enabled(view.controller.is_some()),
+                .enabled(started),
             #[cfg(windows)]
             Self::RegressionHistory => CommandDescriptor::action(self.id(), "Regression History")
                 .needs_input()
                 .shortcut("secondary-shift-r")
-                .enabled(view.controller.is_some()),
+                .enabled(started),
             #[cfg(windows)]
             Self::RecordTest => CommandDescriptor::action(self.id(), "Record Test")
                 .needs_input()
-                .enabled(view.controller.is_some() && view.inspection_target().is_some()),
+                .enabled(started && view.inspection_target().is_some()),
             Self::Gdb => CommandDescriptor::action(self.id(), "GDB")
-                .enabled(view.inspection_target().is_some()),
+                .enabled(started && view.inspection_target().is_some()),
             Self::Minimize => CommandDescriptor::action(self.id(), "Minimize Window"),
             Self::ZoomWindow => CommandDescriptor::action(self.id(), "Zoom Window"),
             Self::Keyboard => CommandDescriptor::action(self.id(), "Keyboard Shortcuts"),
@@ -153,7 +154,12 @@ impl GlobalCommand {
                 "screens",
                 view.focused_screens() == layout,
             ),
-        }
+        };
+        // A window whose controller failed to start has no host behind any
+        // command; view/window-cosmetic commands disable with the rest.
+        let mut descriptor = descriptor;
+        descriptor.enabled = descriptor.enabled && started;
+        descriptor
     }
 }
 
@@ -197,7 +203,8 @@ impl SessionCommand {
             Self::Reset => "Reset",
             Self::Stop => "Stop",
         };
-        let enabled = view.control
+        let enabled = view.controller.is_some()
+            && view.control
             && summary.is_some()
             && match self {
                 Self::Run | Self::Reset => active && loaded,

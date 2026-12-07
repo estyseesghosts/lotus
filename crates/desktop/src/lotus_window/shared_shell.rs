@@ -452,7 +452,7 @@ mod tests {
                     cx,
                 )
             });
-            let (_view, cx) = app.add_window_view(LotusWindow::test_preview);
+            let (_view, cx) = app.add_window_view(test_preview);
             cx.simulate_resize(size(px(1280.), px(880.)));
             draw(cx);
             let baseline = cx
@@ -514,7 +514,7 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
@@ -582,7 +582,7 @@ mod tests {
                     cx,
                 )
             });
-            let (view, cx) = app.add_window_view(LotusWindow::test_preview);
+            let (view, cx) = app.add_window_view(test_preview);
             for width in [720., 1280.] {
                 cx.simulate_resize(size(px(width), px(880.)));
                 draw(cx);
@@ -672,7 +672,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (_, cx) = app.add_window_view(LotusWindow::test_preview);
+        let (_, cx) = app.add_window_view(test_preview);
         cx.simulate_resize(size(px(900.), px(700.)));
         draw(cx);
         let open = cx.debug_bounds("shell-workspace").unwrap();
@@ -715,7 +715,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
@@ -777,7 +777,7 @@ mod tests {
             );
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
@@ -831,8 +831,7 @@ mod tests {
                 cx,
             )
         });
-        let (_view, cx) =
-            app.add_window_view(|window, cx| LotusWindow::new(None, McpMode::Off, window, cx));
+        let (_view, cx) = app.add_window_view(test_preview);
         cx.simulate_resize(size(px(1280.), px(880.)));
         draw(cx);
         prefs.update(cx, |prefs, cx| {
@@ -882,7 +881,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
@@ -927,7 +926,7 @@ mod tests {
             );
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
             view
         });
@@ -985,7 +984,7 @@ mod tests {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             let mut loaded = session("loaded");
             loaded.info.asset = Some("fixture.3dsx".into());
             view.selection.select(&loaded.info.id);
@@ -1017,7 +1016,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.sessions = Arc::new(vec![session("a"), session("b")]);
             view.selection.select("a");

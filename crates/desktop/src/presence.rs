@@ -228,6 +228,20 @@ impl Presence {
         Self::start_with(Box::new(Discord), RETRY_MIN)
     }
 
+    /// A presence that never connects: desired state is still recorded, no
+    /// thread runs, and status stays `Off`. For detached test controllers.
+    #[must_use]
+    pub fn disabled() -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                desired: Mutex::new(Desired::default()),
+                changed: Condvar::new(),
+                status: Mutex::new(Status::Off),
+            }),
+            thread: None,
+        }
+    }
+
     fn start_with(connector: Box<dyn Connector>, retry_min: Duration) -> Self {
         let shared = Arc::new(Shared {
             desired: Mutex::new(Desired::default()),

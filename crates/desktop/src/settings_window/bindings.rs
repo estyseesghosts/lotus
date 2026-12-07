@@ -502,6 +502,7 @@ fn action_pressed(action: Action, state: GuestState) -> bool {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+    use crate::lotus_window::test_preview;
     use gpui::{KeyBinding, Modifiers, TestAppContext, VisualTestContext};
     use lotus_input::{DeviceId, DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
@@ -565,7 +566,7 @@ mod tests {
             let count = shortcut_count.clone();
             cx.on_action(move |_: &TestShortcut, _| count.set(count.get() + 1));
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             let mut view = SettingsWindow::new(
                 main.downgrade(),

@@ -4,13 +4,13 @@ use std::io;
 
 use std::sync::mpsc;
 
-use super::lock;
 use super::windowed_mcp;
 use super::Arc;
 use super::AtomicBool;
 use super::AtomicU64;
 use super::AtomicUsize;
 use super::Command;
+use super::ControllerHandle;
 use super::Controllers;
 use super::DesktopController;
 use super::HostConfig;
@@ -140,6 +140,20 @@ impl DesktopController {
         })
     }
 
+    /// Cloned ends for the window; the controller keeps owning the thread.
+    #[must_use]
+    pub(crate) fn handle(&self) -> ControllerHandle {
+        ControllerHandle::from_controller(self)
+    }
+
+    pub(crate) fn preview_visible_arc(&self) -> Arc<AtomicBool> {
+        self.preview_visible.clone()
+    }
+
+    pub(crate) fn visible_arc(&self) -> Arc<Mutex<VisibleSet>> {
+        self.visible.clone()
+    }
+
     /// Keyboard, pointer and controller routing to sessions (lotus#61).
     #[must_use]
     pub fn input(&self) -> &Arc<InputRouting> {
@@ -179,42 +193,6 @@ impl DesktopController {
     #[must_use]
     pub fn mcp_server(&self) -> LotusServer {
         windowed_mcp(self.gdb.clone())
-    }
-
-    pub(crate) fn set_preview_visible(&self, visible: bool) {
-        self.preview_visible.store(visible, Ordering::Release);
-    }
-
-    pub(crate) fn preview_visible(&self) -> bool {
-        self.preview_visible.load(Ordering::Acquire)
-    }
-
-    /// The mounted workspace reports the consoles a layout actually drew. The
-    /// order is the public tile order; hidden fallback panes are absent. Before
-    /// the first report the loop keeps using the logical workspace.
-    pub(crate) fn set_visible_sessions(&self, sessions: Vec<String>) {
-        lock(&self.visible).update(sessions);
-    }
-
-    /// The measured visible set and the generation for request matching.
-    #[cfg(test)]
-    pub(crate) fn visible_sessions(&self) -> (Vec<String>, u64, bool) {
-        let measured = lock(&self.visible);
-        if measured.measured {
-            return (measured.sessions.clone(), measured.generation, true);
-        }
-        let generation = measured.generation;
-        drop(measured);
-        let logical = self
-            .host
-            .workspace()
-            .snapshot
-            .layout
-            .visible()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        (logical, generation, false)
     }
 }
 

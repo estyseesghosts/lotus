@@ -30,6 +30,8 @@ pub mod screen_geometry;
 pub(crate) mod session_tree;
 pub(crate) mod settings_window;
 pub mod shared_host;
+#[cfg(test)]
+pub(crate) mod test_host;
 pub(crate) mod theme;
 mod toolbar_artwork;
 pub mod ui_framework;
@@ -46,7 +48,7 @@ pub(crate) mod workspace_bridge;
 /// Path to the mock worker the CI bootstrap builds. The toolchain may place a
 /// unit-test executable under `target/debug/build/.../out`, so falling back to
 /// the workspace profile directory is required as well as `LOTUS_MOCK_NATIVE`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mock_native_worker() -> std::path::PathBuf {
     let name = format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX);
     if let Some(value) = std::env::var_os("LOTUS_MOCK_NATIVE") {

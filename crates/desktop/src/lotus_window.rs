@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
@@ -27,7 +28,8 @@ use lotus_session::SessionState;
 use serde_json::Value;
 
 use crate::desktop_controller::{
-    Command, DebugRequest, DebugStatus, DesktopController, McpLink, McpMode, OpenTarget,
+    Command, ControllerHandle, DebugRequest, DebugStatus, DesktopController, McpLink, McpMode,
+    OpenTarget,
 };
 use crate::desktop_preferences::DesktopPreferences;
 use crate::gauges;
@@ -74,7 +76,11 @@ mod kernel_panel;
 mod memory_panel;
 mod memory_search;
 mod modal;
+mod preview;
 mod selection;
+
+#[cfg(test)]
+pub(crate) use preview::test_preview;
 mod shared_commands;
 mod shared_navigation;
 mod shared_shell;
@@ -279,7 +285,7 @@ pub struct LotusWindow {
     tiled_stale: bool,
     /// Console entities by stable view. Only placed sessions have one.
     consoles: std::rc::Rc<std::cell::RefCell<console::ConsoleViews>>,
-    controller: Option<DesktopController>,
+    controller: Option<ControllerHandle>,
     startup_error: String,
     /// This window's handle, so an activation request from another launch can restore it.
     window_handle: gpui::AnyWindowHandle,
@@ -356,15 +362,6 @@ pub struct LotusWindow {
 }
 
 impl LotusWindow {
-    #[cfg(test)]
-    pub(crate) fn test_preview(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let preferences = crate::desktop_preferences::install(None, cx);
-        let mut view = Self::new(None, McpMode::Off, window, cx);
-        view.preferences = preferences;
-        view.inspection_panel = Panel::Cpu;
-        view.recent = Pane::Sessions;
-        view
-    }
     pub fn new(
         config: Option<HostConfig>,
         mcp: McpMode,
@@ -437,39 +434,20 @@ impl LotusWindow {
             }
         })
         .detach();
+        // Until E2 owns the controller at app level, the started controller
+        // lives for the process; the window holds only its handle.
         let (controller, startup_error) = match config {
             Some(config) => match DesktopController::start_owned(config, mcp, ownership) {
-                Ok(controller) => (Some(controller), String::new()),
+                Ok(started) => {
+                    let handle = Box::leak(Box::new(started)).handle();
+                    (Some(handle), String::new())
+                }
                 Err(error) => (None, error.to_string()),
             },
             None => (None, String::new()),
         };
         if let Some(controller) = &controller {
-            let mut updates = controller.window_updates.clone();
-            cx.spawn(async move |this, cx| {
-                let mut last_poll = None::<std::time::Instant>;
-                loop {
-                    // The heartbeat samples device assignments and keeps focus diagnostics live.
-                    // Controller publications wake the view promptly for frames and controls.
-                    tokio::select! {
-                        change = updates.changed() => if change.is_err() { break; },
-                        () = cx.background_executor().timer(Duration::from_millis(150)) => {}
-                    }
-                    // Multiple tiles and status updates can arrive in the same display interval.
-                    // One poll consumes the newest of each, including updates during the wait.
-                    if let Some(remaining) =
-                        last_poll.and_then(|at| Duration::from_millis(16).checked_sub(at.elapsed()))
-                    {
-                        cx.background_executor().timer(remaining).await;
-                    }
-                    updates.borrow_and_update();
-                    last_poll = Some(std::time::Instant::now());
-                    if this.update(cx, Self::poll).is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
+            preview::spawn_wake_loop(controller, cx);
         }
         let preferences = crate::desktop_preferences::ensure(cx);
         // A background write failure or a later successful retry repaints the
@@ -525,6 +503,9 @@ impl LotusWindow {
             tiled_stale: false,
             consoles: std::rc::Rc::new(std::cell::RefCell::new(console::ConsoleViews::default())),
             controller,
+            // A failed start has no controller to publish over; show its cause
+            // in the same banner slot controller errors use.
+            error: startup_error.clone(),
             startup_error,
             window_handle,
             sessions: Arc::default(),
@@ -559,7 +540,6 @@ impl LotusWindow {
             inspection_panel: Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
             surface_image: None,
             surface_target: None,
-            error: String::new(),
             dismissed_error: String::new(),
             mcp: McpLink::Off,
             pending: 0,
@@ -1948,23 +1928,6 @@ impl LotusWindow {
             ScreenLayout::Stacked => workspace::ScreenLayout::Stacked,
             ScreenLayout::SideBySide => workspace::ScreenLayout::SideBySide,
         };
-        // Preview windows have no supervisor; their registry dispatch still exercises
-        // the same controls by updating the seeded committed projection.
-        #[cfg(test)]
-        if self.controller.is_none() {
-            let tile = usize::from(viewport == workspace::Viewport::Second);
-            match &mut self.workspace.layout {
-                workspace::Layout::Split { screens: tiles, .. } => tiles[tile] = screens,
-                workspace::Layout::Single {
-                    screens: current, ..
-                } if tile == 0 => {
-                    *current = screens;
-                }
-                _ => return,
-            }
-            self.workspace.revision += 1;
-            return;
-        }
         self.send(Command::Workspace(Operation::SetScreenLayout {
             viewport,
             screens,
@@ -3325,7 +3288,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.workspace = Snapshot {
                 revision: 7,
                 layout: Layout::Split {
@@ -3390,7 +3353,7 @@ mod tests {
                 cx,
             )
         });
-        let (_view, cx) = app.add_window_view(LotusWindow::test_preview);
+        let (_view, cx) = app.add_window_view(test_preview);
         cx.update(|_, cx| {
             silvestris::scaling::set_preferences(
                 ScalePreferences::default()
@@ -3504,7 +3467,7 @@ mod tests {
             })
             .collect();
         let (entity, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             let session = SessionSummary {
                 info: SessionInfo {
                     id: "fixture".into(),
@@ -3567,7 +3530,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             let mut sessions = (*view.sessions).clone();
             for id in ["a", "b"] {
                 sessions.push(SessionSummary {
@@ -3908,7 +3871,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.sessions = Arc::new(vec![
                 summary("a", 5, lotus_session::SessionState::Running),
                 summary("b", 9, lotus_session::SessionState::Paused),
@@ -4030,22 +3993,12 @@ mod tests {
     fn mcp_single_presents_b_while_a_stays_selected_in_the_window() {
         use super::shared_commands::{GlobalCommand, SessionCommand};
         use gpui::{px, size, TestAppContext};
-        use lotus_protocol::envelope::SessionUuid;
         use lotus_session::supervisor::SessionKind;
         use lotus_session::telemetry::Actor;
         use lotus_session::workspace::Operation;
         use std::time::{Duration, Instant};
 
-        let worker = crate::mock_native_worker();
-        let base =
-            std::env::temp_dir().join(format!("lotus-window-ab-{}", SessionUuid::generate()));
-        std::fs::create_dir_all(&base).expect("base");
-        let asset = base.join("demo.3dsx");
-        std::fs::write(&asset, b"3DSX").expect("asset");
-        let mut config = HostConfig::new(worker, base.join("store"));
-        config.allow_control = true;
-        config.assets.insert("demo".into(), asset);
-
+        let test_host = crate::test_host::TestHost::new();
         let mut app = TestAppContext::single();
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -4054,8 +4007,8 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
-            view.preferences = crate::desktop_preferences::install(None, cx);
+            let mut view = test_preview(window, cx);
+            view.controller = Some(test_host.handle());
             view.controller
                 .as_ref()
                 .expect("controller")
@@ -4241,7 +4194,7 @@ mod tests {
         assert_eq!(rows[0]["observed_epoch"], b_epoch);
         assert_ne!(rows[0]["session"], a, "selection did not paint A");
         drop(view);
-        let _ = std::fs::remove_dir_all(&base);
+        drop(test_host);
     }
 
     /// The mounted shared workspace across both axes, Auto, per-console screen
@@ -4250,7 +4203,6 @@ mod tests {
     #[test]
     fn tiled_workspace_keeps_layouts_screens_and_two_workers() {
         use gpui::{px, size, TestAppContext};
-        use lotus_protocol::envelope::SessionUuid;
         use lotus_session::supervisor::SessionKind;
         use lotus_session::telemetry::Actor;
         use lotus_session::workspace::{
@@ -4258,16 +4210,7 @@ mod tests {
         };
         use std::time::{Duration, Instant};
 
-        let worker = crate::mock_native_worker();
-        let base =
-            std::env::temp_dir().join(format!("lotus-window-tiling-{}", SessionUuid::generate()));
-        std::fs::create_dir_all(&base).expect("base");
-        let asset = base.join("demo.3dsx");
-        std::fs::write(&asset, b"3DSX").expect("asset");
-        let mut config = HostConfig::new(worker, base.join("store"));
-        config.allow_control = true;
-        config.assets.insert("demo".into(), asset);
-
+        let test_host = crate::test_host::TestHost::new();
         let mut app = TestAppContext::single();
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -4276,8 +4219,8 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
-            view.preferences = crate::desktop_preferences::install(None, cx);
+            let mut view = test_preview(window, cx);
+            view.controller = Some(test_host.handle());
             view.controller
                 .as_ref()
                 .expect("controller")
@@ -4749,7 +4692,8 @@ mod tests {
         });
         assert_ne!(a_pid, b_pid);
         std::fs::write(
-            base.join("store")
+            test_host
+                .storage_root()
                 .join("scratch")
                 .join(&a)
                 .join("mock-stall-ms"),
@@ -4891,7 +4835,7 @@ mod tests {
         );
 
         drop(view);
-        let _ = std::fs::remove_dir_all(&base);
+        drop(test_host);
     }
 
     /// The shared workspace still shows Lotus's own empty state and its create
@@ -4907,7 +4851,7 @@ mod tests {
             )
         });
         let (_view, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::test_preview(window, cx);
+            let mut view = test_preview(window, cx);
             view.control = true;
             view
         });
@@ -4918,5 +4862,143 @@ mod tests {
             cx.debug_bounds("empty-primary").is_some(),
             "Lotus's create action stays inside the empty workspace"
         );
+    }
+
+    /// G2: a window whose controller failed to start shows the startup error
+    /// and disables every command, even with a live-looking session present.
+    #[test]
+    fn failed_startup_shows_error_and_disables_every_command() {
+        use super::shared_commands::{GlobalCommand, SessionCommand};
+        use gpui::{px, size, TestAppContext};
+        let worker =
+            std::env::temp_dir().join(format!("lotus-no-such-worker-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "lotus-startup-fail-{}",
+            lotus_protocol::envelope::SessionUuid::generate()
+        ));
+        let config = HostConfig::new(worker, root);
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app
+            .add_window_view(|window, cx| LotusWindow::new(Some(config), McpMode::Off, window, cx));
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert!(
+                    !view.controller_started(),
+                    "controller must be absent after a failed start"
+                );
+                assert!(!view.startup_error_text().is_empty(), "startup error kept");
+                assert_eq!(
+                    view.error,
+                    view.startup_error_text(),
+                    "startup error is shown in the error banner slot"
+                );
+                assert!(
+                    view.render_error(cx).is_some(),
+                    "startup error banner renders"
+                );
+                // A resolvable, loaded session with control on: only the
+                // missing controller may disable session commands.
+                let entry = summary("a", 1, SessionState::Running);
+                view.sessions = Arc::new(vec![entry.clone()]);
+                view.control = true;
+                let target = SessionTarget::from_summary(&entry);
+                for command in GlobalCommand::ALL {
+                    assert!(
+                        !command.descriptor(view, cx).enabled,
+                        "{} disabled without a controller",
+                        command.id()
+                    );
+                }
+                for command in SessionCommand::ALL {
+                    assert!(
+                        !command.descriptor(view, Some(&target)).enabled,
+                        "{} disabled without a controller",
+                        command.key()
+                    );
+                }
+            });
+        });
+    }
+
+    /// G2 regression trap: detached `publish` must wake `poll` through the
+    /// watch channel exactly like the real controller, and commands drain.
+    #[test]
+    fn detached_publish_wakes_poll_and_drains_commands() {
+        use crate::desktop_controller::{Command, ControllerHandle, Update};
+        use gpui::{px, size, TestAppContext};
+        let (handle, detached) = ControllerHandle::detached();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(move |window, cx| {
+            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            view.controller = Some(handle.clone());
+            view.inspection_panel = Panel::Cpu;
+            view.recent = Pane::Sessions;
+            preview::spawn_wake_loop(&handle, cx);
+            view
+        });
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        cx.run_until_parked();
+        let polls_before = cx.update(|_, cx| {
+            view.read(cx)
+                .controller
+                .as_ref()
+                .expect("detached controller")
+                .ui
+                .snapshot()["polls_started"]
+                .as_u64()
+                .expect("polls_started counter")
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| view.send(Command::Play("a".into())));
+        });
+        let commands = detached.commands();
+        assert!(
+            matches!(commands.first(), Some(Command::Play(id)) if id == "a"),
+            "detached commands drain in order: {commands:?}"
+        );
+        let (trace_is_handle_routing, runtime_valid) = cx.update(|_, cx| {
+            let controller = view.read(cx).controller.as_ref().expect("detached");
+            (
+                Arc::ptr_eq(detached.input_trace(), controller.input()),
+                controller.runtime().clone(),
+            )
+        });
+        assert!(trace_is_handle_routing, "input_trace is the window routing");
+        drop(runtime_valid);
+        detached.publish(Update {
+            error: "detached wake marker".into(),
+            control: true,
+            ..Update::default()
+        });
+        cx.run_until_parked();
+        let polls_after = cx.update(|_, cx| {
+            view.read(cx)
+                .controller
+                .as_ref()
+                .expect("detached controller")
+                .ui
+                .snapshot()["polls_started"]
+                .as_u64()
+                .expect("polls_started counter")
+        });
+        assert!(
+            polls_after > polls_before,
+            "publish must wake poll: {polls_before} -> {polls_after}"
+        );
+        let error = cx.update(|_, cx| view.read(cx).error.clone());
+        assert_eq!(error, "detached wake marker", "poll applied the update");
     }
 }

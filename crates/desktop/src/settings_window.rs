@@ -822,6 +822,7 @@ fn reset_label(target: &Target, descriptor: &Descriptor) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lotus_window::test_preview;
     use crate::theme;
 
     #[test]
@@ -852,7 +853,7 @@ mod tests {
             app.update(|cx| {
                 silvestris::test_support::initialize(ThemePreference::explicit(theme), cx)
             });
-            let (main, _) = app.add_window_view(LotusWindow::test_preview);
+            let (main, _) = app.add_window_view(test_preview);
             let key = "lotus.desktop.sessions_open";
             let descriptor = Registry::builtin()
                 .descriptors()
@@ -1026,9 +1027,7 @@ mod tests {
             std::env::temp_dir().join(format!("lotus-dirty-field-{}.json", std::process::id()));
         // Install the file-backed entity first; the window adopts the global.
         let _store = app.update(|cx| crate::desktop_preferences::install(Some(path.clone()), cx));
-        let (main, main_cx) = app.add_window_view(|window, cx| {
-            LotusWindow::new(None, crate::desktop_controller::McpMode::Off, window, cx)
-        });
+        let (main, main_cx) = app.add_window_view(test_preview);
         main_cx.simulate_resize(size(px(1280.), px(880.)));
         draw(main_cx);
         let (settings, settings_cx) = app.add_window_view(|window, cx| {
@@ -1100,7 +1099,7 @@ mod tests {
                 cx,
             )
         });
-        let (main, main_cx) = app.add_window_view(LotusWindow::test_preview);
+        let (main, main_cx) = app.add_window_view(test_preview);
         main_cx.simulate_resize(size(px(1280.), px(880.)));
         draw(main_cx);
         let (_settings, cx) = app.add_window_view(|window, cx| {
@@ -1140,7 +1139,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(ThemePreference::explicit(ThemeId::AQUA_LIGHT), cx)
         });
-        let (main, main_cx) = app.add_window_view(LotusWindow::test_preview);
+        let (main, main_cx) = app.add_window_view(test_preview);
         main_cx.simulate_resize(size(px(1280.), px(880.)));
         draw(main_cx);
         let main_handle = main_cx.update(|window, _| window.window_handle());
@@ -1260,7 +1259,7 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(LotusWindow::test_preview);
+        let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
         });
