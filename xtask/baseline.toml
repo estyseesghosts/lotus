@@ -292,7 +292,6 @@
 "S03 crates/runner/src/recording.rs export" = 290
 "S03 crates/runner/src/repro.rs export" = 86
 "S03 crates/runner/src/suite.rs run_prepared" = 85
-"S03 crates/runner/tests/native_recording.rs a_recorded_session_replays_through_the_scenario_runner" = 160
 "S03 crates/session/src/artifacts.rs ArtifactStore::reserve" = 83
 "S03 crates/session/src/build.rs Builds::run" = 148
 "S03 crates/session/src/build.rs Builds::start_job" = 102
@@ -817,7 +816,6 @@
 "clippy::too_many_lines crates/runner/src/recording.rs" = 2
 "clippy::too_many_lines crates/runner/src/repro.rs" = 2
 "clippy::too_many_lines crates/runner/src/suite.rs" = 2
-"clippy::too_many_lines crates/runner/tests/native_recording.rs" = 1
 "clippy::too_many_lines crates/session/src/build.rs" = 9
 "clippy::too_many_lines crates/session/src/controlled_worker.rs" = 2
 "clippy::too_many_lines crates/session/src/mock_native.rs" = 2

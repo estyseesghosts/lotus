@@ -42,15 +42,37 @@ impl Lcg {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_INPUT_FIXTURE with an adjacent ELF"]
-async fn a_recorded_session_replays_through_the_scenario_runner() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_INPUT_FIXTURE").unwrap());
+/// Live recording fixture (G3): one native session on the input fixture,
+/// recording not yet started.
+struct RecordingFixture {
+    base: PathBuf,
+    fixture: PathBuf,
+    elf: PathBuf,
+    worker: PathBuf,
+    host: Supervisor,
+    id: String,
+}
+
+struct LiveRecording {
+    recording: lotus_session::test_recording::TestRecording,
+    watched: Vec<u32>,
+}
+
+struct ReplayOutcome {
+    passed: bool,
+    frames: u64,
+    elapsed_ms: u128,
+    assertions: usize,
+    regions: usize,
+}
+
+fn open_recording_host() -> RecordingFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native executable"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_INPUT_FIXTURE").expect("homebrew fixture"));
     let elf = fixture.with_extension("elf");
     let base = std::env::temp_dir().join(format!("lotus-record-95-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
+    std::fs::create_dir_all(&base).expect("base dir");
 
     let mut config = HostConfig::new(&worker, base.join("host"));
     config.allow_control = true;
@@ -67,30 +89,35 @@ async fn a_recorded_session_replays_through_the_scenario_runner() {
     config
         .profile
         .insert("async_fs_operations".into(), SettingValue::Boolean(false));
-    let host = Supervisor::new(config).unwrap();
-    let id = host
+    RecordingFixture {
+        host: Supervisor::new(config).expect("host"),
+        base,
+        fixture,
+        elf,
+        worker,
+        id: String::new(),
+    }
+}
+
+async fn create_recording_session(fx: &mut RecordingFixture) {
+    fx.id = fx
+        .host
         .create(
             SessionKind::Secondary { parent: None },
             Some("input"),
             Actor::Host,
         )
         .await
-        .unwrap()
+        .expect("create session")
         .id;
+}
 
-    let started = host.record_test_start(&id, Actor::Desktop).await.unwrap();
-    assert_eq!(started.renderer, "software");
-    assert!(started.determinism);
-    host.run(&id, Actor::Host).await.unwrap();
+fn close_recording(fx: &RecordingFixture) {
+    let _ = std::fs::remove_dir_all(&fx.base);
+}
 
-    let reads: Vec<MarkRead> = WATCHED
-        .iter()
-        .map(|name| MarkRead {
-            address: symbol(&elf, name),
-            width: 4,
-        })
-        .collect();
-    let half = |screen: &str, y, width| MarkRegion {
+fn half_region(screen: &str, y: u32, width: u32) -> MarkRegion {
+    MarkRegion {
         screen: screen.into(),
         region: ScreenRegion {
             x: 0,
@@ -98,7 +125,31 @@ async fn a_recorded_session_replays_through_the_scenario_runner() {
             width,
             height: 120,
         },
-    };
+    }
+}
+
+async fn begin_live_recording(fx: &RecordingFixture) -> Vec<MarkRead> {
+    let started = fx
+        .host
+        .record_test_start(&fx.id, Actor::Desktop)
+        .await
+        .expect("start recording");
+    assert_eq!(
+        started.renderer, "software",
+        "recording uses the software renderer"
+    );
+    assert!(started.determinism, "recording is deterministic");
+    fx.host.run(&fx.id, Actor::Host).await.expect("run session");
+    WATCHED
+        .iter()
+        .map(|name| MarkRead {
+            address: symbol(&fx.elf, name),
+            width: 4,
+        })
+        .collect()
+}
+
+async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveRecording {
     let mut rng = Lcg(95);
     // About 10 s of live input: buttons, touch and releases at irregular wall times.
     for step in 0..60 {
@@ -110,59 +161,81 @@ async fn a_recorded_session_replays_through_the_scenario_runner() {
             y: rng.next(240) as u16,
             ..InputState::default()
         };
-        host.input(&id, state, "live", Actor::Mcp).await.unwrap();
-        if step == 30 {
-            host.record_test_mark(
-                &id,
-                "midway",
-                &reads,
-                &[half("bottom", 120, 320)],
-                Actor::Mcp,
-            )
+        fx.host
+            .input(&fx.id, state, "live", Actor::Mcp)
             .await
-            .unwrap();
+            .expect("live input");
+        if step == 30 {
+            fx.host
+                .record_test_mark(
+                    &fx.id,
+                    "midway",
+                    reads,
+                    &[half_region("bottom", 120, 320)],
+                    Actor::Mcp,
+                )
+                .await
+                .expect("midway mark");
         }
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let end = host
-        .record_test_mark(&id, "end", &reads, &[half("top", 0, 400)], Actor::Mcp)
+    let end = fx
+        .host
+        .record_test_mark(
+            &fx.id,
+            "end",
+            reads,
+            &[half_region("top", 0, 400)],
+            Actor::Mcp,
+        )
         .await
-        .unwrap();
-    let recording = host.record_test_stop(&id, Actor::Mcp).await.unwrap();
-    let changes = host
-        .memory(&id, symbol(&elf, "changes"), 64 * 12)
+        .expect("end mark");
+    let recording = fx
+        .host
+        .record_test_stop(&fx.id, Actor::Mcp)
         .await
-        .unwrap();
-    let changes: Vec<u8> = serde_json::from_value(changes["bytes"].clone()).unwrap();
+        .expect("stop recording");
+    let changes = fx
+        .host
+        .memory(&fx.id, symbol(&fx.elf, "changes"), 64 * 12)
+        .await
+        .expect("changes memory");
+    let changes: Vec<u8> = serde_json::from_value(changes["bytes"].clone()).expect("changes bytes");
     let words: Vec<u32> = changes
         .chunks(4)
-        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .map(|word| u32::from_le_bytes(word.try_into().expect("word chunk")))
         .collect();
     eprintln!("live changes {:?}", words.chunks(3).collect::<Vec<_>>());
-    host.stop(&id, Actor::Host).await.unwrap();
+    fx.host
+        .stop(&fx.id, Actor::Host)
+        .await
+        .expect("stop session");
+    let watched = WATCHED
+        .iter()
+        .map(|name| {
+            end.memory[WATCHED
+                .iter()
+                .position(|watched| watched == name)
+                .expect("watched symbol")]
+            .value
+        })
+        .collect();
+    LiveRecording { recording, watched }
+}
 
-    let value =
-        |name: &str| end.memory[WATCHED.iter().position(|watched| *watched == name).unwrap()].value;
-    assert_eq!(value("stage"), 2, "fixture mapped HID memory");
-    assert_eq!(value("failure"), 0);
-    assert!(value("transitions") > 10, "the guest saw the live input");
-    assert!(recording.inputs.len() > 50, "{}", recording.inputs.len());
-    assert!(recording.interventions.is_empty());
-    eprintln!(
-        "recorded {} inputs, marks at {:?}, stop {:?}, end checksum {:#x} after {} updates",
-        recording.inputs.len(),
-        recording
-            .marks
-            .iter()
-            .map(|mark| mark.frame)
-            .collect::<Vec<_>>(),
-        recording.stopped_at_frame,
-        value("checksum"),
-        value("updates"),
-    );
+fn watched_value(live: &LiveRecording, name: &str) -> u32 {
+    live.watched[WATCHED
+        .iter()
+        .position(|watched| *watched == name)
+        .expect("watched symbol")]
+}
 
+fn export_and_write(
+    fx: &RecordingFixture,
+    recording: &lotus_session::test_recording::TestRecording,
+) -> PathBuf {
     let exported = export(
-        &recording,
+        recording,
         &ExportOptions {
             name: "input-95".into(),
             // The end mark is checked by its region and memory only.
@@ -170,39 +243,120 @@ async fn a_recorded_session_replays_through_the_scenario_runner() {
             ..ExportOptions::default()
         },
     )
-    .unwrap();
+    .expect("export recording");
     assert_eq!(
         exported.manifest["conditions"],
         serde_json::json!([]),
-        "{}",
+        "export has no conditions: {}",
         exported.manifest
     );
-    let directory = base.join("recorded-tests").join("input-95");
-    write(&exported, &directory).unwrap();
-    std::fs::copy(&fixture, directory.join(&recording.content_name)).unwrap();
+    let directory = fx.base.join("recorded-tests").join("input-95");
+    write(&exported, &directory).expect("write export");
+    std::fs::copy(&fx.fixture, directory.join(&recording.content_name)).expect("copy fixture");
+    directory
+}
 
-    let scenario = lotus_runner::Scenario::load(directory.join("scenario.yaml")).unwrap();
-    let report = lotus_runner::execution::run(&scenario, &directory, &worker, &base.join("run"))
-        .await
-        .unwrap_or_else(|error| panic!("replay failed: {error}"));
-    assert!(report.passed);
-    // Midway: two screen hashes, one region, five memory values. End: one region, five
-    // memory values. Then frame_count.
-    assert_eq!(
-        report.assertions.len(),
-        (3 + WATCHED.len()) + (1 + WATCHED.len()) + 1
-    );
+async fn replay_exported(fx: &RecordingFixture, directory: &Path) -> ReplayOutcome {
+    let scenario =
+        lotus_runner::Scenario::load(directory.join("scenario.yaml")).expect("load scenario");
+    let report =
+        lotus_runner::execution::run(&scenario, directory, &fx.worker, &fx.base.join("run"))
+            .await
+            .unwrap_or_else(|error| panic!("replay failed: {error}"));
     let regions = report
         .assertions
         .iter()
         .filter(|result| result.provenance.contains("region"))
         .count();
-    assert_eq!(regions, 2);
+    ReplayOutcome {
+        passed: report.passed,
+        frames: report.frames,
+        elapsed_ms: report.host_elapsed_ms,
+        assertions: report.assertions.len(),
+        regions,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_INPUT_FIXTURE with an adjacent ELF"]
+async fn recording_starts_on_software_renderer_with_determinism() {
+    let mut fx = open_recording_host();
+    create_recording_session(&mut fx).await;
+    let reads = begin_live_recording(&fx).await;
+    assert_eq!(
+        reads.len(),
+        WATCHED.len(),
+        "every watched symbol resolved in the ELF"
+    );
+    close_recording(&fx);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_INPUT_FIXTURE with an adjacent ELF"]
+async fn live_input_reaches_guest_and_is_recorded() {
+    let mut fx = open_recording_host();
+    create_recording_session(&mut fx).await;
+    let reads = begin_live_recording(&fx).await;
+    let live = drive_live_input(&fx, &reads).await;
+    assert_eq!(
+        watched_value(&live, "stage"),
+        2,
+        "fixture mapped HID memory"
+    );
+    assert_eq!(
+        watched_value(&live, "failure"),
+        0,
+        "fixture reported no failure"
+    );
+    assert!(
+        watched_value(&live, "transitions") > 10,
+        "the guest saw the live input"
+    );
+    assert!(
+        live.recording.inputs.len() > 50,
+        "recorded inputs: {}",
+        live.recording.inputs.len()
+    );
+    assert!(
+        live.recording.interventions.is_empty(),
+        "no interventions recorded"
+    );
+    eprintln!(
+        "recorded {} inputs, marks at {:?}, stop {:?}, end checksum {:#x} after {} updates",
+        live.recording.inputs.len(),
+        live.recording
+            .marks
+            .iter()
+            .map(|mark| mark.frame)
+            .collect::<Vec<_>>(),
+        live.recording.stopped_at_frame,
+        watched_value(&live, "checksum"),
+        watched_value(&live, "updates"),
+    );
+    close_recording(&fx);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_INPUT_FIXTURE with an adjacent ELF"]
+async fn recorded_session_exports_and_replays_passing() {
+    let mut fx = open_recording_host();
+    create_recording_session(&mut fx).await;
+    let reads = begin_live_recording(&fx).await;
+    let live = drive_live_input(&fx, &reads).await;
+    let directory = export_and_write(&fx, &live.recording);
+    let outcome = replay_exported(&fx, &directory).await;
+    assert!(outcome.passed, "replay passed");
+    // Midway: two screen hashes, one region, five memory values. End: one region, five
+    // memory values. Then frame_count.
+    assert_eq!(
+        outcome.assertions,
+        (3 + WATCHED.len()) + (1 + WATCHED.len()) + 1,
+        "replay assertion count"
+    );
+    assert_eq!(outcome.regions, 2, "two region assertions replayed");
     eprintln!(
         "replayed {} frames in {} ms, {} assertions passed",
-        report.frames,
-        report.host_elapsed_ms,
-        report.assertions.len()
+        outcome.frames, outcome.elapsed_ms, outcome.assertions
     );
-    let _ = std::fs::remove_dir_all(&base);
+    close_recording(&fx);
 }
