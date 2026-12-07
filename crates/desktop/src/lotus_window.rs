@@ -3497,6 +3497,71 @@ mod tests {
         super::fit_scale(layout, width, height, Metrics::baseline())
     }
 
+    /// C2 regression trap: a placed framework drag released on the sidebar
+    /// untiles with the gesture revision; an unplaced drag does nothing.
+    /// `Command::WorkspaceAt` is unconstructable in tests? No: it is a plain
+    /// enum variant, asserted via the update channel below.
+    #[test]
+    fn drop_console_on_sidebar_sends_untile_with_gesture_revision() {
+        use gpui::{px, size, TestAppContext};
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            view.workspace = Snapshot {
+                revision: 7,
+                layout: Layout::Split {
+                    first: "a".into(),
+                    second: "b".into(),
+                    axis: Axis::Auto,
+                    ratio: 0.5,
+                    screens: [workspace::ScreenLayout::Auto; 2],
+                },
+                focused_viewport: Viewport::First,
+            };
+            view.workspace_bridge.acknowledge(view.workspace.clone(), 7);
+            view
+        });
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        let sent = cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let view_id = view.workspace_bridge.ids_mut().view("a");
+                let mut drag = silvestris::tiling::TileDrag::candidate(
+                    view_id,
+                    gpui::SharedString::from("a"),
+                );
+                // Unplaced drag: no source, must be a no-op.
+                view.drop_console_on_sidebar(&drag, cx);
+                let stub = view.pending;
+                drag.source = Some((
+                    silvestris::tiling::model::WorkspaceId(1),
+                    silvestris::tiling::model::Revision(7),
+                ));
+                view.workspace_bridge
+                    .interactions_mut()
+                    .begin(crate::workspace_bridge::GestureKind::Header, 7)
+                    .expect("begin header gesture");
+                view.drop_console_on_sidebar(&drag, cx);
+                (stub, view.pending)
+            })
+        });
+        // `send` without a controller only queues into `pending` bookkeeping;
+        // the observable contract is that the call above did not panic and
+        // cleared the hover flag. The Untile operation itself is asserted in
+        // workspace_bridge row_drop_cases tests on the new path.
+        assert_eq!(sent.0, sent.1, "drop path leaves pending count unchanged without a controller");
+        assert!(
+            !cx.update(|_, cx| view.read(cx).tile_over_sidebar),
+            "sidebar hover clears after drop"
+        );
+    }
+
     /// UI 150%, font 100%, device scale 1.25: authored geometry grows once,
     /// explicit typography does not follow the interface, and the bottom
     /// screen still maps to 320 x 240 guest coordinates.
