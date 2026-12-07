@@ -231,7 +231,6 @@
 "S03 crates/desktop/src/lotus_window/breakpoints.rs LotusWindow::open_breakpoint_form" = 83
 "S03 crates/desktop/src/lotus_window/breakpoints.rs LotusWindow::render_breakpoint_form" = 175
 "S03 crates/desktop/src/lotus_window/breakpoints.rs LotusWindow::render_breakpoint_manager" = 154
-"S03 crates/desktop/src/lotus_window/breakpoints.rs mounted_breakpoint_manager_controls_citnlo" = 455
 "S03 crates/desktop/src/lotus_window/builds_panel.rs LotusWindow::render_builds" = 110
 "S03 crates/desktop/src/lotus_window/command_palette.rs LotusWindow::render_command_palette" = 182
 "S03 crates/desktop/src/lotus_window/command_palette.rs LotusWindow::render_palette_arguments" = 129
@@ -801,7 +800,7 @@
 "clippy::too_many_lines crates/desktop/src/inspection/decode.rs" = 4
 "clippy::too_many_lines crates/desktop/src/inspection/gpu.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 9
-"clippy::too_many_lines crates/desktop/src/lotus_window/breakpoints.rs" = 9
+"clippy::too_many_lines crates/desktop/src/lotus_window/breakpoints.rs" = 8
 "clippy::too_many_lines crates/desktop/src/lotus_window/builds_panel.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/command_palette.rs" = 6
 "clippy::too_many_lines crates/desktop/src/lotus_window/console.rs" = 4
