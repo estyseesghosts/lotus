@@ -272,7 +272,6 @@
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
 "S03 crates/desktop/src/regression_window.rs RegressionWindow::render" = 161
-"S03 crates/desktop/src/settings_window.rs SettingsWindow::new" = 81
 "S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 112
 "S03 crates/desktop/src/settings_window/bindings.rs SettingsWindow::render_binding_preview" = 174
 "S03 crates/desktop/src/settings_window/bindings.rs mounted_secondary_bindings_capture_and_reset_without_saving_a_card_override" = 154
@@ -456,8 +455,6 @@
 "S09 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow::shared_source_icon@cfg-test" = 1
 "S09 crates/session/src/supervisor.rs scan_assets@cfg-test" = 1
 "S10 crates/desktop/src/desktop_controller/debug.rs Loops::request_gdb@bare-block" = 1
-"S10 crates/desktop/src/settings_window.rs SettingsWindow::new@bare-block" = 1
-"S10 crates/desktop/src/settings_window.rs SettingsWindow::set_target@bare-block" = 1
 "S10 crates/desktop/src/shared_host.rs pid_alive@bare-block" = 1
 "S10 crates/desktop/src/shared_host.rs pid_alive@bare-block#2" = 1
 "S10 crates/desktop/src/shared_host.rs pid_alive@bare-block#3" = 1
@@ -634,9 +631,6 @@
 "S12 crates/session/src/settings_store.rs SettingsStore::locked@poison" = 1
 "S12 crates/session/src/source_debug.rs lock@poison" = 1
 "S12 crates/session/src/supervisor.rs lock@poison" = 1
-"S15 crates/desktop/src/settings_window.rs SettingsWindow::track_write::_binding" = 1
-"S15 crates/desktop/src/settings_window.rs SettingsWindow::track_write::_binding#2" = 1
-"S15 crates/desktop/src/settings_window/catalog.rs SettingsWindow::show_group::_window" = 1
 "S16 crates/desktop/src/lotus_window.rs state_name" = 1
 "S16 crates/mcp/src/server.rs default" = 1
 "S16 crates/session/src/telemetry.rs default" = 1

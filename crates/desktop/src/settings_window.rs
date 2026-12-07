@@ -317,16 +317,14 @@ impl SettingsWindow {
             control_side_tx,
             control_side_rx,
         };
-        {
-            view.init_controllers(cx);
-            view.refresh_controllers(cx);
-            view.init_binding_editor(window, cx);
-            let this = cx.entity().downgrade();
-            let categories = view.categories();
-            let chrome_height = cx.theme().metrics.titlebar_height;
-            view.preferences_host =
-                cx.new(|_| shared::make_preferences_host(this, categories, chrome_height));
-        }
+        view.init_controllers(cx);
+        view.refresh_controllers(cx);
+        view.init_binding_editor(window, cx);
+        let this = cx.entity().downgrade();
+        let categories = view.categories();
+        let chrome_height = cx.theme().metrics.titlebar_height;
+        view.preferences_host =
+            cx.new(|_| shared::make_preferences_host(this, categories, chrome_height));
         view.refresh(cx);
         view
     }
@@ -350,24 +348,22 @@ impl SettingsWindow {
     fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
         if self.target != target {
             self.target = target;
-            {
-                self.prefs.fields.clear();
-                self.prefs.field_errors.clear();
-                self.prefs.reset_card = None;
-                self.binding_editor.clear_scope();
-                self.cancel_binding_capture(cx);
-                let owner = cx.entity().downgrade();
-                let categories = self.categories();
-                let chrome_height = cx.theme().metrics.titlebar_height;
-                let group = self.group;
-                self.preferences_host =
-                    cx.new(|_| shared::make_preferences_host(owner, categories, chrome_height));
-                self.preferences_host.update(cx, |host, cx| {
-                    host.controller_mut()
-                        .set_current(Some(shared::group_id(group).into()));
-                    cx.notify();
-                });
-            }
+            self.prefs.fields.clear();
+            self.prefs.field_errors.clear();
+            self.prefs.reset_card = None;
+            self.binding_editor.clear_scope();
+            self.cancel_binding_capture(cx);
+            let owner = cx.entity().downgrade();
+            let categories = self.categories();
+            let chrome_height = cx.theme().metrics.titlebar_height;
+            let group = self.group;
+            self.preferences_host =
+                cx.new(|_| shared::make_preferences_host(owner, categories, chrome_height));
+            self.preferences_host.update(cx, |host, cx| {
+                host.controller_mut()
+                    .set_current(Some(shared::group_id(group).into()));
+                cx.notify();
+            });
             self.report = None;
             self.report_error = None;
             self.error = None;
@@ -507,20 +503,20 @@ impl SettingsWindow {
     fn track_write(
         &self,
         ui_target: Target,
-        _binding: bool,
+        binding: bool,
         saving: gpui::Task<std::io::Result<Vec<SettingChange>>>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let result = saving.await;
             let _ = this.update(cx, |view, cx| {
-                if _binding {
+                if binding {
                     view.binding_editor
                         .pending
                         .retain(|target| target != &ui_target);
                 }
                 if view.target == ui_target {
-                    if _binding {
+                    if binding {
                         view.binding_editor.layout = None;
                     }
                     view.error = match result {

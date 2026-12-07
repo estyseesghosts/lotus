@@ -35,15 +35,10 @@ impl SettingsWindow {
             .collect()
     }
 
-    pub(super) fn show_group(
-        &mut self,
-        group: Group,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn show_group(&mut self, group: Group, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.preferences_host.clone();
         host.update(cx, |host, cx| {
-            host.select(Some(group_id(group).into()), _window, cx);
+            host.select(Some(group_id(group).into()), window, cx);
         });
         self.after_navigation(cx);
     }
