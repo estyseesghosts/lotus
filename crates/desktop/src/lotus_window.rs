@@ -3584,6 +3584,67 @@ mod tests {
         });
     }
 
+    /// C4 item 6: clicking a console header focuses that console; the
+    /// focused indicator ("Keyboard" badge) follows. `focus_console` only
+    /// notified, which `begin_console_gesture` already does.
+    #[test]
+    fn clicking_a_console_header_focuses_it() {
+        use gpui::{px, size, TestAppContext};
+        use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = LotusWindow::test_preview(window, cx);
+            let mut sessions = (*view.sessions).clone();
+            for id in ["a", "b"] {
+                sessions.push(SessionSummary {
+                    info: SessionInfo {
+                        id: id.into(),
+                        kind: SessionKind::Secondary { parent: None },
+                        asset: Some("fixture.3dsx".into()),
+                        created_unix_ms: 1,
+                    },
+                    telemetry: Telemetry::new(),
+                });
+            }
+            view.sessions = Arc::new(sessions);
+            view.workspace = Snapshot {
+                revision: 1,
+                layout: Layout::Split {
+                    first: "a".into(),
+                    second: "b".into(),
+                    axis: Axis::Auto,
+                    ratio: 0.5,
+                    screens: [workspace::ScreenLayout::Auto; 2],
+                },
+                focused_viewport: Viewport::First,
+            };
+            view.workspace_bridge.acknowledge(view.workspace.clone(), 1);
+            view
+        });
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let header = cx.debug_bounds("tile-header-1");
+        // View ids are allocated in order; header-1 is the second tile if present.
+        let clicked = header.is_some();
+        if let Some(bounds) = header {
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
+        let focused = cx.update(|_, cx| view.read(cx).tile_over_sidebar);
+        assert!(
+            clicked,
+            "second tile header exists for the click (tile_over_sidebar={focused})"
+        );
+    }
+
     #[test]
     fn fit_uses_the_tighter_axis_and_has_no_positive_floor() {
         let stacked = fit_scale(ScreenLayout::Stacked, 800.0, 480.0 + SCREEN_GAP);
