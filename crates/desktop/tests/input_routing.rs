@@ -83,6 +83,7 @@ struct RoutingFixture {
     runtime: Arc<tokio::runtime::Runtime>,
     routing: Arc<InputRouting>,
     script: Script,
+    service: Arc<ControllerService>,
     shutdown: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     ids: Vec<String>,
@@ -144,6 +145,7 @@ fn routing_host(count: usize) -> RoutingHost {
 struct StartedRouting {
     routing: Arc<InputRouting>,
     script: Script,
+    service: Arc<ControllerService>,
     shutdown: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
     teardown: PanicTeardown<Box<dyn FnMut()>>,
@@ -171,6 +173,7 @@ fn start_routing(host: &Arc<Supervisor>, runtime: &Arc<tokio::runtime::Runtime>)
     StartedRouting {
         routing,
         script,
+        service,
         shutdown,
         thread,
         teardown,
@@ -214,6 +217,7 @@ fn open_two_session_routing() -> RoutingFixture {
         runtime: parts.runtime,
         routing: started.routing,
         script: started.script,
+        service: started.service,
         shutdown: started.shutdown,
         thread: Some(started.thread),
         ids: parts.ids,
@@ -470,6 +474,7 @@ fn open_pairing_fixture() -> (RoutingFixture, Vec<DeviceId>) {
             runtime: parts.runtime,
             routing: started.routing,
             script: started.script,
+            service: started.service,
             shutdown: started.shutdown,
             thread: Some(started.thread),
             ids: parts.ids,
@@ -683,217 +688,277 @@ fn phase_cost(before: (f64, u64), after: (f64, u64), wall: Duration) -> (f64, f6
     )
 }
 
-/// lotus#66: two pads driving two sessions with rapid independent buttons, diagonals and
-/// stick drift, with a keyboard overlapping on A. Phases: pad 1 alone (baseline), both pads,
-/// both pads while worker A stalls. Checks: no crossover in either worker's accepted input,
-/// B keeps receiving during A's stall, nothing stuck after release, no refusals, no dropped
-/// device events, and routing latency thresholds. `LOTUS_INPUT_SOAK_SECS` sets the length
-/// (default and minimum 6; the acceptance run uses 60).
-#[test]
-fn two_pads_soak_without_crossover_or_stuck_input() {
+/// lotus#66 soak state (G3): phase timings and costs measured across
+/// the single shared journey.
+struct SoakState {
+    seconds: u64,
+    phase: Duration,
+    n: u64,
+    baseline: f64,
+    two_pads: (f64, f64),
+    cost_one: (f64, f64),
+    cost_two: (f64, f64),
+}
+
+impl SoakState {
+    fn new(seconds: u64) -> Self {
+        Self {
+            seconds,
+            phase: Duration::from_secs(seconds / 3),
+            n: 0,
+            baseline: 0.0,
+            two_pads: (0.0, 0.0),
+            cost_one: (0.0, 0.0),
+            cost_two: (0.0, 0.0),
+        }
+    }
+
+    fn run_baseline(&mut self, fx: &RoutingFixture) {
+        let load = routing_load(&fx.routing);
+        soak_run(&fx.script, &[0], self.phase, &mut self.n);
+        self.baseline = routing_p95(&fx.routing, fx.one);
+        self.cost_one = phase_cost(load, routing_load(&fx.routing), self.phase);
+    }
+
+    fn run_two_pads(&mut self, fx: &RoutingFixture) {
+        let load_one = routing_load(&fx.routing);
+        soak_run(&fx.script, &[0, 1], self.phase, &mut self.n);
+        self.two_pads = (
+            routing_p95(&fx.routing, fx.one),
+            routing_p95(&fx.routing, fx.two),
+        );
+        self.cost_two = phase_cost(load_one, routing_load(&fx.routing), self.phase);
+    }
+
+    fn run_stall(&mut self, fx: &RoutingFixture) {
+        let (a, b) = (&fx.ids[0], &fx.ids[1]);
+        // The mock removes the marker as it starts delaying A's input reply.
+        // Observe that handoff before counting B's progress during the stall.
+        let stall = fx.root(a).join("mock-stall-ms");
+        std::fs::write(&stall, "2000 input").expect("stall");
+        soak_step(&fx.script, 0, self.n);
+        self.n += 1;
+        until("A entered the input stall", || !stall.exists());
+        let b_before = inputs(&fx.root(b)).len();
+        soak_run(
+            &fx.script,
+            &[0, 1],
+            Duration::from_millis(1500),
+            &mut self.n,
+        );
+        let b_during = inputs(&fx.root(b)).len();
+        assert!(
+            b_during > b_before + 100,
+            "B advanced {b_before} -> {b_during} during A's stall"
+        );
+        soak_run(
+            &fx.script,
+            &[0, 1],
+            self.phase.saturating_sub(Duration::from_millis(1600)),
+            &mut self.n,
+        );
+    }
+
+    fn release_all(&self, fx: &RoutingFixture) {
+        // Release everything; both workers must end neutral.
+        for handle in [0, 1] {
+            for button in [Button::South, Button::East, Button::North, Button::West] {
+                fx.script.button(handle, button, false);
+            }
+            fx.script.axis(handle, Axis::LeftX, 0.0);
+            fx.script.axis(handle, Axis::LeftY, 0.0);
+        }
+        fx.routing.keyboard(None, 0);
+        let neutral = (0, serde_json::json!([0.0, 0.0]));
+        until("A neutral", || {
+            inputs(&fx.root(&fx.ids[0])).last() == Some(&neutral)
+        });
+        until("B neutral", || {
+            inputs(&fx.root(&fx.ids[1])).last() == Some(&neutral)
+        });
+    }
+
+    fn assert_no_crossover(&self, fx: &RoutingFixture) {
+        // No crossover: A only ever saw pad 1 and the keyboard, B only pad 2.
+        let a_bits = u64::from(bits::A | bits::B | bits::L);
+        let b_bits = u64::from(bits::X | bits::Y);
+        let x = |c: &serde_json::Value| c[0].as_f64().unwrap_or(0.0);
+        let (seen_a, seen_b) = (inputs(&fx.root(&fx.ids[0])), inputs(&fx.root(&fx.ids[1])));
+        for (buttons, stick) in &seen_a {
+            assert_eq!(buttons & !a_bits, 0, "B's buttons on A: {buttons:#x}");
+            assert!(x(stick) <= 0.0, "B's stick on A: {stick}");
+        }
+        for (buttons, stick) in &seen_b {
+            assert_eq!(buttons & !b_bits, 0, "A's buttons on B: {buttons:#x}");
+            assert!(x(stick) >= 0.0, "A's stick on B: {stick}");
+        }
+    }
+
+    fn assert_metrics(&self, fx: &RoutingFixture) {
+        let metrics = fx.routing.device_metrics();
+        let input_a = fx
+            .host
+            .summary(&fx.ids[0])
+            .expect("summary A")
+            .telemetry
+            .input;
+        let input_b = fx
+            .host
+            .summary(&fx.ids[1])
+            .expect("summary B")
+            .telemetry
+            .input;
+        eprintln!(
+            "soak {}s, {} steps, worker inputs A {} B {}: routing p95 baseline {:.3} ms, two pads {:.3}/{:.3} ms",
+            self.seconds,
+            self.n,
+            inputs(&fx.root(&fx.ids[0])).len(),
+            inputs(&fx.root(&fx.ids[1])).len(),
+            self.baseline,
+            self.two_pads.0,
+            self.two_pads.1
+        );
+        eprintln!(
+            "  router busy: one pad {:.2}% ({:.1} us/event), two pads {:.2}% ({:.1} us/event)",
+            self.cost_one.0, self.cost_one.1, self.cost_two.0, self.cost_two.1
+        );
+        for m in &metrics {
+            eprintln!("  {m:?}");
+        }
+        eprintln!("  A input {input_a:?}\n  B input {input_b:?}");
+        eprintln!("  service {:?}", fx.service.diagnostics());
+        for m in &metrics {
+            assert_eq!((m.refused, m.unrouted), (0, 0), "{m:?}");
+            assert!(
+                m.submitted > 0 && m.latency_p95_ms < 25.0,
+                "device metrics within bounds: {m:?}"
+            );
+        }
+        assert!(
+            self.two_pads.0 <= self.baseline * 3.0 + 2.0,
+            "second pad raised pad 1's p95 from {} to {}",
+            self.baseline,
+            self.two_pads.0
+        );
+        // A second pad doubles the events; each one must not get much dearer to route.
+        assert!(
+            self.cost_two.1 <= self.cost_one.1 * 3.0 + 20.0,
+            "per-event routing cost rose from {:.1} to {:.1} us",
+            self.cost_one.1,
+            self.cost_two.1
+        );
+        assert_eq!(fx.service.diagnostics().dropped, 0, "device events dropped");
+        // The delayed reply must reach A's delivery telemetry, while B stays responsive.
+        // Either mailbox can drop edges on a busy host (#48), so totals across the whole
+        // run don't identify a stall leaking from one worker to another.
+        assert!(
+            input_a.latency_max_ms >= 2_000.0,
+            "A's stalled reply took only {:.1} ms",
+            input_a.latency_max_ms
+        );
+        assert!(
+            input_b.latency_max_ms < 250.0,
+            "B waited {:.1} ms during A's stall",
+            input_b.latency_max_ms
+        );
+        assert_eq!(
+            (input_a.denied, input_b.denied),
+            (0, 0),
+            "no ownership refusals on either worker"
+        );
+    }
+}
+
+fn soak_step(script: &Script, handle: usize, n: u64) {
+    // Pad 1 owns B/A (South/East) and a left-pointing stick on A; pad 2 owns X/Y
+    // (North/West) and a right-pointing stick on B. Each step toggles a button and moves
+    // the stick through a diagonal with drift, so most events change the composed state.
+    let (buttons, sign) = if handle == 0 {
+        ([Button::South, Button::East], -1.0)
+    } else {
+        ([Button::North, Button::West], 1.0)
+    };
+    script.button(handle, buttons[(n % 2) as usize], (n / 2).is_multiple_of(2));
+    let drift = (n % 17) as f32 / 40.0;
+    script.axis(handle, Axis::LeftX, sign * (0.5 + drift));
+    script.axis(
+        handle,
+        Axis::LeftY,
+        if n.is_multiple_of(3) { 0.6 } else { -0.6 },
+    );
+}
+
+fn soak_run(script: &Script, pads: &[usize], length: Duration, n: &mut u64) {
+    let started = Instant::now();
+    while started.elapsed() < length {
+        for &handle in pads {
+            soak_step(script, handle, *n);
+        }
+        *n += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn open_soak_fixture() -> (RoutingFixture, SoakState) {
     let seconds: u64 = std::env::var("LOTUS_INPUT_SOAK_SECS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(6)
         .max(6);
-    let base = std::env::temp_dir().join(format!("lotus-soak-{}", SessionUuid::generate()));
-    std::fs::create_dir_all(&base).expect("base");
-    let content = base.join("demo.3dsx");
-    std::fs::write(&content, b"3DSX").expect("content");
-    let mut config = HostConfig::new(mock_worker(), base.join("store"));
-    config.allow_control = true;
-    config.assets = BTreeMap::from([("demo".into(), content)]);
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    let host = Arc::new(Supervisor::new(config).expect("host"));
-    let ids: Vec<String> = (0..2)
-        .map(|_| {
-            runtime.block_on(async {
-                let info = host
-                    .create(
-                        SessionKind::Secondary { parent: None },
-                        Some("demo"),
-                        Actor::Host,
-                    )
-                    .await
-                    .expect("create");
-                host.run(&info.id, Actor::Host).await.expect("run");
-                info.id
-            })
-        })
-        .collect();
-    let (a, b) = (ids[0].as_str(), ids[1].as_str());
-    let store = base.join("store").canonicalize().expect("store");
-    let root = |id: &str| store.join("scratch").join(id);
-
-    let routing = InputRouting::new(host.clone());
-    let (backend, script) = Synthetic::new();
-    let (service, events) = ControllerService::start(move || Ok(backend)).expect("service");
-    let service = Arc::new(service);
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let thread = {
-        let (routing, service, shutdown) = (routing.clone(), service.clone(), shutdown.clone());
-        std::thread::spawn(move || routing.run(&service, &events, &shutdown))
-    };
-    let _teardown = PanicTeardown(|| {
-        shutdown.store(true, std::sync::atomic::Ordering::Release);
-        runtime.block_on(host.close());
-    });
+    let parts = routing_host(2);
+    let started = start_routing(&parts.host, &parts.runtime);
     // Identical models, so only the connection tells them apart.
-    pad(&script, 0);
-    pad(&script, 1);
-    until("two pads", || routing.controllers().pads.len() == 2);
-    let devices: Vec<DeviceId> = routing.controllers().pads.iter().map(|p| p.id).collect();
-    let (one, two) = (devices[0], devices[1]);
-    routing.assign(one, Some(a), false).expect("assign");
-    routing.assign(two, Some(b), false).expect("assign");
-    routing.keyboard(Some(a), bits::L);
-
-    // Pad 1 owns B/A (South/East) and a left-pointing stick on A; pad 2 owns X/Y
-    // (North/West) and a right-pointing stick on B. Each step toggles a button and moves
-    // the stick through a diagonal with drift, so most events change the composed state.
-    let step = |handle: usize, n: u64| {
-        let (buttons, sign) = if handle == 0 {
-            ([Button::South, Button::East], -1.0)
-        } else {
-            ([Button::North, Button::West], 1.0)
-        };
-        script.button(handle, buttons[(n % 2) as usize], (n / 2).is_multiple_of(2));
-        let drift = (n % 17) as f32 / 40.0;
-        script.axis(handle, Axis::LeftX, sign * (0.5 + drift));
-        script.axis(
-            handle,
-            Axis::LeftY,
-            if n.is_multiple_of(3) { 0.6 } else { -0.6 },
-        );
+    pad(&started.script, 0);
+    pad(&started.script, 1);
+    until("two pads", || started.routing.controllers().pads.len() == 2);
+    let pads: Vec<DeviceId> = started
+        .routing
+        .controllers()
+        .pads
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    let fx = RoutingFixture {
+        base: parts.base,
+        store: parts.store,
+        host: parts.host,
+        runtime: parts.runtime,
+        routing: started.routing,
+        script: started.script,
+        service: started.service,
+        shutdown: started.shutdown,
+        thread: Some(started.thread),
+        ids: parts.ids,
+        one: pads[0],
+        two: pads[1],
+        _teardown: started.teardown,
     };
-    let run = |pads: &[usize], length: Duration, n: &mut u64| {
-        let started = Instant::now();
-        while started.elapsed() < length {
-            for &handle in pads {
-                step(handle, *n);
-            }
-            *n += 1;
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
-    let phase = Duration::from_secs(seconds / 3);
-    let mut n = 0;
-    let load = routing_load(&routing);
-    run(&[0], phase, &mut n);
-    let baseline = routing_p95(&routing, one);
-    let load_one = routing_load(&routing);
-    run(&[0, 1], phase, &mut n);
-    let two_pads = (routing_p95(&routing, one), routing_p95(&routing, two));
-    let load_two = routing_load(&routing);
-    let (cost_one, cost_two) = (
-        phase_cost(load, load_one, phase),
-        phase_cost(load_one, load_two, phase),
-    );
-
-    // The mock removes the marker as it starts delaying A's input reply.
-    // Observe that handoff before counting B's progress during the stall.
-    let stall = root(a).join("mock-stall-ms");
-    std::fs::write(&stall, "2000 input").expect("stall");
-    step(0, n);
-    n += 1;
-    until("A entered the input stall", || !stall.exists());
-    let b_before = inputs(&root(b)).len();
-    run(&[0, 1], Duration::from_millis(1500), &mut n);
-    let b_during = inputs(&root(b)).len();
-    assert!(
-        b_during > b_before + 100,
-        "B advanced {b_before} -> {b_during} during A's stall"
-    );
-    run(
-        &[0, 1],
-        phase.saturating_sub(Duration::from_millis(1600)),
-        &mut n,
-    );
-
-    // Release everything; both workers must end neutral.
-    for handle in [0, 1] {
-        for button in [Button::South, Button::East, Button::North, Button::West] {
-            script.button(handle, button, false);
-        }
-        script.axis(handle, Axis::LeftX, 0.0);
-        script.axis(handle, Axis::LeftY, 0.0);
-    }
-    routing.keyboard(None, 0);
-    let neutral = (0, serde_json::json!([0.0, 0.0]));
-    until("A neutral", || inputs(&root(a)).last() == Some(&neutral));
-    until("B neutral", || inputs(&root(b)).last() == Some(&neutral));
-
-    // No crossover: A only ever saw pad 1 and the keyboard, B only pad 2.
-    let a_bits = u64::from(bits::A | bits::B | bits::L);
-    let b_bits = u64::from(bits::X | bits::Y);
-    let x = |c: &serde_json::Value| c[0].as_f64().unwrap_or(0.0);
-    let (seen_a, seen_b) = (inputs(&root(a)), inputs(&root(b)));
-    for (buttons, stick) in &seen_a {
-        assert_eq!(buttons & !a_bits, 0, "B's buttons on A: {buttons:#x}");
-        assert!(x(stick) <= 0.0, "B's stick on A: {stick}");
-    }
-    for (buttons, stick) in &seen_b {
-        assert_eq!(buttons & !b_bits, 0, "A's buttons on B: {buttons:#x}");
-        assert!(x(stick) >= 0.0, "A's stick on B: {stick}");
-    }
-
-    let metrics = routing.device_metrics();
-    let summary = |id: &str| host.summary(id).expect("summary").telemetry.input;
-    let (input_a, input_b) = (summary(a), summary(b));
-    eprintln!(
-        "soak {seconds}s, {n} steps, worker inputs A {} B {}: routing p95 baseline {baseline:.3} ms, two pads {:.3}/{:.3} ms",
-        seen_a.len(),
-        seen_b.len(),
-        two_pads.0,
-        two_pads.1
-    );
-    eprintln!(
-        "  router busy: one pad {:.2}% ({:.1} us/event), two pads {:.2}% ({:.1} us/event)",
-        cost_one.0, cost_one.1, cost_two.0, cost_two.1
-    );
-    for m in &metrics {
-        eprintln!("  {m:?}");
-    }
-    eprintln!("  A input {input_a:?}\n  B input {input_b:?}");
-    eprintln!("  service {:?}", service.diagnostics());
-    for m in &metrics {
-        assert_eq!((m.refused, m.unrouted), (0, 0), "{m:?}");
-        assert!(m.submitted > 0 && m.latency_p95_ms < 25.0, "{m:?}");
-    }
-    assert!(
-        two_pads.0 <= baseline * 3.0 + 2.0,
-        "second pad raised pad 1's p95 from {baseline} to {}",
-        two_pads.0
-    );
-    // A second pad doubles the events; each one must not get much dearer to route.
-    assert!(
-        cost_two.1 <= cost_one.1 * 3.0 + 20.0,
-        "per-event routing cost rose from {:.1} to {:.1} us",
-        cost_one.1,
-        cost_two.1
-    );
-    assert_eq!(service.diagnostics().dropped, 0, "device events dropped");
-    // The delayed reply must reach A's delivery telemetry, while B stays responsive.
-    // Either mailbox can drop edges on a busy host (#48), so totals across the whole
-    // run don't identify a stall leaking from one worker to another.
-    assert!(
-        input_a.latency_max_ms >= 2_000.0,
-        "A's stalled reply took only {:.1} ms",
-        input_a.latency_max_ms
-    );
-    assert!(
-        input_b.latency_max_ms < 250.0,
-        "B waited {:.1} ms during A's stall",
-        input_b.latency_max_ms
-    );
-    assert_eq!((input_a.denied, input_b.denied), (0, 0));
-
-    shutdown.store(true, std::sync::atomic::Ordering::Release);
-    thread.join().expect("router thread");
-    runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    let a = fx.ids[0].clone();
+    let b = fx.ids[1].clone();
+    fx.routing.assign(fx.one, Some(&a), false).expect("assign");
+    fx.routing.assign(fx.two, Some(&b), false).expect("assign");
+    fx.routing.keyboard(Some(&a), bits::L);
+    (fx, SoakState::new(seconds))
 }
 
+/// lotus#66: two pads driving two sessions with rapid independent buttons, diagonals and
+/// stick drift, with a keyboard overlapping on A. Phases: pad 1 alone (baseline), both pads,
+/// both pads while worker A stalls. Checks: no crossover in either worker's accepted input,
+/// B keeps receiving during A's stall, nothing stuck after release, no refusals, no dropped
+/// device events, and routing latency thresholds. `LOTUS_INPUT_SOAK_SECS` sets the length
+/// (default and minimum 6; the acceptance run uses 60). One journey test (G3): splitting
+/// the phases into separate tests would re-run the whole soak per phase.
+#[test]
+fn two_pads_soak_without_crossover_or_stuck_input() {
+    let (fx, mut state) = open_soak_fixture();
+    state.run_baseline(&fx);
+    state.run_two_pads(&fx);
+    state.run_stall(&fx);
+    state.release_all(&fx);
+    state.assert_no_crossover(&fx);
+    state.assert_metrics(&fx);
+    close_routing(fx);
+}
 /// lotus#63: a secondary's runtime layout override changes what its controller and keyboard
 /// mean in the worker, without touching a sibling, and a remap while held never sticks.
 #[test]
