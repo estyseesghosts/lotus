@@ -1,9 +1,15 @@
 //! Held keyboard keys and the pointer touch stream.
 //!
-//! The window decides which session receives this input (the focused tile of a
-//! split, or the single view). This owner only guarantees the invariants around
-//! that decision: a release reaches the worker that received the press, and a
-//! blur, a hidden console or a replaced session cannot leave input held.
+//! This owner records which keys are held and where the pointer touch
+//! started (and on which session). It does not decide what reaching a
+//! worker means: the router behind `InputRouting` —
+//! `lotus_input::router::Router` in `crates/input/src/router.rs`,
+//! reached through `crate::input_routing::InputRouting` — turns target
+//! changes into releases on the old target and suppresses held state
+//! across retargets, so a release reaches the worker that received
+//! the press. Blur, hidden-console and session-replacement clearing
+//! lives here only as dropping the recorded state; publishing the
+//! release is the caller's `publish_input` through that router.
 
 use std::collections::BTreeSet;
 
@@ -58,6 +64,13 @@ pub(super) fn guest_key(view: &mut LotusWindow, session: &str, key: &str, edge: 
     }
 }
 
+/// Whether `retarget_touch` changed the touch's session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TouchTarget {
+    Unchanged,
+    Moved,
+}
+
 #[derive(Default)]
 pub(super) struct InputState {
     /// Game keys held, in the input router's GPUI key names.
@@ -95,16 +108,23 @@ impl InputState {
         self.keys.remove(key)
     }
 
-    /// Holds a pointer touch on `session`. A touch moved from another session is
-    /// reported so the caller publishes the new target before coordinates.
-    pub(super) fn hold_touch(&mut self, session: &str, coordinate: Option<(u16, u16)>) -> bool {
-        let moved = self.touch_session.as_deref() != Some(session);
-        if moved {
-            self.touching = None;
-            self.touch_session = Some(session.to_string());
+    /// Retarget the pointer touch to `session` (F3). On a move the old
+    /// coordinates are dropped (`touching` becomes `None`) and `Moved`
+    /// is returned so the caller publishes the release on the old
+    /// target and the new target with no contact *before* calling
+    /// `set_touch` with the new coordinates.
+    pub(super) fn retarget_touch(&mut self, session: &str) -> TouchTarget {
+        if self.touch_session.as_deref() == Some(session) {
+            return TouchTarget::Unchanged;
         }
+        self.touching = None;
+        self.touch_session = Some(session.to_string());
+        TouchTarget::Moved
+    }
+
+    /// Set the pointer touch coordinates for the current target.
+    pub(super) fn set_touch(&mut self, coordinate: Option<(u16, u16)>) {
         self.touching = coordinate;
-        moved
     }
 
     pub(super) fn release_touch(&mut self) {
@@ -150,14 +170,30 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_moving_to_another_session_drops_the_old_coordinates() {
+    fn retargeting_a_touch_drops_the_old_coordinates_until_set() {
+        use super::TouchTarget;
+
         let mut input = InputState::default();
-        assert!(input.hold_touch("a", Some((10, 20))));
-        assert!(!input.hold_touch("a", Some((11, 21))));
+        assert_eq!(input.retarget_touch("a"), TouchTarget::Moved);
+        input.set_touch(Some((10, 20)));
+        assert_eq!(input.retarget_touch("a"), TouchTarget::Unchanged);
+        assert_eq!(
+            input.touching(),
+            Some((10, 20)),
+            "unmoved retarget keeps coordinates"
+        );
+        input.set_touch(Some((11, 21)));
         assert_eq!(input.touch_session(), Some("a"));
         assert_eq!(input.touching(), Some((11, 21)));
-        assert!(input.hold_touch("b", Some((1, 2))));
+        assert_eq!(input.retarget_touch("b"), TouchTarget::Moved);
         assert_eq!(input.touch_session(), Some("b"));
+        assert_eq!(
+            input.touching(),
+            None,
+            "moved retarget drops coordinates until set_touch"
+        );
+        input.set_touch(Some((1, 2)));
+        assert_eq!(input.touching(), Some((1, 2)));
     }
 
     #[test]
@@ -165,7 +201,7 @@ mod tests {
         let mut input = InputState::default();
         assert!(!input.release_all());
         input.press("x");
-        input.hold_touch("a", None);
+        input.retarget_touch("a");
         assert!(input.release_all());
         assert!(input.held_keys().is_empty());
         assert!(input.touch_session().is_none());
@@ -174,7 +210,8 @@ mod tests {
     #[test]
     fn forgetting_a_session_only_clears_its_own_pointer_target() {
         let mut input = InputState::default();
-        input.hold_touch("a", Some((3, 4)));
+        input.retarget_touch("a");
+        input.set_touch(Some((3, 4)));
         assert!(!input.forget_touch_session("b"));
         assert_eq!(input.touching(), Some((3, 4)));
         assert!(input.forget_touch_session("a"));

@@ -196,7 +196,7 @@ mod tests {
     use crate::lotus_window::{
         control_of, error_text, focus_console, held_keys_of, preferences_of, registry_of,
         seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of, set_control,
-        set_controller, test_preview, test_preview_detached, workspace_of, LotusWindow,
+        set_controller, test_preview, test_preview_detached, touch_at, workspace_of, LotusWindow,
     };
 
     fn harness() -> (gpui::Entity<LotusWindow>, &'static mut VisualTestContext) {
@@ -786,6 +786,39 @@ mod tests {
             "late key-up does not press A"
         );
         assert_eq!(trace.guest_state(&b).buttons, 0);
+    }
+
+    /// F3: a touch moved A→B releases A and lands on B (the B-no-contact
+    /// intermediate is synchronous inside `touch_at` and not observable
+    /// in final trace state; the retarget unit test pins the clear).
+    /// An unmoved drag publishes the new coordinates on B.
+    #[test]
+    fn touch_moved_between_consoles_releases_the_old_target() {
+        let (view, cx, test_host, (a, b)) = live_two();
+        let trace = test_host.handle().input().clone();
+        cx.update(|_, cx| touch_at(&view, cx, &a, Some((10, 10))));
+        cx.run_until_parked();
+        assert_eq!(
+            trace.guest_state(&a).touch,
+            Some((10, 10)),
+            "touch held on A"
+        );
+        cx.update(|_, cx| touch_at(&view, cx, &b, Some((20, 20))));
+        cx.run_until_parked();
+        assert_eq!(trace.guest_state(&a).touch, None, "A released on move");
+        assert_eq!(
+            trace.guest_state(&b).touch,
+            Some((20, 20)),
+            "touch landed on B"
+        );
+        cx.update(|_, cx| touch_at(&view, cx, &b, Some((21, 21))));
+        cx.run_until_parked();
+        assert_eq!(
+            trace.guest_state(&b).touch,
+            Some((21, 21)),
+            "unmoved drag updates coordinates"
+        );
+        assert_eq!(trace.guest_state(&a).touch, None, "A stays released");
     }
 
     /// D6: `ctrl-shift-q` reaches the Quit handler only when installed in

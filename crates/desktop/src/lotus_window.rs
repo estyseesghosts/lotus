@@ -85,7 +85,7 @@ mod selection;
 pub(crate) use preview::{
     control_of, error_text, focus_console, held_keys_of, preferences_of, registry_of,
     seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of, set_control,
-    set_controller, spawn_wake_loop, test_preview, test_preview_detached, workspace_of,
+    set_controller, spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
 };
 mod shared_commands;
 mod shared_navigation;
@@ -2028,9 +2028,13 @@ impl LotusWindow {
     /// Touch already inverted through the drawn bottom screen. `None` means the
     /// pointer missed the console body; a held touch is lifted.
     fn touch_at(&mut self, session: &str, coordinate: Option<(u16, u16)>) {
-        if self.input.hold_touch(session, coordinate) {
+        if self.input.retarget_touch(session) == input::TouchTarget::Moved {
+            // Release on the old target and name the new target with no
+            // contact first (F3); the router turns the target change
+            // into the old target's release.
             self.publish_input();
         }
+        self.input.set_touch(coordinate);
         self.publish_input();
     }
 

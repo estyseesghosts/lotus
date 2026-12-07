@@ -214,6 +214,17 @@ pub(crate) fn focus_console(
     });
 }
 
+/// Drive `touch_at` for `session` (F3 live touch tests).
+#[cfg(test)]
+pub(crate) fn touch_at(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &mut gpui::App,
+    session: &str,
+    coordinate: Option<(u16, u16)>,
+) {
+    view.update(cx, |view, _| view.touch_at(session, coordinate));
+}
+
 /// Tile the first two live sessions A|B (B focused, A selected) and
 /// reconcile. Returns their ids in tile order.
 #[cfg(test)]
