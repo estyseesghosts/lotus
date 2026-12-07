@@ -1,0 +1,14 @@
+#!/bin/sh
+# cargo xtask pre-push hook template. Install with:
+#   git config core.hooksPath xtask/hooks
+# or copy/symlink this file to .git/hooks/pre-push and chmod +x.
+# It checks every commit being pushed. Remove it to push a known-broken
+# range while bisecting; add --keep-going there to see every result.
+set -eu
+upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
+if [ -n "$upstream" ]; then
+    range="$upstream..HEAD"
+else
+    range="origin/cleanup/silvestris-0.2.1..HEAD"
+fi
+exec cargo xtask commits "$range"
