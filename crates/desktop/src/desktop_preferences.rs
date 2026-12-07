@@ -20,7 +20,7 @@ use crate::preferences::{write_atomic, Preferences, Snapshot, Store};
 
 use silvestris::persist_queue::{self, PersistQueue};
 
-pub struct DesktopPreferences {
+pub(crate) struct DesktopPreferences {
     store: Store,
     queue: Option<PersistQueue>,
     notified: bool,
@@ -30,13 +30,13 @@ pub struct DesktopPreferences {
 
 impl DesktopPreferences {
     /// Open the document at `path`. `None` keeps it in memory only.
-    pub fn open(path: Option<PathBuf>, cx: &mut App) -> Entity<Self> {
+    pub(crate) fn open(path: Option<PathBuf>, cx: &mut App) -> Entity<Self> {
         Self::open_with(path, |snapshot| write_atomic(&snapshot), cx)
     }
 
     /// Open with a caller-supplied writer, used by tests that need to force a
     /// failure or control completion order.
-    pub fn open_with(
+    pub(crate) fn open_with(
         path: Option<PathBuf>,
         write: impl Fn(Snapshot) -> std::io::Result<()> + Send + Sync + 'static,
         cx: &mut App,
@@ -59,40 +59,40 @@ impl DesktopPreferences {
     }
 
     /// A document that never touches the disk, for previews and tests.
-    pub fn memory(cx: &mut App) -> Entity<Self> {
+    pub(crate) fn memory(cx: &mut App) -> Entity<Self> {
         Self::open(None, cx)
     }
 
     #[must_use]
-    pub fn values(&self) -> &Preferences {
+    pub(crate) fn values(&self) -> &Preferences {
         &self.store.values
     }
 
     #[must_use]
-    pub fn ui(&self) -> &crate::preferences::SharedUiPreferences {
+    pub(crate) fn ui(&self) -> &crate::preferences::SharedUiPreferences {
         &self.store.ui
     }
 
     /// Whether this document may be written. False after an unreadable or
     /// unsupported existing file.
     #[must_use]
-    pub fn writable(&self) -> bool {
+    pub(crate) fn writable(&self) -> bool {
         self.store.path.is_some()
     }
 
     /// The most recent background write failure, if any.
     #[must_use]
-    pub fn last_error(&self) -> Option<&str> {
+    pub(crate) fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
     }
 
     /// A failure the UI has not dismissed.
     #[must_use]
-    pub fn error_visible(&self) -> bool {
+    pub(crate) fn error_visible(&self) -> bool {
         self.last_error.is_some() && !self.dismissed
     }
 
-    pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_error(&mut self, cx: &mut Context<Self>) {
         if self.error_visible() {
             self.dismissed = true;
             cx.notify();
@@ -102,7 +102,7 @@ impl DesktopPreferences {
     /// Change the document and schedule the latest snapshot. Returns whether
     /// anything changed. The comparison happens before the write, so an
     /// observer or a redundant control commit cannot queue a save.
-    pub fn mutate(
+    pub(crate) fn mutate(
         &mut self,
         key: &str,
         cx: &mut Context<Self>,
@@ -174,7 +174,7 @@ impl DesktopPreferences {
     /// Write the newest document synchronously. Application termination calls
     /// this after the UI has stopped changing preferences; the queue's lock
     /// serialises it with a background write already in flight.
-    pub fn flush_now(&mut self, cx: &mut Context<Self>) -> std::io::Result<()> {
+    pub(crate) fn flush_now(&mut self, cx: &mut Context<Self>) -> std::io::Result<()> {
         if let Some(queue) = self.queue.as_mut() {
             if let Some(snapshot) = self.store.snapshot().map_err(std::io::Error::other)? {
                 queue.schedule(snapshot, cx);
@@ -200,7 +200,7 @@ struct GlobalDesktopPreferences(Entity<DesktopPreferences>);
 impl Global for GlobalDesktopPreferences {}
 
 /// Install the application's one preferences entity.
-pub fn install(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferences> {
+pub(crate) fn install(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferences> {
     let entity = DesktopPreferences::open(path, cx);
     cx.set_global(GlobalDesktopPreferences(entity.clone()));
     entity
@@ -208,20 +208,20 @@ pub fn install(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferences
 
 /// The installed entity, if application start-up created it.
 #[must_use]
-pub fn get(cx: &App) -> Option<Entity<DesktopPreferences>> {
+pub(crate) fn get(cx: &App) -> Option<Entity<DesktopPreferences>> {
     cx.try_global::<GlobalDesktopPreferences>()
         .map(|global| global.0.clone())
 }
 
 /// The installed entity, or a fresh in-memory document. Tests use this so a
 /// preview does not write the developer's real preferences.
-pub fn ensure(cx: &mut App) -> Entity<DesktopPreferences> {
+pub(crate) fn ensure(cx: &mut App) -> Entity<DesktopPreferences> {
     get(cx).unwrap_or_else(|| install(None, cx))
 }
 
 /// Install the document at `path` as the application owner. Tests use it to
 /// replace the global with a reachable fixture.
-pub fn install_at(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferences> {
+pub(crate) fn install_at(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferences> {
     install(path, cx)
 }
 
@@ -229,14 +229,14 @@ impl DesktopPreferences {
     /// Record the theme the application actually applied (including a CLI
     /// override) without scheduling a write. A real theme edit later persists
     /// the current value.
-    pub fn remember_active_theme(&mut self, id: silvestris::ThemeId) {
+    pub(crate) fn remember_active_theme(&mut self, id: silvestris::ThemeId) {
         self.store.ui.theme_family = id.family;
         self.store.ui.appearance = id.appearance;
     }
 
     /// Synchronise the persisted scale with the runtime after a menu, key or
     /// settings edit. Compares first, so a no-op command does not write.
-    pub fn adopt_scale(
+    pub(crate) fn adopt_scale(
         &mut self,
         cx: &mut Context<Self>,
         preferences: silvestris::core::scale_preferences::ScalePreferences,
@@ -249,7 +249,7 @@ impl DesktopPreferences {
 
 /// Flush the installed document from an application-termination path. Runs
 /// any Silvestris flush hooks first so queues other than this one also drain.
-pub fn flush_on_quit(cx: &mut App) {
+pub(crate) fn flush_on_quit(cx: &mut App) {
     // A Settings field defers its value until submit or blur. Publish the
     // last typed value before the queues take their final snapshot.
     crate::settings_window::flush_pending(cx);

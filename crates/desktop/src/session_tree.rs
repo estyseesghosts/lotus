@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use lotus_session::supervisor::{SessionInfo, SessionKind, SessionSummary};
 
 #[derive(Debug, Clone)]
-pub enum TreeNode {
+pub(crate) enum TreeNode {
     Card {
         card: String,
         primary: Option<SessionSummary>,
@@ -17,7 +17,7 @@ pub enum TreeNode {
 
 /// Cards in name order, then detached secondaries; children by creation time.
 #[must_use]
-pub fn session_tree(summaries: &[SessionSummary]) -> Vec<TreeNode> {
+pub(crate) fn session_tree(summaries: &[SessionSummary]) -> Vec<TreeNode> {
     let mut cards: BTreeMap<String, (Option<SessionSummary>, Vec<SessionSummary>)> =
         BTreeMap::new();
     let mut detached = Vec::new();
@@ -52,7 +52,7 @@ pub fn session_tree(summaries: &[SessionSummary]) -> Vec<TreeNode> {
 
 /// Display name: the card for primaries, the content for secondaries.
 #[must_use]
-pub fn session_label(info: &SessionInfo) -> String {
+pub(crate) fn session_label(info: &SessionInfo) -> String {
     match &info.kind {
         SessionKind::Primary { card } => card.clone(),
         SessionKind::Secondary { .. } => info
@@ -67,7 +67,7 @@ pub fn session_label(info: &SessionInfo) -> String {
 /// a little-endian process counter, so their leading hex is not distinctive;
 /// six hex digits of an FNV-1a hash of the whole ID are.
 #[must_use]
-pub fn short_id(id: &str) -> String {
+pub(crate) fn short_id(id: &str) -> String {
     let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     });
@@ -76,7 +76,7 @@ pub fn short_id(id: &str) -> String {
 
 /// File stem of an asset handle such as `builds/demo.3dsx`.
 #[must_use]
-pub fn asset_label(handle: &str) -> String {
+pub(crate) fn asset_label(handle: &str) -> String {
     let name = handle.rsplit('/').next().unwrap_or(handle);
     name.strip_suffix(".3dsx")
         .or_else(|| name.strip_suffix(".3DSX"))
@@ -86,7 +86,7 @@ pub fn asset_label(handle: &str) -> String {
 
 /// First `card-N` (or `default`) not already taken.
 #[must_use]
-pub fn next_card_name(existing: &[String]) -> String {
+pub(crate) fn next_card_name(existing: &[String]) -> String {
     if !existing.iter().any(|name| name == "default") {
         return "default".to_string();
     }
@@ -98,7 +98,7 @@ pub fn next_card_name(existing: &[String]) -> String {
 
 /// Shared status copy for the sidebar.
 #[must_use]
-pub fn session_status(summary: &SessionSummary) -> &'static str {
+pub(crate) fn session_status(summary: &SessionSummary) -> &'static str {
     use lotus_session::SessionState;
     match summary.telemetry.state {
         SessionState::Running => "running",
@@ -112,7 +112,7 @@ pub fn session_status(summary: &SessionSummary) -> &'static str {
 }
 
 #[must_use]
-pub fn session_detail(summary: &SessionSummary) -> String {
+pub(crate) fn session_detail(summary: &SessionSummary) -> String {
     match session_status(summary) {
         "running" if summary.telemetry.fps > 0.0 => format!("{:.0} fps", summary.telemetry.fps),
         state => state.to_owned(),

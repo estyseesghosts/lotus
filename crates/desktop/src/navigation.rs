@@ -6,9 +6,9 @@ use lotus_session::supervisor::{SessionKind, SessionSummary};
 use silvestris::core::source_list::SourceNode;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use crate::inspection::SessionTarget;
+pub(crate) use crate::inspection::SessionTarget;
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     Card {
         card: String,
         primary: Option<SessionTarget>,
@@ -16,19 +16,19 @@ pub enum Target {
     Session(SessionTarget),
 }
 #[derive(Clone, Debug, Default)]
-pub struct Navigation {
+pub(crate) struct Navigation {
     pub nodes: Vec<SourceNode>,
     pub targets: BTreeMap<String, Target>,
 }
-pub fn card_row(card: &str) -> String {
+pub(crate) fn card_row(card: &str) -> String {
     format!("card:{card}")
 }
-pub fn session_row(id: &str) -> String {
+pub(crate) fn session_row(id: &str) -> String {
     format!("session:{id}")
 }
 
 impl Navigation {
-    pub fn project(cards: &[String], sessions: &[SessionSummary]) -> Self {
+    pub(crate) fn project(cards: &[String], sessions: &[SessionSummary]) -> Self {
         let mut result = Self::default();
         let mut card_nodes = BTreeMap::new();
         let mut detached = Vec::new();
@@ -112,7 +112,11 @@ impl Navigation {
         node
     }
 
-    pub fn selected_row(&self, selected: &str, sessions: &[SessionSummary]) -> Option<String> {
+    pub(crate) fn selected_row(
+        &self,
+        selected: &str,
+        sessions: &[SessionSummary],
+    ) -> Option<String> {
         let summary = sessions.iter().find(|s| s.info.id == selected)?;
         let row = match &summary.info.kind {
             SessionKind::Primary { card } => card_row(card),
@@ -123,7 +127,7 @@ impl Navigation {
 
     /// Card selection follows its current primary; never infer a target from
     /// display text. Offline cards remain expandable but nonselectable.
-    pub fn selection<'a>(
+    pub(crate) fn selection<'a>(
         &self,
         row: &str,
         current: &'a [SessionSummary],
@@ -138,7 +142,7 @@ impl Navigation {
             .find(|s| s.info.id == target.id && s.info.created_unix_ms == target.created_unix_ms)
     }
 
-    pub fn expandable_rows(&self) -> BTreeSet<String> {
+    pub(crate) fn expandable_rows(&self) -> BTreeSet<String> {
         fn walk(nodes: &[SourceNode], out: &mut BTreeSet<String>) {
             for n in nodes {
                 if !n.section && !n.children.is_empty() {

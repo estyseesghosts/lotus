@@ -7,21 +7,21 @@
 //! Pure functions so the policy is unit-tested without a window.
 
 /// Silvestris uses the unified toolbar to reopen a fully hidden sidebar.
-pub const SESSION_RAIL: f32 = 0.0;
-pub const SESSION_MIN: f32 = 200.0;
-pub const SESSION_MAX: f32 = 440.0;
-pub const SESSION_DEFAULT: f32 = 264.0;
+pub(crate) const SESSION_RAIL: f32 = 0.0;
+pub(crate) const SESSION_MIN: f32 = 200.0;
+pub(crate) const SESSION_MAX: f32 = 440.0;
+pub(crate) const SESSION_DEFAULT: f32 = 264.0;
 /// Inspector quick-access rail; always shown, outermost on the right.
-pub const INSPECTOR_RAIL: f32 = 44.0;
-pub const INSPECTOR_MIN: f32 = 300.0;
-pub const INSPECTOR_MAX: f32 = 760.0;
-pub const INSPECTOR_DEFAULT: f32 = 420.0;
+pub(crate) const INSPECTOR_RAIL: f32 = 44.0;
+pub(crate) const INSPECTOR_MIN: f32 = 300.0;
+pub(crate) const INSPECTOR_MAX: f32 = 760.0;
+pub(crate) const INSPECTOR_DEFAULT: f32 = 420.0;
 /// Narrowest centre column: the compact toolbar (label, Run, Step, overflow)
 /// and Fit screens at their 0.5 minimum (200 px wide stacked) still fit.
-pub const MAIN_MIN: f32 = 320.0;
+pub(crate) const MAIN_MIN: f32 = 320.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pane {
+pub(crate) enum Pane {
     Sessions,
     Inspector,
 }
@@ -29,14 +29,14 @@ pub enum Pane {
 /// A pane's user-chosen state. `width` is kept while closed so reopening
 /// restores it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PaneState {
+pub(crate) struct PaneState {
     pub open: bool,
     pub width: f32,
 }
 
 /// What is rendered for one viewport width.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Plan {
+pub(crate) struct Plan {
     /// Session sidebar width when shown expanded.
     pub sessions: Option<f32>,
     /// Inspector panel width beside its rail, `None` when only the rail shows.
@@ -50,11 +50,11 @@ pub struct Plan {
 
 impl Plan {
     #[must_use]
-    pub fn sessions_width(&self) -> f32 {
+    pub(crate) fn sessions_width(&self) -> f32 {
         self.sessions.unwrap_or(SESSION_RAIL)
     }
     #[must_use]
-    pub fn inspector_width(&self) -> f32 {
+    pub(crate) fn inspector_width(&self) -> f32 {
         if self.inspector_rail {
             INSPECTOR_RAIL + self.inspector.unwrap_or(0.0)
         } else {
@@ -76,14 +76,14 @@ fn limits(pane: Pane) -> (f32, f32) {
 /// (`squeezed`) without changing its saved state, so it comes back when the
 /// window grows. The most recently opened pane is never squeezed.
 #[must_use]
-pub fn plan(viewport: f32, sessions: PaneState, inspector: PaneState, recent: Pane) -> Plan {
+pub(crate) fn plan(viewport: f32, sessions: PaneState, inspector: PaneState, recent: Pane) -> Plan {
     plan_with(viewport, sessions, Some(inspector), recent)
 }
 
 /// [`plan`] with the inspector rail removed (`inspector` is `None`), as in a split
 /// workspace. The saved inspector state is untouched and returns with single view.
 #[must_use]
-pub fn plan_with(
+pub(crate) fn plan_with(
     viewport: f32,
     sessions: PaneState,
     inspector: Option<PaneState>,
@@ -140,7 +140,7 @@ pub fn plan_with(
 
 /// An in-progress divider drag.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Drag {
+pub(crate) struct Drag {
     pub pane: Pane,
     /// Saved width when the drag began; restored if the drag snaps closed.
     pub start_width: f32,
@@ -157,7 +157,7 @@ pub struct Drag {
 /// `halfSize = Math.floor(viewItem.viewMinimumSize / 2)`), so ordinary
 /// resizing above the minimum never sticks.
 #[must_use]
-pub fn drag(drag: Drag, pointer: f32, viewport: f32, other: f32) -> PaneState {
+pub(crate) fn drag(drag: Drag, pointer: f32, viewport: f32, other: f32) -> PaneState {
     let (min, max) = limits(drag.pane);
     let (proposed, rail) = match drag.pane {
         Pane::Sessions => (pointer, 0.0),
@@ -178,7 +178,7 @@ pub fn drag(drag: Drag, pointer: f32, viewport: f32, other: f32) -> PaneState {
 
 /// How much of the session toolbar fits in the centre column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ToolbarDensity {
+pub(crate) enum ToolbarDensity {
     /// Run/Pause, Step and an overflow menu holding every other action.
     Compact,
     /// Run/Pause labelled, other actions as icons with tooltips.
@@ -193,11 +193,11 @@ pub enum ToolbarDensity {
 /// so 780 leaves about 110 px of detail text. The icon controls span 337 px
 /// (`wide-inspector`); with a label truncated to its 48 px minimum, the badge,
 /// gaps and padding that is about 505 px.
-pub const TOOLBAR_FULL_MIN: f32 = 780.0;
-pub const TOOLBAR_ICONS_MIN: f32 = 520.0;
+pub(crate) const TOOLBAR_FULL_MIN: f32 = 780.0;
+pub(crate) const TOOLBAR_ICONS_MIN: f32 = 520.0;
 
 #[must_use]
-pub fn toolbar_density(main: f32) -> ToolbarDensity {
+pub(crate) fn toolbar_density(main: f32) -> ToolbarDensity {
     if main >= TOOLBAR_FULL_MIN {
         ToolbarDensity::Full
     } else if main >= TOOLBAR_ICONS_MIN {
@@ -209,7 +209,7 @@ pub fn toolbar_density(main: f32) -> ToolbarDensity {
 
 /// Gauge strip presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GaugeMode {
+pub(crate) enum GaugeMode {
     /// One row of seven cards with label, figure and detail.
     Cards,
     /// Fixed-width label/value pills: FPS, speed and frame, the rest behind a
@@ -219,24 +219,24 @@ pub enum GaugeMode {
 
 /// Cards need this much: the FPS card (184) and six cards at their 112 px
 /// minimum, 8 px gaps and 12 px padding each side.
-pub const CARDS_MIN_WIDTH: f32 = 184.0 + 6.0 * 112.0 + 6.0 * 8.0 + 24.0;
+pub(crate) const CARDS_MIN_WIDTH: f32 = 184.0 + 6.0 * 112.0 + 6.0 * 8.0 + 24.0;
 /// Below this viewport height the screens get the space instead of cards.
-pub const CARDS_MIN_HEIGHT: f32 = 700.0;
-pub const CARDS_HEIGHT: f32 = 100.0;
-pub const PILL_HEIGHT: f32 = 28.0;
-pub const PILL_GAP: f32 = 6.0;
+pub(crate) const CARDS_MIN_HEIGHT: f32 = 700.0;
+pub(crate) const CARDS_HEIGHT: f32 = 100.0;
+pub(crate) const PILL_HEIGHT: f32 = 28.0;
+pub(crate) const PILL_GAP: f32 = 6.0;
 /// Strip padding: 8 px each side, top and bottom, plus its top border.
-pub const PILL_PADDING: f32 = 8.0;
+pub(crate) const PILL_PADDING: f32 = 8.0;
 const PILL_STRIP_CHROME: f32 = 2.0 * PILL_PADDING + 1.0;
 /// The disclosure button at the end of the first row.
-pub const DISCLOSURE_WIDTH: f32 = 24.0;
+pub(crate) const DISCLOSURE_WIDTH: f32 = 24.0;
 /// Disclosed pills (renderer names, memory) need this much to stay legible.
-pub const SECONDARY_PILL_MIN: f32 = 132.0;
-pub const PRIMARY_GAUGES: usize = 3;
-pub const ALL_GAUGES: usize = 7;
+pub(crate) const SECONDARY_PILL_MIN: f32 = 132.0;
+pub(crate) const PRIMARY_GAUGES: usize = 3;
+pub(crate) const ALL_GAUGES: usize = 7;
 
 #[must_use]
-pub fn gauge_mode(main: f32, viewport_height: f32, expanded: bool) -> GaugeMode {
+pub(crate) fn gauge_mode(main: f32, viewport_height: f32, expanded: bool) -> GaugeMode {
     if main >= CARDS_MIN_WIDTH && viewport_height >= CARDS_MIN_HEIGHT {
         GaugeMode::Cards
     } else {
@@ -248,14 +248,14 @@ pub fn gauge_mode(main: f32, viewport_height: f32, expanded: bool) -> GaugeMode 
 /// the disclosure button (at [`MAIN_MIN`] each is about 87 px, enough for
 /// "SPEED 100%"); disclosed pills fill full-width rows below.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Pills {
+pub(crate) struct Pills {
     pub primary_width: f32,
     pub secondary_per_row: usize,
     pub secondary_width: f32,
 }
 
 #[must_use]
-pub fn pills(main: f32) -> Pills {
+pub(crate) fn pills(main: f32) -> Pills {
     let row = main - 2.0 * PILL_PADDING;
     let first = row - DISCLOSURE_WIDTH - PILL_GAP;
     let primary = PRIMARY_GAUGES as f32;
@@ -272,7 +272,7 @@ pub fn pills(main: f32) -> Pills {
 
 /// Height the gauge strip takes, used to fit the screens.
 #[must_use]
-pub fn gauge_height(mode: GaugeMode, main: f32) -> f32 {
+pub(crate) fn gauge_height(mode: GaugeMode, main: f32) -> f32 {
     match mode {
         GaugeMode::Cards => CARDS_HEIGHT,
         GaugeMode::Compact { expanded } => {

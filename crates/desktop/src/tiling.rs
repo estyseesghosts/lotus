@@ -19,14 +19,14 @@ use lotus_session::workspace::{Axis, Layout, Operation, Viewport, RATIO_MAX, RAT
 
 /// Where the drag started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
+pub(crate) enum Source {
     Row,
     Tile,
 }
 
 /// GPUI drag payload for a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionDrag {
+pub(crate) struct SessionDrag {
     pub session: String,
     pub label: String,
     pub source: Source,
@@ -36,10 +36,10 @@ pub struct SessionDrag {
 
 /// GPUI drag payload for the split divider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DividerDrag;
+pub(crate) struct DividerDrag;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Edge {
+pub(crate) enum Edge {
     Left,
     Right,
     Top,
@@ -47,7 +47,7 @@ pub enum Edge {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     Edge(Edge),
     Tile(Viewport),
     Sidebar,
@@ -55,7 +55,7 @@ pub enum Target {
 
 /// The edge zone holding `(x, y)` in a `width` x `height` area, split by its diagonals.
 #[must_use]
-pub fn edge_at(x: f32, y: f32, width: f32, height: f32) -> Edge {
+pub(crate) fn edge_at(x: f32, y: f32, width: f32, height: f32) -> Edge {
     let (u, v) = (x / width.max(1.0) - 0.5, y / height.max(1.0) - 0.5);
     if u.abs() >= v.abs() {
         if u < 0.0 {
@@ -74,7 +74,7 @@ pub fn edge_at(x: f32, y: f32, width: f32, height: f32) -> Edge {
 /// 0: the stage pads by `padding` on both sides and puts `gap` between the slots, which
 /// share what is left by `ratio` (the layout `split_plan` draws).
 #[must_use]
-pub fn split_point(size: f32, padding: f32, gap: f32, ratio: f32) -> f32 {
+pub(crate) fn split_point(size: f32, padding: f32, gap: f32, ratio: f32) -> f32 {
     let along = (size - 2.0 * padding - gap).max(0.0);
     padding + along * ratio + gap / 2.0
 }
@@ -82,7 +82,7 @@ pub fn split_point(size: f32, padding: f32, gap: f32, ratio: f32) -> f32 {
 /// Inverse of [`split_point`]: the ratio that puts the split at `pos`, within the
 /// workspace bounds.
 #[must_use]
-pub fn ratio_at(pos: f32, size: f32, padding: f32, gap: f32) -> f32 {
+pub(crate) fn ratio_at(pos: f32, size: f32, padding: f32, gap: f32) -> f32 {
     let along = (size - 2.0 * padding - gap).max(1.0);
     ((pos - padding - gap / 2.0) / along).clamp(RATIO_MIN, RATIO_MAX)
 }
@@ -90,7 +90,7 @@ pub fn ratio_at(pos: f32, size: f32, padding: f32, gap: f32) -> f32 {
 /// Target for a drag at `(x, y)` inside the stage. `vertical` and `ratio` describe the
 /// split as drawn. `None` where the drop would change nothing.
 #[must_use]
-pub fn stage_target(
+pub(crate) fn stage_target(
     drag: &SessionDrag,
     layout: &Layout,
     (x, y, width, height): (f32, f32, f32, f32),
@@ -117,7 +117,7 @@ pub fn stage_target(
 /// The workspace operation for dropping `drag` on `target`; `None` when it is not a valid
 /// drop or would change nothing. `vertical` is the split orientation as drawn.
 #[must_use]
-pub fn operation(
+pub(crate) fn operation(
     drag: &SessionDrag,
     target: Target,
     layout: &Layout,
@@ -215,7 +215,7 @@ fn edge_tile(edge: Edge, dragged: String, other: String) -> Operation {
 /// the tiles meet as a fraction of the stage ([`split_point`] / size), the same boundary
 /// [`stage_target`] tests against.
 #[must_use]
-pub fn preview(target: Target, vertical: bool, split: f32) -> (f32, f32, f32, f32) {
+pub(crate) fn preview(target: Target, vertical: bool, split: f32) -> (f32, f32, f32, f32) {
     match target {
         Target::Edge(Edge::Left) => (0.0, 0.0, 0.5, 1.0),
         Target::Edge(Edge::Right) => (0.5, 0.0, 0.5, 1.0),

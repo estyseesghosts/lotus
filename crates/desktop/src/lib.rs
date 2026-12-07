@@ -9,14 +9,14 @@ mod command_glyph;
 pub mod debugger_coverage;
 mod debugger_palette;
 pub mod desktop_controller;
-pub mod desktop_preferences;
-pub mod gauges;
-pub mod icons;
+pub(crate) mod desktop_preferences;
+pub(crate) mod gauges;
+pub(crate) mod icons;
 pub mod input_routing;
 pub mod inspection;
 #[cfg(windows)]
 mod investigation_window;
-pub mod layout;
+pub(crate) mod layout;
 pub mod lotus_window;
 mod pica_texture;
 pub mod preferences;
@@ -27,22 +27,22 @@ mod record_test_window;
 #[cfg(windows)]
 mod regression_window;
 pub mod screen_geometry;
-pub mod session_tree;
-pub mod settings_window;
+pub(crate) mod session_tree;
+pub(crate) mod settings_window;
 pub mod shared_host;
-pub mod theme;
-pub mod tiling;
+pub(crate) mod theme;
+pub(crate) mod tiling;
 mod toolbar_artwork;
 pub mod ui_framework;
-pub mod ui_metrics;
+pub(crate) mod ui_metrics;
 mod ui_scale;
 
 #[cfg(windows)]
-pub mod local_mcp;
+pub(crate) mod local_mcp;
 #[cfg(unix)]
-pub mod local_socket;
-pub mod navigation;
-pub mod workspace_bridge;
+pub(crate) mod local_socket;
+pub(crate) mod navigation;
+pub(crate) mod workspace_bridge;
 
 /// Path to the mock worker the CI bootstrap builds. The toolchain may place a
 /// unit-test executable under `target/debug/build/.../out`, so falling back to

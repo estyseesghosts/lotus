@@ -21,7 +21,7 @@ use gpui::{
 };
 use lotus_session::supervisor::{SettingChange, SettingStatus, SettingsTarget, Supervisor};
 use lotus_session::telemetry::Actor;
-pub use lotus_settings::SETTINGS_BOUNDS_KEY as BOUNDS_KEY;
+pub(crate) use lotus_settings::SETTINGS_BOUNDS_KEY as BOUNDS_KEY;
 use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Scope};
 use serde_json::Value;
 use silvestris::ActiveTheme;
@@ -53,7 +53,7 @@ mod shared;
 
 /// What the window edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     Global,
     /// One card's saved overrides; its primary may be stopped.
     Card(String),
@@ -95,7 +95,7 @@ struct Opened(WindowHandle<SettingsWindow>);
 impl gpui::Global for Opened {}
 
 /// Open the Settings window on `target`, or focus the open one and switch it there.
-pub fn open(
+pub(crate) fn open(
     cx: &mut App,
     lotus: WeakEntity<LotusWindow>,
     host: Option<Arc<Supervisor>>,
@@ -153,7 +153,7 @@ pub fn open(
 
 /// Publish field text that changed but was never submitted or blurred. Quit
 /// calls this before the preferences queues flush.
-pub fn flush_pending(cx: &mut App) {
+pub(crate) fn flush_pending(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
         if let Err(error) = handle.update(cx, |view, _window, cx| view.commit_pending(cx)) {
@@ -163,7 +163,7 @@ pub fn flush_pending(cx: &mut App) {
 }
 
 /// Close the Settings window; the main window calls this when it closes.
-pub fn close(cx: &mut App) {
+pub(crate) fn close(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
         let _ = handle.update(cx, |view, window, cx| {
@@ -205,7 +205,7 @@ fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
     ))
 }
 
-pub struct SettingsWindow {
+pub(crate) struct SettingsWindow {
     lotus: WeakEntity<LotusWindow>,
     host: Option<Arc<Supervisor>>,
     control: bool,

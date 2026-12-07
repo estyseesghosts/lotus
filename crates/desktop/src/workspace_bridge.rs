@@ -22,7 +22,7 @@ use silvestris::tiling::TiledWorkspace;
 
 /// Stable session-to-view mapping. The identity outlives placement and content reloads.
 #[derive(Debug, Clone, Default)]
-pub struct ViewIds {
+pub(crate) struct ViewIds {
     next: u64,
     by_session: BTreeMap<String, ViewInstanceId>,
     by_view: BTreeMap<ViewInstanceId, String>,
@@ -30,7 +30,7 @@ pub struct ViewIds {
 
 impl ViewIds {
     /// The view of `session`, allocated on first use.
-    pub fn view(&mut self, session: &str) -> ViewInstanceId {
+    pub(crate) fn view(&mut self, session: &str) -> ViewInstanceId {
         if let Some(view) = self.by_session.get(session) {
             return *view;
         }
@@ -43,19 +43,19 @@ impl ViewIds {
 
     /// The live session a view belongs to, if it is still known.
     #[must_use]
-    pub fn session(&self, view: ViewInstanceId) -> Option<&str> {
+    pub(crate) fn session(&self, view: ViewInstanceId) -> Option<&str> {
         self.by_view.get(&view).map(String::as_str)
     }
 
     /// The view of a live session, without allocating one.
     #[must_use]
-    pub fn existing(&self, session: &str) -> Option<ViewInstanceId> {
+    pub(crate) fn existing(&self, session: &str) -> Option<ViewInstanceId> {
         self.by_session.get(session).copied()
     }
 
     /// Allocate views for source rows before they are drawn. Candidate drags
     /// must arrive with an id the projection already knows.
-    pub fn views<'a>(&mut self, sessions: impl IntoIterator<Item = &'a str>) {
+    pub(crate) fn views<'a>(&mut self, sessions: impl IntoIterator<Item = &'a str>) {
         for session in sessions {
             self.view(session);
         }
@@ -64,7 +64,7 @@ impl ViewIds {
 
 /// Why a controller could not be built from a snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProjectionError {
+pub(crate) enum ProjectionError {
     /// The snapshot names the same session in both tiles.
     Duplicate,
     /// A session is missing its stable view.
@@ -78,7 +78,7 @@ pub enum ProjectionError {
 /// A public `Auto` split has no committed orientation. The widget still needs
 /// one, so the bridge draws the measured choice while the public snapshot keeps
 /// `Auto`; `measured_axis` is that choice, refreshed from the mounted bounds.
-pub fn project(
+pub(crate) fn project(
     snapshot: &Snapshot,
     ids: &mut ViewIds,
     measured_axis: Axis,
@@ -142,7 +142,7 @@ pub fn project(
 
 /// What the widget intends, after one local gesture.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Proposal {
+pub(crate) struct Proposal {
     /// Public revision the gesture started from.
     pub base: u64,
     /// The one public operation that expresses the local result.
@@ -151,7 +151,7 @@ pub struct Proposal {
 
 /// Why a gesture could not become a proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
+pub(crate) enum Refusal {
     /// A prior proposal is waiting for the supervisor.
     Outstanding,
     /// The gesture started from a revision that has already moved.
@@ -163,7 +163,7 @@ pub enum Refusal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GestureKind {
+pub(crate) enum GestureKind {
     Row,
     Tile,
     Divider,
@@ -173,7 +173,7 @@ pub enum GestureKind {
 
 /// A user gesture and the public revision captured when it began.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gesture {
+pub(crate) struct Gesture {
     pub revision: u64,
     pub kind: GestureKind,
 }
@@ -181,13 +181,13 @@ pub struct Gesture {
 /// Origin revisions of direct manipulation, kept beside the widget because the
 /// framework's own drag does not carry the public revision.
 #[derive(Debug, Clone, Default)]
-pub struct InteractionSidecar {
+pub(crate) struct InteractionSidecar {
     active: Option<Gesture>,
 }
 
 impl InteractionSidecar {
     /// Capture the public revision on pointer-down or key invocation.
-    pub fn begin(&mut self, kind: GestureKind, revision: u64) -> Result<Gesture, Refusal> {
+    pub(crate) fn begin(&mut self, kind: GestureKind, revision: u64) -> Result<Gesture, Refusal> {
         if self.active.is_some() {
             return Err(Refusal::Outstanding);
         }
@@ -197,7 +197,7 @@ impl InteractionSidecar {
     }
 
     /// Reject a late release tagged with an old base. Consumes the gesture.
-    pub fn finish(&mut self, current: u64) -> Result<Gesture, Refusal> {
+    pub(crate) fn finish(&mut self, current: u64) -> Result<Gesture, Refusal> {
         let Some(gesture) = self.active.take() else {
             return Err(Refusal::Stale);
         };
@@ -208,19 +208,19 @@ impl InteractionSidecar {
     }
 
     /// An external commit cancels the gesture instead of letting it commit later.
-    pub fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.active = None;
     }
 
     #[must_use]
-    pub fn active(&self) -> Option<&Gesture> {
+    pub(crate) fn active(&self) -> Option<&Gesture> {
         self.active.as_ref()
     }
 }
 
 /// What a reducer did with one observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Admission {
+pub(crate) enum Admission {
     Applied,
     /// An older host generation arrived after a newer one.
     StaleGeneration,
@@ -232,7 +232,7 @@ pub enum Admission {
 
 /// The acknowledged workspace and the proposals waiting for it.
 #[derive(Debug, Clone, Default)]
-pub struct WorkspaceBridge {
+pub(crate) struct WorkspaceBridge {
     acknowledged: Snapshot,
     generation: u64,
     ids: ViewIds,
@@ -245,58 +245,58 @@ pub struct WorkspaceBridge {
 
 impl WorkspaceBridge {
     #[must_use]
-    pub fn acknowledged(&self) -> &Snapshot {
+    pub(crate) fn acknowledged(&self) -> &Snapshot {
         &self.acknowledged
     }
 
     #[must_use]
-    pub fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
     #[must_use]
-    pub fn pending(&self) -> Option<&Proposal> {
+    pub(crate) fn pending(&self) -> Option<&Proposal> {
         self.pending.as_ref()
     }
 
     #[must_use]
-    pub fn ids(&self) -> &ViewIds {
+    pub(crate) fn ids(&self) -> &ViewIds {
         &self.ids
     }
 
-    pub fn ids_mut(&mut self) -> &mut ViewIds {
+    pub(crate) fn ids_mut(&mut self) -> &mut ViewIds {
         &mut self.ids
     }
 
     #[must_use]
-    pub fn interactions(&self) -> &InteractionSidecar {
+    pub(crate) fn interactions(&self) -> &InteractionSidecar {
         &self.interactions
     }
 
-    pub fn interactions_mut(&mut self) -> &mut InteractionSidecar {
+    pub(crate) fn interactions_mut(&mut self) -> &mut InteractionSidecar {
         &mut self.interactions
     }
 
     /// The orientation last measured for a public `Auto` axis.
     #[must_use]
-    pub fn measured_axis(&self) -> Axis {
+    pub(crate) fn measured_axis(&self) -> Axis {
         self.measured_axis
     }
 
     /// Record the orientation Auto resolved to. The caller reconciles the
     /// widget when this changes; the public snapshot is untouched.
-    pub fn set_measured_axis(&mut self, axis: Axis) {
+    pub(crate) fn set_measured_axis(&mut self, axis: Axis) {
         self.measured_axis = axis;
     }
 
     /// Builds the projection for the current acknowledgement.
-    pub fn controller(&mut self) -> Result<WorkspaceController, ProjectionError> {
+    pub(crate) fn controller(&mut self) -> Result<WorkspaceController, ProjectionError> {
         project(&self.acknowledged, &mut self.ids, self.measured_axis)
     }
 
     /// Installs a newer authoritative projection. The model ack and public revision
     /// move together; a rejected proposal is dropped, and the old gesture is cleared.
-    pub fn acknowledge(&mut self, snapshot: Snapshot, generation: u64) -> Admission {
+    pub(crate) fn acknowledge(&mut self, snapshot: Snapshot, generation: u64) -> Admission {
         if generation < self.generation {
             return Admission::StaleGeneration;
         }
@@ -325,7 +325,7 @@ impl WorkspaceBridge {
     ///
     /// `set_controller` moves focus into the workspace, so focus held by a
     /// sidebar field, modal or other outside element is put back afterwards.
-    pub fn reconcile(
+    pub(crate) fn reconcile(
         &mut self,
         workspace: &mut TiledWorkspace,
         window: &mut Window,
@@ -348,7 +348,7 @@ impl WorkspaceBridge {
     /// While a proposal is outstanding the unacknowledged slot is absent here,
     /// so guest input, previews and status stay on the acknowledged targets.
     #[must_use]
-    pub fn accepts_input(&self, session: &str) -> bool {
+    pub(crate) fn accepts_input(&self, session: &str) -> bool {
         match &self.acknowledged.layout {
             Layout::Empty => false,
             Layout::Single { session: shown, .. } => shown == session,
@@ -358,7 +358,7 @@ impl WorkspaceBridge {
 
     /// Turns the widget's committed result into one proposal, or refuses while a
     /// previous proposal is outstanding.
-    pub fn propose(
+    pub(crate) fn propose(
         &mut self,
         local: &WorkspaceController,
         screens: &BTreeMap<String, ScreenLayout>,
@@ -384,7 +384,7 @@ impl WorkspaceBridge {
 
     /// A proposal the supervisor refused. Returns the acknowledged projection to
     /// install; the next acknowledgement remains authoritative.
-    pub fn reject(&mut self) -> Result<WorkspaceController, ProjectionError> {
+    pub(crate) fn reject(&mut self) -> Result<WorkspaceController, ProjectionError> {
         self.pending = None;
         self.interactions.cancel();
         self.controller()
@@ -392,7 +392,7 @@ impl WorkspaceBridge {
 
     /// Whether an acknowledgement for `public_revision` completes the pending proposal.
     #[must_use]
-    pub fn accepts(&self, public_revision: u64) -> bool {
+    pub(crate) fn accepts(&self, public_revision: u64) -> bool {
         self.pending
             .as_ref()
             .is_some_and(|proposal| public_revision > proposal.base)
@@ -401,7 +401,7 @@ impl WorkspaceBridge {
 
 /// One public operation expressing the difference between the acknowledged snapshot
 /// and the widget's committed tree. `None` when there is nothing to commit.
-pub fn translate(
+pub(crate) fn translate(
     acknowledged: &Snapshot,
     local: &WorkspaceController,
     ids: &ViewIds,

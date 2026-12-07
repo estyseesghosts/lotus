@@ -3,7 +3,7 @@
 use gpui::{App, Rgba};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Palette {
+pub(crate) struct Palette {
     pub canvas: Rgba,
     pub window: Rgba,
     /// Source-list surface.
@@ -48,7 +48,7 @@ pub struct Palette {
     pub mono: &'static str,
 }
 
-pub fn palette(cx: &App) -> Palette {
+pub(crate) fn palette(cx: &App) -> Palette {
     use silvestris::ActiveTheme;
     let mut palette = from_theme(cx.theme());
     let scale = silvestris::scaling::effective(cx);
@@ -61,7 +61,7 @@ pub fn palette(cx: &App) -> Palette {
     palette
 }
 
-pub fn from_theme(theme: &silvestris::core::Theme) -> Palette {
+pub(crate) fn from_theme(theme: &silvestris::core::Theme) -> Palette {
     fn rgba(c: silvestris::core::color::Rgba8) -> Rgba {
         gpui::rgba(
             (u32::from(c.r) << 24)

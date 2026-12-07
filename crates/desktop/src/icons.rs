@@ -124,7 +124,7 @@ impl Icon {
 }
 
 /// The icon at `size` logical pixels in `colour`.
-pub fn icon(icon: Icon, size: f32, colour: Rgba) -> impl IntoElement {
+pub(crate) fn icon(icon: Icon, size: f32, colour: Rgba) -> impl IntoElement {
     svg()
         .data(icon.svg().as_bytes())
         .size(px(size))

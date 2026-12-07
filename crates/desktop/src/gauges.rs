@@ -66,7 +66,7 @@ pub(crate) fn same_session_rows(a: &[SessionSummary], b: &[SessionSummary]) -> b
 
 /// One gauge: label, headline figure and a detail line.
 #[derive(Clone)]
-pub struct Gauge {
+pub(crate) struct Gauge {
     pub label: &'static str,
     pub value: String,
     pub colour: Rgba,
@@ -75,7 +75,7 @@ pub struct Gauge {
 
 /// The seven gauges, most important first: the compact strip shows the first
 /// [`crate::layout::PRIMARY_GAUGES`] and discloses the rest.
-pub fn gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 7] {
+pub(crate) fn gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 7] {
     let speed_colour = if telemetry.fps == 0.0 {
         theme.text
     } else if telemetry.speed >= 0.97 {
@@ -162,7 +162,11 @@ pub fn gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 7] {
 }
 
 /// One row of cards; needs [`crate::layout::CARDS_MIN_WIDTH`].
-pub fn gauge_cards(theme: theme::Palette, telemetry: &Telemetry, cx: &App) -> impl IntoElement {
+pub(crate) fn gauge_cards(
+    theme: theme::Palette,
+    telemetry: &Telemetry,
+    cx: &App,
+) -> impl IntoElement {
     let mut strip = div()
         .flex()
         .flex_none()
@@ -195,7 +199,7 @@ pub fn gauge_cards(theme: theme::Palette, telemetry: &Telemetry, cx: &App) -> im
 
 /// One-line label/value pills, detail in a tooltip.
 /// `wrap` lets the pills flow onto more rows; without it they stay on one line.
-pub fn gauge_pills(
+pub(crate) fn gauge_pills(
     theme: theme::Palette,
     gauges: impl IntoIterator<Item = Gauge>,
     width: f32,
@@ -332,11 +336,11 @@ fn sparkline(theme: theme::Palette, history: &VecDeque<f32>, cx: &App) -> impl I
 }
 
 /// Bars drawn in a sparkline.
-pub const SPARK_BARS: usize = 48;
+pub(crate) const SPARK_BARS: usize = 48;
 
 /// Headroom above the largest sample; snaps to full-speed scale near full speed.
 #[must_use]
-pub fn spark_ceiling(samples: &[f32]) -> f32 {
+pub(crate) fn spark_ceiling(samples: &[f32]) -> f32 {
     let peak = samples.iter().copied().fold(0.0, f32::max);
     let full = GUEST_REFRESH_HZ as f32;
     if peak >= full * 0.8 {
@@ -347,12 +351,12 @@ pub fn spark_ceiling(samples: &[f32]) -> f32 {
 }
 
 #[must_use]
-pub fn format_rate(fps: f64) -> String {
+pub(crate) fn format_rate(fps: f64) -> String {
     format!("{fps:.1}")
 }
 
 #[must_use]
-pub fn format_speed(telemetry: &Telemetry) -> String {
+pub(crate) fn format_speed(telemetry: &Telemetry) -> String {
     if telemetry.fps == 0.0 {
         "—".into()
     } else {
@@ -361,7 +365,7 @@ pub fn format_speed(telemetry: &Telemetry) -> String {
 }
 
 #[must_use]
-pub fn format_audio(samples_per_second: f64) -> String {
+pub(crate) fn format_audio(samples_per_second: f64) -> String {
     if samples_per_second == 0.0 {
         "—".into()
     } else {
@@ -370,7 +374,7 @@ pub fn format_audio(samples_per_second: f64) -> String {
 }
 
 #[must_use]
-pub fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     const MIB: f64 = 1024.0 * 1024.0;
     let mib = bytes as f64 / MIB;
     if mib >= 1024.0 {
@@ -390,7 +394,7 @@ fn uptime_bucket(milliseconds: u64) -> u64 {
 }
 
 #[must_use]
-pub fn format_uptime(milliseconds: u64) -> String {
+pub(crate) fn format_uptime(milliseconds: u64) -> String {
     let seconds = uptime_bucket(milliseconds);
     match seconds {
         0..60 => format!("{seconds}s"),
@@ -400,7 +404,7 @@ pub fn format_uptime(milliseconds: u64) -> String {
 }
 
 #[must_use]
-pub fn actor_name(actor: Actor) -> &'static str {
+pub(crate) fn actor_name(actor: Actor) -> &'static str {
     match actor {
         Actor::Host => "host",
         Actor::Desktop => "you",
