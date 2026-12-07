@@ -87,6 +87,8 @@ impl DesktopController {
             runtime.handle().clone(),
         ));
         let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+        let shutdown_complete = Arc::new(AtomicBool::new(false));
         let handle = runtime.handle().clone();
         let context = Loops {
             controllers,
@@ -102,6 +104,8 @@ impl DesktopController {
             active_debug: Arc::default(),
             result_generation: Arc::default(),
             shutdown: shutdown.clone(),
+            shutdown_report: Arc::new(Mutex::new(Some(shutdown_tx))),
+            shutdown_complete: shutdown_complete.clone(),
             pending: Arc::new(AtomicUsize::new(0)),
             selected: Arc::new(tokio::sync::watch::channel(String::new()).0),
             reveal: Arc::new(AtomicBool::new(false)),
@@ -137,6 +141,8 @@ impl DesktopController {
             thread: Some(thread),
             root,
             activation_seen: AtomicU64::new(0),
+            shutdown_report_rx: Arc::new(Mutex::new(Some(shutdown_rx))),
+            shutdown_complete,
         })
     }
 
@@ -172,6 +178,21 @@ impl DesktopController {
         &self.root
     }
 
+    pub(crate) fn shutdown_flag_arc(&self) -> Arc<AtomicBool> {
+        self.shutdown.clone()
+    }
+
+    pub(crate) fn shutdown_rx_arc(&self) -> Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>> {
+        self.shutdown_report_rx.clone()
+    }
+
+    /// Run the controller shutdown sequence on the supervisor thread
+    /// (Quitting state, stop accepting, close GDB and host, clear state,
+    /// release the root last — E2) and return its report receiver.
+    pub fn shutdown(&self) -> crate::shutdown::ShutdownReceiver {
+        self.handle().shutdown()
+    }
+
     /// Consume an activation request from another launch. The window restores and focuses
     /// itself on the next poll.
     pub fn take_activation(&self) -> bool {
@@ -196,14 +217,29 @@ impl DesktopController {
     }
 }
 
+/// The controller thread exits through its shutdown sequence, which
+/// clears `host-state.json` before releasing the storage root — so by
+/// the time the join returns, no successor can publish state under this
+/// path and the root is free. Dropping without that sequence having run
+/// (thread panic, or an exit path that skipped the tail) is a bug.
+#[cfg(debug_assertions)]
+fn report_unordered_shutdown() {
+    debug_assert!(false, "controller dropped without an orderly shutdown");
+}
+
+#[cfg(not(debug_assertions))]
+fn report_unordered_shutdown() {
+    tracing::error!("controller dropped without an orderly shutdown");
+}
+
 impl Drop for DesktopController {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        // Sessions stopped and the runtime thread is gone. The root is still ours, so no
-        // successor can have published its own state under this path.
-        crate::shared_host::clear_state(&self.root);
+        if !self.shutdown_complete.load(Ordering::Acquire) {
+            report_unordered_shutdown();
+        }
     }
 }

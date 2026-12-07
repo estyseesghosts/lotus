@@ -127,8 +127,14 @@ pub fn live_state(root: &Path) -> Option<StateDocument> {
     read_state(root).filter(|document| pid_alive(document.pid))
 }
 
-pub fn clear_state(root: &Path) {
-    let _ = fs::remove_file(state_path(root));
+/// Remove the state file. A missing file is success; other failures are
+/// returned so the shutdown sequence can record them (E2).
+pub fn clear_state(root: &Path) -> io::Result<()> {
+    match fs::remove_file(state_path(root)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Backend a worker path belongs to, for the compatibility handshake.
@@ -538,7 +544,7 @@ mod tests {
         let bytes = serde_json::to_vec(&dead).expect("serialize");
         fs::write(state_path(&root), bytes).expect("write dead");
         assert!(live_state(&root).is_none());
-        clear_state(&root);
+        clear_state(&root).expect("clear");
         let _ = fs::remove_dir_all(root);
     }
 

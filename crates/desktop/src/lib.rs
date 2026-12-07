@@ -32,6 +32,7 @@ pub mod screen_geometry;
 pub(crate) mod session_tree;
 pub(crate) mod settings_window;
 pub mod shared_host;
+pub(crate) mod shutdown;
 #[cfg(test)]
 pub(crate) mod test_host;
 pub(crate) mod theme;

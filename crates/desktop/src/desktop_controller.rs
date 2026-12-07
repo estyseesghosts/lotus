@@ -377,6 +377,11 @@ pub struct DesktopController {
     root: PathBuf,
     /// Last activation nonce consumed from the root.
     activation_seen: AtomicU64,
+    /// Report receiver for the shutdown sequence, taken by the first
+    /// `shutdown()` call (shared with the window's handle).
+    shutdown_report_rx: Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>>,
+    /// Set by the controller thread when its shutdown sequence completes.
+    shutdown_complete: Arc<AtomicBool>,
 }
 
 const TICK: Duration = Duration::from_millis(33);
@@ -465,6 +470,11 @@ struct Loops {
     active_debug: Arc<Mutex<ActiveDebug>>,
     result_generation: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
+    /// Sends the shutdown report when the sequence completes (E2).
+    /// Shared so `Loops` stays Clone for its background tasks.
+    shutdown_report:
+        Arc<Mutex<Option<tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>>>>,
+    shutdown_complete: Arc<AtomicBool>,
     pending: Arc<AtomicUsize>,
     /// The selected session, for the preview, inspector and audio tasks.
     selected: Arc<tokio::sync::watch::Sender<String>>,
@@ -496,16 +506,24 @@ impl Loops {
 
     /// Samples supervisor state each tick without awaiting any worker. Preview, inspector polling
     /// and audio focus run as their own tasks; a slow worker delays only its own results.
-    async fn run(self, receiver: mpsc::Receiver<Command>, mcp: McpMode, local: Option<LocalHost>) {
+    async fn run(
+        mut self,
+        receiver: mpsc::Receiver<Command>,
+        mcp: McpMode,
+        local: Option<LocalHost>,
+    ) {
         let mut background = Vec::new();
+        // Serve tasks are aborted first in the shutdown sequence (E2
+        // stop-accepting step), ahead of the other background loops.
+        let mut serve_tasks = Vec::new();
         if mcp == McpMode::Stdio {
-            background.push(tokio::spawn(self.clone().serve_mcp()));
+            serve_tasks.push(tokio::spawn(self.clone().serve_mcp()));
         }
         if let Some((endpoint, listener)) = local {
             lock(&self.published).mcp = McpLink::Shared;
             let server = windowed_mcp(self.gdb.clone());
             let published = self.published.clone();
-            background.push(tokio::spawn(async move {
+            serve_tasks.push(tokio::spawn(async move {
                 if let Err(error) = endpoint.serve(listener, server).await {
                     let mut update = lock(&published);
                     update.error = format!("Local MCP: {error}");
@@ -681,15 +699,38 @@ impl Loops {
             ticked_at = Some(now);
             ticker.tick().await;
         }
-        // Explicit quit: tell bridges this host is going away before sessions and the
+        self.shutdown_sequence(serve_tasks, background).await;
+    }
+
+    /// Shutdown sequence (E2), in contract order. Every failure is
+    /// recorded; no failed step aborts the ones after it.
+    async fn shutdown_sequence(
+        &mut self,
+        serve_tasks: Vec<tokio::task::JoinHandle<()>>,
+        background: Vec<tokio::task::JoinHandle<()>>,
+    ) {
+        // Shutdown sequence (E2), in contract order. Every failure is
+        // recorded and logged; no failed step aborts the ones after it.
+        // Tell bridges this host is going away before sessions and the
         // transport stop, so they report quitting instead of a missing host.
+        let mut failures: Vec<crate::shutdown::StepFailure> = Vec::new();
         let config = self.host.config();
-        let _ = crate::shared_host::write_state(
+        if let Err(error) = crate::shared_host::write_state(
             &config.storage_root,
             &crate::shared_host::RequestPolicy::of(config),
             crate::shared_host::HostState::Quitting,
             None,
-        );
+        ) {
+            tracing::error!("cannot publish the quitting state: {error}");
+            failures.push(crate::shutdown::StepFailure {
+                step: "quitting",
+                error: error.to_string(),
+            });
+        }
+        // Stop accepting clients: abort the serve loops (listeners drop).
+        for task in serve_tasks {
+            task.abort();
+        }
         for (_, cancellation) in lock(&self.active_debug).values() {
             cancellation.cancel();
         }
@@ -697,7 +738,45 @@ impl Loops {
             task.abort();
         }
         self.gdb.close().await;
-        self.host.close().await;
+        for (id, result) in self.host.close().await {
+            if let Err(error) = result {
+                failures.push(crate::shutdown::StepFailure {
+                    step: "host.close",
+                    error: format!("{id}: {error}"),
+                });
+            }
+        }
+        // Clear our state while we still own the root, then release it
+        // last: a successor may claim the root only after this point.
+        let clear_error = crate::shared_host::clear_state(&config.storage_root).err();
+        if let Some(error) = &clear_error {
+            tracing::error!("cannot clear host state: {error}");
+            failures.push(crate::shutdown::StepFailure {
+                step: "clear_state",
+                error: error.to_string(),
+            });
+        }
+        let phase = if clear_error.is_some() {
+            crate::shutdown::ShutdownPhase::ClearingState
+        } else {
+            crate::shutdown::ShutdownPhase::Released
+        };
+        match self.host.release_root() {
+            Some(root_lock) => drop(root_lock),
+            None => failures.push(crate::shutdown::StepFailure {
+                step: "release_root",
+                error: "root already released".to_string(),
+            }),
+        }
+        self.shutdown_complete.store(true, Ordering::Release);
+        let report = self
+            .shutdown_report
+            .lock()
+            .expect("shutdown report lock")
+            .take();
+        if let Some(report) = report {
+            drop(report.send(crate::shutdown::ControllerShutdown { failures, phase }));
+        }
     }
 
     /// Operations older than [`SLOW`], for the toolbar instead of a frozen window.

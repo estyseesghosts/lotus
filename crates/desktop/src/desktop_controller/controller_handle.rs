@@ -34,6 +34,8 @@ pub(crate) struct ControllerHandle {
     host: Arc<Supervisor>,
     runtime: tokio::runtime::Handle,
     activation: Arc<Activation>,
+    shutdown_flag: Arc<AtomicBool>,
+    shutdown_rx: Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>>,
 }
 
 /// Activation nonce consumption shared with the real controller's file check.
@@ -61,6 +63,28 @@ impl ControllerHandle {
                 root: controller.root().to_path_buf(),
                 seen: AtomicU64::new(0),
             }),
+            shutdown_flag: controller.shutdown_flag_arc(),
+            shutdown_rx: controller.shutdown_rx_arc(),
+        }
+    }
+
+    /// Ask the controller thread to run its shutdown sequence (E2) and
+    /// return the report receiver. Only the first call gets the real
+    /// receiver; later calls resolve immediately with an empty report.
+    pub(crate) fn shutdown(&self) -> crate::shutdown::ShutdownReceiver {
+        self.shutdown_flag.store(true, Ordering::Release);
+        let taken = self
+            .shutdown_rx
+            .lock()
+            .expect("shutdown report lock")
+            .take();
+        match taken {
+            Some(receiver) => receiver,
+            None => {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                drop(tx.send(crate::shutdown::ControllerShutdown::default()));
+                rx
+            }
         }
     }
 
@@ -151,6 +175,12 @@ impl ControllerHandle {
                 root: std::env::temp_dir(),
                 seen: AtomicU64::new(0),
             }),
+            shutdown_flag: Arc::new(AtomicBool::new(false)),
+            shutdown_rx: {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                drop(tx.send(crate::shutdown::ControllerShutdown::default()));
+                Arc::new(Mutex::new(Some(rx)))
+            },
         };
         let detached = DetachedController {
             receiver: Arc::new(Mutex::new(rx)),
