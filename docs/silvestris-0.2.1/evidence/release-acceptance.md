@@ -54,8 +54,9 @@ dependency form, model dependency) passed.
 - 1 Discord test changes the signed-in user's real status.
 
 `tests/fixtures/README.md` states no fixture content is committed. The host
-also has no devkitARM and an empty `vendor/azahar`, so no fixture or worker
-can be built here. These remain open under task 5.6.
+also has no devkitARM and an empty `vendor/azahar`, so no fixture can be built
+and the pinned workers cannot be rebuilt here (the tested worker binaries in
+`build/dist` are used instead). These tests remain open under task 5.6.
 
 ## Linux package
 
