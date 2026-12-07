@@ -1,4 +1,8 @@
-//! S12: never reach inside a poisoned mutex.
+//! S12: never reach inside a poisoned mutex, and never publish
+//! configuration through `std::env::set_var`: a process-global variable
+//! used as a parameter hides the real dependency graph (E1 removed the
+//! last legitimate use; `LOTUS_DESKTOP_PREFERENCES` is read in `main`
+//! and passed down explicitly).
 
 use std::collections::BTreeMap;
 
@@ -54,7 +58,10 @@ fn check_body(
     name: &str,
     block: &syn::Block,
 ) {
-    let mut visitor = PoisonRecovery { hits: Vec::new() };
+    let mut visitor = PoisonRecovery {
+        hits: Vec::new(),
+        set_vars: Vec::new(),
+    };
     visitor.visit_block(block);
     for line in visitor.hits {
         let item = unique(counts, &format!("{name}@poison"));
@@ -67,15 +74,36 @@ fn check_body(
             "recovers from a poisoned lock",
         ));
     }
+    for line in visitor.set_vars {
+        let item = unique(counts, &format!("{name}@set-var"));
+        out.push(Finding::new(
+            "S12",
+            file,
+            line,
+            item,
+            1,
+            "publishes configuration through std::env::set_var; pass it explicitly",
+        ));
+    }
 }
 
 struct PoisonRecovery {
     hits: Vec<usize>,
+    set_vars: Vec<usize>,
 }
 
 impl<'ast> Visit<'ast> for PoisonRecovery {
     fn visit_expr(&mut self, expr: &Expr) {
         use syn::spanned::Spanned;
+        if let Expr::Call(call) = expr {
+            let last = match &*call.func {
+                Expr::Path(path) => path.path.segments.last(),
+                _ => None,
+            };
+            if last.is_some_and(|segment| segment.ident == "set_var") {
+                self.set_vars.push(call.func.span().start().line);
+            }
+        }
         match expr {
             Expr::Path(path) => {
                 let segments = &path.path.segments;
@@ -161,6 +189,27 @@ mod tests {
         assert!(
             check(&good.context()).unwrap().is_empty(),
             "expect on a lock passes"
+        );
+    }
+
+    #[test]
+    fn flags_set_var_but_not_var_reads() {
+        let bad = TestContext::new(&[(
+            "crates/x/src/a.rs",
+            "fn go() { std::env::set_var(\"X\", \"1\"); }\n",
+        )]);
+        assert_eq!(
+            check(&bad.context()).unwrap().len(),
+            1,
+            "set_var is flagged"
+        );
+        let good = TestContext::new(&[(
+            "crates/x/src/a.rs",
+            "fn go() -> Option<std::ffi::OsString> { std::env::var_os(\"X\") }\n",
+        )]);
+        assert!(
+            check(&good.context()).unwrap().is_empty(),
+            "reading the environment passes"
         );
     }
 }

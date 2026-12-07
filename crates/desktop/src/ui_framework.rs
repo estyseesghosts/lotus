@@ -4,7 +4,11 @@ use gpui::App;
 /// Open the application preferences, register bundled fonts, install the
 /// shared theme and apply the saved interface scale before the first window.
 pub fn initialize(initial_theme: Option<silvestris::ThemeId>, cx: &mut App) -> Result<(), String> {
-    initialize_with(crate::preferences::default_path(), initial_theme, cx)
+    initialize_with(
+        crate::preferences::platform_default_path(),
+        initial_theme,
+        cx,
+    )
 }
 
 /// [`initialize`] against an explicit document location; tests use it to

@@ -5,109 +5,47 @@
 //! to that host; `--mcp-stdio` stays explicitly isolated with its own single client. With
 //! no `host.json` the launch resolver creates or reads the packaged configuration
 //! (`--data-dir`, `--backend`, `--fixture`).
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, Bounds};
 use lotus_desktop::desktop_controller::McpMode;
 use lotus_desktop::lotus_window::LotusWindow;
 use lotus_desktop::shared_host::{self, Blocked, HostState, RequestPolicy};
-use lotus_session::host_resolve::{self, Backend, Launch, Locations};
+use lotus_session::host_resolve::{self, Launch, Locations};
 use lotus_session::root_lock::HostLock;
-use lotus_session::supervisor::{parse_asset_dir, HostConfig};
+use lotus_session::supervisor::HostConfig;
+
+use lotus_desktop::launch_args::{parse, LaunchMode, UsageError};
 
 const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host | --mcp-stdio] [host.json] [--data-dir DIR] [--backend CITnLO|AZAHAR] [--fixture FILE.3dsx] [--configure-only] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark]";
 
 type InitialTheme = silvestris::ThemeId;
 
 fn main() {
-    let mut mcp = McpMode::Off;
-    let mut bridge = false;
-    let mut config_path = None;
-    let mut data_dir = None;
-    let mut backend = None;
-    let mut fixture = None;
-    let mut configure_only = false;
-    let mut asset_dirs = Vec::new();
-    let mut initial_theme: Option<InitialTheme> = None;
-    let mut arguments = std::env::args_os().skip(1);
-    while let Some(argument) = arguments.next() {
-        if argument == "--theme" {
-            initial_theme = arguments.next().and_then(|value| {
-                lotus_desktop::ui_framework::parse_theme(&value.to_string_lossy())
-            });
-            if initial_theme.is_none() {
-                eprintln!("--theme expects a supported theme\n{USAGE}");
-                std::process::exit(2);
-            }
-        } else if argument == "--data-dir" {
-            data_dir = Some(
-                arguments
-                    .next()
-                    .ok_or_else(|| "--data-dir expects DIR".to_string())
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|error| {
-                        eprintln!("{error}\n{USAGE}");
-                        std::process::exit(2);
-                    }),
-            );
-        } else if argument == "--backend" {
-            let value = arguments.next().unwrap_or_default();
-            backend = Backend::parse(&value.to_string_lossy()).or_else(|| {
-                eprintln!("--backend expects CITnLO or AZAHAR\n{USAGE}");
-                std::process::exit(2);
-            });
-        } else if argument == "--fixture" {
-            fixture = Some(
-                arguments
-                    .next()
-                    .ok_or_else(|| "--fixture expects FILE.3dsx".to_string())
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|error| {
-                        eprintln!("{error}\n{USAGE}");
-                        std::process::exit(2);
-                    }),
-            );
-        } else if argument == "--configure-only" {
-            configure_only = true;
-        } else if argument == "--asset-dir" {
-            let parsed = arguments
-                .next()
-                .ok_or_else(|| "--asset-dir expects handle=path".to_string())
-                .and_then(|value| parse_asset_dir(&value.to_string_lossy()));
-            match parsed {
-                Ok(entry) => asset_dirs.push(entry),
-                Err(error) => {
-                    eprintln!("{error}\n{USAGE}");
-                    std::process::exit(2);
-                }
-            }
-        } else if argument == "--mcp-stdio" {
-            require_first_mcp_mode(mcp);
-            mcp = McpMode::Stdio;
-        } else if argument == "--mcp" {
-            require_first_mcp_mode(mcp);
-            bridge = true;
-        } else if argument == "--mcp-host" {
-            require_first_mcp_mode(mcp);
-            mcp = McpMode::Shared;
-        } else if argument == "--help" || argument == "-h" {
+    let args = match parse(std::env::args_os().skip(1)) {
+        Ok(args) => args,
+        Err(UsageError::Help) => {
             eprintln!("{USAGE}");
             return;
-        } else if config_path.is_none() {
-            config_path = Some(argument);
-        } else {
-            eprintln!("{USAGE}");
+        }
+        Err(error) => {
+            let message = error.to_string();
+            if message.is_empty() {
+                eprintln!("{USAGE}");
+            } else {
+                eprintln!("{message}\n{USAGE}");
+            }
             std::process::exit(2);
         }
-    }
+    };
     let resolved = host_resolve::resolve(
         Launch {
-            config: config_path.map(std::path::PathBuf::from),
-            data_dir,
-            backend,
-            fixture,
-            asset_dirs,
+            config: args.config_path.map(PathBuf::from),
+            data_dir: args.data_dir,
+            backend: args.backend,
+            fixture: args.fixture,
+            asset_dirs: args.asset_dirs,
         },
         &Locations::from_process(),
     )
@@ -115,10 +53,14 @@ fn main() {
         eprintln!("LOTUS: {error}");
         std::process::exit(2);
     });
-    if std::env::var_os("LOTUS_DESKTOP_PREFERENCES").is_none() {
-        std::env::set_var("LOTUS_DESKTOP_PREFERENCES", &resolved.desktop_preferences);
-    }
-    if configure_only {
+    // The one place LOTUS_DESKTOP_PREFERENCES is read: an explicit
+    // override wins over the resolved desktop-preferences path. It is
+    // passed down explicitly; nothing is published back into the
+    // process environment.
+    let preferences_path = std::env::var_os("LOTUS_DESKTOP_PREFERENCES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| resolved.desktop_preferences.clone());
+    if args.configure_only {
         match &resolved.config_path {
             #[expect(
                 clippy::print_stdout,
@@ -130,25 +72,27 @@ fn main() {
         return;
     }
     let config = resolved.config;
-    if bridge {
+    if args.mode == LaunchMode::Bridge {
         bridge_stdio(config);
         return;
     }
-    // Ordinary and packaged desktop launches share one host; --mcp-stdio never does.
-    if mcp == McpMode::Off {
-        mcp = McpMode::Shared;
-    }
+    // Ordinary, packaged and --mcp-host launches share one host;
+    // --mcp-stdio never does.
+    let mcp = match args.mode {
+        LaunchMode::IsolatedStdio => McpMode::Stdio,
+        _ => McpMode::Shared,
+    };
     let host_root = if mcp == McpMode::Shared {
         Some(prepare_host(&config))
     } else {
         None
     };
-    run_window(config, mcp, host_root, initial_theme);
+    run_window(config, mcp, host_root, args.theme, preferences_path);
 }
 
 /// Resolve the shared host for this storage root, activating a live one or claiming the
 /// root for a new host. A second desktop never touches the first host's stores.
-fn prepare_host(config: &HostConfig) -> (std::path::PathBuf, RequestPolicy, HostLock) {
+fn prepare_host(config: &HostConfig) -> (PathBuf, RequestPolicy, HostLock) {
     let policy = RequestPolicy::of(config);
     let endpoint = shared_host::Endpoint::for_config(config).unwrap_or_else(|error| {
         eprintln!("LOTUS: {error}");
@@ -271,11 +215,14 @@ fn bridge_stdio(config: HostConfig) {
 fn run_window(
     config: HostConfig,
     mcp: McpMode,
-    host: Option<(std::path::PathBuf, RequestPolicy, HostLock)>,
+    host: Option<(PathBuf, RequestPolicy, HostLock)>,
     initial_theme: Option<InitialTheme>,
+    preferences_path: PathBuf,
 ) {
     gpui_platform::application().run(move |cx: &mut App| {
-        if let Err(error) = lotus_desktop::ui_framework::initialize(initial_theme, cx) {
+        if let Err(error) =
+            lotus_desktop::ui_framework::initialize_with(Some(preferences_path), initial_theme, cx)
+        {
             eprintln!("cannot initialize Silvestris: {error}");
             cx.quit();
             return;
@@ -346,13 +293,6 @@ fn run_window(
         let _ = handle.update(cx, |_, window, _| ensure_visible(window));
         cx.activate(true);
     });
-}
-
-fn require_first_mcp_mode(mode: McpMode) {
-    if mode != McpMode::Off {
-        eprintln!("Choose one MCP mode.\n{USAGE}");
-        std::process::exit(2);
-    }
 }
 
 /// Show the window if the launching process hid it.

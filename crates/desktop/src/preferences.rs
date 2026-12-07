@@ -1,7 +1,8 @@
 //! Per-user desktop preferences: pane layout and opt-in integrations.
 //!
-//! Stored as JSON at `LOTUS_DESKTOP_PREFERENCES` if set, otherwise
-//! `%APPDATA%\LOTUS\desktop.json` on Windows and
+//! Stored as JSON at the path the caller computes (`main` honours the
+//! `LOTUS_DESKTOP_PREFERENCES` override there, the one place that variable
+//! is read), otherwise `%APPDATA%\LOTUS\desktop.json` on Windows and
 //! `$XDG_CONFIG_HOME/lotus/desktop.json` (or `~/.config/...`) elsewhere. The
 //! portable launchers set the variable to keep the file inside the release
 //! folder. Nothing here affects emulation profiles or guest state.
@@ -130,11 +131,11 @@ impl SharedUiPreferences {
     }
 }
 
+/// The platform-standard preferences location, ignoring all overrides.
+/// Callers that honour `LOTUS_DESKTOP_PREFERENCES` do so themselves
+/// (`main` is the one place that reads it).
 #[must_use]
-pub fn default_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("LOTUS_DESKTOP_PREFERENCES") {
-        return Some(PathBuf::from(path));
-    }
+pub fn platform_default_path() -> Option<PathBuf> {
     if cfg!(windows) {
         return std::env::var_os("APPDATA").map(|dir| Path::new(&dir).join("LOTUS/desktop.json"));
     }
