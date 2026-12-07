@@ -33,7 +33,8 @@ pub(crate) fn run(
     std::fs::create_dir_all(&paths.output)?;
     let mut entries = Vec::new();
     let mut all_passed = true;
-    for harness in harnesses(native) {
+    let harness_list = harnesses(native);
+    for harness in &harness_list {
         let Some(command) = (harness.command)(&paths) else {
             entries.push(Entry::skipped(
                 harness.name,
@@ -43,9 +44,14 @@ pub(crate) fn run(
             all_passed = false;
             continue;
         };
-        let entry = run_harness(&paths, harness.name, &command, &session)?;
+        let entry = run_harness(&paths, harness.name, &command, &session, native)?;
         all_passed &= entry.status == "pass";
         entries.push(entry);
+    }
+    if native {
+        let native_entry = run_ignored_tests(&paths, &session)?;
+        all_passed &= native_entry.status == "pass";
+        entries.push(native_entry);
     }
     let summary = serde_json::json!({ "display": session.display, "compositor": session.compositor, "harnesses": entries });
     std::fs::write(
@@ -185,16 +191,117 @@ fn native_windowed(paths: &Paths) -> Option<Vec<String>> {
 }
 
 fn native_backpressure(paths: &Paths) -> Option<Vec<String>> {
-    let guest = std::env::var_os("LOTUS_GUEST")?;
-    let workers = std::env::var_os("LOTUS_WORKERS")?;
-    let workers = PathBuf::from(workers).display().to_string();
+    let guest = std::env::var_os("LOTUS_FIXTURE_GUEST")?;
+    let native_worker = std::env::var_os("LOTUS_NATIVE_WORKER")?;
+    let mut workers = vec![PathBuf::from(&native_worker).display().to_string()];
+    if let Some(azahar_worker) = std::env::var_os("LOTUS_AZAHAR_WORKER") {
+        workers.push(PathBuf::from(azahar_worker).display().to_string());
+    }
     let mut args = vec![
         paths.output.join("backpressure").display().to_string(),
         PathBuf::from(guest).display().to_string(),
     ];
-    args.extend(workers.split(' ').map(str::to_string));
-    args.push("--baseline".to_string());
+    args.extend(workers);
     Some(args)
+}
+
+/// Variables the J1/J2 native tests read. `accept --native` forwards any
+/// that the caller set and reports the run skipped when none is set, so
+/// a missing fixture can never be recorded as a pass.
+const NATIVE_ENV_VARS: &[&str] = &[
+    "LOTUS_NATIVE_WORKER",
+    "LOTUS_AZAHAR_WORKER",
+    "LOTUS_DEBUG_FIXTURE",
+    "LOTUS_DEBUG_FIXTURE_GCC",
+    "LOTUS_DEBUG_FIXTURE_SHIFTED",
+    "LOTUS_SOURCE_FIXTURE",
+    "LOTUS_SOURCE_FIXTURE_GCC",
+    "LOTUS_SOURCE_FIXTURE_SHIFTED",
+    "LOTUS_VARIABLES_FIXTURE",
+    "LOTUS_VARIABLES_FIXTURE_GCC",
+    "LOTUS_INPUT_FIXTURE",
+    "LOTUS_FIXTURE",
+];
+
+/// Environment for a child process: display plus, for `--native`, the
+/// caller-supplied native worker and fixture variables.
+fn child_env(session: &DisplaySession, native: bool) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    if session.display.starts_with("x11") {
+        env.insert("DISPLAY".to_string(), session.env_value());
+    } else {
+        env.insert("WAYLAND_DISPLAY".to_string(), session.env_value());
+        if let Some(runtime) = &session.runtime {
+            env.insert("XDG_RUNTIME_DIR".to_string(), runtime.display().to_string());
+        }
+    }
+    if native {
+        for name in NATIVE_ENV_VARS {
+            if let Some(value) = std::env::var_os(name) {
+                env.insert(name.to_string(), value.to_string_lossy().into_owned());
+            }
+        }
+        if let Some(config) = std::env::var_os("LOTUS_TEST_CONFIG") {
+            env.insert(
+                "LOTUS_TEST_CONFIG".to_string(),
+                config.to_string_lossy().into_owned(),
+            );
+        }
+    }
+    env
+}
+
+/// Run the ignored native Rust tests for `--native`, excluding the live
+/// Discord test, which changes the signed-in user's real status.
+fn run_ignored_tests(paths: &Paths, session: &DisplaySession) -> Result<Entry> {
+    if NATIVE_ENV_VARS
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+    {
+        return Ok(Entry::skipped(
+            "ignored-native-tests",
+            "no LOTUS_NATIVE_WORKER/LOTUS_*_FIXTURE variable is set",
+            session,
+        ));
+    }
+    let args = [
+        "test",
+        "--locked",
+        "--workspace",
+        "--",
+        "--ignored",
+        "--skip",
+        "real_discord_accepts_every_state",
+    ];
+    let command = format!("cargo {}", args.join(" "));
+    crate::report::say(&format!("$ {command}"));
+    let log_path = paths.output.join("ignored-native-tests.log");
+    let log = std::fs::File::create(&log_path)?;
+    let error_log = log.try_clone()?;
+    let start = Instant::now();
+    let mut process_command = Command::new("cargo");
+    process_command
+        .args(args)
+        .current_dir(&paths.root)
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(error_log));
+    for (name, value) in child_env(session, true) {
+        process_command.env(name, value);
+    }
+    let mut process = process_command
+        .spawn()
+        .context("cannot start ignored native tests")?;
+    let status = process.wait()?;
+    Ok(Entry {
+        harness: "ignored-native-tests".to_string(),
+        command,
+        exit_code: status.code(),
+        duration_secs: start.elapsed().as_secs(),
+        display: session.display.clone(),
+        compositor: session.compositor.clone(),
+        status: if status.success() { "pass" } else { "failed" }.to_string(),
+        detail: None,
+    })
 }
 
 fn native_mcp(paths: &Paths) -> Option<Vec<String>> {
@@ -239,6 +346,7 @@ fn run_harness(
     name: &str,
     args: &[String],
     session: &DisplaySession,
+    native: bool,
 ) -> Result<Entry> {
     let command = format!("python3 tests/{name} {}", args.join(" "));
     crate::report::say(&format!("$ {command}"));
@@ -255,13 +363,8 @@ fn run_harness(
         .current_dir(&paths.root)
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(error_log));
-    if session.display.starts_with("x11") {
-        process_command.env("DISPLAY", session.env_value());
-    } else {
-        process_command.env("WAYLAND_DISPLAY", session.env_value());
-        if let Some(runtime) = &session.runtime {
-            process_command.env("XDG_RUNTIME_DIR", runtime);
-        }
+    for (name, value) in child_env(session, native) {
+        process_command.env(name, value);
     }
     let mut process = process_command
         .spawn()
@@ -330,7 +433,11 @@ impl DisplaySession {
         let mut compositor = None;
         for candidate in ["openbox", "xfwm4"] {
             if cargo_steps::tool_in_path(candidate) {
-                let wm = Command::new(candidate)
+                let mut wm = Command::new(candidate);
+                if candidate == "xfwm4" {
+                    wm.arg("--compositor=off");
+                }
+                let wm = wm
                     .env("DISPLAY", format!(":{number}"))
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
