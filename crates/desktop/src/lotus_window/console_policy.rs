@@ -282,6 +282,18 @@ mod tests {
             pane_bounds(false, f32::INFINITY, 700.0, 0.5, metrics).is_none(),
             "infinite width has no candidate"
         );
+        assert!(
+            pane_bounds(false, 0.0, 700.0, 0.5, metrics).is_none(),
+            "zero width alone has no candidate"
+        );
+        assert!(
+            pane_bounds(false, 1200.0, 0.0, 0.5, metrics).is_none(),
+            "zero height alone has no candidate"
+        );
+        assert!(
+            pane_bounds(false, 1200.0, -1.0, 0.5, metrics).is_none(),
+            "negative height alone has no candidate"
+        );
     }
 
     #[test]

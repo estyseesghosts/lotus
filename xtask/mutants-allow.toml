@@ -11,6 +11,13 @@
     "<impl Drop for HostLock>::drop",
 ]
 "crates/desktop/src/lotus_window/console_policy.rs" = [
+    # Only the first fault-guard `||` -> `&&` (line 57) is equivalent:
+    # every input where it differs from the original has a non-finite
+    # extent, which the model solver rejects (probe-verified 2026-12-07:
+    # solve() errs for negative/infinite/NaN extents, accepts only zero),
+    # so pane_bounds still returns None. The other pane_bounds mutants
+    # are killed by tests.
+    "pane_bounds",
     # Only the boundary mutant (`<` -> `<=` on the common-scale threshold)
     # is equivalent: differences of f32 ratios near 0.5 lie on a 2^-24 grid
     # that never equals fl(1e-3), so the equality case never occurs. The
