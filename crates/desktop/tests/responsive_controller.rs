@@ -847,6 +847,12 @@ fn tile_inspect_b(fx: &ResponsiveFixture) {
     use std::sync::atomic::Ordering;
     let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
     send_command(fx, Command::Select(a.clone()));
+    // Outside a split a tile request is ignored: the inspector follows the selection.
+    // Waiting for that fact also synchronizes the selection before the Tile op.
+    send_command(fx, Command::Inspect(Some(b.clone())));
+    wait(&fx.controller, "inspector on the selection", |update| {
+        update.inspected == a && update.inspect_tile.is_none()
+    });
     send_command(
         fx,
         Command::Workspace(Operation::Tile {
