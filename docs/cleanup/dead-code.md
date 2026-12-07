@@ -41,28 +41,28 @@ Owner task: C3.
 
 ## crates/desktop/src/layout.rs
 
-Owner task: C3.
+Owner task: C3. Deleted dead items; Pane/PaneState/Plan/Drag/drag/PILL_HEIGHT/PILL_GAP kept.
 
-- [ ] `79 function `plan` is never used`
-- [ ] `86 function `plan_with` is never used`
-- [ ] `181 enum `ToolbarDensity` is never used`
-- [ ] `196 constant `TOOLBAR_FULL_MIN` is never used`
-- [ ] `197 constant `TOOLBAR_ICONS_MIN` is never used`
-- [ ] `200 function `toolbar_density` is never used`
-- [ ] `212 enum `GaugeMode` is never used`
-- [ ] `222 constant `CARDS_MIN_WIDTH` is never used`
-- [ ] `224 constant `CARDS_MIN_HEIGHT` is never used`
-- [ ] `225 constant `CARDS_HEIGHT` is never used`
-- [ ] `229 constant `PILL_PADDING` is never used`
-- [ ] `230 constant `PILL_STRIP_CHROME` is never used`
-- [ ] `232 constant `DISCLOSURE_WIDTH` is never used`
-- [ ] `234 constant `SECONDARY_PILL_MIN` is never used`
-- [ ] `235 constant `PRIMARY_GAUGES` is never used`
-- [ ] `236 constant `ALL_GAUGES` is never used`
-- [ ] `239 function `gauge_mode` is never used`
-- [ ] `251 struct `Pills` is never constructed`
-- [ ] `258 function `pills` is never used`
-- [ ] `275 function `gauge_height` is never used`
+- [x] `79 function `plan` is never used`
+- [x] `86 function `plan_with` is never used`
+- [x] `181 enum `ToolbarDensity` is never used`
+- [x] `196 constant `TOOLBAR_FULL_MIN` is never used`
+- [x] `197 constant `TOOLBAR_ICONS_MIN` is never used`
+- [x] `200 function `toolbar_density` is never used`
+- [x] `212 enum `GaugeMode` is never used`
+- [x] `222 constant `CARDS_MIN_WIDTH` is never used`
+- [x] `224 constant `CARDS_MIN_HEIGHT` is never used`
+- [x] `225 constant `CARDS_HEIGHT` is never used`
+- [x] `229 constant `PILL_PADDING` is never used`
+- [x] `230 constant `PILL_STRIP_CHROME` is never used`
+- [x] `232 constant `DISCLOSURE_WIDTH` is never used`
+- [x] `234 constant `SECONDARY_PILL_MIN` is never used`
+- [x] `235 constant `PRIMARY_GAUGES` is never used`
+- [x] `236 constant `ALL_GAUGES` is never used`
+- [x] `239 function `gauge_mode` is never used`
+- [x] `251 struct `Pills` is never constructed`
+- [x] `258 function `pills` is never used`
+- [x] `275 function `gauge_height` is never used`
 
 ## crates/desktop/src/tiling.rs
 
