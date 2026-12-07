@@ -30,8 +30,15 @@ fn ticks(controller: &DesktopController) -> u64 {
         .unwrap_or(0)
 }
 
-#[test]
-fn a_stalled_selected_worker_never_freezes_the_window_or_its_siblings() {
+/// Live controller fixture (G3): a started desktop controller over a
+/// mock host with `count` playing sessions.
+struct ResponsiveFixture {
+    base: PathBuf,
+    controller: DesktopController,
+    ids: Vec<String>,
+}
+
+fn open_responsive(count: usize) -> ResponsiveFixture {
     let base = std::env::temp_dir().join(format!("lotus-responsive-{}", SessionUuid::generate()));
     std::fs::create_dir_all(&base).expect("base");
     let content = base.join("demo.3dsx");
@@ -40,7 +47,7 @@ fn a_stalled_selected_worker_never_freezes_the_window_or_its_siblings() {
     config.allow_control = true;
     config.assets = BTreeMap::from([("demo".into(), content)]);
     let controller = DesktopController::start(config, McpMode::Off).expect("controller");
-    for _ in 0..2 {
+    for _ in 0..count {
         controller
             .commands
             .send(Command::Create {
@@ -49,57 +56,82 @@ fn a_stalled_selected_worker_never_freezes_the_window_or_its_siblings() {
             })
             .expect("create");
     }
-    wait(&controller, "two playing sessions", |update| {
-        update.sessions.len() == 2 && update.sessions.iter().all(|s| s.telemetry.playing)
+    wait(&controller, "playing sessions", |update| {
+        update.sessions.len() == count && update.sessions.iter().all(|s| s.telemetry.playing)
     });
     let ids: Vec<String> = {
         let update = controller.latest.lock().expect("snapshot");
         update.sessions.iter().map(|s| s.info.id.clone()).collect()
     };
-    let (a, b) = (ids[0].clone(), ids[1].clone());
+    ResponsiveFixture {
+        base,
+        controller,
+        ids,
+    }
+}
+
+fn close_responsive(fx: ResponsiveFixture) {
+    drop(fx.controller);
+    let _ = std::fs::remove_dir_all(fx.base);
+}
+
+fn send_command(fx: &ResponsiveFixture, command: Command) {
+    fx.controller.commands.send(command).expect("command");
+}
+
+fn session_target(
+    controller: &DesktopController,
+    id: &str,
+) -> lotus_desktop::inspection::SessionTarget {
+    let summary = controller.host().summary(id).expect("summary");
+    lotus_desktop::inspection::SessionTarget {
+        id: summary.info.id,
+        created_unix_ms: summary.info.created_unix_ms,
+        epoch: summary.telemetry.epoch,
+    }
+}
+
+fn send_debug(
+    controller: &DesktopController,
+    target: &lotus_desktop::inspection::SessionTarget,
+    panel: lotus_desktop::inspection::Panel,
+    command: lotus_protocol::debug::DebugCommand,
+) {
     controller
         .commands
-        .send(Command::Select(a.clone()))
-        .expect("select a");
-    controller.inspector.store(true, Ordering::Release);
-    wait(&controller, "a selected", |update| update.selected == a);
+        .send(Command::DebugAt {
+            target: target.clone(),
+            panel,
+            command,
+        })
+        .expect("debug command");
+}
 
-    let root = base
-        .join("store")
-        .canonicalize()
-        .expect("store")
-        .join("scratch")
-        .join(&a);
-    std::fs::write(root.join("mock-stall-ms"), "4000").expect("stall");
+/// Stall session A (selected, inspector on) until its slow reply is named.
+fn stall_selected_a(fx: &ResponsiveFixture) {
+    use std::sync::atomic::Ordering;
+    send_command(fx, Command::Select(fx.ids[0].clone()));
+    fx.controller.inspector.store(true, Ordering::Release);
+    let a = fx.ids[0].clone();
+    wait(&fx.controller, "a selected", |update| update.selected == a);
+    std::fs::write(root(&fx.base, &a).join("mock-stall-ms"), "4000").expect("stall");
     // The stalled reply now holds A; inspector and preview requests for A queue behind it.
     std::thread::sleep(Duration::from_millis(1300));
-    wait(&controller, "the slow operation to be named", |update| {
+    wait(&fx.controller, "the slow operation to be named", |update| {
         !update.waiting.is_empty()
     });
+}
 
-    use lotus_desktop::inspection::{Panel, SessionTarget};
+#[test]
+fn next_selection_answers_promptly_during_a_stall() {
+    use lotus_desktop::inspection::Panel;
     use lotus_protocol::debug::DebugCommand as D;
-    let target = |id: &str| {
-        let summary = controller.host().summary(id).unwrap();
-        SessionTarget {
-            id: summary.info.id,
-            created_unix_ms: summary.info.created_unix_ms,
-            epoch: summary.telemetry.epoch,
-        }
-    };
-    let a_target = target(&a);
-    let b_target = target(&b);
-    let request = |target: &SessionTarget, panel, command| {
-        controller
-            .commands
-            .send(Command::DebugAt {
-                target: target.clone(),
-                panel,
-                command,
-            })
-            .unwrap();
-    };
-    request(
+    let fx = open_responsive(2);
+    stall_selected_a(&fx);
+    let a_target = session_target(&fx.controller, &fx.ids[0]);
+    let b_target = session_target(&fx.controller, &fx.ids[1]);
+    send_debug(
+        &fx.controller,
         &a_target,
         Panel::Settings,
         D::SettingsList {
@@ -108,23 +140,18 @@ fn a_stalled_selected_worker_never_freezes_the_window_or_its_siblings() {
         },
     );
     let started = Instant::now();
-    let before = ticks(&controller);
-    controller
-        .commands
-        .send(Command::Select(b.clone()))
-        .expect("select b");
-    controller
-        .commands
-        .send(Command::Pause(b.clone()))
-        .expect("pause b");
-    wait(&controller, "b selected and paused", |update| {
+    send_command(&fx, Command::Select(fx.ids[1].clone()));
+    send_command(&fx, Command::Pause(fx.ids[1].clone()));
+    let b = fx.ids[1].clone();
+    wait(&fx.controller, "b selected and paused", |update| {
         update.selected == b
             && update
                 .sessions
                 .iter()
                 .any(|s| s.info.id == b && !s.telemetry.playing)
     });
-    request(
+    send_debug(
+        &fx.controller,
         &b_target,
         Panel::Settings,
         D::SettingsList {
@@ -132,9 +159,14 @@ fn a_stalled_selected_worker_never_freezes_the_window_or_its_siblings() {
             limit: 32,
         },
     );
-    request(&b_target, Panel::Breakpoints, D::Breakpoints);
+    send_debug(
+        &fx.controller,
+        &b_target,
+        Panel::Breakpoints,
+        D::Breakpoints,
+    );
     wait(
-        &controller,
+        &fx.controller,
         "B's independent panel results during A's stall",
         |update| {
             let running_a = update.debug_requests().any(|request| {
@@ -159,38 +191,130 @@ fn a_stalled_selected_worker_never_freezes_the_window_or_its_siblings() {
         },
     );
     let responded = started.elapsed();
-    assert!(responded < Duration::from_millis(500), "took {responded:?}");
+    assert!(
+        responded < Duration::from_millis(500),
+        "B answered promptly during A's stall: {responded:?}"
+    );
+    close_responsive(fx);
+}
+
+#[test]
+fn window_keeps_publishing_during_a_stall() {
+    use lotus_desktop::inspection::Panel;
+    use lotus_protocol::debug::DebugCommand as D;
+    let fx = open_responsive(2);
+    stall_selected_a(&fx);
+    let a_target = session_target(&fx.controller, &fx.ids[0]);
+    let b_target = session_target(&fx.controller, &fx.ids[1]);
+    send_debug(
+        &fx.controller,
+        &a_target,
+        Panel::Settings,
+        D::SettingsList {
+            offset: 0,
+            limit: 32,
+        },
+    );
+    let started = Instant::now();
+    let before = ticks(&fx.controller);
+    send_command(&fx, Command::Select(fx.ids[1].clone()));
+    send_command(&fx, Command::Pause(fx.ids[1].clone()));
+    let b = fx.ids[1].clone();
+    wait(&fx.controller, "b selected and paused", |update| {
+        update.selected == b
+            && update
+                .sessions
+                .iter()
+                .any(|s| s.info.id == b && !s.telemetry.playing)
+    });
+    send_debug(
+        &fx.controller,
+        &b_target,
+        Panel::Settings,
+        D::SettingsList {
+            offset: 0,
+            limit: 32,
+        },
+    );
+    send_debug(
+        &fx.controller,
+        &b_target,
+        Panel::Breakpoints,
+        D::Breakpoints,
+    );
+    wait(
+        &fx.controller,
+        "B's independent panel results during A's stall",
+        |update| {
+            let running_a = update.debug_requests().any(|request| {
+                request.target == a_target && matches!(request.status, DebugStatus::Running)
+            });
+            let settings_b = update.debug_result(Panel::Settings).is_some_and(|request| {
+                request.target == b_target && matches!(request.status, DebugStatus::Finished { .. })
+            });
+            let breakpoints_b = update
+                .debug_result(Panel::Breakpoints)
+                .is_some_and(|request| {
+                    request.target == b_target
+                        && matches!(
+                            request.status,
+                            DebugStatus::Failed {
+                                kind: std::io::ErrorKind::Unsupported,
+                                ..
+                            }
+                        )
+                });
+            running_a && settings_b && breakpoints_b && update.error.is_empty()
+        },
+    );
     std::thread::sleep(Duration::from_millis(500));
-    let published = ticks(&controller) - before;
+    let published = ticks(&fx.controller) - before;
     let window = started.elapsed();
     eprintln!(
         "{published} publications in {window:?} during the stall; {}",
-        controller.host().frontend_metrics()
+        fx.controller.host().frontend_metrics()
     );
     // The target is one per 33 ms (fewer on a loaded host, Windows timers round sleeps up);
     // a loop awaiting A would publish none until A answers 2.7 s later.
     assert!(published >= 5, "{published} publications during the stall");
+    close_responsive(fx);
+}
 
+#[test]
+fn late_a_inspection_dropped_not_published_under_b() {
+    use lotus_desktop::inspection::Panel;
+    use lotus_protocol::debug::DebugCommand as D;
+    let fx = open_responsive(2);
+    stall_selected_a(&fx);
+    let a_target = session_target(&fx.controller, &fx.ids[0]);
+    send_debug(
+        &fx.controller,
+        &a_target,
+        Panel::Settings,
+        D::SettingsList {
+            offset: 0,
+            limit: 32,
+        },
+    );
+    send_command(&fx, Command::Select(fx.ids[1].clone()));
     // After A answers, its late inspector result must not appear under B.
     std::thread::sleep(Duration::from_millis(3500));
-    let update = controller.latest.lock().expect("snapshot");
+    let update = fx.controller.latest.lock().expect("snapshot");
     if let Some(snapshot) = &update.inspection {
         assert_eq!(
             snapshot.target.as_ref().map(|target| &target.id),
-            Some(&b),
+            Some(&fx.ids[1]),
             "stale inspection from A published under B"
         );
     }
-    let metrics = controller.host().frontend_metrics();
+    let metrics = fx.controller.host().frontend_metrics();
     assert!(
         metrics["stale_dropped"].as_u64().unwrap_or(0) >= 1,
-        "{metrics}"
+        "late A result was dropped as stale: {metrics}"
     );
     drop(update);
-    drop(controller);
-    let _ = std::fs::remove_dir_all(base);
+    close_responsive(fx);
 }
-
 fn root(base: &std::path::Path, id: &str) -> PathBuf {
     base.join("store")
         .canonicalize()
