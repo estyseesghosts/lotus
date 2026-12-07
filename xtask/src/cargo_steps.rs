@@ -96,7 +96,30 @@ pub(crate) fn check(root: &Path, options: &CheckOptions) -> Result<bool> {
         "cargo",
         &["test", "--locked", "--workspace", "--lib", "--bins"],
     )?;
-    Ok(tests)
+    if !tests {
+        return Ok(false);
+    }
+    if diff_touches_windows(root)? {
+        crate::report::say("diff touches Windows cfg code; running win-check");
+        return win_check(root);
+    }
+    Ok(true)
+}
+
+/// Whether the working-tree diff touches a file containing Windows cfg
+/// markers. In a detached worktree used by `commits`, HEAD is the commit
+/// being checked and the diff is empty, so this stays quiet there; the
+/// pre-push `commits` range check is the gate for those commits.
+fn diff_touches_windows(root: &Path) -> Result<bool> {
+    let names = git(root, &["diff", "--name-only", "HEAD"])?;
+    for path in names.lines().filter(|path| path.ends_with(".rs")) {
+        let text = std::fs::read_to_string(root.join(path))
+            .with_context(|| format!("cannot read {path}"))?;
+        if text.contains("cfg(windows)") || text.contains("target_os = \"windows\"") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `cargo xtask test`: the mock native worker, all targets and doc tests.
