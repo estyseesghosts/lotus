@@ -181,4 +181,44 @@ mod tests {
             Layout::Empty
         ));
     }
+
+    /// The focused tile's session is gone: presentation focus is absent,
+    /// keyboard falls back to the selection, and the empty viewport stays
+    /// explicitly absent rather than showing another session.
+    #[test]
+    fn absent_focused_session_falls_back_to_the_selection_for_keyboard() {
+        let sessions = vec![summary("a", 4)];
+        let targeting = Targeting::resolve(&snapshot(None), &sessions, "a", "a", None);
+        assert_eq!(targeting.focused, None, "focused session no longer exists");
+        assert_eq!(
+            targeting.keyboard.as_deref(),
+            Some("a"),
+            "keyboard falls back to the selection"
+        );
+        assert_eq!(
+            targeting.displayed,
+            [Some("a".into()), None],
+            "the gone session's viewport stays empty"
+        );
+        assert_eq!(
+            targeting.selected.as_ref().map(|t| t.id.as_str()),
+            Some("a"),
+            "selection still resolves"
+        );
+        assert_eq!(
+            targeting
+                .inspector
+                .as_ref()
+                .map(|t| (t.id.as_str(), t.epoch)),
+            Some(("a", 4)),
+            "inspector resolves the live session"
+        );
+        assert_eq!(
+            targeting
+                .focused_summary(&sessions)
+                .map(|s| s.info.id.as_str()),
+            None,
+            "no presented console summary"
+        );
+    }
 }
