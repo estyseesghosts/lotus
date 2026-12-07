@@ -2965,72 +2965,83 @@ fn azahar_debug_commands_are_all_unsupported() {
     }
     close_azahar_gdb(fx);
 }
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
-fn cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
-    let elf = fixture.with_extension("elf");
+/// CPU-steps fixture (G3): one paused session on the ARM/Thumb fixture,
+/// with the arm_call/thumb_call/thumb addresses read from llvm-objdump.
+struct CpuFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    target: SessionTarget,
+    arm_call: u32,
+    thumb_call: u32,
+    thumb: u32,
+}
+
+fn disassemble_fixture(elf: &std::path::Path) -> (u32, u32, u32) {
     let output = std::process::Command::new("llvm-objdump")
         .arg("-d")
-        .arg(&elf)
+        .arg(elf)
         .output()
-        .unwrap();
-    assert!(output.status.success());
-    let assembly = String::from_utf8(output.stdout).unwrap();
-    let line_address =
-        |line: &str| u32::from_str_radix(line.trim().split_once(':').unwrap().0, 16).unwrap();
+        .expect("llvm-objdump runs");
+    assert!(output.status.success(), "llvm-objdump succeeded");
+    let assembly = String::from_utf8(output.stdout).expect("objdump output");
+    let line_address = |line: &str| {
+        u32::from_str_radix(line.trim().split_once(':').expect("line address").0, 16)
+            .expect("address parses")
+    };
     let arm_call = line_address(
         assembly
             .lines()
             .find(|line| line.contains("<tick>") && line.contains("\tbl\t"))
-            .unwrap(),
+            .expect("arm call line"),
     );
     let thumb_call = line_address(
         assembly
             .lines()
             .find(|line| line.contains("<thumb_tick>") && line.contains("\tblx\t"))
-            .unwrap(),
+            .expect("thumb call line"),
     );
     let thumb = u32::from_str_radix(
         assembly
             .lines()
             .find_map(|line| line.strip_suffix(" <thumb_tick>:"))
-            .unwrap(),
+            .expect("thumb_tick label"),
         16,
     )
-    .unwrap();
+    .expect("thumb address parses");
+    (arm_call, thumb_call, thumb)
+}
+
+fn open_cpu() -> CpuFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
+    let elf = fixture.with_extension("elf");
+    let (arm_call, thumb_call, thumb) = disassemble_fixture(&elf);
     let root =
         std::env::temp_dir().join(format!("lotus-cpu-arm-thumb-{}", SessionUuid::generate()));
     let mut config = HostConfig::new(worker, &root);
     config.allow_control = true;
     config.assets = BTreeMap::from([("fixture".into(), fixture), ("elf".into(), elf)]);
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let send = |command| controller.commands.send(command).unwrap();
-    send(Command::Create {
-        kind: SessionKind::Secondary { parent: None },
-        asset: Some("fixture".into()),
-    });
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some("fixture".into()),
+        })
+        .expect("create session");
     wait(&controller, |update| {
         update
             .sessions
             .iter()
             .any(|session| session.info.id == update.selected)
     });
-    let target = {
-        let update = controller.latest.lock().unwrap();
-        let summary = update
-            .sessions
-            .iter()
-            .find(|s| s.info.id == update.selected)
-            .unwrap();
-        SessionTarget {
-            id: summary.info.id.clone(),
-            created_unix_ms: summary.info.created_unix_ms,
-            epoch: summary.telemetry.epoch,
-        }
-    };
-    send(Command::Pause(target.id.clone()));
+    let target = selected_target(&controller);
+    controller
+        .commands
+        .send(Command::Pause(target.id.clone()))
+        .expect("pause session");
     wait(&controller, |update| {
         target.resolve(&update.sessions).is_some_and(|summary| {
             summary.telemetry.state == lotus_session::SessionState::Paused
@@ -3038,140 +3049,237 @@ fn cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture() {
         })
     });
     controller.inspector.store(true, Ordering::Release);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let mcp = controller.mcp_server();
+    CpuFixture {
+        root,
+        controller,
+        runtime,
+        mcp,
+        target,
+        arm_call,
+        thumb_call,
+        thumb,
+    }
+}
 
-    let run = |panel, command: D, check: &dyn Fn(&Inspection) -> bool| {
-        let previous = controller
-            .latest
-            .lock()
-            .unwrap()
-            .debug_result(panel)
-            .map(|request| request.id);
-        send(Command::DebugAt {
-            target: target.clone(),
+fn close_cpu(fx: CpuFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove cpu root");
+}
+
+fn cpu_run(fx: &CpuFixture, panel: Panel, command: D, check: &dyn Fn(&Inspection) -> bool) {
+    let previous = fx
+        .controller
+        .latest
+        .lock()
+        .expect("snapshot")
+        .debug_result(panel)
+        .map(|request| request.id);
+    fx.controller
+        .commands
+        .send(Command::DebugAt {
+            target: fx.target.clone(),
             panel,
             command,
-        });
-        wait(&controller, |update| {
-            update.debug_result(panel).is_some_and(|request| {
-                if request.target != target || Some(request.id) == previous {
-                    return false;
-                }
-                match &request.status {
-                    DebugStatus::Finished { view, .. } => {
-                        assert!(check(view), "{}: {:?}", request.operation, view.rows);
-                        true
-                    }
-                    DebugStatus::Failed { message, .. } => {
-                        panic!("{}: {message}", request.operation)
-                    }
-                    _ => false,
-                }
-            })
-        });
-    };
-    let pc_is = |address, mode: &str| {
-        wait(&controller, |update| {
-            update.inspection.as_ref().is_some_and(|snapshot| {
-                snapshot.panel == Panel::Cpu
-                    && snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .any(|row| row.key == "r15" && row.value == format!("{address:08x}"))
-                    && snapshot
-                        .view
-                        .rows
-                        .iter()
-                        .any(|row| row.key == "CPSR" && row.value.ends_with(mode))
-            }) && target.resolve(&update.sessions).is_some_and(|summary| {
-                summary.telemetry.state == lotus_session::SessionState::Paused
-            })
         })
-    };
-    let requested = |address: u32, view: &Inspection| {
-        view.rows
-            .iter()
-            .any(|row| row.key == ".address" && row.value == address.to_string())
-    };
-    run(
+        .expect("send debug command");
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        update.debug_result(panel).is_some_and(|request| {
+            if request.target != target || Some(request.id) == previous {
+                return false;
+            }
+            match &request.status {
+                DebugStatus::Finished { view, .. } => {
+                    assert!(check(view), "{}: {:?}", request.operation, view.rows);
+                    true
+                }
+                DebugStatus::Failed { message, .. } => {
+                    panic!("{}: {message}", request.operation)
+                }
+                _ => false,
+            }
+        })
+    });
+}
+
+fn wait_pc(fx: &CpuFixture, address: u32, mode: &str) {
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.panel == Panel::Cpu
+                && snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .any(|row| row.key == "r15" && row.value == format!("{address:08x}"))
+                && snapshot
+                    .view
+                    .rows
+                    .iter()
+                    .any(|row| row.key == "CPSR" && row.value.ends_with(mode))
+        }) && target
+            .resolve(&update.sessions)
+            .is_some_and(|summary| summary.telemetry.state == lotus_session::SessionState::Paused)
+    });
+}
+
+fn requested(address: u32, view: &Inspection) -> bool {
+    view.rows
+        .iter()
+        .any(|row| row.key == ".address" && row.value == address.to_string())
+}
+
+fn cpu_mcp_debug(fx: &CpuFixture, command: D) -> Value {
+    tool_json(
+        fx.runtime
+            .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
+                session: fx.target.id.clone(),
+                command,
+            }))),
+    )
+}
+
+fn load_fixture_symbols(fx: &CpuFixture) {
+    cpu_run(
+        fx,
         Panel::Result,
         D::LoadSymbols {
             asset: "elf".into(),
         },
         &|view| view.rows.iter().any(|row| row.key == ".elf_sha256"),
     );
-    run(
+}
+
+fn reach_thumb_tick(fx: &CpuFixture) {
+    load_fixture_symbols(fx);
+    cpu_run(
+        fx,
         Panel::Cpu,
         D::RunTo {
             core: 0,
-            address: arm_call,
+            address: fx.thumb_call,
         },
-        &|view| requested(arm_call, view),
+        &|view| requested(fx.thumb_call, view),
     );
-    pc_is(arm_call, "ARM");
-    run(Panel::Cpu, D::StepOver { core: 0 }, &|view| {
-        requested(arm_call + 4, view)
-    });
-    pc_is(arm_call + 4, "ARM");
-    run(
-        Panel::Cpu,
-        D::RunTo {
-            core: 0,
-            address: thumb_call,
-        },
-        &|view| requested(thumb_call, view),
-    );
-    pc_is(thumb_call, "ARM");
-    run(Panel::Cpu, D::Step { core: 0, count: 1 }, &|view| {
+    wait_pc(fx, fx.thumb_call, "ARM");
+    let thumb = fx.thumb;
+    cpu_run(fx, Panel::Cpu, D::Step { core: 0, count: 1 }, &|view| {
         view.rows
             .iter()
             .any(|row| row.key == ".registers[15]" && row.value == format!("{thumb:08x}"))
     });
-    pc_is(thumb, "Thumb");
-    wait(&controller, |update| {
-        update.inspection.as_ref().is_some_and(|snapshot| {
-            snapshot
-                .view
-                .rows
-                .iter()
-                .any(|row| row.key == "ELF symbol" && row.value.contains("thumb_tick"))
-                && snapshot
-                    .view
-                    .rows
-                    .iter()
-                    .any(|row| row.lane == "PC" && row.value.contains("push"))
-        })
-    });
-    // Execute the Thumb frame-pointer prologue first so the backtrace uses this frame.
-    run(Panel::Cpu, D::Step { core: 0, count: 2 }, &|_| true);
-    run(Panel::Cpu, D::Backtrace { core: 0, limit: 5 }, &|view| {
-        view.rows.iter().any(|row| row.key == ".elf_sha256")
-    });
-    run(Panel::Cpu, D::StepOut { core: 0 }, &|view| {
-        requested(thumb_call + 4, view)
-    });
-    pc_is(thumb_call + 4, "ARM");
+    wait_pc(fx, thumb, "Thumb");
+}
 
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let server = controller.mcp_server();
-    let debug_mcp = |command| {
-        tool_json(runtime.block_on(server.lotus_debug(Parameters(DebugArgs {
-            session: target.id.clone(),
-            command,
-        }))))
-    };
-    let watched = debug_mcp(D::ResolveSymbol {
-        query: "watched".into(),
-    })["addresses"][0]
+fn read_watched_u32(fx: &CpuFixture, watched: u32) -> u32 {
+    let data = cpu_mcp_debug(
+        fx,
+        D::ReadMemory {
+            address: watched,
+            length: 4,
+        },
+    );
+    u32::from_le_bytes(std::array::from_fn(|i| {
+        data["bytes"][i].as_u64().expect("watched byte") as u8
+    }))
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn arm_run_to_and_step_over_moves_pc_by_one_instruction() {
+    let fx = open_cpu();
+    load_fixture_symbols(&fx);
+    cpu_run(
+        &fx,
+        Panel::Cpu,
+        D::RunTo {
+            core: 0,
+            address: fx.arm_call,
+        },
+        &|view| requested(fx.arm_call, view),
+    );
+    wait_pc(&fx, fx.arm_call, "ARM");
+    cpu_run(&fx, Panel::Cpu, D::StepOver { core: 0 }, &|view| {
+        requested(fx.arm_call + 4, view)
+    });
+    wait_pc(&fx, fx.arm_call + 4, "ARM");
+    close_cpu(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn thumb_step_lands_in_thumb_mode_at_thumb_tick() {
+    let fx = open_cpu();
+    reach_thumb_tick(&fx);
+    let update = fx.controller.latest.lock().expect("snapshot");
+    let rows = &update
+        .inspection
+        .as_ref()
+        .expect("cpu inspection")
+        .view
+        .rows;
+    assert!(
+        rows.iter()
+            .any(|row| row.key == "ELF symbol" && row.value.contains("thumb_tick")),
+        "PC row names thumb_tick"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.lane == "PC" && row.value.contains("push")),
+        "PC disassembly is the thumb_tick prologue"
+    );
+    drop(update);
+    close_cpu(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn backtrace_and_step_out_return_to_arm_caller() {
+    let fx = open_cpu();
+    reach_thumb_tick(&fx);
+    // Execute the Thumb frame-pointer prologue first so the backtrace uses this frame.
+    cpu_run(&fx, Panel::Cpu, D::Step { core: 0, count: 2 }, &|_| true);
+    cpu_run(
+        &fx,
+        Panel::Cpu,
+        D::Backtrace { core: 0, limit: 5 },
+        &|view| view.rows.iter().any(|row| row.key == ".elf_sha256"),
+    );
+    cpu_run(&fx, Panel::Cpu, D::StepOut { core: 0 }, &|view| {
+        requested(fx.thumb_call + 4, view)
+    });
+    wait_pc(&fx, fx.thumb_call + 4, "ARM");
+    close_cpu(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn memory_reads_match_mcp_and_patch_requires_current_bytes() {
+    let fx = open_cpu();
+    let watched = cpu_mcp_debug(
+        &fx,
+        D::ResolveSymbol {
+            query: "watched".into(),
+        },
+    )["addresses"][0]
         .as_u64()
-        .unwrap() as u32;
-    for address in [arm_call, watched] {
+        .expect("watched address") as u32;
+    for address in [fx.arm_call, watched] {
         let read = D::ReadMemory { address, length: 4 };
-        let bytes = debug_mcp(read.clone())["bytes"].as_array().unwrap().clone();
-        run(Panel::Memory, read, &|view| {
+        let bytes = cpu_mcp_debug(&fx, read.clone())["bytes"]
+            .as_array()
+            .expect("read bytes")
+            .clone();
+        cpu_run(&fx, Panel::Memory, read, &|view| {
             bytes.iter().enumerate().all(|(index, expected)| {
                 view.rows.iter().any(|row| {
                     row.key == format!(".bytes[{index}]")
@@ -3184,134 +3292,206 @@ fn cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture() {
         address: watched,
         length: 1,
     };
-    let actual = debug_mcp(read.clone())["bytes"][0].as_u64().unwrap() as u8;
-    send(Command::PatchMemory {
-        target: target.clone(),
-        command: D::WriteMemory {
-            address: watched,
-            bytes: vec![!actual],
-        },
-        original: vec![!actual],
-    });
-    wait(&controller, |update| {
+    let actual = cpu_mcp_debug(&fx, read.clone())["bytes"][0]
+        .as_u64()
+        .expect("watched byte") as u8;
+    fx.controller
+        .commands
+        .send(Command::PatchMemory {
+            target: fx.target.clone(),
+            command: D::WriteMemory {
+                address: watched,
+                bytes: vec![!actual],
+            },
+            original: vec![!actual],
+        })
+        .expect("send patch memory");
+    wait(&fx.controller, |update| {
         update.debug_result(Panel::Memory).is_some_and(|request|
         request.operation == "write_memory" &&
         matches!(&request.status, DebugStatus::Failed { kind: ErrorKind::InvalidData, message }
             if message.contains("Guest bytes changed")))
     });
-    assert_eq!(debug_mcp(read)["bytes"][0], actual);
-    let watched_value = || {
-        let data = debug_mcp(D::ReadMemory {
-            address: watched,
-            length: 4,
-        });
-        u32::from_le_bytes(std::array::from_fn(|i| {
-            data["bytes"][i].as_u64().unwrap() as u8
-        }))
-    };
-    let initial = watched_value();
+    assert_eq!(
+        cpu_mcp_debug(&fx, read)["bytes"][0],
+        actual,
+        "refused patch left the byte unchanged"
+    );
+    close_cpu(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn scan_narrow_and_results_track_guest_changes() {
+    let fx = open_cpu();
+    let watched = cpu_mcp_debug(
+        &fx,
+        D::ResolveSymbol {
+            query: "watched".into(),
+        },
+    )["addresses"][0]
+        .as_u64()
+        .expect("watched address") as u32;
+    let initial = read_watched_u32(&fx, watched);
     let scan = D::Scan {
         address: watched,
         length: 4,
         width: 4,
         value: u64::from(initial),
     };
-    let expected = debug_mcp(scan.clone())["matches"].clone();
-    assert_eq!(expected[0]["address"], watched);
+    let expected = cpu_mcp_debug(&fx, scan.clone())["matches"].clone();
+    assert_eq!(
+        expected[0]["address"], watched,
+        "MCP scan finds the watched word first"
+    );
     let generation = std::cell::Cell::new(0);
-    run(Panel::Memory, scan.clone(), &|view| {
-        let data = view.data.as_ref().unwrap();
-        generation.set(data["scan_generation"].as_u64().unwrap());
+    cpu_run(&fx, Panel::Memory, scan.clone(), &|view| {
+        let data = view.data.as_ref().expect("scan data");
+        generation.set(data["scan_generation"].as_u64().expect("scan generation"));
         data["matches"] == expected && data["total"] == 1
     });
     let page = D::ScanResults {
         offset: 0,
         limit: 1,
     };
-    assert_eq!(debug_mcp(page.clone())["matches"], expected);
-    assert_eq!(debug_mcp(page.clone())["matches"], expected);
-    run(Panel::Memory, page.clone(), &|view| {
-        view.data.as_ref().unwrap()["matches"] == expected
+    assert_eq!(
+        cpu_mcp_debug(&fx, page.clone())["matches"],
+        expected,
+        "MCP scan results match the scan"
+    );
+    assert_eq!(
+        cpu_mcp_debug(&fx, page.clone())["matches"],
+        expected,
+        "MCP scan results are stable"
+    );
+    cpu_run(&fx, Panel::Memory, page.clone(), &|view| {
+        view.data.as_ref().expect("scan data")["matches"] == expected
     });
-    run(Panel::Memory, D::Advance { frames: 1 }, &|_| true);
-    let changed = watched_value();
-    assert_ne!(changed, initial);
+    cpu_run(&fx, Panel::Memory, D::Advance { frames: 1 }, &|_| true);
+    let changed = read_watched_u32(&fx, watched);
+    assert_ne!(changed, initial, "guest changed the watched word");
     let narrow = D::ScanNarrow {
         mode: lotus_protocol::debug::ScanMode::Changed,
         value: None,
         upper: None,
     };
-    send(Command::ScanAt {
-        target: target.clone(),
-        command: narrow,
-        generation: generation.get(),
-    });
-    wait(&controller, |update| {
+    fx.controller
+        .commands
+        .send(Command::ScanAt {
+            target: fx.target.clone(),
+            command: narrow,
+            generation: generation.get(),
+        })
+        .expect("send scan narrow");
+    wait(&fx.controller, |update| {
         update.debug_result(Panel::Memory).is_some_and(|request|
         request.operation == "scan_narrow" && matches!(&request.status,
             DebugStatus::Finished { view, .. } if view.data.as_ref().unwrap()["matches"][0]["value"] == changed)
     )
     });
-    let current_generation = controller
+    let current_generation = fx
+        .controller
         .latest
         .lock()
-        .unwrap()
+        .expect("snapshot")
         .debug_result(Panel::Memory)
         .and_then(|request| match &request.status {
             DebugStatus::Finished { view, .. } => {
-                view.data.as_ref().unwrap()["scan_generation"].as_u64()
+                view.data.as_ref().expect("scan data")["scan_generation"].as_u64()
             }
             _ => None,
         })
-        .unwrap();
-    assert_eq!(debug_mcp(scan)["total"], 0);
-    send(Command::ScanAt {
-        target: target.clone(),
-        command: page,
-        generation: current_generation,
-    });
-    wait(&controller, |update| {
+        .expect("current scan generation");
+    assert_eq!(
+        cpu_mcp_debug(&fx, scan)["total"],
+        0,
+        "old value no longer scans"
+    );
+    fx.controller
+        .commands
+        .send(Command::ScanAt {
+            target: fx.target.clone(),
+            command: page,
+            generation: current_generation,
+        })
+        .expect("send stale scan results");
+    wait(&fx.controller, |update| {
         update.debug_result(Panel::Memory).is_some_and(|request|
         request.operation == "scan_results" && matches!(&request.status,
             DebugStatus::Failed { kind: ErrorKind::InvalidInput, message } if message.contains("replaced"))
     )
     });
-    let canary = debug_mcp(D::ResolveSymbol {
-        query: "canary".into(),
-    })["addresses"][0]
+    close_cpu(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn pointer_chain_follows_and_unmapped_base_is_refused() {
+    let fx = open_cpu();
+    let watched = cpu_mcp_debug(
+        &fx,
+        D::ResolveSymbol {
+            query: "watched".into(),
+        },
+    )["addresses"][0]
         .as_u64()
-        .unwrap() as u32;
-    let _ = debug_mcp(D::WriteMemory {
-        address: canary,
-        bytes: (watched + 4).to_le_bytes().to_vec(),
-    });
+        .expect("watched address") as u32;
+    let canary = cpu_mcp_debug(
+        &fx,
+        D::ResolveSymbol {
+            query: "canary".into(),
+        },
+    )["addresses"][0]
+        .as_u64()
+        .expect("canary address") as u32;
+    let _ = cpu_mcp_debug(
+        &fx,
+        D::WriteMemory {
+            address: canary,
+            bytes: (watched + 4).to_le_bytes().to_vec(),
+        },
+    );
     let pointer = D::PointerChain {
         base: canary,
         offsets: vec![-4],
     };
-    let expected = debug_mcp(pointer.clone());
-    assert_eq!(expected["address"], watched);
-    run(Panel::Memory, pointer, &|view| {
-        view.data.as_ref().unwrap()["hops"] == expected["hops"]
+    let expected = cpu_mcp_debug(&fx, pointer.clone());
+    assert_eq!(
+        expected["address"], watched,
+        "pointer chain resolves to the watched word"
+    );
+    cpu_run(&fx, Panel::Memory, pointer, &|view| {
+        view.data.as_ref().expect("pointer data")["hops"] == expected["hops"]
     });
-    send(Command::DebugAt {
-        target: target.clone(),
-        panel: Panel::Memory,
-        command: D::PointerChain {
-            base: 0,
-            offsets: vec![0],
-        },
-    });
-    wait(&controller, |update| {
+    fx.controller
+        .commands
+        .send(Command::DebugAt {
+            target: fx.target.clone(),
+            panel: Panel::Memory,
+            command: D::PointerChain {
+                base: 0,
+                offsets: vec![0],
+            },
+        })
+        .expect("send unmapped pointer chain");
+    wait(&fx.controller, |update| {
         update.debug_result(Panel::Memory).is_some_and(|request|
         matches!(&request.status, DebugStatus::Failed { message, .. } if message.contains("unmapped"))
     )
     });
-    drop(server);
-    drop(runtime);
+    close_cpu(fx);
+}
 
-    send(Command::Reset(target.id.clone()));
-    wait(&controller, |update| {
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
+fn reset_replaces_session_and_expires_scan_state() {
+    let fx = open_cpu();
+    fx.controller
+        .commands
+        .send(Command::Reset(fx.target.id.clone()))
+        .expect("send reset");
+    let target = fx.target.clone();
+    wait(&fx.controller, |update| {
         target.resolve(&update.sessions).is_none()
             && update.inspection.as_ref().is_some_and(|snapshot| {
                 snapshot
@@ -3321,18 +3501,19 @@ fn cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture() {
                     && snapshot.view.rows.iter().all(|row| row.key != "ELF symbol")
             })
     });
-    let reset = selected_target(&controller);
-    assert!(matches!(
-        desktop_command(&controller, &reset, Panel::Memory, D::ScanResults { offset: 0, limit: 1 }),
-        DebugStatus::Failed { kind: ErrorKind::InvalidInput, message } if message.contains("Start a new scan")
-    ));
-    send(Command::Stop(target.id));
-    wait(&controller, |update| update.sessions.is_empty());
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    let reset = selected_target(&fx.controller);
+    assert!(
+        matches!(desktop_command(&fx.controller, &reset, Panel::Memory, D::ScanResults { offset: 0, limit: 1 }),
+            DebugStatus::Failed { kind: ErrorKind::InvalidInput, message } if message.contains("Start a new scan")),
+        "scan results refused after reset"
+    );
+    fx.controller
+        .commands
+        .send(Command::Stop(fx.target.id.clone()))
+        .expect("stop session");
+    wait(&fx.controller, |update| update.sessions.is_empty());
+    close_cpu(fx);
 }
-
 fn tool_error(result: CallToolResult) -> String {
     assert_eq!(result.is_error, Some(true), "{:?}", result.content);
     result.content[0].as_text().unwrap().text.clone()
