@@ -600,11 +600,16 @@ fn citrace_recording_exports_and_replays() {
     drop(mcp);
     close_timeline(fx);
 }
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
-fn snapshots_and_movies_use_the_owned_fixture() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
+/// Snapshots/movies fixture (G3): controller with the States panel
+/// selected and the inspector open.
+struct SnapshotsFixture {
+    root: PathBuf,
+    controller: DesktopController,
+}
+
+fn open_snapshots() -> SnapshotsFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
     let root = std::env::temp_dir().join(format!("lotus-history-{}", SessionUuid::generate()));
     let mut config = HostConfig::new(worker, &root);
     config.allow_control = true;
@@ -619,71 +624,133 @@ fn snapshots_and_movies_use_the_owned_fixture() {
         "deterministic_async_operations".into(),
         lotus_protocol::debug::SettingValue::Boolean(true),
     );
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let send = |command| controller.commands.send(command).unwrap();
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
     controller.select_inspection(InspectionSelection::first_page(Panel::States));
     controller.inspector.store(true, Ordering::Release);
-    let create = |name: &str| {
-        send(Command::Create {
+    SnapshotsFixture { root, controller }
+}
+
+fn close_snapshots(fx: SnapshotsFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove snapshots root");
+}
+
+fn send(fx: &SnapshotsFixture, command: Command) {
+    fx.controller.commands.send(command).expect("command");
+}
+
+fn create_primary_card(fx: &SnapshotsFixture, name: &str) -> SessionTarget {
+    send(
+        fx,
+        Command::Create {
             kind: SessionKind::Primary { card: name.into() },
             asset: None,
-        });
-        wait(&controller, |update| {
-            update.sessions.iter().any(|s| {
-                s.info.id == update.selected
-                    && matches!(&s.info.kind, SessionKind::Primary { card } if card == name)
-            })
-        });
-        selected_target(&controller)
-    };
-    let load = |previous: &SessionTarget| {
-        send(Command::Load {
+        },
+    );
+    wait(&fx.controller, |update| {
+        update.sessions.iter().any(|s| {
+            s.info.id == update.selected
+                && matches!(&s.info.kind, SessionKind::Primary { card } if card == name)
+        })
+    });
+    selected_target(&fx.controller)
+}
+
+fn load_and_pause(fx: &SnapshotsFixture, previous: &SessionTarget) -> SessionTarget {
+    send(
+        fx,
+        Command::Load {
             target: previous.clone(),
             asset: "fixture".into(),
-        });
-        wait(&controller, |update| {
-            update.sessions.iter().any(|session| {
-                session.info.id == previous.id && session.telemetry.epoch > previous.epoch
-            })
-        });
-        send(Command::Pause(previous.id.clone()));
-        wait(&controller, |update| {
-            update.sessions.iter().any(|session| {
-                session.info.id == previous.id
-                    && session.telemetry.state == lotus_session::SessionState::Paused
-                    && !session.telemetry.playing
-            })
-        });
-        selected_target(&controller)
-    };
-    let owner = create("history");
-    let command = |target: &SessionTarget, command| {
-        desktop_command(&controller, target, Panel::States, command)
-    };
-    let prepared = completed(command(
-        &owner,
-        D::MovieRecord {
-            name: "owned".into(),
         },
-    ));
-    assert_eq!(prepared.data.as_ref().unwrap()["prepared"], "record");
-    let owner = load(&owner);
-    completed(command(&owner, D::Advance { frames: 3 }));
-    let movie = completed(command(&owner, D::MovieStop));
-    assert_eq!(
-        movie.data.as_ref().unwrap()["artifacts"][0]["screen"],
-        "ctm"
     );
-    let rewind = D::RewindConfigure {
+    wait(&fx.controller, |update| {
+        update.sessions.iter().any(|session| {
+            session.info.id == previous.id && session.telemetry.epoch > previous.epoch
+        })
+    });
+    send(fx, Command::Pause(previous.id.clone()));
+    wait(&fx.controller, |update| {
+        update.sessions.iter().any(|session| {
+            session.info.id == previous.id
+                && session.telemetry.state == lotus_session::SessionState::Paused
+                && !session.telemetry.playing
+        })
+    });
+    selected_target(&fx.controller)
+}
+
+fn states_command(fx: &SnapshotsFixture, target: &SessionTarget, command: D) -> DebugStatus {
+    desktop_command(&fx.controller, target, Panel::States, command)
+}
+
+fn rewind_configure() -> D {
+    D::RewindConfigure {
         enabled: true,
         capacity: 4,
         budget_mib: 32,
         interval_frames: Some(2),
         compression_level: Some(-2),
         compression_queue: Some(1),
-    };
-    let accepted = completed(command(&owner, rewind.clone()));
-    let values = accepted.data.as_ref().unwrap();
+    }
+}
+
+/// Record the owned movie on a fresh history primary and stop it;
+/// returns the loaded (paused) owner target.
+fn record_owned_movie(fx: &SnapshotsFixture) -> SessionTarget {
+    let owner = create_primary_card(fx, "history");
+    completed(states_command(
+        fx,
+        &owner,
+        D::MovieRecord {
+            name: "owned".into(),
+        },
+    ));
+    let owner = load_and_pause(fx, &owner);
+    completed(states_command(fx, &owner, D::Advance { frames: 3 }));
+    completed(states_command(fx, &owner, D::MovieStop));
+    owner
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn movie_record_prepares_and_stops_with_screen_artifact() {
+    let fx = open_snapshots();
+    let owner = create_primary_card(&fx, "history");
+    let prepared = completed(states_command(
+        &fx,
+        &owner,
+        D::MovieRecord {
+            name: "owned".into(),
+        },
+    ));
+    assert_eq!(
+        prepared.data.as_ref().expect("movie record reply")["prepared"],
+        "record",
+        "movie record prepared"
+    );
+    let owner = load_and_pause(&fx, &owner);
+    completed(states_command(&fx, &owner, D::Advance { frames: 3 }));
+    let movie = completed(states_command(&fx, &owner, D::MovieStop));
+    assert_eq!(
+        movie.data.as_ref().expect("movie stop reply")["artifacts"][0]["screen"],
+        "ctm",
+        "movie artifact is the ctm screen"
+    );
+    close_snapshots(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn rewind_configure_applies_values_and_saves_checkpoint() {
+    let fx = open_snapshots();
+    let owner = create_primary_card(&fx, "history");
+    let accepted = completed(states_command(&fx, &owner, rewind_configure()));
+    let values = accepted.data.as_ref().expect("rewind configure reply");
     for (key, expected) in [
         ("capacity", 4),
         ("budget_bytes", 32 << 20),
@@ -694,13 +761,14 @@ fn snapshots_and_movies_use_the_owned_fixture() {
         assert_eq!(values[key], expected, "{key}");
     }
     let checkpoint = "desktop-history".to_owned();
-    completed(command(
+    completed(states_command(
+        &fx,
         &owner,
         D::SaveState {
             name: checkpoint.clone(),
         },
     ));
-    wait(&controller, |update| {
+    wait(&fx.controller, |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
             snapshot.target.as_ref() == Some(&owner)
                 && snapshot.view.data.as_ref().is_some_and(|data| {
@@ -711,15 +779,45 @@ fn snapshots_and_movies_use_the_owned_fixture() {
                 })
         })
     });
-    let sibling = load(&create("sibling"));
-    assert!(matches!(
-        command(&sibling, rewind),
-        DebugStatus::Failed {
-            kind: ErrorKind::ResourceBusy,
-            ..
-        }
+    close_snapshots(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn second_rewind_configure_is_busy_while_owner_holds_budget() {
+    let fx = open_snapshots();
+    let owner = create_primary_card(&fx, "history");
+    completed(states_command(&fx, &owner, rewind_configure()));
+    let sibling = load_and_pause(&fx, &create_primary_card(&fx, "sibling"));
+    assert!(
+        matches!(
+            states_command(&fx, &sibling, rewind_configure()),
+            DebugStatus::Failed {
+                kind: ErrorKind::ResourceBusy,
+                ..
+            }
+        ),
+        "second rewind configure is refused as busy"
+    );
+    close_snapshots(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn load_state_expires_old_session_and_stop_removes_it() {
+    let fx = open_snapshots();
+    let owner = create_primary_card(&fx, "history");
+    completed(states_command(&fx, &owner, rewind_configure()));
+    let checkpoint = "desktop-history".to_owned();
+    completed(states_command(
+        &fx,
+        &owner,
+        D::SaveState {
+            name: checkpoint.clone(),
+        },
     ));
-    let result = command(
+    let result = states_command(
+        &fx,
         &owner,
         D::LoadState {
             name: checkpoint.clone(),
@@ -727,37 +825,73 @@ fn snapshots_and_movies_use_the_owned_fixture() {
     );
     assert!(
         matches!(result, DebugStatus::Expired | DebugStatus::Finished { .. }),
-        "{result:?}"
+        "load state replaces the session: {result:?}"
     );
-    wait(&controller, |update| {
+    wait(&fx.controller, |update| {
         owner.resolve(&update.sessions).is_none()
     });
-    send(Command::Stop(owner.id.clone()));
-    wait(&controller, |update| {
+    send(&fx, Command::Stop(owner.id.clone()));
+    wait(&fx.controller, |update| {
         update.sessions.iter().all(|s| s.info.id != owner.id)
     });
-    let replay = create("history");
-    let plan = completed(command(
+    close_snapshots(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn movie_play_prepares_and_reports_playback_mode() {
+    let fx = open_snapshots();
+    let owner = record_owned_movie(&fx);
+    send(&fx, Command::Stop(owner.id.clone()));
+    wait(&fx.controller, |update| {
+        update.sessions.iter().all(|s| s.info.id != owner.id)
+    });
+    let replay = create_primary_card(&fx, "history");
+    let plan = completed(states_command(
+        &fx,
         &replay,
         D::MoviePlay {
             name: "owned".into(),
             read_only: true,
         },
     ));
-    assert_eq!(plan.data.as_ref().unwrap()["prepared"], "play");
-    let replay = load(&replay);
-    let playback = completed(command(&replay, D::MovieStatus));
-    assert!(matches!(
-        playback.data.as_ref().unwrap()["mode"].as_u64(),
-        Some(2 | 3)
-    ));
-    completed(command(&replay, D::MovieStop));
-    send(Command::Stop(replay.id.clone()));
-    wait(&controller, |update| {
+    assert_eq!(
+        plan.data.as_ref().expect("movie play reply")["prepared"],
+        "play",
+        "movie play prepared"
+    );
+    let replay = load_and_pause(&fx, &replay);
+    let playback = completed(states_command(&fx, &replay, D::MovieStatus));
+    assert!(
+        matches!(
+            playback.data.as_ref().expect("movie status reply")["mode"].as_u64(),
+            Some(2 | 3)
+        ),
+        "playback mode is 2 or 3"
+    );
+    completed(states_command(&fx, &replay, D::MovieStop));
+    send(&fx, Command::Stop(replay.id.clone()));
+    wait(&fx.controller, |update| {
         update.sessions.iter().all(|s| s.info.id != replay.id)
     });
-    let mismatch = create("history");
-    let incompatible = command(
+    close_snapshots(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
+fn checkpoint_from_other_settings_is_refused_on_mismatch() {
+    let fx = open_snapshots();
+    let mismatch = create_primary_card(&fx, "history");
+    let checkpoint = "desktop-history".to_owned();
+    completed(states_command(
+        &fx,
+        &mismatch,
+        D::SaveState {
+            name: checkpoint.clone(),
+        },
+    ));
+    let incompatible = states_command(
+        &fx,
         &mismatch,
         D::SettingsSet {
             name: "deterministic_async_operations".into(),
@@ -765,16 +899,14 @@ fn snapshots_and_movies_use_the_owned_fixture() {
         },
     );
     completed(incompatible);
-    let mismatch = load(&mismatch);
+    let mismatch = load_and_pause(&fx, &mismatch);
     assert!(
-        matches!(command(&mismatch, D::LoadState { name: checkpoint }),
-        DebugStatus::Failed { message, .. } if message.contains("checkpoint pin or settings mismatch"))
+        matches!(states_command(&fx, &mismatch, D::LoadState { name: checkpoint }),
+            DebugStatus::Failed { message, .. } if message.contains("checkpoint pin or settings mismatch")),
+        "checkpoint load refused on settings mismatch"
     );
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    close_snapshots(fx);
 }
-
 #[tokio::test]
 #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
 async fn prepared_movie_survives_renderer_fallback() {
