@@ -1123,4 +1123,75 @@ mod tests {
             r#"{"op":"tile","first":"a","second":"b","axis":null,"ratio":null,"screens":null}"#
         );
     }
+
+    #[test]
+    fn screens_of_only_answers_for_the_shown_session() {
+        let single = Layout::Single {
+            session: "a".into(),
+            screens: ScreenLayout::Stacked,
+        };
+        assert_eq!(
+            single.screens_of("a"),
+            Some(ScreenLayout::Stacked),
+            "the shown single session reports its arrangement"
+        );
+        assert_eq!(
+            single.screens_of("b"),
+            None,
+            "a session that is not shown has no arrangement"
+        );
+        let split = Layout::Split {
+            first: "a".into(),
+            second: "b".into(),
+            axis: Axis::Auto,
+            ratio: 0.5,
+            screens: [ScreenLayout::Stacked, ScreenLayout::SideBySide],
+        };
+        assert_eq!(split.screens_of("a"), Some(ScreenLayout::Stacked));
+        assert_eq!(split.screens_of("b"), Some(ScreenLayout::SideBySide));
+        assert_eq!(
+            split.screens_of("c"),
+            None,
+            "a session outside the split has no arrangement"
+        );
+        assert_eq!(
+            Layout::Empty.screens_of("a"),
+            None,
+            "an empty layout shows nothing"
+        );
+    }
+
+    #[test]
+    fn defaults_round_trip_what_was_set() {
+        let mut w = Workspace::default();
+        assert_eq!(w.defaults(), SplitDefaults::default());
+        w.set_defaults(SplitDefaults {
+            axis: Axis::Vertical,
+            ratio: 0.4,
+        });
+        assert_eq!(
+            w.defaults(),
+            SplitDefaults {
+                axis: Axis::Vertical,
+                ratio: 0.4
+            },
+            "defaults() returns the configured values, not the built-in ones"
+        );
+    }
+
+    #[test]
+    fn tile_without_ratio_keeps_the_current_ratio_not_the_default() {
+        let mut w = Workspace::default();
+        w.apply(&tile("a", "b"), None, live).unwrap();
+        w.apply(&Operation::SetRatio { ratio: 0.3 }, None, live)
+            .unwrap();
+        let s = w.apply(&tile("c", "a"), None, live).unwrap();
+        let Layout::Split { ratio, .. } = s.layout else {
+            panic!("expected a split layout")
+        };
+        assert!(
+            (ratio - 0.3).abs() < 1e-6,
+            "an omitted ratio keeps the shown ratio, got {ratio}"
+        );
+    }
 }

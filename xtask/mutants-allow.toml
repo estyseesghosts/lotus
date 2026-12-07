@@ -24,3 +24,16 @@
     # remaining split_plan mutants are killed by tests.
     "split_plan",
 ]
+"crates/session/src/workspace.rs" = [
+    # Only the line-634 mutant (`!=` -> `==` on the Auto check in the
+    # SetAxis arm) is equivalent: the model's orientation never reaches
+    # the Snapshot (the public axis is the requested state, stored
+    # separately), and the next Tile re-derives the model axis from the
+    # requested one. The other apply mutants are killed by tests.
+    "Workspace::apply",
+    # Only the line-707 no-change guard mutant (`==` -> `!=` on the
+    # focused viewport) is equivalent: removing a shown session always
+    # changes the layout (a split collapses, a single empties), so the
+    # guard's focus comparison never decides the outcome there.
+    "Workspace::remove",
+]
