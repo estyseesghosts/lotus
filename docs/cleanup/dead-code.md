@@ -28,16 +28,16 @@ Owner task: C4 items 1-2.
 
 ## crates/desktop/src/gauges.rs
 
-Owner task: C3.
+Owner task: C3. Deleted with helpers and spark_ceiling asserts; Gauge/gauges/format_* kept.
 
-- [ ] `165 function `gauge_cards` is never used`
-- [ ] `198 function `gauge_pills` is never used`
-- [ ] `256 function `card` is never used`
-- [ ] `278 function `figure` is never used`
-- [ ] `287 function `detail` is never used`
-- [ ] `297 function `sparkline` is never used`
-- [ ] `335 constant `SPARK_BARS` is never used`
-- [ ] `339 function `spark_ceiling` is never used`
+- [x] `165 function `gauge_cards` is never used`
+- [x] `198 function `gauge_pills` is never used`
+- [x] `256 function `card` is never used`
+- [x] `278 function `figure` is never used`
+- [x] `287 function `detail` is never used`
+- [x] `297 function `sparkline` is never used`
+- [x] `335 constant `SPARK_BARS` is never used`
+- [x] `339 function `spark_ceiling` is never used`
 
 ## crates/desktop/src/layout.rs
 
