@@ -12,8 +12,11 @@ use crate::controlled_worker::ControlledWorker;
 use crate::{SessionState, WorkerSpec};
 
 mod frame;
+mod path;
 mod preview;
 mod profile;
+
+use path::native_path;
 
 pub use frame::{Frame, FrameLease, InputState, ScreenRegion};
 
@@ -731,24 +734,6 @@ impl Drop for NativeSession {
             let _ = self.mark_closed("crashed");
         }
     }
-}
-
-/// A stale sequence, reset epoch, malformed header or path cannot expose pixels.
-fn native_path(path: &Path) -> io::Result<PathBuf> {
-    let absolute = path.canonicalize()?;
-    #[cfg(windows)]
-    {
-        let text = absolute
-            .to_str()
-            .ok_or_else(|| io::Error::other("native path must be UTF-8"))?;
-        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-            return Ok(PathBuf::from(format!(r"\\{unc}")));
-        }
-        if let Some(disk) = text.strip_prefix(r"\\?\") {
-            return Ok(PathBuf::from(disk));
-        }
-    }
-    Ok(absolute)
 }
 
 #[cfg(test)]
