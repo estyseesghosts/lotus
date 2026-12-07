@@ -279,7 +279,6 @@
 "S03 crates/desktop/tests/native_inspector.rs source_identity_binds_only_the_loaded_build" = 221
 "S03 crates/desktop/tests/native_inspector.rs timeline_preserves_event_loss_and_citrace_provenance" = 155
 "S03 crates/desktop/tests/native_inspector.rs variables_follow_dwarf_locations" = 361
-"S03 crates/desktop/tests/responsive_controller.rs tile_inspector_targets_its_own_session_and_never_changes_selection" = 135
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
 "S03 crates/mcp/src/server.rs record_test_operation" = 85
@@ -638,7 +637,7 @@
 "clippy::let_underscore_must_use crates/desktop/tests/input_routing.rs" = 5
 "clippy::let_underscore_must_use crates/desktop/tests/native_inspector.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/record_test.rs" = 1
-"clippy::let_underscore_must_use crates/desktop/tests/responsive_controller.rs" = 5
+"clippy::let_underscore_must_use crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::let_underscore_must_use crates/gdb/src/lib.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/lib.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/synthetic.rs" = 8
@@ -697,7 +696,7 @@
 "clippy::let_underscore_untyped crates/desktop/tests/input_routing.rs" = 5
 "clippy::let_underscore_untyped crates/desktop/tests/native_inspector.rs" = 7
 "clippy::let_underscore_untyped crates/desktop/tests/record_test.rs" = 1
-"clippy::let_underscore_untyped crates/desktop/tests/responsive_controller.rs" = 5
+"clippy::let_underscore_untyped crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::let_underscore_untyped crates/gdb/src/lib.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/lib.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/synthetic.rs" = 8
@@ -808,7 +807,7 @@
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
 "clippy::too_many_lines crates/desktop/tests/native_controller.rs" = 1
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 15
-"clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 5
+"clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::too_many_lines crates/gdb/src/lib.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
 "clippy::too_many_lines crates/mcp/src/server.rs" = 3
@@ -927,7 +926,7 @@
 "let_underscore_drop crates/desktop/tests/input_routing.rs" = 5
 "let_underscore_drop crates/desktop/tests/native_inspector.rs" = 7
 "let_underscore_drop crates/desktop/tests/record_test.rs" = 1
-"let_underscore_drop crates/desktop/tests/responsive_controller.rs" = 5
+"let_underscore_drop crates/desktop/tests/responsive_controller.rs" = 4
 "let_underscore_drop crates/gdb/src/lib.rs" = 2
 "let_underscore_drop crates/input/src/lib.rs" = 2
 "let_underscore_drop crates/input/src/synthetic.rs" = 8

@@ -841,55 +841,29 @@ fn tiled_sessions_preview_independently_while_one_stalls() {
 
 /// lotus#71: a tile's inspector targets that tile's session without selecting it, follows
 /// it through a swap, and returns to the selection once the tile leaves the split.
-#[test]
-fn tile_inspector_targets_its_own_session_and_never_changes_selection() {
-    use lotus_session::workspace::{Layout, Operation};
-    let base = std::env::temp_dir().join(format!("lotus-tinsp-{}", SessionUuid::generate()));
-    std::fs::create_dir_all(&base).expect("base");
-    let content = base.join("demo.3dsx");
-    std::fs::write(&content, b"3DSX").expect("content");
-    let mut config = HostConfig::new(mock_worker(), base.join("store"));
-    config.allow_control = true;
-    config.assets = BTreeMap::from([("demo".into(), content)]);
-    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
-    for _ in 0..2 {
-        controller
-            .commands
-            .send(Command::Create {
-                kind: SessionKind::Secondary { parent: None },
-                asset: Some("demo".into()),
-            })
-            .expect("create");
-    }
-    wait(&controller, "two playing sessions", |update| {
-        update.sessions.len() == 2 && update.sessions.iter().all(|s| s.telemetry.playing)
-    });
-    let ids: Vec<String> = {
-        let update = controller.latest.lock().expect("snapshot");
-        update.sessions.iter().map(|s| s.info.id.clone()).collect()
-    };
-    let (a, b) = (ids[0].clone(), ids[1].clone());
-    let send = |command| controller.commands.send(command).expect("command");
-    send(Command::Select(a.clone()));
-    // Outside a split a tile request is ignored: the inspector follows the selection.
-    send(Command::Inspect(Some(b.clone())));
-    wait(&controller, "inspector on the selection", |update| {
-        update.inspected == a && update.inspect_tile.is_none()
-    });
-    send(Command::Workspace(Operation::Tile {
-        first: a.clone(),
-        second: b.clone(),
-        axis: None,
-        ratio: None,
-        screens: None,
-    }));
-    wait(&controller, "a split of A and B", |update| {
+/// Split A|B with the tile inspector showing B (selection still A).
+fn tile_inspect_b(fx: &ResponsiveFixture) {
+    use lotus_session::workspace::Operation;
+    use std::sync::atomic::Ordering;
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(fx, Command::Select(a.clone()));
+    send_command(
+        fx,
+        Command::Workspace(Operation::Tile {
+            first: a.clone(),
+            second: b.clone(),
+            axis: None,
+            ratio: None,
+            screens: None,
+        }),
+    );
+    wait(&fx.controller, "a split of A and B", |update| {
         update.workspace.layout.visible() == [a.as_str(), b.as_str()]
     });
-    controller.inspector.store(true, Ordering::Release);
-    send(Command::Inspect(Some(b.clone())));
+    fx.controller.inspector.store(true, Ordering::Release);
+    send_command(fx, Command::Inspect(Some(b.clone())));
     wait(
-        &controller,
+        &fx.controller,
         "B's inspection while A stays selected",
         |update| {
             update.inspected == b
@@ -901,59 +875,142 @@ fn tile_inspector_targets_its_own_session_and_never_changes_selection() {
                 })
         },
     );
-    assert_eq!(controller.latest.lock().expect("snapshot").selected, a);
-    let before_swap = controller
-        .latest
-        .lock()
-        .expect("snapshot")
-        .workspace
-        .revision;
-    send(Command::Workspace(Operation::Swap));
-    wait(&controller, "the swapped split", |update| {
+}
+
+#[test]
+fn tile_inspector_request_outside_split_is_ignored() {
+    let fx = open_responsive(2);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(&fx, Command::Select(a.clone()));
+    // Outside a split a tile request is ignored: the inspector follows the selection.
+    send_command(&fx, Command::Inspect(Some(b.clone())));
+    wait(&fx.controller, "inspector on the selection", |update| {
+        update.inspected == a && update.inspect_tile.is_none()
+    });
+    assert_eq!(
+        fx.controller.latest.lock().expect("snapshot").inspected,
+        a,
+        "inspector stayed on the selection outside a split"
+    );
+    close_responsive(fx);
+}
+
+#[test]
+fn tile_inspector_follows_b_while_a_stays_selected() {
+    let fx = open_responsive(2);
+    tile_inspect_b(&fx);
+    assert_eq!(
+        fx.controller.latest.lock().expect("snapshot").selected,
+        fx.ids[0],
+        "selection stayed on A while the tile inspector showed B"
+    );
+    close_responsive(fx);
+}
+
+#[test]
+fn inspector_follows_its_session_through_swap() {
+    use lotus_session::workspace::Operation;
+    let fx = open_responsive(2);
+    tile_inspect_b(&fx);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(&fx, Command::Workspace(Operation::Swap));
+    wait(&fx.controller, "the swapped split", |update| {
         update.workspace.layout.visible() == [b.as_str(), a.as_str()]
     });
     std::thread::sleep(Duration::from_millis(300));
-    {
-        let update = controller.latest.lock().expect("snapshot");
-        assert_eq!(
-            update.inspected, b,
-            "the inspector follows its session, not the tile slot"
-        );
-        assert_eq!(update.selected, a);
-    }
-    let current_revision = controller
+    let update = fx.controller.latest.lock().expect("snapshot");
+    assert_eq!(
+        update.inspected, b,
+        "the inspector follows its session, not the tile slot"
+    );
+    assert_eq!(update.selected, a, "selection unchanged by the swap");
+    drop(update);
+    close_responsive(fx);
+}
+
+#[test]
+fn stale_workspace_drop_is_refused_without_moving_anything() {
+    use lotus_session::workspace::Operation;
+    let fx = open_responsive(2);
+    tile_inspect_b(&fx);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    let before_swap = fx
+        .controller
         .latest
         .lock()
         .expect("snapshot")
         .workspace
         .revision;
-    send(Command::WorkspaceAt(
-        Operation::Untile {
-            keep: Some(b.clone()),
-        },
-        before_swap,
-    ));
-    wait(&controller, "stale desktop drop refused", |update| {
+    send_command(&fx, Command::Workspace(Operation::Swap));
+    wait(&fx.controller, "the swapped split", |update| {
+        update.workspace.layout.visible() == [b.as_str(), a.as_str()]
+    });
+    let current_revision = fx
+        .controller
+        .latest
+        .lock()
+        .expect("snapshot")
+        .workspace
+        .revision;
+    send_command(
+        &fx,
+        Command::WorkspaceAt(
+            Operation::Untile {
+                keep: Some(b.clone()),
+            },
+            before_swap,
+        ),
+    );
+    wait(&fx.controller, "stale desktop drop refused", |update| {
         update.error.contains("workspace changed")
     });
-    {
-        let update = controller.latest.lock().expect("snapshot");
-        assert_eq!(update.workspace.revision, current_revision);
-        assert_eq!(update.selected, a);
-        assert_eq!(update.inspect_tile.as_deref(), Some(b.as_str()));
-    }
-    send(Command::Select(b.clone()));
-    wait(&controller, "B selected in the split", |update| {
+    let update = fx.controller.latest.lock().expect("snapshot");
+    assert_eq!(
+        update.workspace.revision, current_revision,
+        "stale drop left the revision alone"
+    );
+    assert_eq!(update.selected, a, "selection unchanged by the stale drop");
+    assert_eq!(
+        update.inspect_tile.as_deref(),
+        Some(b.as_str()),
+        "tile inspector unchanged by the stale drop"
+    );
+    drop(update);
+    close_responsive(fx);
+}
+
+#[test]
+fn untile_closes_tile_inspector_and_restores_a_inspection() {
+    use lotus_session::workspace::{Layout, Operation};
+    let fx = open_responsive(2);
+    tile_inspect_b(&fx);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(&fx, Command::Workspace(Operation::Swap));
+    wait(&fx.controller, "the swapped split", |update| {
+        update.workspace.layout.visible() == [b.as_str(), a.as_str()]
+    });
+    let current_revision = fx
+        .controller
+        .latest
+        .lock()
+        .expect("snapshot")
+        .workspace
+        .revision;
+    send_command(&fx, Command::Select(b.clone()));
+    wait(&fx.controller, "B selected in the split", |update| {
         update.selected == b
     });
-    send(Command::WorkspaceAt(
-        Operation::Untile {
-            keep: Some(a.clone()),
-        },
-        current_revision,
-    ));
+    send_command(
+        &fx,
+        Command::WorkspaceAt(
+            Operation::Untile {
+                keep: Some(a.clone()),
+            },
+            current_revision,
+        ),
+    );
     wait(
-        &controller,
+        &fx.controller,
         "B's inspector closed with its tile",
         |update| {
             matches!(update.workspace.layout, Layout::Single { .. })
@@ -962,7 +1019,7 @@ fn tile_inspector_targets_its_own_session_and_never_changes_selection() {
                 && update.inspected == a
         },
     );
-    wait(&controller, "A's inspection after B left", |update| {
+    wait(&fx.controller, "A's inspection after B left", |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
             snapshot
                 .target
@@ -970,16 +1027,14 @@ fn tile_inspector_targets_its_own_session_and_never_changes_selection() {
                 .is_some_and(|target| target.id == a)
         })
     });
-    let update = controller.latest.lock().expect("snapshot");
+    let update = fx.controller.latest.lock().expect("snapshot");
     assert!(
         update.sessions.iter().all(|s| s.telemetry.playing),
         "a worker stopped"
     );
     drop(update);
-    drop(controller);
-    let _ = std::fs::remove_dir_all(&base);
+    close_responsive(fx);
 }
-
 /// An MCP `single` survives the desktop's selection sync until the user selects again (#112).
 #[test]
 fn an_mcp_single_view_is_not_reverted_by_the_selection() {
