@@ -58,11 +58,6 @@ impl DesktopPreferences {
         })
     }
 
-    /// A document that never touches the disk, for previews and tests.
-    pub(crate) fn memory(cx: &mut App) -> Entity<Self> {
-        Self::open(None, cx)
-    }
-
     #[must_use]
     pub(crate) fn values(&self) -> &Preferences {
         &self.store.values
@@ -213,12 +208,6 @@ pub(crate) fn ensure(cx: &mut App) -> Entity<DesktopPreferences> {
     get(cx).unwrap_or_else(|| install(None, cx))
 }
 
-/// Install the document at `path` as the application owner. Tests use it to
-/// replace the global with a reachable fixture.
-pub(crate) fn install_at(path: Option<PathBuf>, cx: &mut App) -> Entity<DesktopPreferences> {
-    install(path, cx)
-}
-
 impl DesktopPreferences {
     /// Record the theme the application actually applied (including a CLI
     /// override) without scheduling a write. A real theme edit later persists
@@ -226,18 +215,6 @@ impl DesktopPreferences {
     pub(crate) fn remember_active_theme(&mut self, id: silvestris::ThemeId) {
         self.store.ui.theme_family = id.family;
         self.store.ui.appearance = id.appearance;
-    }
-
-    /// Synchronise the persisted scale with the runtime after a menu, key or
-    /// settings edit. Compares first, so a no-op command does not write.
-    pub(crate) fn adopt_scale(
-        &mut self,
-        cx: &mut Context<Self>,
-        preferences: silvestris::core::scale_preferences::ScalePreferences,
-    ) -> bool {
-        self.mutate(cx, |store| {
-            store.ui.scale = preferences;
-        })
     }
 }
 

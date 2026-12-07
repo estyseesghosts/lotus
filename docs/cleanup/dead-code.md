@@ -20,11 +20,11 @@ Owner task: C4 item 7.
 
 ## crates/desktop/src/desktop_preferences.rs
 
-Owner task: C4 items 1-2.
+Owner task: C4 items 1-2. Deleted (memory was an additional C1 orphan).
 
-- [ ] `62 associated function `memory` is never used`
-- [ ] `224 function `install_at` is never used`
-- [ ] `239 method `adopt_scale` is never used`
+- [x] `62 associated function `memory` is never used`
+- [x] `224 function `install_at` is never used`
+- [x] `239 method `adopt_scale` is never used`
 
 ## crates/desktop/src/gauges.rs
 
