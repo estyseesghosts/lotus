@@ -2368,24 +2368,21 @@ struct AssetSnapshot {
 
 /// One scan in flight at a time. Requests bump a generation; a result older than the
 /// current generation is discarded instead of publishing a revoked handle.
+/// `hook` is a one-shot worker hook production never sets (see the test impl).
+#[derive(Default)]
 struct AssetIndex {
     snapshot: Mutex<AssetSnapshot>,
     dirty: AtomicU64,
     wake: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// One-shot worker hook; production never sets it (see test impl).
     hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl AssetIndex {
     fn new(snapshot: AssetSnapshot) -> Self {
-        Self {
-            snapshot: Mutex::new(snapshot),
-            dirty: AtomicU64::new(0),
-            wake: Mutex::new(None),
-            worker: Mutex::new(None),
-            hook: Mutex::new(None),
-        }
+        let index = Self::default();
+        *lock(&index.snapshot) = snapshot;
+        index
     }
 
     fn request(&self) {
@@ -2427,7 +2424,9 @@ impl AssetIndex {
                 {
                     let Some(host) = host.upgrade() else { break };
                     let generation = host.asset_index.dirty.load(Ordering::Acquire);
-                    lock(&host.asset_index.hook).take().map(|hook| hook());
+                    if let Some(hook) = lock(&host.asset_index.hook).take() {
+                        hook();
+                    }
                     let snapshot = scan_assets(&host.config, &host.catalog, &host.builds);
                     host.asset_index.publish_if_current(snapshot, generation);
                 }

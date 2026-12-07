@@ -488,12 +488,11 @@ impl LotusWindow {
         let artwork = pictorial
             .map(|image| image.sized_element(slot, PictorialState::normal()))
             .unwrap_or_else(|| art::status_image(&art::SCREENS, slot));
-        let artwork = div()
+        div()
             .flex_none()
             .debug_selector(|| "aqua-row-art".into())
             .child(artwork)
-            .into_any_element();
-        artwork
+            .into_any_element()
     }
 
     fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<Self>) -> AnyElement {
