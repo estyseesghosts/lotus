@@ -71,7 +71,7 @@ files = [
     "crates/desktop/src/workspace_bridge.rs",
     "crates/desktop/src/lotus_window/console_policy.rs",
     "crates/desktop/src/lotus_window/targeting.rs",
-    "crates/desktop/src/shared_host.rs",
+    "crates/desktop/src/shared_host/request_policy.rs",
     "crates/session/src/root_lock.rs",
     "crates/session/src/host_resolve.rs",
     "crates/session/src/asset_catalog.rs",

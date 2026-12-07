@@ -1,0 +1,12 @@
+# Equivalent mutants, by file and function name (see docs/cleanup/testing.md
+# for the reasoning behind each entry). G4.
+[equivalent]
+"crates/session/src/root_lock.rs" = [
+    # `<` -> `<=` on the SETTLE guard differs only at the exact equality
+    # instant (one extra 200us poll, then exits); the cfg(not(unix))
+    # try_lock_impl body does not compile on Linux (Windows is Phase K).
+    "try_lock_impl",
+    # HostLock::drop's explicit unlock() is redundant: closing the fd on
+    # drop releases the flock regardless.
+    "<impl Drop for HostLock>::drop",
+]
