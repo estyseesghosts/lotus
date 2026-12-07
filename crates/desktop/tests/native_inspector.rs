@@ -4823,13 +4823,39 @@ fn variables_follow_dwarf_locations() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-#[test]
+/// DevkitPro-build fixture (G3, Windows-only): controller with two
+/// secondary sessions A and B and the four build profiles registered.
 #[cfg(windows)]
-#[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
-fn devkitpro_builds_relaunch_in_the_window_host() {
+struct BuildFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    a: SessionTarget,
+    b: SessionTarget,
+}
+
+#[cfg(windows)]
+fn create_build_session(controller: &DesktopController, known: &[String]) -> SessionTarget {
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: None,
+        })
+        .expect("create session");
+    wait(controller, |update| {
+        !known.contains(&update.selected)
+            && update.sessions.iter().any(|s| s.info.id == update.selected)
+    });
+    selected_target(controller)
+}
+
+#[cfg(windows)]
+fn open_build_host() -> BuildFixture {
     use lotus_session::supervisor::{BuildProfile, BuildTool};
 
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
     let root = std::env::temp_dir().join(format!("lotus-build-{}", SessionUuid::generate()));
     let make = PathBuf::from("C:/devkitPro/msys2/usr/bin/make.exe");
     let mut config = HostConfig::new(worker, root.join("host"));
@@ -4842,16 +4868,18 @@ fn devkitpro_builds_relaunch_in_the_window_host() {
         ("slow", "a", "slow", 1),
     ] {
         let project = root.join(directory);
-        std::fs::create_dir_all(project.join("source")).unwrap();
-        std::fs::copy(fixture.join("Makefile"), project.join("Makefile")).unwrap();
-        std::fs::copy(fixture.join("source/main.c"), project.join("source/main.c")).unwrap();
-        std::fs::copy(fixture.join("source/step.h"), project.join("source/step.h")).unwrap();
+        std::fs::create_dir_all(project.join("source")).expect("project source dir");
+        std::fs::copy(fixture.join("Makefile"), project.join("Makefile")).expect("copy Makefile");
+        std::fs::copy(fixture.join("source/main.c"), project.join("source/main.c"))
+            .expect("copy main.c");
+        std::fs::copy(fixture.join("source/step.h"), project.join("source/step.h"))
+            .expect("copy step.h");
         if step != 1 {
             std::fs::write(
                 project.join("source/step.h"),
                 format!("#define STEP_VALUE {step}\n"),
             )
-            .unwrap();
+            .expect("write step.h");
         }
         config.build_profiles.insert(
             name.into(),
@@ -4877,188 +4905,301 @@ fn devkitpro_builds_relaunch_in_the_window_host() {
             },
         );
     }
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let create = |old: Option<&str>| {
-        controller
-            .commands
-            .send(Command::Create {
-                kind: SessionKind::Secondary { parent: None },
-                asset: None,
-            })
-            .unwrap();
-        wait(&controller, |update| {
-            Some(update.selected.as_str()) != old
-                && update.sessions.iter().any(|s| s.info.id == update.selected)
-        });
-        selected_target(&controller)
-    };
-    let a = create(None);
-    let b = create(Some(&a.id));
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    let a = create_build_session(&controller, &[]);
+    let known = vec![a.id.clone()];
+    let b = create_build_session(&controller, &known);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let mcp = controller.mcp_server();
-    let call = |session: &SessionTarget, command| {
-        tool_json(runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
-            session: session.id.clone(),
-            command,
-        }))))
-    };
-    let start = |session: &SessionTarget, profile: &str| {
-        call(
-            session,
-            D::Build {
-                profile: profile.into(),
-            },
-        )["job"]
-            .as_u64()
-            .unwrap()
-    };
-    let status = |job| {
-        call(
-            &a,
-            D::BuildStatus {
-                job: Some(job),
-                log_from: 0,
-            },
-        )
-    };
-    let done = |job, expected| {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let value = status(job);
-            if value["state"] != "running" {
-                assert_eq!(value["state"], expected, "{value:#}");
-                break value;
-            }
-            assert!(Instant::now() < deadline, "{value:#}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    };
-    let (first, second) = (start(&a, "a"), start(&b, "b"));
-    let first_build = done(first, "succeeded");
-    let second_build = done(second, "succeeded");
-    let desktop_status = completed(desktop_command(
-        &controller,
-        &a,
-        Panel::Builds,
+    BuildFixture {
+        root,
+        controller,
+        runtime,
+        mcp,
+        a,
+        b,
+    }
+}
+
+#[cfg(windows)]
+fn close_build_host(fx: BuildFixture) {
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root).expect("remove build root");
+}
+
+#[cfg(windows)]
+fn build_debug(fx: &BuildFixture, session: &SessionTarget, command: D) -> Value {
+    tool_json(
+        fx.runtime
+            .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
+                session: session.id.clone(),
+                command,
+            }))),
+    )
+}
+
+#[cfg(windows)]
+fn start_build(fx: &BuildFixture, session: &SessionTarget, profile: &str) -> u64 {
+    build_debug(
+        fx,
+        session,
+        D::Build {
+            profile: profile.into(),
+        },
+    )["job"]
+        .as_u64()
+        .expect("build job id")
+}
+
+#[cfg(windows)]
+fn build_status(fx: &BuildFixture, job: u64) -> Value {
+    build_debug(
+        fx,
+        &fx.a,
         D::BuildStatus {
-            job: Some(first),
+            job: Some(job),
             log_from: 0,
         },
-    ));
-    assert_eq!(desktop_status.data.as_deref(), Some(&first_build));
+    )
+}
 
-    let relaunch = |session: &SessionTarget, job| call(session, D::RelaunchBuild { job });
-    let first_launch = relaunch(&a, first);
-    let second_launch = relaunch(&b, second);
-    assert!(
-        first_launch["symbols"]["image"].is_object(),
-        "{first_launch:#}"
-    );
-    assert!(
-        second_launch["symbols"]["image"].is_object(),
-        "{second_launch:#}"
-    );
-    assert_eq!(first_launch["build"], first_build["build"]);
-    assert_ne!(
-        first_build["build"]["output"]["sha256"],
-        second_build["build"]["output"]["sha256"]
-    );
-    assert!(!first_build["build"]["producers"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+#[cfg(windows)]
+fn wait_build_done(fx: &BuildFixture, job: u64, expected: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let value = build_status(fx, job);
+        if value["state"] != "running" {
+            assert_eq!(value["state"], expected, "{value:#}");
+            break value;
+        }
+        assert!(Instant::now() < deadline, "{value:#}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
 
-    let image = |session: &SessionTarget| {
-        call(
-            session,
-            D::Symbolize {
-                addresses: vec![0x100000],
-            },
-        )
-    };
-    let address = {
-        let nm = std::process::Command::new("C:/devkitPro/devkitARM/bin/arm-none-eabi-nm.exe")
-            .arg(root.join("a/fixture.elf"))
-            .output()
-            .unwrap();
-        assert!(nm.status.success());
-        let symbols = String::from_utf8(nm.stdout).unwrap();
-        let (address, _) = symbols
-            .lines()
-            .find_map(|line| line.split_once(" T main"))
-            .unwrap();
-        u32::from_str_radix(address, 16).unwrap()
-    };
-    let location = call(
-        &a,
+#[cfg(windows)]
+fn build_both(fx: &BuildFixture) -> (u64, u64, Value, Value) {
+    let first = start_build(fx, &fx.a, "a");
+    let second = start_build(fx, &fx.b, "b");
+    let first_build = wait_build_done(fx, first, "succeeded");
+    let second_build = wait_build_done(fx, second, "succeeded");
+    (first, second, first_build, second_build)
+}
+
+#[cfg(windows)]
+fn relaunch_build(fx: &BuildFixture, session: &SessionTarget, job: u64) -> Value {
+    build_debug(fx, session, D::RelaunchBuild { job })
+}
+
+#[cfg(windows)]
+fn symbolize_image(fx: &BuildFixture, session: &SessionTarget) -> Value {
+    build_debug(
+        fx,
+        session,
+        D::Symbolize {
+            addresses: vec![0x100000],
+        },
+    )
+}
+
+#[cfg(windows)]
+fn main_address(root: &std::path::Path) -> u32 {
+    let nm = std::process::Command::new("C:/devkitPro/devkitARM/bin/arm-none-eabi-nm.exe")
+        .arg(root.join("a/fixture.elf"))
+        .output()
+        .expect("arm nm runs");
+    assert!(nm.status.success(), "arm nm succeeded");
+    let symbols = String::from_utf8(nm.stdout).expect("nm output");
+    let (address, _) = symbols
+        .lines()
+        .find_map(|line| line.split_once(" T main"))
+        .expect("main symbol");
+    u32::from_str_radix(address, 16).expect("main address parses")
+}
+
+#[cfg(windows)]
+fn set_main_breakpoint(fx: &BuildFixture) -> Value {
+    let address = main_address(&fx.root);
+    let location = build_debug(
+        fx,
+        &fx.a,
         D::Symbolize {
             addresses: vec![address],
         },
     );
     let file = location["locations"][0]["file"]
         .as_str()
-        .unwrap()
+        .expect("location file")
         .to_owned();
-    let bp = call(&a, D::SourceBreakpointSet { file, line: 8 });
+    build_debug(fx, &fx.a, D::SourceBreakpointSet { file, line: 8 })
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
+fn parallel_builds_succeed_and_desktop_status_matches_mcp() {
+    let fx = open_build_host();
+    let (first, _second, first_build, _second_build) = build_both(&fx);
+    let desktop_status = completed(desktop_command(
+        &fx.controller,
+        &fx.a,
+        Panel::Builds,
+        D::BuildStatus {
+            job: Some(first),
+            log_from: 0,
+        },
+    ));
+    assert_eq!(
+        desktop_status.data.as_deref(),
+        Some(&first_build),
+        "desktop build status matches MCP"
+    );
+    close_build_host(fx);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
+fn relaunch_binds_symbols_per_build_with_distinct_outputs() {
+    let fx = open_build_host();
+    let (first, second, first_build, second_build) = build_both(&fx);
+    let first_launch = relaunch_build(&fx, &fx.a, first);
+    let second_launch = relaunch_build(&fx, &fx.b, second);
+    assert!(
+        first_launch["symbols"]["image"].is_object(),
+        "first relaunch binds symbols: {first_launch:#}"
+    );
+    assert!(
+        second_launch["symbols"]["image"].is_object(),
+        "second relaunch binds symbols: {second_launch:#}"
+    );
+    assert_eq!(
+        first_launch["build"], first_build["build"],
+        "first launch build"
+    );
+    assert_ne!(
+        first_build["build"]["output"]["sha256"], second_build["build"]["output"]["sha256"],
+        "the two builds produced different outputs"
+    );
+    assert!(
+        !first_build["build"]["producers"]
+            .as_array()
+            .expect("producers array")
+            .is_empty(),
+        "first build recorded producers"
+    );
+    close_build_host(fx);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
+fn source_breakpoint_sets_in_launched_build() {
+    let fx = open_build_host();
+    let (first, _second, _fb, _sb) = build_both(&fx);
+    relaunch_build(&fx, &fx.a, first);
+    let bp = set_main_breakpoint(&fx);
     assert!(
         bp["sites"]
             .as_array()
             .is_some_and(|sites| !sites.is_empty()),
-        "{bp:#}"
+        "source breakpoint has sites: {bp:#}"
     );
-    let before = image(&a);
-    let broken = done(start(&a, "broken"), "failed");
-    assert!(broken["log"]["lines"]
-        .to_string()
-        .contains("intentional build failure"));
-    let slow = start(&a, "slow");
-    assert_eq!(
-        call(&a, D::BuildCancel { job: slow })["state"],
-        "cancelling"
-    );
-    done(slow, "cancelled");
-    assert_eq!(before["image"], image(&a)["image"]);
-    assert_eq!(before["epoch"], image(&a)["epoch"]);
+    close_build_host(fx);
+}
 
-    std::fs::write(root.join("a/source/step.h"), "#define STEP_VALUE 5\n").unwrap();
-    let rebuilt = start(&a, "a");
-    done(rebuilt, "succeeded");
-    let compare = call(
-        &a,
+#[test]
+#[cfg(windows)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
+fn broken_build_fails_and_slow_build_cancels_without_touching_image() {
+    let fx = open_build_host();
+    let (first, _second, _fb, _sb) = build_both(&fx);
+    relaunch_build(&fx, &fx.a, first);
+    let before = symbolize_image(&fx, &fx.a);
+    let broken = wait_build_done(&fx, start_build(&fx, &fx.a, "broken"), "failed");
+    assert!(
+        broken["log"]["lines"]
+            .to_string()
+            .contains("intentional build failure"),
+        "broken build log shows the intentional failure"
+    );
+    let slow = start_build(&fx, &fx.a, "slow");
+    assert_eq!(
+        build_debug(&fx, &fx.a, D::BuildCancel { job: slow })["state"],
+        "cancelling",
+        "slow build enters cancelling"
+    );
+    wait_build_done(&fx, slow, "cancelled");
+    assert_eq!(
+        before["image"],
+        symbolize_image(&fx, &fx.a)["image"],
+        "image unchanged by failed/cancelled builds"
+    );
+    assert_eq!(
+        before["epoch"],
+        symbolize_image(&fx, &fx.a)["epoch"],
+        "epoch unchanged by failed/cancelled builds"
+    );
+    close_build_host(fx);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
+fn rebuilt_build_relaunches_and_rebinds_source_breakpoint() {
+    let fx = open_build_host();
+    let (first, second, first_build, _second_build) = build_both(&fx);
+    let first_launch = relaunch_build(&fx, &fx.a, first);
+    let second_launch = relaunch_build(&fx, &fx.b, second);
+    let bp = set_main_breakpoint(&fx);
+    std::fs::write(fx.root.join("a/source/step.h"), "#define STEP_VALUE 5\n")
+        .expect("write new step.h");
+    let rebuilt = start_build(&fx, &fx.a, "a");
+    wait_build_done(&fx, rebuilt, "succeeded");
+    let compare = build_debug(
+        &fx,
+        &fx.a,
         D::CompareBuilds {
             a: first,
             b: rebuilt,
         },
     );
-    assert_eq!(compare["same_output"], false);
-    let replacement = relaunch(&a, rebuilt);
+    assert_eq!(compare["same_output"], false, "rebuilt output differs");
+    let replacement = relaunch_build(&fx, &fx.a, rebuilt);
     assert!(
         replacement["symbols"]["image"].is_object(),
-        "{replacement:#}"
+        "replacement binds symbols: {replacement:#}"
     );
-    assert_ne!(replacement["epoch"], first_launch["epoch"]);
+    assert_ne!(
+        replacement["epoch"], first_launch["epoch"],
+        "replacement runs at a new epoch"
+    );
     assert_eq!(
         replacement["source_breakpoints"]["rebound"],
-        format!("build:a:{rebuilt}:elf")
+        format!("build:a:{rebuilt}:elf"),
+        "breakpoints rebound to the rebuilt build"
     );
-    let restored = call(&a, D::SourceBreakpoints);
+    let restored = build_debug(&fx, &fx.a, D::SourceBreakpoints);
     let armed = &restored["source_breakpoints"][0];
-    assert_eq!(armed["id"], bp["id"]);
-    assert_eq!(armed["epoch"], replacement["epoch"]);
-    let sites = armed["sites"].as_array().unwrap();
-    call(&a, D::Continue);
+    assert_eq!(armed["id"], bp["id"], "restored breakpoint keeps its id");
+    assert_eq!(
+        armed["epoch"], replacement["epoch"],
+        "restored breakpoint is armed at the replacement epoch"
+    );
+    let sites = armed["sites"].as_array().expect("armed sites");
+    build_debug(&fx, &fx.a, D::Continue);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let state = call(&a, D::Status);
+        let state = build_debug(&fx, &fx.a, D::Status);
         if state["paused"] == true && state["stop"]["reason"] == "breakpoint" {
             assert!(
                 sites
                     .iter()
                     .any(|site| site["breakpoint"] == state["stop"]["breakpoint"]),
-                "{state:#}"
+                "stopped at an armed site: {state:#}"
             );
             break;
         }
@@ -5068,12 +5209,18 @@ fn devkitpro_builds_relaunch_in_the_window_host() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(image(&b)["epoch"], second_launch["epoch"]);
-    assert_eq!(status(first)["build"], first_build["build"]);
-    drop(controller);
-    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        symbolize_image(&fx, &fx.b)["epoch"],
+        second_launch["epoch"],
+        "B still runs its launched epoch"
+    );
+    assert_eq!(
+        build_status(&fx, first)["build"],
+        first_build["build"],
+        "first build record unchanged"
+    );
+    close_build_host(fx);
 }
-
 /// Keys that differ between two reads without a guest change: transport and GPU memory
 /// counters, artifact URIs and the newest event sequence.
 const READ_VOLATILE: &[&str] = &[".transport.", ".gpu_memory.", ".uri", ".events.latest"];
