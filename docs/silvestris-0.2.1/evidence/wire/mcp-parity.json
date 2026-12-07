@@ -1,0 +1,75 @@
+{
+  "error_shape": {
+    "content_identical": true,
+    "is_error_identical": true,
+    "post": {
+      "content": [
+        {
+          "text": "native host is not configured",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete",
+      "structuredContent": {
+        "category": "unavailable_host",
+        "message": "native host is not configured"
+      }
+    },
+    "pre": {
+      "content": [
+        {
+          "text": "native host is not configured",
+          "type": "text"
+        }
+      ],
+      "isError": true,
+      "resultType": "complete"
+    }
+  },
+  "resource_descriptor": {
+    "description": "image/bgra8 400x240, SHA-256 abababababababababababababababababababababababababababababababab",
+    "mimeType": "image/bgra8",
+    "name": "top",
+    "size": 384000,
+    "uri": "lotus://artifact/0f1e2d"
+  },
+  "resource_identical": true,
+  "success_content_identical": true,
+  "tools_list": {
+    "byte_identical": true,
+    "count": 28,
+    "names": [
+      "lotus_capture",
+      "lotus_capture_image",
+      "lotus_control",
+      "lotus_create_session",
+      "lotus_debug",
+      "lotus_focus_session",
+      "lotus_gdb",
+      "lotus_input",
+      "lotus_input_presets",
+      "lotus_investigation",
+      "lotus_investigation_restore_breakpoint",
+      "lotus_list_cards",
+      "lotus_list_sessions",
+      "lotus_load",
+      "lotus_pin_artifact",
+      "lotus_read_memory",
+      "lotus_record_test",
+      "lotus_registers",
+      "lotus_regression_history",
+      "lotus_release_artifacts",
+      "lotus_run_until",
+      "lotus_session_status",
+      "lotus_settings",
+      "lotus_settings_change",
+      "lotus_settings_schema",
+      "lotus_status",
+      "lotus_validate_scenario",
+      "lotus_workspace"
+    ],
+    "post_sha256": "7bbdb12c882f12d0a2a417a5cf19571f93a6b87a27db8888a58d09524fd748fb",
+    "pre_sha256": "7bbdb12c882f12d0a2a417a5cf19571f93a6b87a27db8888a58d09524fd748fb"
+  }
+}

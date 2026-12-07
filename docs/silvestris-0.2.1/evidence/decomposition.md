@@ -25,18 +25,20 @@ lines including inline tests and were taken after each split.
 
 ## Audited files
 
+Counts are physical lines including inline tests at `2dabbc3`.
+
 | File | At audit | Now | Remaining responsibility |
 |---|---:|---:|---|
-| `desktop/lotus_window.rs` | 6,722 | 4,983 (3,472 production + tests) | composition, subscriptions, tiled-workspace projection, drag interpretation, sidebar/shell composition |
-| `session/supervisor.rs` | 4,045 | 2,872 | registry, worker lifetimes, commands not owned by settings/debug leaves |
+| `desktop/lotus_window.rs` | 6,722 | 4,982 | composition, subscriptions, tiled-workspace projection, drag interpretation, sidebar/shell composition |
+| `session/supervisor.rs` | 4,045 | 2,973 | registry, worker lifetimes, commands not owned by settings/debug leaves |
 | `debugger/variables.rs` | 2,699 | 302 (`variables/mod.rs`) | public types, inspect entry, tests; leaves total 2,507 |
-| `desktop/desktop_controller.rs` | 2,224 | 977 | public handle, tick coordinator, model types; leaves total 1,571 |
+| `desktop/desktop_controller.rs` | 2,224 | 977 | public handle, tick coordinator, model types; leaves total 1,634 |
 | `desktop/settings_window/shared.rs` | 1,939 | 1,232 | preference host, pane composition, binding reveal |
-| `desktop/inspection.rs` | 1,610 | 180 (`inspection/mod.rs`) | snapshot type and currency check; leaves total 1,476 |
+| `desktop/inspection.rs` | 1,610 | 180 (`inspection/mod.rs`) | snapshot type and currency check; leaves total 1,475 |
 | `desktop/settings_window.rs` | 1,595 | 1,300 | window lifecycle, generation guard, scoped coordination |
-| `desktop/lotus_window/shared_commands.rs` | 1,376 | 1,667 across four files | descriptors, scope, dispatch, tests |
-| `session/native_session.rs` | 1,359 | 863 | process ownership and the native command surface; leaves total 533 |
-| `mcp/server.rs` | 1,351 | 1,048 | router, public handle, resource envelope; leaves total 1,091 |
+| `desktop/lotus_window/shared_commands.rs` | 1,376 | 1,667 across five files | descriptors, scope, dispatch, modules, tests |
+| `session/native_session.rs` | 1,359 | 807 | process ownership and the native command surface; leaves total 594 |
+| `mcp/server.rs` | 1,351 | 1,242 | router, public handle, resource envelope; three private leaves total 570 |
 
 ## Residual cross-domain responsibilities
 
@@ -66,10 +68,122 @@ lines including inline tests and were taken after each split.
 - `inspection::tests` — bounded trace, retained rows, frozen-resource refusal.
 - `mcp::server::tests::the_registered_tool_surface_is_stable`.
 - `variables::tests` — restricted grammar, bounded type chains.
-- `native_session::tests` — region hashes cover only their rows and columns,
-  same-length rewrites invalidate cached hashes.
+- `native_session::frame::tests` — region hashes cover only their rows and
+  columns; `native_session::tests` keeps the same-length rewrite check.
 
 The moves were mechanical: no native command order, DWARF semantics, budget or
-GPU admission path changed. Fixture tests were run before and after each
-extraction (debugger 6, session 105, MCP 11, desktop 202 at the time of this
-record).
+GPU admission path changed.
+
+## Extraction parity (task 5.4)
+
+Extraction commit: `28380a3`. The comparison revision is `2d4021a`, its parent;
+the frame-test move is `d09df35`. Each revision was built in a separate
+worktree with one shared target directory.
+
+| Check | Before `28380a3` | After (`d09df35`) |
+|---|---|---|
+| `cargo test -p lotus-debugger` | 6 passed | 6 passed |
+| `cargo test -p lotus-session --lib` | 105 passed | 110 passed (5 category tests added in `806b105`, not by the move) |
+| `variables::tests::expressions_parse_only_the_restricted_grammar` | passed | passed |
+| `variables::tests::corrupt_type_chains_are_bounded` | passed | passed |
+| `region_hashes_cover_only_their_rows_and_columns` | passed (`native_session::tests`) | passed (`native_session::frame::tests`) |
+| `cargo test -p lotus-desktop --lib` | not rerun | 202 passed, 1 ignored |
+
+At `2d4021a` the session integration target `settings_layers` failed in
+`cards_inherit_global_and_secondaries_keep_their_snapshot`: a supervisor was
+closed and a second one opened on the same root while the first value was still
+alive. That failure predates the extraction; `0a8a6f8` releases the root in
+`Supervisor::close` and the test passes at the extracted revision.
+
+The six named fixture scenarios and their disposition:
+
+| Scenario | Test | Result |
+|---|---|---|
+| Unavailable variable location | `variables_follow_dwarf_locations` (`InspectVariable` `r`, innermost `depth`) | **Not executed**: needs `LOTUS_NATIVE_WORKER` and a DWARF fixture pair |
+| Bounded recursive type | `corrupt_type_chains_are_bounded`; fixture `record.ring` depth 8 and depth 9 refusal | Unit test passed before/after; fixture half not executed |
+| Invalid expression | `expressions_parse_only_the_restricted_grammar`; fixture `record.path[3]`, `record + 1`, `record.nope`, `nowhere` | Unit test passed before/after; fixture half not executed |
+| Screen-region hash | `region_hashes_cover_only_their_rows_and_columns` | Passed before/after |
+| Failed content load | `native_lifecycle_frames_input_and_safe_reads` (second load invalidates leases) | **Not executed**: needs an approved homebrew fixture |
+| Native preview | `shared_previews_match_capture_per_worker_and_epoch` | **Not executed**: needs an approved homebrew fixture |
+
+Why the native half is open: `tests/fixtures/README.md` states that no fixture
+content is committed, there is no `LOTUS_NATIVE_WORKER`, `LOTUS_FIXTURE`,
+`LOTUS_DEBUG_FIXTURE` or `LOTUS_VARIABLES_FIXTURE` in the environment, no
+devkitARM installation builds one, and `vendor/azahar` has no checkout. These
+25 fixture tests remain ignored (26 with the live Discord test) and stay
+open under task 5.6.
+
+## MCP wire comparison (task 5.3)
+
+Pre-change revision: `4ffc261`; post-change revision: `0a254f0`, the HEAD
+when the dump was taken. Later commits (`86d2132`, `2dabbc3`) change comments and
+the test-side digest only; no tool definition changed. A temporary test
+in each worktree serialized `tools/list` from the same `LotusServer::new()`;
+the two dumps are byte-identical.
+
+- 28 tools, identical names, descriptions and input schemas;
+  SHA-256 `7bbdb12c882f12d0a2a417a5cf19571f93a6b87a27db8888a58d09524fd748fb`.
+- Representative resource descriptor: `lotus://artifact/0f1e2d`, name `top`,
+  `image/bgra8`, 400×240, 384000 bytes, description carries the SHA-256.
+  Identical before and after. Evidence: `wire/mcp-parity.json`.
+- A successful `lotus_settings_schema` result is identical.
+- Old error shape: `content[0].text` is `native host is not configured` and
+  `isError` is `true` before and after. The post-change result adds
+  `structuredContent: {category: "unavailable_host", message: ...}`; no text
+  or flag changed.
+
+Ordering and isolation tests added by this phase:
+
+- `mcp::server::tests::connections_select_distinct_investigations` — two
+  `for_connection()` values attach different records and each `get` without an
+  ID returns its own; the server they were cloned from has no selection.
+- `tests/test_shared_desktop_linux.py` passed with four concurrent clients:
+  two clients attached distinct investigations, `detach` cleared only one, and
+  `get` returned the other client's record.
+- `responsive_controller::reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel`
+  and the two stalled-worker tests passed with `lotus-mock-native`.
+
+## Renderer retirement and source map (task 5.5)
+
+- Recovery revision: tag `silvestris-rollback-741f45a` (`36deaa6^`), the last
+  commit with the legacy render path. It builds with
+  `cargo check --locked -p lotus-desktop --no-default-features --features wgi`;
+  `cargo tree` in that configuration has no `silvestris` renderer dependency
+  (only the always-required `silvestris-tiling-model`). Release recovery:
+  `cargo build --locked --release -p lotus-desktop --no-default-features --features wgi`.
+- Current desktop: Silvestris is an unconditional dependency; default is
+  `wgi`; `--no-default-features --features wgi` and
+  `--no-default-features --features xinput` both check. The `xinput` backend
+  is Windows-only in gilrs, so its runtime path is unexecuted on Linux.
+  `silvestris-ui = []` remains only as an empty compatibility alias.
+- No `cfg(feature = "silvestris-ui")` or inverse remains in production,
+  tests, scripts, workflows or packaging. Conditional compilation in
+  `crates/desktop/src` is `test` (52), `windows` (30), `unix` (8),
+  `debug_assertions` (3), `all(test, debug_assertions)` (3),
+  `target_os = "linux"` (2), `not(test)` (1), `not(target_os = "linux")` (1)
+  and `not(any(unix, windows))` (1); all are platform or test differences.
+- No old tiling helper or second model remains: `legacy_plan` was only a
+  projection from Silvestris's `ShellPlan` to the window's internal span type
+  and is now `plan_spans`; comments that referred to a rollback renderer were
+  corrected in `86d2132`.
+- Headless dependency check: `lotus-session`, `lotus-mcp`, `lotus-cli` and
+  `lotus-gdb` have zero `gpui` packages in `cargo tree`. Their only Silvestris
+  dependency is `silvestris-tiling-model`/`silvestris-core`, the shared
+  workspace model.
+
+Current entry points and lifecycle:
+
+| Surface | Owner | Lifecycle |
+|---|---|---|
+| `AppRun` → `lotus-desktop --mode <mode>` | `packaging/linux/AppRun` | resolves the AppDir, passes the mode and data directory |
+| Window | `desktop/src/main.rs`, `lotus_window.rs` | `prepare_host` takes `HostLock`, writes `host-state.json` `starting`, opens one Silvestris window, records `ready` or `failed` |
+| Shared host | `desktop/src/shared_host.rs` | one host per canonical root; a second launch writes `activate-request` and exits 0 |
+| Controller | `desktop/src/desktop_controller.rs` and leaves | owns published update, preview, inspection and command loops |
+| Sessions | `session/src/supervisor.rs` | registry and worker lifetime; `close` releases the host lock |
+| MCP | `mcp/src/server.rs` | shared router; each connection gets a fresh investigation selection |
+
+The packaged AppImage for `2dabbc3` carries Silvestris
+`cb3fd8a558d7fddc5791085959fd9d2a96ab65a0`, AZAHAR
+`7b45415de5b95c8fd4f7f1835f5d8a1f98b70a65` and CITnLO
+`64883d2940e01a4fc0a636274511dd6239598616`; its acceptance is recorded in
+`release-acceptance.md`.
