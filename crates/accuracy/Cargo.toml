@@ -12,3 +12,6 @@ description = "Differential comparison of emulated frames and captured state."
 lotus-hardware = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+
+[lints]
+workspace = true

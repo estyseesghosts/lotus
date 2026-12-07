@@ -10,3 +10,6 @@ description = "Types describing emulated hardware subsystems, timing domains and
 
 [dependencies]
 serde = { workspace = true }
+
+[lints]
+workspace = true

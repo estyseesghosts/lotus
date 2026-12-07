@@ -12,3 +12,6 @@ description = "Typed settings registry for Lotus-owned and Azahar worker setting
 lotus-input = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+too-many-lines-threshold = 80
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+max-fn-params-bools = 1
+max-struct-bools = 2

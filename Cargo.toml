@@ -67,6 +67,38 @@ toml = "0.9"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "6b720973027999bae402df23d469026f4cced988", default-features = false }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6b720973027999bae402df23d469026f4cced988", default-features = false }
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+let_underscore_drop = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+let_underscore_must_use = "warn"
+let_underscore_untyped = "warn"
+wildcard_imports = "warn"
+too_many_lines = "warn"
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+mod_module_files = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+print_stdout = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+needless_pass_by_value = "warn"
+string_add = "warn"
+rc_buffer = "warn"
+rc_mutex = "warn"
+# GSG §Name source files and leaf modules after the primary user-defined item:
+# a parent module `supervisor` with its type in the leaf `supervisor/supervisor.rs`
+# is the intended layout, so the default-on inception lint is turned off on purpose.
+module_inception = "allow"
+
 # Full debuginfo for the GPUI tree made a Windows dev target reach 114 GB (#117);
 # line tables keep panic backtraces readable.
 [profile.dev]

@@ -38,3 +38,6 @@ path = "src/mock_worker.rs"
 [[bin]]
 name = "lotus-mock-native"
 path = "src/mock_native.rs"
+
+[lints]
+workspace = true

@@ -25,3 +25,6 @@ xinput = ["backend", "gilrs/xinput"]
 [[bin]]
 name = "lotus-pads"
 required-features = ["backend"]
+
+[lints]
+workspace = true
