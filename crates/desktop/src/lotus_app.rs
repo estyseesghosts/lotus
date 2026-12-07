@@ -33,6 +33,11 @@ impl LotusApp {
     pub fn set_controller(&mut self, handle: crate::desktop_controller::ControllerHandle) {
         self.shutdown.borrow_mut().set_controller(handle);
     }
+
+    /// Begin the one quit sequence now (the unpublishable-Ready path).
+    pub fn begin_shutdown(&self, cx: &mut App) -> gpui::Task<crate::shutdown::ShutdownReport> {
+        self.shutdown.borrow_mut().begin(cx)
+    }
 }
 
 impl AppDelegate for LotusApp {

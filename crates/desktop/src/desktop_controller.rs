@@ -847,7 +847,7 @@ impl Loops {
         let link = match server.serve(rmcp::transport::stdio()).await {
             Ok(service) => {
                 lock(&self.published).mcp = McpLink::Attached;
-                let _ = service.waiting().await;
+                drop(service.waiting().await);
                 McpLink::Closed
             }
             Err(error) => {

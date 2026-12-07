@@ -236,7 +236,7 @@ impl Drop for DesktopController {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            drop(thread.join());
         }
         if !self.shutdown_complete.load(Ordering::Acquire) {
             report_unordered_shutdown();

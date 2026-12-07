@@ -254,12 +254,17 @@ fn run_window(
             Ok(handle) => handle,
             Err(error) => {
                 if let (Some(root), Some(policy)) = (&root, &policy) {
-                    let _ = shared_host::write_state(
+                    if let Err(write_error) = shared_host::write_state(
                         root,
                         policy,
                         HostState::Failed,
                         Some(error.to_string()),
-                    );
+                    ) {
+                        eprintln!(
+                            "LOTUS: cannot publish the failed state at {}: {write_error}",
+                            shared_host::state_path(root).display()
+                        );
+                    }
                 }
                 eprintln!("LOTUS: cannot open the window: {error}");
                 cx.quit();
@@ -279,28 +284,119 @@ fn run_window(
             delegate.borrow_mut().set_controller(controller);
         }
         if let (Some(root), Some(policy)) = (&root, &policy) {
-            if started {
-                let _ = shared_host::write_state(root, policy, HostState::Ready, None);
-            } else {
-                // Report the cause to waiting bridges, then release the root and listener
-                // by dropping the controller (it never started, so nothing is serving).
-                let _ = shared_host::write_state(
-                    root,
-                    policy,
-                    HostState::Failed,
-                    Some(startup_error.clone()),
-                );
-                eprintln!("LOTUS: {startup_error}");
-                cx.quit();
+            if !publish_startup_state(root, policy, started, &startup_error, &delegate, cx) {
                 return;
             }
         } else if !started {
             eprintln!("LOTUS: {startup_error}");
         }
         #[cfg(windows)]
-        let _ = handle.update(cx, |_, window, _| ensure_visible(window));
+        drop(handle.update(cx, |_, window, _| ensure_visible(window)));
         cx.activate(true);
     });
+}
+
+/// Publish the startup state for a claimed host (E2.6). Returns false
+/// when the caller must stop: Ready unpublishable (shutdown sequence
+/// runs, then exit 1) or the controller never started (Failed state
+/// published for waiting bridges, then quit).
+fn publish_startup_state(
+    root: &Path,
+    policy: &RequestPolicy,
+    started: bool,
+    startup_error: &str,
+    delegate: &std::rc::Rc<std::cell::RefCell<lotus_desktop::lotus_app::LotusApp>>,
+    cx: &mut App,
+) -> bool {
+    if started {
+        match publish_ready(root, policy) {
+            Ok(()) => true,
+            Err(message) => {
+                // A host bridges cannot discover is not a shared host:
+                // run the shutdown sequence, then exit nonzero.
+                eprintln!("{message}");
+                let delegate = delegate.clone();
+                cx.spawn(async move |cx| {
+                    let task = cx.update(|cx| delegate.borrow().begin_shutdown(cx));
+                    task.await;
+                    std::process::exit(1);
+                })
+                .detach();
+                false
+            }
+        }
+    } else {
+        // Report the cause to waiting bridges, then release the root and listener
+        // by dropping the controller (it never started, so nothing is serving).
+        if let Err(write_error) = shared_host::write_state(
+            root,
+            policy,
+            HostState::Failed,
+            Some(startup_error.to_string()),
+        ) {
+            eprintln!(
+                "LOTUS: cannot publish the failed state at {}: {write_error}",
+                shared_host::state_path(root).display()
+            );
+        }
+        eprintln!("LOTUS: {startup_error}");
+        cx.quit();
+        false
+    }
+}
+
+/// Publish the Ready state, or return the exact launcher log line for
+/// the failure. A failed Ready write is fatal (E2.6): bridges would
+/// otherwise wait out their startup timeout against an undiscoverable
+/// host.
+fn publish_ready(root: &Path, policy: &RequestPolicy) -> Result<(), String> {
+    shared_host::write_state(root, policy, HostState::Ready, None).map_err(|error| {
+        format!(
+            "LOTUS: cannot publish the ready state at {}: {error}; bridges cannot attach to this host",
+            shared_host::state_path(root).display()
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::publish_ready;
+    use lotus_desktop::shared_host::{self, RequestPolicy};
+    use lotus_session::supervisor::HostConfig;
+
+    /// E2.6: an unwritable state path fails Ready immediately with the
+    /// exact launcher message instead of a silent 20-second bridge wait.
+    #[cfg(unix)]
+    #[test]
+    fn publish_ready_names_the_state_path_on_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "lotus-ready-fail-{}",
+            lotus_protocol::envelope::SessionUuid::generate()
+        ));
+        std::fs::create_dir_all(&root).expect("root dir");
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), &root);
+        let policy = RequestPolicy::of(&config);
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500))
+            .expect("make root read-only");
+        let message = publish_ready(&root, &policy).expect_err("read-only root refuses");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .expect("restore root");
+        let path = shared_host::state_path(&root);
+        assert!(
+            message.starts_with(&format!(
+                "LOTUS: cannot publish the ready state at {}: ",
+                path.display()
+            )),
+            "message names the state path: {message}"
+        );
+        assert!(
+            message.ends_with("; bridges cannot attach to this host"),
+            "message states the consequence: {message}"
+        );
+        drop(std::fs::remove_dir_all(&root));
+    }
 }
 
 /// Show the window if the launching process hid it.

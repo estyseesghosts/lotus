@@ -125,8 +125,21 @@ def main():
         assert last.tool("lotus_session_status", {"session": session})["status"]
         last.close()
         live.remove(last)
+
+        # Clean quit releases the root in-process (the mcp shutdown calls
+        # release_root after close, E2): a further host acquires the same
+        # root and serves. The desktop ordering behind this (clear state,
+        # then release) is covered by the Rust controller shutdown test.
+        again = Client(server, config, output / "fourth.jsonl",
+                       stderr_path=output / "fourth.stderr")
+        try:
+            assert again.tool("lotus_status", {})["frontend_pid"], "fourth host serves"
+            assert not (store / "host-state.json").exists(), (
+                "headless hosts publish no desktop state file")
+        finally:
+            again.close()
         print(f"Storage ownership: refused second host, {uri} intact at pid {pid}, "
-              "reacquired after kill: passed", flush=True)
+              "reacquired after kill and after clean quit: passed", flush=True)
     finally:
         for client in live:
             try:
