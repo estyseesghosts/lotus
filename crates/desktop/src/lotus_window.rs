@@ -3369,7 +3369,7 @@ mod tests {
         screens: [workspace::ScreenLayout; 2],
         held: Option<SplitPlan>,
     ) -> SplitPlan {
-        super::console_policy::split_plan(
+        console_policy::split_plan(
             width,
             height,
             axis,

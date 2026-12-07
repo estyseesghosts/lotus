@@ -28,7 +28,6 @@
 "S01 crates/desktop/src/desktop_controller/preview.rs Loops" = 1
 "S01 crates/desktop/src/desktop_controller/update.rs Update" = 1
 "S01 crates/desktop/src/inspection/trace.rs Inspection" = 1
-"S01 crates/desktop/src/lotus_window.rs SplitPlan" = 1
 "S01 crates/desktop/src/lotus_window/breakpoints.rs LotusWindow" = 1
 "S01 crates/desktop/src/lotus_window/builds_panel.rs LotusWindow" = 1
 "S01 crates/desktop/src/lotus_window/command_palette.rs LotusWindow" = 1
@@ -94,7 +93,6 @@
 "S02 crates/desktop/src/lotus_window.rs screens_name" = 5
 "S02 crates/desktop/src/lotus_window.rs section_label" = 5
 "S02 crates/desktop/src/lotus_window.rs small_button" = 5
-"S02 crates/desktop/src/lotus_window.rs split_plan" = 1
 "S02 crates/desktop/src/lotus_window.rs state_colour" = 6
 "S02 crates/desktop/src/lotus_window.rs state_dot" = 5
 "S02 crates/desktop/src/lotus_window.rs state_name" = 1
@@ -274,7 +272,7 @@
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar_overflow_preserves_group_order_and_dispatches_through_registry" = 188
 "S03 crates/desktop/src/lotus_window/snapshots_panel.rs LotusWindow::render_snapshots_panel" = 265
 "S03 crates/desktop/src/main.rs main" = 123
-"S03 crates/desktop/src/presence.rs run" = 99
+"S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
 "S03 crates/desktop/src/regression_window.rs RegressionWindow::render" = 161
 "S03 crates/desktop/src/settings_window.rs SettingsWindow::new" = 81
@@ -357,13 +355,13 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 21
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 66
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 190
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 189
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 20
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 56
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 3299
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 3282
 "S05 crates/desktop/src/lotus_window/console.rs production-lines" = 865
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
@@ -466,7 +464,6 @@
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::build@bare-block#3" = 1
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::key_down@bare-block" = 1
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::persist_inspection_panel@bare-block" = 1
-"S10 crates/desktop/src/lotus_window.rs LotusWindow::plan@bare-block" = 1
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::poll@bare-block" = 1
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::poll@bare-block#2" = 1
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::poll@bare-block#3" = 1
@@ -475,7 +472,6 @@
 "S10 crates/desktop/src/lotus_window.rs LotusWindow::sync_consoles@bare-block" = 1
 "S10 crates/desktop/src/lotus_window.rs Metrics::resolve@bare-block" = 1
 "S10 crates/desktop/src/lotus_window/inspector.rs LotusWindow::render_inspector_heading@bare-block" = 1
-"S10 crates/desktop/src/presence.rs run@bare-block" = 1
 "S10 crates/desktop/src/settings_window.rs SettingsWindow::new@bare-block" = 1
 "S10 crates/desktop/src/settings_window.rs SettingsWindow::set_target@bare-block" = 1
 "S10 crates/desktop/src/shared_host.rs pid_alive@bare-block" = 1
@@ -665,7 +661,6 @@
 "S15 crates/desktop/src/settings_window.rs SettingsWindow::track_write::_binding" = 1
 "S15 crates/desktop/src/settings_window.rs SettingsWindow::track_write::_binding#2" = 1
 "S15 crates/desktop/src/settings_window/catalog.rs SettingsWindow::show_group::_window" = 1
-"S16 crates/desktop/src/lotus_window.rs split_plan" = 1
 "S16 crates/desktop/src/lotus_window.rs state_name" = 1
 "S16 crates/mcp/src/server.rs default" = 1
 "S16 crates/session/src/telemetry.rs default" = 1

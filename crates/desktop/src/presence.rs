@@ -318,6 +318,30 @@ fn set_status(shared: &Shared, status: Status) {
     }
 }
 
+/// Wait until the shared desired state differs from `current` (or a retry is
+/// due), then return the new snapshot. Extracted from `run` to end the
+/// desired-lock borrow before the loop body acts on it.
+fn await_desired(
+    shared: &Shared,
+    current: &Desired,
+    retry_at: Option<std::time::Instant>,
+) -> Option<Desired> {
+    let mut guard = shared.desired.lock().ok()?;
+    loop {
+        let due = retry_at.is_some_and(|at| at <= std::time::Instant::now());
+        if *guard != *current || due {
+            return Some(guard.clone());
+        }
+        let wait = retry_at
+            .map(|at| at.saturating_duration_since(std::time::Instant::now()))
+            .unwrap_or(Duration::from_secs(3600));
+        guard = match shared.changed.wait_timeout(guard, wait) {
+            Ok((guard, _)) => guard,
+            Err(_) => return None,
+        };
+    }
+}
+
 fn run(shared: &Shared, mut connector: Box<dyn Connector>, retry_min: Duration) {
     let mut connection: Option<Connection> = None;
     // What Discord currently shows, as last confirmed.
@@ -327,25 +351,10 @@ fn run(shared: &Shared, mut connector: Box<dyn Connector>, retry_min: Duration) 
     let mut warned = false;
     let mut desired = Desired::default();
     loop {
-        {
-            let Ok(mut guard) = shared.desired.lock() else {
-                return;
-            };
-            loop {
-                let due = retry_at.is_some_and(|at| at <= std::time::Instant::now());
-                if *guard != desired || due {
-                    break;
-                }
-                let wait = retry_at
-                    .map(|at| at.saturating_duration_since(std::time::Instant::now()))
-                    .unwrap_or(Duration::from_secs(3600));
-                guard = match shared.changed.wait_timeout(guard, wait) {
-                    Ok((guard, _)) => guard,
-                    Err(_) => return,
-                };
-            }
-            desired = guard.clone();
-        }
+        let Some(next) = await_desired(shared, &desired, retry_at) else {
+            return;
+        };
+        desired = next;
         if desired.shutdown {
             close(connection.take(), true);
             return;
