@@ -136,16 +136,19 @@ commit, `WM_DELETE` minimizing without stopping the host, activation restoring
 - Windows builds, WGI/XInput runtime selection, Windows portable package,
   Windows window/focus/idle tests and the Windows acceptance matrix are
   **unexecuted**: this host has no Windows system, no rustup and no MinGW.
+- The `linux.yml` Rust steps are mirrored by the commands above. Its native
+  submodule/build steps and all `windows.yml` steps were not run: the submodule
+  is uninitialized and there is no Windows host.
 - Native fixture tests (unavailable variable location, bounded recursive type
   through the fixture, failed content load, native preview, real-worker
   screenshots and debugger acceptance) are **unexecuted**: no approved
   `.3dsx`/ELF fixtures, no devkitARM, no `vendor/azahar` checkout.
 - `tests/test_windowed_mcp.py` and `tests/test_control_backpressure.py` need
   a real guest fixture and remain **unexecuted**.
-- The native `lotus_capture_image` 2×/3×/4× path was not exercised: the mock
-  native ignores `scale`, so `tests/test_mcp_native.py` passes at 1× and stops
-  at its 2× dimension assertion. This is a mock limitation, not a product
-  result.
+- The native `lotus_capture_image` 2×/3×/4× path was not exercised on a real
+  worker: the mock native ignores `scale`, so `tests/test_mcp_native.py` passes
+  at 1× and stops at its 2× dimension assertion. This is a mock limitation, not
+  a product result.
 - The visual rows above are archived evidence from earlier phases, not new
   captures on `2dabbc3`. The epic exit therefore remains open until the
   Windows and fixture runs are executed on suitable hosts.
