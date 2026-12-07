@@ -1346,20 +1346,19 @@ impl Supervisor {
                 "this worker does not list analog_input; stick input would be ignored",
             ));
         }
-        {
-            let mut mailbox = lock(&handle.mailbox);
-            let mut telemetry = handle.telemetry();
-            mailbox.submit(
-                supervision::Queued {
-                    state,
-                    owner: owner.to_string(),
-                    actor,
-                    submitted: Instant::now(),
-                },
-                &mut telemetry.input,
-            );
-            telemetry.input.pending = mailbox.len();
-        }
+        let mut mailbox = lock(&handle.mailbox);
+        let mut telemetry = handle.telemetry();
+        mailbox.submit(
+            supervision::Queued {
+                state,
+                owner: owner.to_string(),
+                actor,
+                submitted: Instant::now(),
+            },
+            &mut telemetry.input,
+        );
+        telemetry.input.pending = mailbox.len();
+        drop(mailbox);
         handle.input_wake.notify_one();
         Ok(())
     }
@@ -2042,6 +2041,13 @@ impl Supervisor {
     /// and the copy is refused instead. The primary resumes afterwards if it was playing.
     /// Without a primary the card is copied while primaries are refused; a card held by
     /// another LOTUS process is refused, since its writes cannot be coordinated.
+    fn busy_error(card: &str) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            format!("card '{card}' is still being mounted by its primary; retry"),
+        )
+    }
+
     async fn clone_card(&self, id: &str, card: &str) -> io::Result<PathBuf> {
         crate::card_store::validate_name(card)?;
         // A primary that reserved the card but has not committed its creation has no session
@@ -2049,24 +2055,22 @@ impl Supervisor {
         // bounded by the worker's 30 s spawn exchange deadline.
         let waiting = Instant::now();
         let primary = loop {
-            {
+            let outcome = {
                 let mut registry = lock(&self.registry);
                 match registry.mounted.get(card).cloned() {
                     None => {
                         *registry.cloning.entry(card.to_string()).or_default() += 1;
-                        break None;
+                        Some(None)
                     }
-                    Some(primary) if registry.sessions.contains_key(&primary) => {
-                        break Some(primary)
-                    }
-                    Some(_) => {}
+                    Some(p) if registry.sessions.contains_key(&p) => Some(Some(p)),
+                    Some(_) => None,
                 }
+            };
+            if let Some(primary) = outcome {
+                break primary;
             }
             if waiting.elapsed() > MOUNT_WAIT {
-                return Err(io::Error::new(
-                    io::ErrorKind::ResourceBusy,
-                    format!("card '{card}' is still being mounted by its primary; retry"),
-                ));
+                return Err(Self::busy_error(card));
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
@@ -2092,12 +2096,7 @@ impl Supervisor {
             }
             return result;
         };
-        let handle = self.handle(&primary).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                format!("card '{card}' is still being mounted by its primary; retry"),
-            )
-        })?;
+        let handle = self.handle(&primary).map_err(|_| Self::busy_error(card))?;
         let mut native = handle.native.lock().await;
         let resume = handle.is_playing();
         let result = async {
