@@ -196,19 +196,37 @@ mod tests {
     use lotus_session::supervisor::{HostConfig, SessionKind};
     use std::time::{Duration, Instant, SystemTime};
 
-    #[test]
-    fn mounted_controls_pair_identical_pads_to_two_sessions() {
+    /// Live controllers fixture (G3): a mock host running a primary and a
+    /// secondary session, two identical connected pads, and the mounted
+    /// Settings window on the Controls group.
+    struct ControllersFixture {
+        storage: std::path::PathBuf,
+        host: Arc<Supervisor>,
+        runtime: tokio::runtime::Runtime,
+        input: Arc<input_routing::InputRouting>,
+        a: String,
+        b: String,
+        a_root: std::path::PathBuf,
+        b_root: std::path::PathBuf,
+        settings: gpui::Entity<SettingsWindow>,
+    }
+
+    fn draw_controllers(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn open_controllers_fixture() -> (ControllersFixture, &'static mut VisualTestContext) {
         let worker = crate::mock_native_worker();
         let storage =
             std::env::temp_dir().join(format!("lotus-pad-ui-{}", SessionUuid::generate()));
-        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::create_dir_all(&storage).expect("storage dir");
         let asset = storage.join("fixture.3dsx");
-        std::fs::write(&asset, b"3DSX").unwrap();
+        std::fs::write(&asset, b"3DSX").expect("fixture asset");
         let mut config = HostConfig::new(worker, &storage);
         config.allow_control = true;
         config.assets.insert("fixture".into(), asset);
-        let host = Arc::new(Supervisor::new(config).unwrap());
-        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let host = Arc::new(Supervisor::new(config).expect("host"));
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let (a, b) = runtime.block_on(async {
             let primary = host
                 .create(
@@ -217,7 +235,7 @@ mod tests {
                     Actor::Host,
                 )
                 .await
-                .unwrap();
+                .expect("primary session");
             let secondary = host
                 .create(
                     SessionKind::Secondary {
@@ -227,31 +245,24 @@ mod tests {
                     Actor::Host,
                 )
                 .await
-                .unwrap();
+                .expect("secondary session");
             (primary.id, secondary.id)
         });
         let a_root = storage.join("cards/dev");
         let b_root = storage.join("scratch").join(&b);
         for root in [&a_root, &b_root] {
-            std::fs::write(root.join("mock-continuous-run"), []).unwrap();
+            std::fs::write(root.join("mock-continuous-run"), []).expect("continuous run flag");
         }
         runtime.block_on(async {
             for session in [&a, &b] {
-                host.run(session, Actor::Host).await.unwrap();
+                host.run(session, Actor::Host).await.expect("session runs");
             }
         });
         let input = input_routing::InputRouting::new(host.clone());
-        let event = |device, kind| {
-            input.event(&Event {
-                device,
-                kind,
-                time: SystemTime::now(),
-            })
-        };
         for n in [1, 2] {
-            event(
-                DeviceId(n),
-                EventKind::Connected {
+            input.event(&Event {
+                device: DeviceId(n),
+                kind: EventKind::Connected {
                     info: DeviceInfo {
                         name: "Identical Pad".into(),
                         model_uuid: "same".into(),
@@ -261,9 +272,10 @@ mod tests {
                     },
                     state: InputSnapshot::default(),
                 },
-            );
+                time: SystemTime::now(),
+            });
         }
-        let mut app = TestAppContext::single();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
@@ -283,59 +295,149 @@ mod tests {
             view
         });
         cx.simulate_resize(gpui::size(px(780.), px(580.)));
-        let draw = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
-        let choose = |cx: &mut VisualTestContext, selector| {
-            let popup = cx.debug_bounds(selector).unwrap();
-            cx.simulate_click(popup.center(), Modifiers::default());
-            draw(cx);
-            let option = cx.debug_bounds("popup-item-1").unwrap();
-            cx.simulate_click(option.center(), Modifiers::default());
-            draw(cx);
-        };
-        draw(cx);
+        (
+            ControllersFixture {
+                storage,
+                host,
+                runtime,
+                input,
+                a,
+                b,
+                a_root,
+                b_root,
+                settings,
+            },
+            cx,
+        )
+    }
+
+    fn close_controllers(fx: ControllersFixture) {
+        let ControllersFixture {
+            storage,
+            host,
+            runtime,
+            ..
+        } = fx;
+        runtime.block_on(host.close());
+        let _ = std::fs::remove_dir_all(storage);
+    }
+
+    fn choose_pad(cx: &mut VisualTestContext, selector: &'static str) {
+        let popup = cx.debug_bounds(selector).expect("assign popup");
+        cx.simulate_click(popup.center(), Modifiers::default());
+        draw_controllers(cx);
+        let option = cx.debug_bounds("popup-item-1").expect("assignment option");
+        cx.simulate_click(option.center(), Modifiers::default());
+        draw_controllers(cx);
+    }
+
+    fn pair_pads(fx: &ControllersFixture, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            fx.settings
+                .update(cx, |view, cx| view.refresh_controllers(cx))
+        });
+        draw_controllers(cx);
+        choose_pad(cx, "assign-pad-1");
+        choose_pad(cx, "assign-pad-2");
+    }
+
+    fn pad_button(
+        fx: &ControllersFixture,
+        device: DeviceId,
+        button: lotus_input::Button,
+        pressed: bool,
+    ) {
+        fx.input.event(&Event {
+            device,
+            kind: EventKind::Button { button, pressed },
+            time: SystemTime::now(),
+        });
+    }
+
+    fn inputs_log_has(root: &std::path::Path, bits: u32) -> bool {
+        std::fs::read_to_string(root.join("inputs.jsonl")).is_ok_and(|log| {
+            log.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .any(|state| state["buttons"].as_u64() == Some(u64::from(bits)))
+        })
+    }
+
+    #[test]
+    fn identify_button_marks_the_pressed_pad() {
+        let (fx, cx) = open_controllers_fixture();
+        draw_controllers(cx);
         let identify = cx.debug_bounds("identify-controller").unwrap();
         cx.simulate_click(identify.center(), Modifiers::default());
-        let button = |device, button, pressed| event(device, EventKind::Button { button, pressed });
-        button(DeviceId(2), lotus_input::Button::East, true);
-        button(DeviceId(2), lotus_input::Button::East, false);
-        assert_eq!(input.controllers().identified, Some(DeviceId(2)));
-        cx.update(|_, cx| settings.update(cx, |view, cx| view.refresh_controllers(cx)));
-        draw(cx);
-        choose(cx, "assign-pad-1");
-        choose(cx, "assign-pad-2");
-        let pads = input.controllers().pads;
-        assert_eq!(pads[0].session.as_deref(), Some(a.as_str()));
-        assert_eq!(pads[1].session.as_deref(), Some(b.as_str()));
+        pad_button(&fx, DeviceId(2), lotus_input::Button::East, true);
+        pad_button(&fx, DeviceId(2), lotus_input::Button::East, false);
+        assert_eq!(
+            fx.input.controllers().identified,
+            Some(DeviceId(2)),
+            "the pressed pad is identified"
+        );
+        close_controllers(fx);
+    }
 
-        button(DeviceId(1), lotus_input::Button::East, true);
-        button(DeviceId(2), lotus_input::Button::North, true);
-        let has_buttons = |root: &std::path::Path, bits: u32| {
-            std::fs::read_to_string(root.join("inputs.jsonl")).is_ok_and(|log| {
-                log.lines()
-                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                    .any(|state| state["buttons"].as_u64() == Some(u64::from(bits)))
-            })
-        };
+    #[test]
+    fn assigning_pads_pairs_them_to_sessions_in_order() {
+        let (fx, cx) = open_controllers_fixture();
+        pair_pads(&fx, cx);
+        let pads = fx.input.controllers().pads;
+        assert_eq!(
+            pads[0].session.as_deref(),
+            Some(fx.a.as_str()),
+            "first pad assigned to the primary"
+        );
+        assert_eq!(
+            pads[1].session.as_deref(),
+            Some(fx.b.as_str()),
+            "second pad assigned to the secondary"
+        );
+        close_controllers(fx);
+    }
+
+    #[test]
+    fn assigned_pads_deliver_buttons_to_their_own_worker_only() {
+        let (fx, cx) = open_controllers_fixture();
+        pair_pads(&fx, cx);
+        pad_button(&fx, DeviceId(1), lotus_input::Button::East, true);
+        pad_button(&fx, DeviceId(2), lotus_input::Button::North, true);
         let deadline = Instant::now() + Duration::from_secs(3);
         let a_bit = lotus_input::router::bits::A;
         let b_bit = lotus_input::router::bits::X;
-        while !(has_buttons(&a_root, a_bit) && has_buttons(&b_root, b_bit)) {
+        while !(inputs_log_has(&fx.a_root, a_bit) && inputs_log_has(&fx.b_root, b_bit)) {
             assert!(
                 Instant::now() < deadline,
                 "the workers did not receive their assigned pads"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(!has_buttons(&a_root, b_bit) && !has_buttons(&b_root, a_bit));
-        event(DeviceId(1), EventKind::Disconnected);
-        assert_eq!(
-            input.controllers().pads[0].session.as_deref(),
-            Some(b.as_str())
+        assert!(
+            !inputs_log_has(&fx.a_root, b_bit) && !inputs_log_has(&fx.b_root, a_bit),
+            "no cross-pad buttons reached the wrong worker"
         );
-        assert_eq!(input.controllers().remembered[0].session, a);
-        runtime.block_on(host.close());
-        let _ = std::fs::remove_dir_all(storage);
+        close_controllers(fx);
+    }
+
+    #[test]
+    fn disconnect_reassigns_and_remembers_the_session() {
+        let (fx, cx) = open_controllers_fixture();
+        pair_pads(&fx, cx);
+        fx.input.event(&Event {
+            device: DeviceId(1),
+            kind: EventKind::Disconnected,
+            time: SystemTime::now(),
+        });
+        assert_eq!(
+            fx.input.controllers().pads[0].session.as_deref(),
+            Some(fx.b.as_str()),
+            "first pad falls reassigned to the secondary"
+        );
+        assert_eq!(
+            fx.input.controllers().remembered[0].session,
+            fx.a,
+            "the primary assignment is remembered"
+        );
+        close_controllers(fx);
     }
 }

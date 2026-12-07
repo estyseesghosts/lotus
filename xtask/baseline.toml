@@ -260,7 +260,6 @@
 "S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 127
 "S03 crates/desktop/src/settings_window/bindings.rs SettingsWindow::render_binding_preview" = 174
 "S03 crates/desktop/src/settings_window/controllers.rs SettingsWindow::render_controllers" = 104
-"S03 crates/desktop/src/settings_window/controllers.rs mounted_controls_pair_identical_pads_to_two_sessions" = 139
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 267
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::status_notes" = 83
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
