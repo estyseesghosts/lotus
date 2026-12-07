@@ -265,7 +265,6 @@
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
 "S03 crates/desktop/tests/input_routing.rs controller_pairing_policy_against_running_sessions" = 160
 "S03 crates/desktop/tests/input_routing.rs two_pads_soak_without_crossover_or_stuck_input" = 201
-"S03 crates/desktop/tests/input_routing.rs two_sessions_take_keyboard_and_controllers_independently" = 162
 "S03 crates/desktop/tests/native_controller.rs controller_runs_primary_and_secondary_sessions_shared_with_mcp" = 207
 "S03 crates/desktop/tests/native_inspector.rs check_gdb_ownership" = 186
 "S03 crates/desktop/tests/native_inspector.rs check_gpu_saved_texture" = 217
@@ -810,7 +809,7 @@
 "clippy::too_many_lines crates/desktop/src/settings_window/editors.rs" = 4
 "clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 4
 "clippy::too_many_lines crates/desktop/src/workspace_bridge.rs" = 4
-"clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 5
+"clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 4
 "clippy::too_many_lines crates/desktop/tests/native_controller.rs" = 1
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 15
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 7

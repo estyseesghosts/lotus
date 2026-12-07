@@ -3,7 +3,7 @@
 //! `inputs.jsonl`) and the scripted controller backend. Found like
 //! `responsive_controller.rs`: next to the profile directory or at `LOTUS_MOCK_NATIVE`.
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -74,8 +74,38 @@ fn pad(script: &Script, handle: usize) {
     );
 }
 
-#[test]
-fn two_sessions_take_keyboard_and_controllers_independently() {
+/// Live routing fixture (G3): real supervisor + mock workers + scripted
+/// controller backend, router thread running with panic teardown.
+struct RoutingFixture {
+    base: PathBuf,
+    store: PathBuf,
+    host: Arc<Supervisor>,
+    runtime: Arc<tokio::runtime::Runtime>,
+    routing: Arc<InputRouting>,
+    script: Script,
+    shutdown: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    ids: Vec<String>,
+    one: DeviceId,
+    two: DeviceId,
+    _teardown: PanicTeardown<Box<dyn FnMut()>>,
+}
+
+impl RoutingFixture {
+    fn root(&self, id: &str) -> PathBuf {
+        self.store.join("scratch").join(id)
+    }
+}
+
+struct RoutingHost {
+    base: PathBuf,
+    store: PathBuf,
+    host: Arc<Supervisor>,
+    runtime: Arc<tokio::runtime::Runtime>,
+    ids: Vec<String>,
+}
+
+fn routing_host(count: usize) -> RoutingHost {
     let base = std::env::temp_dir().join(format!("lotus-routing-{}", SessionUuid::generate()));
     std::fs::create_dir_all(&base).expect("base");
     let content = base.join("demo.3dsx");
@@ -83,9 +113,9 @@ fn two_sessions_take_keyboard_and_controllers_independently() {
     let mut config = HostConfig::new(mock_worker(), base.join("store"));
     config.allow_control = true;
     config.assets = BTreeMap::from([("demo".into(), content)]);
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let runtime = Arc::new(tokio::runtime::Runtime::new().expect("runtime"));
     let host = Arc::new(Supervisor::new(config).expect("host"));
-    let ids: Vec<String> = (0..2)
+    let ids: Vec<String> = (0..count)
         .map(|_| {
             runtime.block_on(async {
                 let info = host
@@ -101,10 +131,25 @@ fn two_sessions_take_keyboard_and_controllers_independently() {
             })
         })
         .collect();
-    let (a, b) = (ids[0].as_str(), ids[1].as_str());
     let store = base.join("store").canonicalize().expect("store");
-    let root = |id: &str| store.join("scratch").join(id);
+    RoutingHost {
+        base,
+        store,
+        host,
+        runtime,
+        ids,
+    }
+}
 
+struct StartedRouting {
+    routing: Arc<InputRouting>,
+    script: Script,
+    shutdown: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+    teardown: PanicTeardown<Box<dyn FnMut()>>,
+}
+
+fn start_routing(host: &Arc<Supervisor>, runtime: &Arc<tokio::runtime::Runtime>) -> StartedRouting {
     let routing = InputRouting::new(host.clone());
     let (backend, script) = Synthetic::new();
     let (service, events) = ControllerService::start(move || Ok(backend)).expect("service");
@@ -114,132 +159,277 @@ fn two_sessions_take_keyboard_and_controllers_independently() {
         let (routing, service, shutdown) = (routing.clone(), service.clone(), shutdown.clone());
         std::thread::spawn(move || routing.run(&service, &events, &shutdown))
     };
-    let _teardown = PanicTeardown(|| {
-        shutdown.store(true, std::sync::atomic::Ordering::Release);
-        runtime.block_on(host.close());
-    });
+    let teardown = {
+        let shutdown = shutdown.clone();
+        let host = host.clone();
+        let runtime = runtime.clone();
+        PanicTeardown(Box::new(move || {
+            shutdown.store(true, std::sync::atomic::Ordering::Release);
+            runtime.block_on(host.close());
+        }) as Box<dyn FnMut()>)
+    };
+    StartedRouting {
+        routing,
+        script,
+        shutdown,
+        thread,
+        teardown,
+    }
+}
 
+fn close_routing(mut fx: RoutingFixture) {
+    fx.shutdown
+        .store(true, std::sync::atomic::Ordering::Release);
+    if let Some(thread) = fx.thread.take() {
+        thread.join().expect("router thread");
+    }
+    fx.runtime.block_on(fx.host.close());
+    let _ = std::fs::remove_dir_all(&fx.base);
+}
+
+/// Two running sessions and two identical connected-but-unassigned pads.
+fn open_two_session_routing() -> RoutingFixture {
+    let parts = routing_host(2);
+    let started = start_routing(&parts.host, &parts.runtime);
     // Two identical pads stay two connections; neither routes anywhere until assigned.
-    pad(&script, 0);
-    pad(&script, 1);
+    pad(&started.script, 0);
+    pad(&started.script, 1);
     until("two pads", || {
-        routing.status()["assignments"].as_object().map(|m| m.len()) == Some(2)
+        started.routing.status()["assignments"]
+            .as_object()
+            .map(|m| m.len())
+            == Some(2)
     });
-    let devices: Vec<DeviceId> = service.devices().iter().map(|d| d.id).collect();
-    let (one, two) = (devices[0], devices[1]);
-    script.button(0, Button::East, true);
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(buttons(&root(a)).is_empty() && buttons(&root(b)).is_empty());
-    script.button(0, Button::East, false);
+    let pads: Vec<DeviceId> = started
+        .routing
+        .controllers()
+        .pads
+        .iter()
+        .map(|p| p.id)
+        .collect();
+    RoutingFixture {
+        base: parts.base,
+        store: parts.store,
+        host: parts.host,
+        runtime: parts.runtime,
+        routing: started.routing,
+        script: started.script,
+        shutdown: started.shutdown,
+        thread: Some(started.thread),
+        ids: parts.ids,
+        one: pads[0],
+        two: pads[1],
+        _teardown: started.teardown,
+    }
+}
 
-    routing.assign(one, Some(a), false).expect("assign");
-    routing.assign(two, Some(b), false).expect("assign");
+#[test]
+fn unassigned_pads_route_nowhere_until_assigned() {
+    let fx = open_two_session_routing();
+    fx.script.button(0, Button::East, true);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        buttons(&fx.root(&fx.ids[0])).is_empty() && buttons(&fx.root(&fx.ids[1])).is_empty(),
+        "unassigned pad input reached a worker"
+    );
+    fx.script.button(0, Button::East, false);
+    close_routing(fx);
+}
+
+#[test]
+fn keyboard_and_pad_share_session_a_while_pad_2_holds_b() {
+    let fx = open_two_session_routing();
+    let (one, two) = (fx.one, fx.two);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    fx.routing.assign(one, Some(&a), false).expect("assign");
+    fx.routing.assign(two, Some(&b), false).expect("assign");
     // Pad 2 holds B's A button while the keyboard plays session A.
-    script.button(1, Button::East, true);
-    until("pad 2 on B", || buttons(&root(b)) == [u64::from(bits::A)]);
-    routing.keyboard(Some(a), bits::L);
-    script.button(0, Button::South, true);
+    fx.script.button(1, Button::East, true);
+    until("pad 2 on B", || {
+        buttons(&fx.root(&b)) == [u64::from(bits::A)]
+    });
+    fx.routing.keyboard(Some(&a), bits::L);
+    fx.script.button(0, Button::South, true);
     until("keyboard and pad 1 on A", || {
-        buttons(&root(a)).last() == Some(&u64::from(bits::L | bits::B))
+        buttons(&fx.root(&a)).last() == Some(&u64::from(bits::L | bits::B))
     });
     // Keyboard focus loss releases L only; pad 1's B stays held.
-    routing.keyboard(None, 0);
+    fx.routing.keyboard(None, 0);
     until("keyboard released", || {
-        buttons(&root(a)).last() == Some(&u64::from(bits::B))
+        buttons(&fx.root(&a)).last() == Some(&u64::from(bits::B))
     });
     // A stick on pad 1 reaches A's circle pad; B never saw any of A's traffic.
-    script.axis(0, Axis::LeftX, -1.0);
+    fx.script.axis(0, Axis::LeftX, -1.0);
     until("stick on A", || {
-        inputs(&root(a)).last().map(|(_, c)| c.clone()) == Some(serde_json::json!([-1.0, 0.0]))
+        inputs(&fx.root(&a)).last().map(|(_, c)| c.clone()) == Some(serde_json::json!([-1.0, 0.0]))
     });
-    assert_eq!(buttons(&root(b)), [u64::from(bits::A)]);
+    assert_eq!(
+        buttons(&fx.root(&b)),
+        [u64::from(bits::A)],
+        "B saw only its own pad input"
+    );
+    close_routing(fx);
+}
 
+#[test]
+fn unplugging_pad_releases_only_its_session() {
+    let fx = open_two_session_routing();
+    let (one, two) = (fx.one, fx.two);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    fx.routing.assign(one, Some(&a), false).expect("assign");
+    fx.routing.assign(two, Some(&b), false).expect("assign");
+    fx.script.button(1, Button::East, true);
+    until("pad 2 on B", || {
+        buttons(&fx.root(&b)) == [u64::from(bits::A)]
+    });
+    fx.script.button(0, Button::South, true);
+    until("pad 1 held on A", || {
+        buttons(&fx.root(&a)).last() == Some(&u64::from(bits::B))
+    });
     // Unplugging pad 2 releases B only; a held keyboard key on A survives it.
-    routing.keyboard(Some(a), bits::R);
-    script.disconnect(1);
-    until("pad 2 released", || buttons(&root(b)).last() == Some(&0));
+    fx.routing.keyboard(Some(&a), bits::R);
+    fx.script.disconnect(1);
+    until("pad 2 released", || {
+        buttons(&fx.root(&b)).last() == Some(&0)
+    });
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(
-        buttons(&root(a)).last(),
-        Some(&u64::from(bits::R | bits::B))
+        buttons(&fx.root(&a)).last(),
+        Some(&u64::from(bits::R | bits::B)),
+        "A keeps its keyboard and pad holds after pad 2 unplugs"
     );
-    routing.keyboard(None, 0);
+    fx.routing.keyboard(None, 0);
+    close_routing(fx);
+}
 
+#[test]
+fn reassigning_held_pad_neutralizes_old_session_only() {
+    let fx = open_two_session_routing();
+    let (one, two) = (fx.one, fx.two);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    fx.routing.assign(one, Some(&a), false).expect("assign");
+    fx.routing.assign(two, Some(&b), false).expect("assign");
+    fx.script.button(1, Button::East, true);
+    until("pad 2 on B", || {
+        buttons(&fx.root(&b)) == [u64::from(bits::A)]
+    });
+    fx.script.button(0, Button::South, true);
+    fx.script.axis(0, Axis::LeftX, -1.0);
+    until("pad 1 held on A", || {
+        buttons(&fx.root(&a)).last() == Some(&u64::from(bits::B))
+    });
+    // Pad 2 unplugged earlier in the journey, freeing B for the reassign.
+    fx.script.disconnect(1);
+    until("pad 2 released", || {
+        buttons(&fx.root(&b)).last() == Some(&0)
+    });
     // Reassigning pad 1 to B while it holds B and the stick: A is neutralized, B gets
     // nothing from the old hold.
-    let before = buttons(&root(b)).len();
-    routing.assign(one, Some(b), false).expect("assign");
+    let before = buttons(&fx.root(&b)).len();
+    fx.routing.assign(one, Some(&b), false).expect("assign");
     until("A neutral", || {
-        inputs(&root(a)).last() == Some(&(0, serde_json::json!([0.0, 0.0])))
+        inputs(&fx.root(&a)).last() == Some(&(0, serde_json::json!([0.0, 0.0])))
     });
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(buttons(&root(b)).len(), before, "held state leaked to B");
-    script.button(0, Button::North, true);
+    assert_eq!(
+        buttons(&fx.root(&b)).len(),
+        before,
+        "held state leaked to B"
+    );
+    fx.script.button(0, Button::North, true);
     until("fresh press on B", || {
-        buttons(&root(b)).last() == Some(&u64::from(bits::X))
+        buttons(&fx.root(&b)).last() == Some(&u64::from(bits::X))
     });
+    close_routing(fx);
+}
 
+#[test]
+fn stalled_worker_a_does_not_block_b_input() {
+    let fx = open_two_session_routing();
+    let one = fx.one;
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    fx.routing.assign(one, Some(&b), false).expect("assign");
+    fx.script.button(0, Button::North, true);
+    until("fresh press on B", || {
+        buttons(&fx.root(&b)).last() == Some(&u64::from(bits::X))
+    });
     // A stalled worker A does not hold up B's input.
-    std::fs::write(root(a).join("mock-stall-ms"), "3000").expect("stall");
+    std::fs::write(fx.root(&a).join("mock-stall-ms"), "3000").expect("stall");
     std::thread::sleep(Duration::from_millis(300));
-    routing.keyboard(Some(a), bits::Y);
+    fx.routing.keyboard(Some(&a), bits::Y);
     let started = Instant::now();
-    script.button(0, Button::North, false);
+    fx.script.button(0, Button::North, false);
     until("B during A's stall", || {
-        buttons(&root(b)).last() == Some(&0)
+        buttons(&fx.root(&b)).last() == Some(&0)
     });
     assert!(
         started.elapsed() < Duration::from_secs(1),
-        "{:?}",
+        "B input waited on A's stall: {:?}",
         started.elapsed()
     );
-    routing.keyboard(None, 0);
-    until("A after its stall", || buttons(&root(a)).last() == Some(&0));
+    fx.routing.keyboard(None, 0);
+    until("A after its stall", || {
+        buttons(&fx.root(&a)).last() == Some(&0)
+    });
+    close_routing(fx);
+}
 
+#[test]
+fn scenario_ownership_refuses_live_input_until_reset() {
+    let fx = open_two_session_routing();
+    let one = fx.one;
+    let b = fx.ids[1].clone();
+    fx.routing.assign(one, Some(&b), false).expect("assign");
     // Scenario ownership (#48): live input to a scenario-owned worker is refused by the
     // worker and never replayed once control returns.
-    host.submit_input(b, InputState::default(), "scenario", Actor::Mcp)
+    fx.host
+        .submit_input(&b, InputState::default(), "scenario", Actor::Mcp)
         .expect("scenario");
     // A live state queued before the scenario state is delivered would replace it as the
     // newer owner (#48), so wait until the worker holds the scenario state.
     until("scenario owns B", || {
-        std::fs::read_to_string(root(b).join("inputs.jsonl"))
+        std::fs::read_to_string(fx.root(&b).join("inputs.jsonl"))
             .unwrap_or_default()
             .lines()
             .last()
             .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .is_some_and(|value| value["owner"] == "scenario")
     });
-    script.button(0, Button::West, true);
-    script.button(0, Button::West, false);
+    fx.script.button(0, Button::West, true);
+    fx.script.button(0, Button::West, false);
     std::thread::sleep(Duration::from_millis(300));
     assert!(
-        !buttons(&root(b)).contains(&u64::from(bits::Y)),
+        !buttons(&fx.root(&b)).contains(&u64::from(bits::Y)),
         "live input under scenario"
     );
-    runtime.block_on(async {
-        host.pause(b, Actor::Host).await.expect("pause");
-        host.reset(b, Actor::Host).await.expect("reset");
-        host.run(b, Actor::Host).await.expect("run");
+    fx.runtime.block_on(async {
+        fx.host.pause(&b, Actor::Host).await.expect("pause");
+        fx.host.reset(&b, Actor::Host).await.expect("reset");
+        fx.host.run(&b, Actor::Host).await.expect("run");
     });
-    let after_reset = buttons(&root(b)).len();
-    script.button(0, Button::DpadUp, true);
+    let after_reset = buttons(&fx.root(&b)).len();
+    fx.script.button(0, Button::DpadUp, true);
     until("live after reset", || {
-        buttons(&root(b))[after_reset..] == [u64::from(bits::UP)]
+        buttons(&fx.root(&b))[after_reset..] == [u64::from(bits::UP)]
     });
-
-    // Stopping B unassigns pad 1; its input goes nowhere afterwards.
-    runtime.block_on(host.stop(b, Actor::Host)).expect("stop");
-    until("pad 1 unassigned", || {
-        routing.status()["assignments"][one.0.to_string()].is_null()
-    });
-
-    shutdown.store(true, std::sync::atomic::Ordering::Release);
-    thread.join().expect("router thread");
-    runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    close_routing(fx);
 }
 
+#[test]
+fn stopping_session_unassigns_its_pad() {
+    let fx = open_two_session_routing();
+    let one = fx.one;
+    let b = fx.ids[1].clone();
+    fx.routing.assign(one, Some(&b), false).expect("assign");
+    // Stopping B unassigns pad 1; its input goes nowhere afterwards.
+    fx.runtime
+        .block_on(fx.host.stop(&b, Actor::Host))
+        .expect("stop");
+    until("pad 1 unassigned", || {
+        fx.routing.status()["assignments"][one.0.to_string()].is_null()
+    });
+    close_routing(fx);
+}
 /// lotus#62: two pads paired with two sessions, a third that cannot bypass the policy,
 /// reconnect, and session teardown.
 #[test]
