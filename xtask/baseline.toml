@@ -224,7 +224,7 @@
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 171
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 349
+"S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 347
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::publish_render_observations" = 100
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::render_controllers" = 125
 "S03 crates/desktop/src/lotus_window.rs mcp_single_presents_b_while_a_stays_selected_in_the_window" = 204
@@ -353,7 +353,7 @@
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 896
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 2990
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 2988
 "S05 crates/desktop/src/lotus_window/console.rs production-lines" = 918
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007

@@ -1613,9 +1613,7 @@ impl LotusWindow {
 
             // The public snapshot is the only workspace authority. A widget
             // gesture stays a local projection until this acknowledgement.
-            let admission = self
-                .workspace_bridge
-                .acknowledge(update.workspace.clone(), update.workspace.revision);
+            let admission = self.workspace_bridge.acknowledge(update.workspace.clone());
             self.workspace
                 .clone_from(self.workspace_bridge.acknowledged());
             if matches!(admission, crate::workspace_bridge::Admission::Applied) {
@@ -3132,7 +3130,7 @@ mod tests {
                 },
                 focused_viewport: Viewport::First,
             };
-            view.workspace_bridge.acknowledge(view.workspace.clone(), 7);
+            view.workspace_bridge.acknowledge(view.workspace.clone());
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));
@@ -3387,7 +3385,7 @@ mod tests {
                 },
                 focused_viewport: Viewport::First,
             };
-            view.workspace_bridge.acknowledge(view.workspace.clone(), 1);
+            view.workspace_bridge.acknowledge(view.workspace.clone());
             view
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
@@ -4812,6 +4810,78 @@ mod tests {
             cx.update(|_, cx| view.read(cx).activation_seen),
             2,
             "stale counter ignored"
+        );
+    }
+
+    /// F1 window-level ordering: publishing revision 5 then a stale
+    /// revision 4 with a different layout leaves the window on
+    /// revision 5; no input target moves backwards.
+    #[test]
+    fn stale_revision_publish_never_moves_the_window_backwards() {
+        use crate::desktop_controller::{ControllerHandle, Update};
+        use gpui::{px, size, TestAppContext};
+        use silvestris::test_support::initialize;
+        use silvestris::{ThemeId, ThemePreference};
+
+        fn single(revision: u64, session: &str) -> Snapshot {
+            Snapshot {
+                revision,
+                layout: Layout::Single {
+                    session: session.to_string(),
+                    screens: workspace::ScreenLayout::Auto,
+                },
+                focused_viewport: Viewport::First,
+            }
+        }
+
+        let (handle, detached) = ControllerHandle::detached();
+        let mut app = TestAppContext::single();
+        app.update(|cx| initialize(ThemePreference::explicit(ThemeId::GEIST_DARK), cx));
+        let (view, cx) = app.add_window_view(move |window, cx| {
+            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            view.controller = Some(handle.clone());
+            spawn_wake_loop(&handle, cx);
+            view
+        });
+        cx.simulate_resize(size(px(1000.), px(720.)));
+        detached.publish(Update {
+            workspace: single(5, "a"),
+            control: true,
+            sessions: Arc::from(vec![
+                summary("a", 1, SessionState::Paused),
+                summary("b", 1, SessionState::Paused),
+            ]),
+            ..Update::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).workspace.revision),
+            5,
+            "revision 5 published"
+        );
+        detached.publish(Update {
+            workspace: single(4, "b"),
+            control: true,
+            sessions: Arc::from(vec![
+                summary("a", 1, SessionState::Paused),
+                summary("b", 1, SessionState::Paused),
+            ]),
+            ..Update::default()
+        });
+        // Heartbeat + wake polls run; the stale snapshot is refused.
+        for _ in 0..50 {
+            cx.run_until_parked();
+            if cx.update(|_, cx| view.read(cx).workspace.revision) == 5 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let shown = cx.update(|_, cx| view.read(cx).workspace.clone());
+        assert_eq!(shown.revision, 5, "stale revision 4 refused");
+        assert_eq!(
+            shown.layout,
+            single(5, "a").layout,
+            "window still shows revision 5's layout"
         );
     }
 

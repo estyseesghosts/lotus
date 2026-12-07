@@ -222,9 +222,7 @@ impl InteractionSidecar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Admission {
     Applied,
-    /// An older host generation arrived after a newer one.
-    StaleGeneration,
-    /// A layout for an older public revision arrived.
+    /// A layout for an older (or differently-shaped same) public revision arrived.
     StaleRevision,
     /// The same revision only refreshed non-layout telemetry.
     TelemetryOnly,
@@ -234,7 +232,6 @@ pub(crate) enum Admission {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WorkspaceBridge {
     acknowledged: Snapshot,
-    generation: u64,
     ids: ViewIds,
     pending: Option<Proposal>,
     interactions: InteractionSidecar,
@@ -247,11 +244,6 @@ impl WorkspaceBridge {
     #[must_use]
     pub(crate) fn acknowledged(&self) -> &Snapshot {
         &self.acknowledged
-    }
-
-    #[must_use]
-    pub(crate) fn generation(&self) -> u64 {
-        self.generation
     }
 
     #[must_use]
@@ -296,25 +288,21 @@ impl WorkspaceBridge {
 
     /// Installs a newer authoritative projection. The model ack and public revision
     /// move together; a rejected proposal is dropped, and the old gesture is cleared.
-    pub(crate) fn acknowledge(&mut self, snapshot: Snapshot, generation: u64) -> Admission {
-        if generation < self.generation {
-            return Admission::StaleGeneration;
+    ///
+    /// Ordering is by public revision only (F1): the in-process host
+    /// cannot restart under a live window, so there is no generation to
+    /// compare. A snapshot with a lower revision, or the same revision
+    /// with a different layout, is stale — a public revision is immutable.
+    pub(crate) fn acknowledge(&mut self, snapshot: Snapshot) -> Admission {
+        if snapshot.revision < self.acknowledged.revision {
+            return Admission::StaleRevision;
         }
-        if generation == self.generation {
-            if snapshot.revision < self.acknowledged.revision {
-                return Admission::StaleRevision;
-            }
-            // A public revision is immutable. Only a newer host generation may
-            // legitimately reuse a revision with a different layout.
-            if snapshot.revision == self.acknowledged.revision && snapshot != self.acknowledged {
-                return Admission::StaleRevision;
-            }
+        if snapshot.revision == self.acknowledged.revision && snapshot != self.acknowledged {
+            return Admission::StaleRevision;
         }
         if snapshot == self.acknowledged {
-            self.generation = generation;
             return Admission::TelemetryOnly;
         }
-        self.generation = generation;
         self.acknowledged = snapshot;
         self.pending = None;
         self.interactions.cancel();
@@ -527,7 +515,7 @@ mod tests {
         ratio: f32,
         revision: u64,
     ) -> WorkspaceController {
-        bridge.acknowledge(split_snapshot(first, second, ratio, revision), revision);
+        bridge.acknowledge(split_snapshot(first, second, ratio, revision));
         bridge.controller().expect("the snapshot projects")
     }
 
@@ -661,7 +649,7 @@ mod tests {
             .begin(GestureKind::Divider, 1)
             .expect("no gesture is active");
         assert_eq!(
-            bridge.acknowledge(split_snapshot("b", "a", 0.5, 2), 1),
+            bridge.acknowledge(split_snapshot("b", "a", 0.5, 2)),
             Admission::Applied
         );
         // The release still carries the old base, and the sidecar was cleared.
@@ -670,26 +658,6 @@ mod tests {
             Err(Refusal::Stale)
         );
         assert_eq!(bridge.interactions_mut().finish(1), Err(Refusal::Stale));
-    }
-
-    #[test]
-    fn generation_wins_before_revision() {
-        let mut bridge = WorkspaceBridge::default();
-        bridge.acknowledge(split_snapshot("a", "b", 0.5, 7), 2);
-        assert_eq!(
-            bridge.acknowledge(split_snapshot("a", "b", 0.5, 9), 1),
-            Admission::StaleGeneration
-        );
-        assert_eq!(bridge.acknowledged().revision, 7);
-        assert_eq!(
-            bridge.acknowledge(split_snapshot("a", "b", 0.5, 6), 2),
-            Admission::StaleRevision
-        );
-        assert_eq!(bridge.acknowledged().revision, 7);
-        assert_eq!(
-            bridge.acknowledge(split_snapshot("a", "b", 0.5, 7), 2),
-            Admission::TelemetryOnly
-        );
     }
 
     #[test]
@@ -775,37 +743,43 @@ mod tests {
     }
 
     #[test]
-    fn one_generation_cannot_change_a_public_revision() {
+    fn a_public_revision_cannot_change_layout() {
         let mut bridge = WorkspaceBridge::default();
-        bridge.acknowledge(split_snapshot("a", "b", 0.5, 12), 3);
+        bridge.acknowledge(split_snapshot("a", "b", 0.5, 12));
         assert_eq!(
-            bridge.acknowledge(split_snapshot("b", "a", 0.5, 12), 3),
+            bridge.acknowledge(split_snapshot("b", "a", 0.5, 12)),
             Admission::StaleRevision
         );
         assert_eq!(
             bridge.acknowledged().layout,
             split_snapshot("a", "b", 0.5, 12).layout
         );
+    }
 
-        // A restarted host gets a new generation and may restart its numbering.
+    /// F1 regression trap: re-acknowledging the identical snapshot is
+    /// telemetry-only — it neither reapplies layout nor drops a
+    /// pending proposal.
+    #[test]
+    fn telemetry_only_reacknowledgement_keeps_projection() {
+        let mut bridge = WorkspaceBridge::default();
+        bridge.acknowledge(split_snapshot("a", "b", 0.5, 20));
         assert_eq!(
-            bridge.acknowledge(split_snapshot("b", "a", 0.5, 1), 4),
-            Admission::Applied
+            bridge.acknowledge(split_snapshot("a", "b", 0.5, 20)),
+            Admission::TelemetryOnly
         );
-        assert_eq!(bridge.generation(), 4);
-        assert_eq!(bridge.acknowledged().revision, 1);
+        assert_eq!(bridge.acknowledged().revision, 20);
     }
 
     #[test]
     fn acknowledgement_barriers_do_not_move_backwards() {
         let mut bridge = WorkspaceBridge::default();
-        bridge.acknowledge(split_snapshot("a", "b", 0.5, 20), 5);
+        bridge.acknowledge(split_snapshot("a", "b", 0.5, 20));
         assert_eq!(
-            bridge.acknowledge(split_snapshot("b", "a", 0.5, 22), 5),
+            bridge.acknowledge(split_snapshot("b", "a", 0.5, 22)),
             Admission::Applied
         );
         assert_eq!(
-            bridge.acknowledge(split_snapshot("a", "b", 0.5, 21), 5),
+            bridge.acknowledge(split_snapshot("a", "b", 0.5, 21)),
             Admission::StaleRevision
         );
         assert_eq!(bridge.acknowledged().revision, 22);
@@ -814,20 +788,17 @@ mod tests {
     #[test]
     fn auto_does_not_masquerade_as_an_explicit_axis_request() {
         let mut bridge = WorkspaceBridge::default();
-        bridge.acknowledge(
-            Snapshot {
-                revision: 30,
-                layout: Layout::Split {
-                    first: "a".to_string(),
-                    second: "b".to_string(),
-                    axis: Axis::Auto,
-                    ratio: 0.5,
-                    screens: [ScreenLayout::Auto; 2],
-                },
-                focused_viewport: Viewport::First,
+        bridge.acknowledge(Snapshot {
+            revision: 30,
+            layout: Layout::Split {
+                first: "a".to_string(),
+                second: "b".to_string(),
+                axis: Axis::Auto,
+                ratio: 0.5,
+                screens: [ScreenLayout::Auto; 2],
             },
-            30,
-        );
+            focused_viewport: Viewport::First,
+        });
         let mut local = bridge.controller().expect("the snapshot projects");
         let revision = local.workspace().revision();
         local
@@ -873,17 +844,14 @@ mod tests {
     #[test]
     fn a_pending_slot_is_not_an_input_target() {
         let mut bridge = WorkspaceBridge::default();
-        bridge.acknowledge(
-            Snapshot {
-                revision: 32,
-                layout: Layout::Single {
-                    session: "a".to_string(),
-                    screens: ScreenLayout::Auto,
-                },
-                focused_viewport: Viewport::First,
+        bridge.acknowledge(Snapshot {
+            revision: 32,
+            layout: Layout::Single {
+                session: "a".to_string(),
+                screens: ScreenLayout::Auto,
             },
-            32,
-        );
+            focused_viewport: Viewport::First,
+        });
         let local = project(
             &Snapshot {
                 revision: 33,
@@ -915,7 +883,7 @@ mod tests {
             .expect("no gesture is active");
         let mut moved = split_snapshot("a", "b", 0.5, 41);
         moved.focused_viewport = Viewport::Second;
-        assert_eq!(bridge.acknowledge(moved, 40), Admission::Applied);
+        assert_eq!(bridge.acknowledge(moved), Admission::Applied);
         assert_eq!(
             bridge.propose(&local, &BTreeMap::new(), Some(gesture)),
             Err(Refusal::Stale)
@@ -1018,7 +986,7 @@ mod widget_tests {
         let (root, cx) = app.add_window_view(|window, cx| {
             let controller = {
                 let mut bridge = bridge.borrow_mut();
-                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 10), 10);
+                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 10));
                 bridge.controller().expect("the snapshot projects")
             };
             let agent = cx.new(|cx| {
@@ -1077,7 +1045,7 @@ mod widget_tests {
         cx.update(|window, cx| {
             let mut bridge = bridge.borrow_mut();
             assert_eq!(
-                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.7, 11), 10),
+                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.7, 11)),
                 Admission::Applied
             );
             workspace.update(cx, |workspace, cx| {
@@ -1106,7 +1074,7 @@ mod widget_tests {
         let (root, cx) = app.add_window_view(|window, cx| {
             let controller = {
                 let mut bridge = bridge.borrow_mut();
-                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 12), 12);
+                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 12));
                 bridge.controller().expect("the snapshot projects")
             };
             let sidebar = cx.new(|cx| Label {
@@ -1127,7 +1095,7 @@ mod widget_tests {
             window.focus(&sidebar_focus, cx);
             assert_eq!(window.focused(cx), Some(sidebar_focus.clone()));
             let mut bridge = bridge.borrow_mut();
-            bridge.acknowledge(super::tests::split_snapshot("b", "a", 0.5, 13), 12);
+            bridge.acknowledge(super::tests::split_snapshot("b", "a", 0.5, 13));
             workspace.update(cx, |workspace, cx| {
                 bridge
                     .reconcile(workspace, window, cx)
@@ -1154,7 +1122,7 @@ mod widget_tests {
         let (root, cx) = app.add_window_view(|window, cx| {
             let controller = {
                 let mut bridge = bridge.borrow_mut();
-                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 14), 14);
+                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 14));
                 bridge.controller().expect("the snapshot projects")
             };
             let agent = cx.new(|cx| {
@@ -1222,7 +1190,7 @@ mod widget_tests {
         let (root, cx) = app.add_window_view(|window, cx| {
             let controller = {
                 let mut bridge = bridge.borrow_mut();
-                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 15), 15);
+                bridge.acknowledge(super::tests::split_snapshot("a", "b", 0.5, 15));
                 bridge.controller().expect("the snapshot projects")
             };
             let agent = cx.new(|cx| {
@@ -1263,7 +1231,7 @@ mod widget_tests {
                     .expect("the drag fits");
                 let mut bridge = bridge.borrow_mut();
                 assert_eq!(
-                    bridge.acknowledge(super::tests::split_snapshot("b", "a", 0.5, 16), 15),
+                    bridge.acknowledge(super::tests::split_snapshot("b", "a", 0.5, 16)),
                     Admission::Applied
                 );
                 bridge
@@ -1341,7 +1309,7 @@ mod widget_tests {
             },
             focused_viewport: Viewport::First,
         };
-        bridge.acknowledge(single, 3);
+        bridge.acknowledge(single);
         let mut local = bridge.controller().expect("single projects");
         let added = bridge.ids_mut().view("c");
         let geometry = drop_geometry(&local, 1000.0, 700.0);
@@ -1369,7 +1337,7 @@ mod widget_tests {
         // keeps the other placement, axis and ratio.
         let mut bridge = WorkspaceBridge::default();
         let split = super::tests::split_snapshot("a", "b", 0.3, 8);
-        bridge.acknowledge(split, 8);
+        bridge.acknowledge(split);
         let mut local = bridge.controller().expect("split projects");
         let added = bridge.ids_mut().view("c");
         let geometry = drop_geometry(&local, 1000.0, 700.0);

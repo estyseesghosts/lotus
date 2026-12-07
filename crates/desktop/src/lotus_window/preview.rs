@@ -183,8 +183,7 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
             )
             .expect("focus second");
         view.workspace = workspace.snapshot();
-        view.workspace_bridge
-            .acknowledge(view.workspace.clone(), view.workspace.revision);
+        view.workspace_bridge.acknowledge(view.workspace.clone());
         view.selection.select("a");
         view.control = true;
         // Reconcile the tiled widget onto the seeded projection now. The
@@ -255,8 +254,7 @@ pub(crate) fn seed_live_two(
             )
             .expect("focus second");
         view.workspace = workspace.snapshot();
-        view.workspace_bridge
-            .acknowledge(view.workspace.clone(), view.workspace.revision);
+        view.workspace_bridge.acknowledge(view.workspace.clone());
         view.tiled_stale = true;
         view.poll(cx);
         view.selection.select(&a);
@@ -302,8 +300,7 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
             )
             .expect("single");
         view.workspace = workspace.snapshot();
-        view.workspace_bridge
-            .acknowledge(view.workspace.clone(), view.workspace.revision);
+        view.workspace_bridge.acknowledge(view.workspace.clone());
         view.selection.select("a");
         view.control = true;
         // Poll reconciles the tiled widget; it reads the detached snapshot
