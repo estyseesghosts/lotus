@@ -146,8 +146,7 @@ fn kernel_explorer_observes_thread_identity_and_native_deadlock() {
     });
     let desktop = |command| desktop_command(&controller, &target, Panel::Threads, command);
     completed(desktop(D::Advance { frames: 1 }));
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::Threads);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Threads));
     controller.inspector.store(true, Ordering::Release);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -373,8 +372,7 @@ fn timeline_preserves_event_loss_and_citrace_provenance() {
         bytes: 8_u32.to_le_bytes().to_vec(),
     });
     completed(timeline(D::Advance { frames: 2 }));
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::Timeline);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Timeline));
     controller.inspector.store(true, Ordering::Release);
     wait(&controller, |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
@@ -472,8 +470,7 @@ fn snapshots_and_movies_use_the_owned_fixture() {
     );
     let controller = DesktopController::start(config, McpMode::Off).unwrap();
     let send = |command| controller.commands.send(command).unwrap();
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::States);
+    controller.select_inspection(InspectionSelection::first_page(Panel::States));
     controller.inspector.store(true, Ordering::Release);
     let create = |name: &str| {
         send(Command::Create {
@@ -1198,8 +1195,7 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
         .text
         .contains("debug lease held by another client"));
 
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::Breakpoints);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Breakpoints));
     controller
         .commands
         .send(Command::DebugAt {
@@ -1382,8 +1378,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
             )
             .unwrap()
         };
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Threads);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Threads));
         wait(&controller, |update| {
             update.inspection.as_ref().is_some_and(|snapshot| {
                 snapshot.panel == Panel::Threads
@@ -1394,8 +1389,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                         .any(|r| r.key.starts_with(".threads["))
             })
         });
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Settings);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Settings));
         wait(&controller, |update| {
             update.inspection.as_ref().is_some_and(|snapshot| {
                 snapshot.panel == Panel::Settings
@@ -1412,8 +1406,11 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                 snapshot.view.rows[0].key.clone(),
             )
         };
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::with_offset(Panel::Settings, &target, next);
+        controller.select_inspection(InspectionSelection::with_offset(
+            Panel::Settings,
+            &target,
+            next,
+        ));
         wait(&controller, |update| {
             update.inspection.as_ref().is_some_and(|snapshot| {
                 snapshot.panel == Panel::Settings
@@ -1427,8 +1424,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                     && !snapshot.view.rows.is_empty()
             })
         });
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Result);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Result));
         controller
             .commands
             .send(Command::DebugAt {
@@ -1447,8 +1443,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
             })
         });
         {
-            *controller.inspection_selection.lock().unwrap() =
-                InspectionSelection::first_page(Panel::Commands);
+            controller.select_inspection(InspectionSelection::first_page(Panel::Commands));
             controller
                 .commands
                 .send(Command::DebugAt {
@@ -1469,8 +1464,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                 })
             });
         }
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Gpu);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Gpu));
         wait(&controller, |update| {
             update
                 .inspection
@@ -1604,10 +1598,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
                         if view.rows.iter().any(|row| row.key.starts_with(".capture.")))
             })
         });
-        assert_eq!(
-            controller.inspection_selection.lock().unwrap().panel,
-            Panel::Gpu
-        );
+        assert_eq!(controller.inspection_selection().panel, Panel::Gpu);
         check_gpu_capture_budget(&controller, &target);
         check_gpu_comparison(&controller, &target);
         check_gpu_saved_texture(&controller, &target);
@@ -1732,8 +1723,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
         });
         gdb_action(&controller, &replacement, GdbAction::Start { port: 0 });
         let until_stop = listener(&controller, &replacement);
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Cpu);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
         controller
             .commands
             .send(Command::Pause(id.clone()))
@@ -1778,8 +1768,7 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
             })
         });
         controller.inspector.store(false, Ordering::Release);
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Result);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Result));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("large.jsonl");
         std::fs::write(
@@ -3067,7 +3056,7 @@ fn source_breakpoints_and_steps_follow_the_bound_build() {
     );
     // The CPU inspector shows the source of the PC's line; its row toggles a breakpoint.
     send(Command::Select(a.id.clone()));
-    *controller.inspection_selection.lock().unwrap() = InspectionSelection::first_page(Panel::Cpu);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
     controller.inspector.store(true, Ordering::Release);
     let pc_now = ok(&a, D::Registers { core: 0 })["registers"][15]
         .as_u64()
@@ -3586,8 +3575,7 @@ fn variables_follow_dwarf_locations() {
         assert_eq!(var(&frame(1, 0), "kept")["state"], "ok", "{build}");
         // The CPU inspector lists the stopped frame's variables.
         send(Command::Select(target.id.clone()));
-        *controller.inspection_selection.lock().unwrap() =
-            InspectionSelection::first_page(Panel::Cpu);
+        controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
         controller.inspector.store(true, Ordering::Release);
         wait(&controller, |update| {
             update.inspection.as_ref().is_some_and(|snapshot| {

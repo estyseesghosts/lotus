@@ -346,8 +346,7 @@ fn reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel()
         .commands
         .send(Command::Pause(id.clone()))
         .unwrap();
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::Memory);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Memory));
     controller.inspector.store(true, Ordering::Release);
     wait(&controller, "initial memory snapshot", |u| {
         u.inspection.as_ref().is_some_and(|snapshot| {
@@ -365,8 +364,7 @@ fn reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel()
         .clone()
         .unwrap();
     // Result has no polling command. No replacement can hide a stale cache.
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::Result);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Result));
     controller
         .commands
         .send(Command::Reset(id.clone()))
@@ -397,8 +395,7 @@ fn reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel()
             request.target == before && matches!(request.status, DebugStatus::Expired)
         })
     });
-    *controller.inspection_selection.lock().unwrap() =
-        InspectionSelection::first_page(Panel::Memory);
+    controller.select_inspection(InspectionSelection::first_page(Panel::Memory));
     wait(&controller, "new memory snapshot", |u| {
         u.inspection.as_ref().is_some_and(|snapshot| {
             snapshot.target.as_ref().is_some_and(|t| {
@@ -543,6 +540,39 @@ fn a_stalled_preview_and_inspector_do_not_delay_the_next_selection() {
             .all(|op| op["age_ms"].as_f64().unwrap_or(0.0) < 2000.0),
         "leaked operation: {metrics}"
     );
+    // F4: back-to-back selections coalesce to the newest through the
+    // watch channel; once Cpu publishes, the superseded Memory
+    // selection never appears.
+    use lotus_desktop::inspection::{InspectionSelection, Panel};
+    controller.select_inspection(InspectionSelection::first_page(Panel::Memory));
+    controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
+    wait(&controller, "newest selection published", |update| {
+        update.inspection.as_ref().is_some_and(|snapshot| {
+            snapshot.panel == Panel::Cpu
+                && snapshot
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.id == b)
+        })
+    });
+    let watch_until = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < watch_until {
+        let update = controller.latest.lock().expect("snapshot");
+        if let Some(snapshot) = &update.inspection {
+            assert_ne!(
+                snapshot.panel,
+                Panel::Memory,
+                "superseded Memory selection published after Cpu"
+            );
+            assert_eq!(
+                snapshot.target.as_ref().map(|target| &target.id),
+                Some(&b),
+                "Cpu snapshot still targets B"
+            );
+        }
+        drop(update);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     drop(controller);
     let _ = std::fs::remove_dir_all(base);
 }

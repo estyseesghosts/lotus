@@ -78,8 +78,8 @@ impl DesktopController {
             ..Update::default()
         }));
         let inspector = Arc::new(AtomicBool::new(false));
-        let inspection_selection =
-            Arc::new(Mutex::new(InspectionSelection::first_page(Panel::Cpu)));
+        let (inspection_tx, inspection_rx) =
+            tokio::sync::watch::channel(InspectionSelection::first_page(Panel::Cpu));
         let shutdown = Arc::new(AtomicBool::new(false));
         let presence = Arc::new(Presence::start());
         let ui = Arc::new(UiMetrics::default());
@@ -106,7 +106,7 @@ impl DesktopController {
             published: latest.clone(),
             window_updates: window_updates_tx,
             inspector: inspector.clone(),
-            inspection_selection: inspection_selection.clone(),
+            inspection_selection: inspection_rx,
             debug_sequence: Arc::default(),
             active_debug: Arc::default(),
             result_generation: Arc::default(),
@@ -138,7 +138,7 @@ impl DesktopController {
             latest,
             window_updates,
             inspector,
-            inspection_selection,
+            inspection_tx,
             presence,
             ui,
             preview_visible,
@@ -158,6 +158,19 @@ impl DesktopController {
     #[must_use]
     pub(crate) fn handle(&self) -> ControllerHandle {
         ControllerHandle::from_controller(self)
+    }
+
+    /// Replace the inspector loop's selection (F4). The full value
+    /// (panel, per-target offset and CPU query) is replaced atomically;
+    /// the loop picks up the newest selection and drops stale replies.
+    pub fn select_inspection(&self, selection: InspectionSelection) {
+        self.inspection_tx.send_replace(selection);
+    }
+
+    /// The current inspector selection (the loop's newest value).
+    #[must_use]
+    pub fn inspection_selection(&self) -> InspectionSelection {
+        self.inspection_tx.borrow().clone()
     }
 
     pub(crate) fn preview_visible_arc(&self) -> Arc<AtomicBool> {

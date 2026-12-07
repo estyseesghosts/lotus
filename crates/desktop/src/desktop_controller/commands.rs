@@ -275,7 +275,7 @@ impl Loops {
                 let view = tokio::task::spawn_blocking(move || Inspection::load_trace(&path)).await;
                 let mut update = lock(&self.published);
                 if trace_generation == Some(self.result_generation.load(Ordering::Acquire))
-                    && lock(&self.inspection_selection).panel == Panel::Result
+                    && self.inspection_selection.borrow().panel == Panel::Result
                 {
                     update.publish_inspection(InspectionSnapshot {
                         target: None,

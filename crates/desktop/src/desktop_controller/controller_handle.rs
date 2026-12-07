@@ -25,7 +25,7 @@ pub struct ControllerHandle {
     pub(crate) latest: Arc<Mutex<Update>>,
     pub(crate) window_updates: tokio::sync::watch::Receiver<()>,
     pub(crate) inspector: Arc<AtomicBool>,
-    pub(crate) inspection_selection: Arc<Mutex<crate::inspection::InspectionSelection>>,
+    inspection_selection: tokio::sync::watch::Sender<crate::inspection::InspectionSelection>,
     pub(crate) presence: Arc<Presence>,
     pub(crate) ui: Arc<UiMetrics>,
     preview_visible: Arc<AtomicBool>,
@@ -44,7 +44,7 @@ impl ControllerHandle {
             latest: controller.latest.clone(),
             window_updates: controller.window_updates.clone(),
             inspector: controller.inspector.clone(),
-            inspection_selection: controller.inspection_selection.clone(),
+            inspection_selection: controller.inspection_tx.clone(),
             presence: controller.presence.clone(),
             ui: controller.ui.clone(),
             preview_visible: controller.preview_visible_arc(),
@@ -55,6 +55,11 @@ impl ControllerHandle {
             shutdown_flag: controller.shutdown_flag_arc(),
             shutdown_rx: controller.shutdown_rx_arc(),
         }
+    }
+
+    /// Replace the inspector loop's selection (F4; full value, atomically).
+    pub(crate) fn select_inspection(&self, selection: crate::inspection::InspectionSelection) {
+        self.inspection_selection.send_replace(selection);
     }
 
     /// Ask the controller thread to run its shutdown sequence (E2) and
@@ -140,9 +145,10 @@ impl ControllerHandle {
             latest: latest.clone(),
             window_updates: watch_rx,
             inspector: Arc::new(AtomicBool::new(false)),
-            inspection_selection: Arc::new(Mutex::new(
+            inspection_selection: tokio::sync::watch::channel(
                 crate::inspection::InspectionSelection::first_page(crate::inspection::Panel::Cpu),
-            )),
+            )
+            .0,
             presence: Arc::new(Presence::disabled()),
             ui: Arc::new(UiMetrics::default()),
             preview_visible: Arc::new(AtomicBool::new(true)),

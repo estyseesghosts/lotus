@@ -65,8 +65,18 @@ impl Loops {
             cpu_model: None,
         }));
         let mut ticker = tick();
+        let mut inspection_rx = self.inspection_selection.clone();
         loop {
-            ticker.tick().await;
+            // Wake promptly on a selection change (F4) as well as on the
+            // periodic tick that drives live-panel refreshes.
+            tokio::select! {
+                _ = ticker.tick() => {}
+                changed = inspection_rx.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                }
+            }
             if !self.inspector.load(Ordering::Acquire) {
                 continue;
             }
@@ -112,7 +122,7 @@ impl Loops {
                     }
                 });
             }
-            let selection = lock(&self.inspection_selection).clone();
+            let selection = inspection_rx.borrow().clone();
             let panel = selection.panel;
             let offset = selection.offset_for(&target);
             let cpu = selection.cpu_for(&target);
@@ -216,7 +226,7 @@ impl Loops {
                     })
                 });
                 let mut update = lock(&loops.published);
-                let current = lock(&loops.inspection_selection);
+                let current = loops.inspection_selection.borrow();
                 let already_published = update
                     .inspection
                     .as_ref()

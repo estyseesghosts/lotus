@@ -445,9 +445,9 @@ impl LotusWindow {
         let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
         if let Some(controller) = &controller {
             controller.set_preview_visible(window.is_visible());
-            *controller.inspection_selection.lock().unwrap() = InspectionSelection::first_page(
+            controller.select_inspection(InspectionSelection::first_page(
                 Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
-            );
+            ));
             controller
                 .inspector
                 .store(values.inspector_open, Ordering::Release);
@@ -2520,7 +2520,7 @@ impl LotusWindow {
                     .with_cpu(target, self.cpu_query(target))
                 },
             );
-            *controller.inspection_selection.lock().unwrap() = selection;
+            controller.select_inspection(selection);
         }
     }
 

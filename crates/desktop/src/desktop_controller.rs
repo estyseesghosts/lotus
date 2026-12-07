@@ -13,9 +13,10 @@
 //! at the window drive one set of sessions.
 //!
 //! Lock order at this owner: `published` may be taken before `visible`,
-//! `in_flight`, `active_debug` or `inspection_selection`, never after them,
-//! and no lock is held across an await or an IPC call. A loop copies the
-//! state it needs under the lock, releases it, then awaits.
+//! `in_flight` or `active_debug`, never after them, and no lock is held
+//! across an await or an IPC call. A loop copies the state it needs
+//! under the lock, releases it, then awaits. Inspection selection is a
+//! watch channel (F4), not a lock: the newest value wins by replacement.
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::PathBuf;
@@ -363,7 +364,9 @@ pub struct DesktopController {
     pub window_updates: tokio::sync::watch::Receiver<()>,
     /// Fetch registers while paused only when the inspector is open.
     pub inspector: Arc<AtomicBool>,
-    pub inspection_selection: Arc<Mutex<InspectionSelection>>,
+    /// Inspection-selection sender (F4): `select_inspection` replaces
+    /// the value for the inspector loop's receiver.
+    inspection_tx: tokio::sync::watch::Sender<InspectionSelection>,
     /// Discord Rich Presence; configured from the window's preferences.
     pub presence: Arc<Presence>,
     /// Window-side counters, published as `frontend_metrics.ui` (lotus#74).
@@ -466,7 +469,9 @@ struct Loops {
     published: Arc<Mutex<Update>>,
     window_updates: tokio::sync::watch::Sender<()>,
     inspector: Arc<AtomicBool>,
-    inspection_selection: Arc<Mutex<InspectionSelection>>,
+    /// Inspection selection receiver (F4): changed() wakes the loop,
+    /// borrow() reads the newest full selection.
+    inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
     debug_sequence: Arc<AtomicU64>,
     active_debug: Arc<Mutex<ActiveDebug>>,
     result_generation: Arc<AtomicU64>,
