@@ -151,28 +151,26 @@ impl Metrics {
     }
 
     fn resolve(cx: &App) -> Self {
-        {
-            use silvestris::ActiveTheme;
-            let scale = silvestris::scaling::effective(cx);
-            let type_ = &cx.theme().type_;
-            Self {
-                screen_gap: scale.ui_length(SCREEN_GAP),
-                content_padding: scale.ui_length(CONTENT_PADDING),
-                tile_header: scale.ui_length(TILE_HEADER),
-                tile_gap: scale.ui_length(TILE_GAP),
-                gauge_column: scale.ui_length(GAUGE_COLUMN),
-                gauge_row: scale.ui_length(GAUGE_ROW),
-                gauge_gap: scale.ui_length(GAUGE_GAP),
-                telemetry_details: scale.ui_length(shared_shell::TELEMETRY_DETAILS_HEIGHT),
-                split_grip: scale.ui_length(32.0),
-                gap: scale.ui_length(8.0),
-                detail_column: scale.ui_length(120.0),
-                text_regular: scale.font_length(type_.size_regular),
-                text_small: scale.font_length(type_.size_small),
-                text_mini: scale.font_length(type_.size_mini),
-                text_meta: scale.font_length(type_.size_metadata),
-                text_mono: scale.font_length(type_.size_mono),
-            }
+        use silvestris::ActiveTheme;
+        let scale = silvestris::scaling::effective(cx);
+        let type_ = &cx.theme().type_;
+        Self {
+            screen_gap: scale.ui_length(SCREEN_GAP),
+            content_padding: scale.ui_length(CONTENT_PADDING),
+            tile_header: scale.ui_length(TILE_HEADER),
+            tile_gap: scale.ui_length(TILE_GAP),
+            gauge_column: scale.ui_length(GAUGE_COLUMN),
+            gauge_row: scale.ui_length(GAUGE_ROW),
+            gauge_gap: scale.ui_length(GAUGE_GAP),
+            telemetry_details: scale.ui_length(shared_shell::TELEMETRY_DETAILS_HEIGHT),
+            split_grip: scale.ui_length(32.0),
+            gap: scale.ui_length(8.0),
+            detail_column: scale.ui_length(120.0),
+            text_regular: scale.font_length(type_.size_regular),
+            text_small: scale.font_length(type_.size_small),
+            text_mini: scale.font_length(type_.size_mini),
+            text_meta: scale.font_length(type_.size_metadata),
+            text_mono: scale.font_length(type_.size_mono),
         }
     }
 }
@@ -398,7 +396,7 @@ impl LotusWindow {
         window.focus(&focus, cx);
         // The Settings window belongs to this one; it never outlives it (lotus#53).
         let close_owner = cx.weak_entity();
-        window.on_window_should_close(cx, move |_window, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             if let Ok(preferences) = close_owner.read_with(cx, |view, _| view.preferences.clone()) {
                 let _ = preferences.update(cx, |prefs, cx| prefs.flush_now(cx));
             }
@@ -410,7 +408,7 @@ impl LotusWindow {
             #[cfg(windows)]
             crate::record_test_window::close(cx);
             if mcp == McpMode::Shared {
-                _window.minimize_window();
+                window.minimize_window();
                 return false;
             }
             true
@@ -477,21 +475,17 @@ impl LotusWindow {
         // A background write failure or a later successful retry repaints the
         // window that owns this surface. Every window observes the one entity.
         cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
-        {
-            use silvestris::ActiveTheme;
-            let active = cx.theme().id;
-            preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
-        }
+        use silvestris::ActiveTheme;
+        let active = cx.theme().id;
+        preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
         let values = preferences.read(cx).values().clone();
         let open_panel_state = preferences.read(cx).values().open_content_panel.clone();
         let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
         if let Some(controller) = &controller {
             controller.set_preview_visible(window.is_visible());
-            {
-                *controller.inspection_selection.lock().unwrap() = InspectionSelection::first_page(
-                    Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
-                );
-            }
+            *controller.inspection_selection.lock().unwrap() = InspectionSelection::first_page(
+                Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
+            );
             controller
                 .inspector
                 .store(values.inspector_open, Ordering::Release);
@@ -562,11 +556,7 @@ impl LotusWindow {
             timeline_forms: Default::default(),
             kernel_panels: Default::default(),
             toggled_debug_details: BTreeSet::new(),
-            inspection_panel: {
-                {
-                    Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu)
-                }
-            },
+            inspection_panel: Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
             surface_image: None,
             surface_target: None,
             error: String::new(),
@@ -1010,12 +1000,11 @@ impl LotusWindow {
                 Some((view, self.console_data(session, cx)))
             })
             .collect();
-        {
-            let mut views = self.consoles.borrow_mut();
-            for (view, data) in &staged {
-                views.stage(*view, data.clone());
-            }
+        let mut views = self.consoles.borrow_mut();
+        for (view, data) in &staged {
+            views.stage(*view, data.clone());
         }
+        drop(views);
         let entities: Vec<_> = staged
             .iter()
             .filter_map(|(view, data)| Some((self.consoles.borrow().get(*view)?, data.clone())))
@@ -1577,7 +1566,7 @@ impl LotusWindow {
             snapshot,
             surface,
             save_preferences,
-            _navigation_changed,
+            navigation_changed,
             targets_changed,
         ) = {
             let mut update = ui.lock_update(&latest);
@@ -1647,36 +1636,32 @@ impl LotusWindow {
             self.waiting.clone_from(&update.waiting);
             self.artifacts.clone_from(&update.artifacts);
             self.registers = update.registers.clone();
-            {
-                changed |= self.gdb_panel.refresh(&update);
-            }
+            changed |= self.gdb_panel.refresh(&update);
             self.gpu_capture.refresh(&update);
 
-            {
-                // The public snapshot is the only workspace authority. A widget
-                // gesture stays a local projection until this acknowledgement.
-                let admission = self
-                    .workspace_bridge
-                    .acknowledge(update.workspace.clone(), update.workspace.revision);
-                self.workspace
-                    .clone_from(self.workspace_bridge.acknowledged());
-                if matches!(admission, crate::workspace_bridge::Admission::Applied) {
-                    self.tiled_stale = true;
-                    self.cancel_active_drag = true;
-                }
-                // A refused WorkspaceAt means the widget committed a tree the
-                // supervisor would not accept. Drop that proposal, clear the
-                // gesture and put the acknowledged projection back.
-                if let Some(rejection) = &update.workspace_rejection {
-                    if rejection.sequence > self.workspace_rejection_seen {
-                        self.workspace_rejection_seen = rejection.sequence;
-                        self.error = rejection.message.clone();
-                        if self.workspace_bridge.reject().is_ok() {
-                            self.workspace
-                                .clone_from(self.workspace_bridge.acknowledged());
-                            self.tiled_stale = true;
-                            self.cancel_active_drag = true;
-                        }
+            // The public snapshot is the only workspace authority. A widget
+            // gesture stays a local projection until this acknowledgement.
+            let admission = self
+                .workspace_bridge
+                .acknowledge(update.workspace.clone(), update.workspace.revision);
+            self.workspace
+                .clone_from(self.workspace_bridge.acknowledged());
+            if matches!(admission, crate::workspace_bridge::Admission::Applied) {
+                self.tiled_stale = true;
+                self.cancel_active_drag = true;
+            }
+            // A refused WorkspaceAt means the widget committed a tree the
+            // supervisor would not accept. Drop that proposal, clear the
+            // gesture and put the acknowledged projection back.
+            if let Some(rejection) = &update.workspace_rejection {
+                if rejection.sequence > self.workspace_rejection_seen {
+                    self.workspace_rejection_seen = rejection.sequence;
+                    self.error = rejection.message.clone();
+                    if self.workspace_bridge.reject().is_ok() {
+                        self.workspace
+                            .clone_from(self.workspace_bridge.acknowledged());
+                        self.tiled_stale = true;
+                        self.cancel_active_drag = true;
                     }
                 }
             }
@@ -1888,15 +1873,13 @@ impl LotusWindow {
             changed = true;
             ui.preview_installed(identity.sequence);
         }
-        if _navigation_changed || self.source_context.2 != self.selection.selected() {
+        if navigation_changed || self.source_context.2 != self.selection.selected() {
             self.sync_shared_sources(cx);
         }
-        {
-            if !self.tiled_stale {
-                self.refresh_auto_axis(cx);
-            }
-            self.publish_render_observations(cx);
+        if !self.tiled_stale {
+            self.refresh_auto_axis(cx);
         }
+        self.publish_render_observations(cx);
         ui.poll_completed();
         if changed && preview_visible {
             cx.notify();
@@ -2098,10 +2081,8 @@ impl LotusWindow {
         // The confirmation sheet is keyboard-modal. In particular, Escape must
         // reach its alert handler instead of Lotus's root key handler, which
         // would move focus back to the workspace before the sheet can cancel.
-        {
-            if self.has_confirmation() {
-                return;
-            }
+        if self.has_confirmation() {
+            return;
         }
         let modifiers = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
@@ -2689,14 +2670,12 @@ impl LotusWindow {
     /// Persist the view chosen by a user gesture. Commands that merely target
     /// the current panel do not call this.
     fn persist_inspection_panel(&mut self, cx: &mut Context<Self>) {
-        {
-            let panel = self.inspection_panel;
-            self.preferences.update(cx, |prefs, cx| {
-                prefs.mutate(cx, |store| {
-                    store.ui.inspector_panel = panel.id().into();
-                });
+        let panel = self.inspection_panel;
+        self.preferences.update(cx, |prefs, cx| {
+            prefs.mutate(cx, |store| {
+                store.ui.inspector_panel = panel.id().into();
             });
-        }
+        });
     }
 
     fn inspection_offset(&self, target: Option<&SessionTarget>, panel: Panel) -> u64 {
@@ -2986,19 +2965,17 @@ impl LotusWindow {
 }
 
 impl Render for LotusWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
-        {
-            let _ = self.tiled_workspace(_window, cx);
-            // Stage presentation before a reconcile can create console
-            // entities: the provider may not borrow this window to ask.
-            self.prepare_console_views(cx);
-            self.sync_consoles(cx);
-            self.stash_empty_workspace(cx);
-            if self.tiled_stale && self.tiled.is_some() {
-                self.tiled_stale = false;
-                self.reconcile_tiled(_window, cx);
-            }
+        let _ = self.tiled_workspace(window, cx);
+        // Stage presentation before a reconcile can create console
+        // entities: the provider may not borrow this window to ask.
+        self.prepare_console_views(cx);
+        self.sync_consoles(cx);
+        self.stash_empty_workspace(cx);
+        if self.tiled_stale && self.tiled.is_some() {
+            self.tiled_stale = false;
+            self.reconcile_tiled(window, cx);
         }
         // The shared workspace reports from console paint observations in
         // `poll`; the window clears a stale drag gesture here.
@@ -3006,10 +2983,10 @@ impl Render for LotusWindow {
             // A drag released outside every drop target, or cancelled.
             self.tile_over_sidebar = false;
         }
-        self.sync_shared_commands(_window, cx);
-        self.ensure_command_palette(_window, cx);
-        self.ensure_gdb_panel(_window, cx);
-        let content = self.render_shared_window(_window, cx);
+        self.sync_shared_commands(window, cx);
+        self.ensure_command_palette(window, cx);
+        self.ensure_gdb_panel(window, cx);
+        let content = self.render_shared_window(window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
         let confirmation = self
             .render_confirmation(cx)
@@ -3066,16 +3043,12 @@ impl Render for LotusWindow {
                     return;
                 }
                 if event.keystroke.modifiers.control && event.keystroke.key == "o" {
-                    {
-                        let target = view
-                            .focused_summary()
-                            .filter(|summary| summary.telemetry.state.is_active())
-                            .map(|summary| {
-                                OpenTarget::existing(SessionTarget::from_summary(summary))
-                            })
-                            .unwrap_or_default();
-                        view.open_file(window, target, cx);
-                    }
+                    let target = view
+                        .focused_summary()
+                        .filter(|summary| summary.telemetry.state.is_active())
+                        .map(|summary| OpenTarget::existing(SessionTarget::from_summary(summary)))
+                        .unwrap_or_default();
+                    view.open_file(window, target, cx);
                     return;
                 }
                 view.key_down(event, window, cx);
