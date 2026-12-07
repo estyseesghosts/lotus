@@ -1,0 +1,61 @@
+//! Findings shared by every check, printed as `RULE path:line message` or as
+//! JSON lines for CI annotations.
+
+use serde::Serialize;
+
+/// One rule violation or measurement.
+#[derive(Debug, Clone, Serialize)]
+pub struct Finding {
+    pub rule: String,
+    pub path: String,
+    pub line: usize,
+    pub message: String,
+    /// Stable ratchet key within `(rule, path)`; never a line number.
+    #[serde(skip)]
+    pub item: String,
+    /// Measured value for the ratchet (1 for boolean rules).
+    #[serde(skip)]
+    pub value: u64,
+}
+
+impl Finding {
+    pub fn new(
+        rule: impl Into<String>,
+        path: impl Into<String>,
+        line: usize,
+        item: impl Into<String>,
+        value: u64,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            rule: rule.into(),
+            path: path.into(),
+            line,
+            message: message.into(),
+            item: item.into(),
+            value,
+        }
+    }
+
+    /// Ratchet key: `RULE path item`.
+    pub fn key(&self) -> String {
+        format!("{} {} {}", self.rule, self.path, self.item)
+    }
+}
+
+/// Print findings in human or JSON-line form.
+pub fn emit(findings: &[Finding], json: bool) {
+    for finding in findings {
+        if json {
+            match serde_json::to_string(finding) {
+                Ok(line) => println!("{line}"),
+                Err(error) => eprintln!("xtask: cannot encode finding: {error}"),
+            }
+        } else {
+            println!(
+                "{} {}:{} {}",
+                finding.rule, finding.path, finding.line, finding.message
+            );
+        }
+    }
+}

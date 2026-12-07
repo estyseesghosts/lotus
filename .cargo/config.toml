@@ -2,3 +2,6 @@
 # Use the system git (and its credential helper) to fetch the private
 # Silvestris dependency. This file holds no secrets.
 git-fetch-with-cli = true
+
+[alias]
+xtask = "run --locked --package xtask --"

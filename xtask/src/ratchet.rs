@@ -1,0 +1,322 @@
+//! The ratchet: `xtask/baseline.toml` records every known violation. A new
+//! violation fails, a worse one fails, and an improved one fails until the
+//! baseline is lowered with `cargo xtask ratchet --update`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{bail, Context as _, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::report::Finding;
+
+/// `xtask/baseline.toml`.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct Baseline {
+    #[serde(default)]
+    pub structure: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub clippy: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub coverage: BTreeMap<String, f64>,
+}
+
+/// Read the baseline, or an empty one.
+pub fn load(root: &Path) -> Result<Baseline> {
+    let path = root.join("xtask/baseline.toml");
+    if !path.is_file() {
+        return Ok(Baseline::default());
+    }
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    toml::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))
+}
+
+fn save(root: &Path, baseline: &Baseline) -> Result<()> {
+    let path = root.join("xtask/baseline.toml");
+    let text = toml::to_string_pretty(baseline)?;
+    std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Every current structural, hygiene and dependency finding.
+pub fn current_findings(root: &Path) -> Result<Vec<Finding>> {
+    let mut findings = crate::structure::findings(root)?;
+    findings.extend(crate::hygiene::findings(root, false)?);
+    findings.extend(crate::deps::findings(root)?);
+    Ok(findings)
+}
+
+/// Keep only the findings the baseline does not already excuse, and report
+/// baselined findings that are gone or smaller.
+pub fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
+    let baseline = load(root)?;
+    let current: BTreeMap<String, u64> = findings
+        .iter()
+        .map(|finding| (finding.key(), finding.value))
+        .collect();
+    let mut failures = Vec::new();
+    for finding in findings {
+        match baseline.structure.get(&finding.key()) {
+            Some(base) if finding.value > *base => failures.push(Finding::new(
+                "RATCHET",
+                &finding.path,
+                finding.line,
+                &finding.item,
+                finding.value,
+                format!(
+                    "{} worsened from {base} to {}; fix it or split the task",
+                    finding.key(),
+                    finding.value
+                ),
+            )),
+            Some(_) => {}
+            None => failures.push(finding.clone()),
+        }
+    }
+    for (key, value) in &baseline.structure {
+        match current.get(key) {
+            None => failures.push(Finding::new(
+                "RATCHET",
+                "",
+                0,
+                key,
+                *value,
+                format!("{key} is gone; run cargo xtask ratchet --update"),
+            )),
+            Some(now) if now < value => failures.push(Finding::new(
+                "RATCHET",
+                "",
+                0,
+                key,
+                *now,
+                format!("{key} improved from {value} to {now}; run cargo xtask ratchet --update"),
+            )),
+            Some(_) => {}
+        }
+    }
+    Ok(failures)
+}
+
+/// `cargo xtask ratchet`: init, update or check the clippy half.
+pub fn run(root: &Path, update: bool, init: bool) -> Result<bool> {
+    if init {
+        let findings = current_findings(root)?;
+        let (clippy, errors) = clippy_counts(root)?;
+        if !errors.is_empty() {
+            for error in errors {
+                println!("X-CLIPPY {error}");
+            }
+            return Ok(false);
+        }
+        let baseline = Baseline {
+            structure: findings
+                .iter()
+                .map(|finding| (finding.key(), finding.value))
+                .collect(),
+            clippy,
+            coverage: load(root)?.coverage,
+        };
+        save(root, &baseline)?;
+        println!(
+            "wrote xtask/baseline.toml with {} entries",
+            baseline.structure.len()
+        );
+        return Ok(true);
+    }
+    if update {
+        let old = load(root)?;
+        let findings = current_findings(root)?;
+        let (clippy, errors) = clippy_counts(root)?;
+        if !errors.is_empty() {
+            for error in errors {
+                println!("X-CLIPPY {error}");
+            }
+            return Ok(false);
+        }
+        let mut structure = BTreeMap::new();
+        for finding in &findings {
+            let key = finding.key();
+            if !old.structure.contains_key(&key) {
+                bail!("refusing to add {key}; a ratchet update may only remove or lower entries");
+            }
+            if finding.value > old.structure[&key] {
+                bail!("refusing to raise {key}; a ratchet update may only remove or lower entries");
+            }
+            structure.insert(key, finding.value);
+        }
+        let mut clippy_baseline = BTreeMap::new();
+        for (key, value) in clippy {
+            if !old.clippy.contains_key(&key) {
+                bail!("refusing to add clippy {key}");
+            }
+            if value > old.clippy[&key] {
+                bail!("refusing to raise clippy {key}");
+            }
+            clippy_baseline.insert(key, value);
+        }
+        save(
+            root,
+            &Baseline {
+                structure,
+                clippy: clippy_baseline,
+                coverage: old.coverage,
+            },
+        )?;
+        println!("lowered xtask/baseline.toml");
+        return Ok(true);
+    }
+    let findings = current_findings(root)?;
+    let mut failures = gate(root, &findings)?;
+    failures.extend(check_clippy(root)?);
+    crate::report::emit(&failures, false);
+    Ok(failures.is_empty())
+}
+
+/// Run clippy once and return `(lint file) -> count` plus compiler errors.
+pub fn clippy_counts(root: &Path) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
+    println!("$ cargo clippy --locked --workspace --all-targets --message-format=json");
+    let output = Command::new("cargo")
+        .args([
+            "clippy",
+            "--locked",
+            "--workspace",
+            "--all-targets",
+            "--message-format=json",
+        ])
+        .current_dir(root)
+        .output()
+        .context("cannot run cargo clippy")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut errors = Vec::new();
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if value.get("reason").and_then(|reason| reason.as_str()) != Some("compiler-message") {
+            continue;
+        }
+        let message = &value["message"];
+        let level = message["level"].as_str().unwrap_or("");
+        if level == "error" {
+            errors.push(
+                message["message"]
+                    .as_str()
+                    .unwrap_or("clippy error")
+                    .to_string(),
+            );
+            continue;
+        }
+        if level != "warning" {
+            continue;
+        }
+        let lint = message["code"]["code"].as_str().unwrap_or("unknown");
+        let spans = message["spans"].as_array();
+        let span = spans
+            .and_then(|spans| {
+                spans
+                    .iter()
+                    .find(|span| span["is_primary"].as_bool() == Some(true))
+            })
+            .or_else(|| spans.and_then(|spans| spans.first()));
+        let file = span
+            .and_then(|span| span["file_name"].as_str())
+            .unwrap_or("<unknown>");
+        *counts.entry(format!("{lint} {file}")).or_insert(0) += 1;
+    }
+    Ok((counts, errors))
+}
+
+/// Compare clippy against `[clippy]` in the baseline.
+pub fn check_clippy(root: &Path) -> Result<Vec<Finding>> {
+    let baseline = load(root)?;
+    let (counts, errors) = clippy_counts(root)?;
+    let mut failures = Vec::new();
+    for error in errors {
+        failures.push(Finding::new("X-CLIPPY", ".", 0, "compiler-error", 1, error));
+    }
+    for (key, count) in &counts {
+        let (lint, file) = key.split_once(' ').unwrap_or((key.as_str(), ""));
+        match baseline.clippy.get(key) {
+            Some(base) if count > base => failures.push(Finding::new(
+                "X-CLIPPY",
+                file,
+                0,
+                lint,
+                *count,
+                format!("{lint} count rose from {base} to {count}"),
+            )),
+            Some(_) => {}
+            None => failures.push(Finding::new(
+                "X-CLIPPY",
+                file,
+                0,
+                lint,
+                *count,
+                format!("new clippy warning {lint} x{count}"),
+            )),
+        }
+    }
+    for (key, base) in &baseline.clippy {
+        let (lint, file) = key.split_once(' ').unwrap_or((key.as_str(), ""));
+        match counts.get(key) {
+            None => failures.push(Finding::new(
+                "X-CLIPPY",
+                file,
+                0,
+                lint,
+                *base,
+                format!("{lint} is gone; run cargo xtask ratchet --update"),
+            )),
+            Some(now) if now < base => failures.push(Finding::new(
+                "X-CLIPPY",
+                file,
+                0,
+                lint,
+                *now,
+                format!("{lint} fell from {base} to {now}; run cargo xtask ratchet --update"),
+            )),
+            Some(_) => {}
+        }
+    }
+    Ok(failures)
+}
+
+/// Record the measured coverage percentages in `[coverage]`.
+pub fn record_coverage(root: &Path, coverage: BTreeMap<String, f64>) -> Result<()> {
+    let mut baseline = load(root)?;
+    baseline.coverage = coverage;
+    save(root, &baseline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn baseline_round_trips_through_toml() {
+        let mut baseline = Baseline::default();
+        baseline
+            .structure
+            .insert("S03 crates/x/src/a.rs go".to_string(), 90);
+        baseline
+            .clippy
+            .insert("clippy::unwrap_used crates/x/src/a.rs".to_string(), 2);
+        baseline.coverage.insert("lotus-session".to_string(), 61.5);
+        let text = toml::to_string_pretty(&baseline).unwrap();
+        let parsed: Baseline = toml::from_str(&text).unwrap();
+        assert_eq!(
+            parsed.structure["S03 crates/x/src/a.rs go"], 90,
+            "structure entries round-trip"
+        );
+        assert_eq!(
+            parsed.clippy["clippy::unwrap_used crates/x/src/a.rs"], 2,
+            "clippy entries round-trip"
+        );
+        assert_eq!(
+            parsed.coverage["lotus-session"], 61.5,
+            "coverage entries round-trip"
+        );
+    }
+}

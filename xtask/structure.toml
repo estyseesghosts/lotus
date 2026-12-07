@@ -1,0 +1,73 @@
+# Structural rule configuration for `cargo xtask structure`.
+
+[keyboard_allowlist]
+# Files allowed to install raw key handlers. Phase D shrinks this to
+# keymap.rs, console.rs and settings_window/bindings.rs.
+files = [
+    "crates/desktop/src/lotus_window.rs",
+    "crates/desktop/src/lotus_window/shared_commands/mod.rs",
+    "crates/desktop/src/lotus_window/shared_commands/scope.rs",
+    "crates/desktop/src/main.rs",
+    "crates/desktop/src/settings_window/bindings.rs",
+    "crates/desktop/src/settings_window/shared.rs",
+]
+
+[composition_roots]
+types = ["LotusWindow", "SettingsWindow"]
+
+[root_allowlist]
+# Every tracked top-level file or directory of the repository. A new root
+# entry is a deliberate decision, not an accident.
+entries = [
+    ".cargo",
+    ".github",
+    ".gitattributes",
+    ".gitignore",
+    ".gitmodules",
+    "AGENTS.md",
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE",
+    "LOTUS.md",
+    "README.md",
+    "SHA256SUMS.txt",
+    "clippy.toml",
+    "config",
+    "crates",
+    "docs",
+    "fixtures",
+    "guest",
+    "lotus.png",
+    "lotus.webp",
+    "packaging",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "scripts",
+    "specs",
+    "templates",
+    "tests",
+    "tools",
+    "vendor",
+    "workers",
+    "xtask",
+]
+
+[foreign_shas]
+# SHAs from other repositories quoted in Lotus records.
+"cb3fd8a558d7fddc5791085959fd9d2a96ab65a0" = "Silvestris"
+"6b720973027999bae402df23d469026f4cced988" = "GPUI"
+"7b45415de5b95c8fd4f7f1835f5d8a1f98b70a65" = "AZAHAR integration"
+"64883d2940e01a4fc0a636274511dd6239598616" = "CITnLO experimental"
+
+[mutation_targets]
+# Pure policy modules, in the order phase A7 names them.
+files = [
+    "crates/session/src/workspace.rs",
+    "crates/desktop/src/workspace_bridge.rs",
+    "crates/desktop/src/lotus_window/console_policy.rs",
+    "crates/desktop/src/lotus_window/targeting.rs",
+    "crates/desktop/src/shared_host.rs",
+    "crates/session/src/root_lock.rs",
+    "crates/session/src/host_resolve.rs",
+    "crates/session/src/asset_catalog.rs",
+]
