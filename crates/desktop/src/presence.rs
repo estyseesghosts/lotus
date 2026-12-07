@@ -377,7 +377,9 @@ fn run(shared: &Shared, mut connector: Box<dyn Connector>, retry_min: Duration) 
                 Ok(link) => {
                     tracing::info!("Discord Rich Presence connected");
                     connection = Some(Connection { link, application });
-                    shown = None;
+                    // A fresh connection shows nothing; recording the clear
+                    // avoids sending one when the target is also empty.
+                    shown = Some(None);
                     retry = retry_min;
                     retry_at = None;
                     warned = false;
