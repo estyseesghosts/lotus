@@ -143,3 +143,64 @@ impl InputState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(screen: &str, width: u32) -> Frame {
+        let bgra: Vec<u8> = (0..width * 240 * 4)
+            .map(|byte| (byte % 251) as u8)
+            .collect();
+        Frame {
+            lease: FrameLease {
+                screen: screen.into(),
+                path: String::new(),
+                epoch: 1,
+                sequence: 1,
+                slot: 0,
+                width,
+                height: 240,
+                stride: width * 4,
+                format: "bgra8".into(),
+                orientation: "top_left_row_major".into(),
+                bytes: bgra.len(),
+            },
+            bgra,
+        }
+    }
+
+    #[test]
+    fn region_hashes_cover_only_their_rows_and_columns() {
+        use sha2::{Digest, Sha256};
+        let mut top = frame("top", 400);
+        let whole = ScreenRegion {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 240,
+        };
+        assert_eq!(
+            top.region_sha256(&whole).unwrap(),
+            format!("{:x}", Sha256::digest(&top.bgra))
+        );
+        let corner = ScreenRegion {
+            x: 390,
+            y: 230,
+            width: 10,
+            height: 10,
+        };
+        let before = top.region_sha256(&corner).unwrap();
+        // A pixel just left of the region does not change it; one inside does.
+        top.bgra[(235 * 400 + 389) * 4] ^= 0xff;
+        assert_eq!(top.region_sha256(&corner).unwrap(), before);
+        top.bgra[(235 * 400 + 390) * 4] ^= 0xff;
+        assert_ne!(top.region_sha256(&corner).unwrap(), before);
+
+        let bottom = frame("bottom", 320);
+        assert!(!corner.fits("bottom"));
+        assert!(bottom.region_sha256(&corner).is_err());
+        assert!(corner.fits("top"));
+        assert!(!ScreenRegion { width: 0, ..corner }.fits("top"));
+    }
+}
