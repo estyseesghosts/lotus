@@ -1,5 +1,6 @@
 //! Staged source-list composition. The generic list owns navigation input;
-//! Lotus retains worker/card actions and the original SessionDrag payload.
+//! Lotus retains worker/card actions; sidebar rows drag as framework
+//! `TileDrag` candidates and placed headers reuse the same payload.
 use crate::command_glyph::CommandGlyph;
 use crate::navigation::{Navigation, SessionTarget, Target as NavigationTarget};
 use silvestris::controls::{Button, ButtonStyle, ControlSize, SourceList, SourceListEvent};

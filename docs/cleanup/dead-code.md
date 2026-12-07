@@ -66,16 +66,16 @@ Owner task: C3.
 
 ## crates/desktop/src/tiling.rs
 
-Owner task: C2.
+Owner task: C2. Deleted with the module.
 
-- [ ] `23 variants `Row` and `Tile` are never constructed`
-- [ ] `43 variants `Left`, `Right`, `Top`, and `Bottom` are never constructed`
-- [ ] `51 variants `Edge` and `Tile` are never constructed`
-- [ ] `58 function `edge_at` is never used`
-- [ ] `77 function `split_point` is never used`
-- [ ] `85 function `ratio_at` is never used`
-- [ ] `93 function `stage_target` is never used`
-- [ ] `218 function `preview` is never used`
+- [x] `23 variants `Row` and `Tile` are never constructed`
+- [x] `43 variants `Left`, `Right`, `Top`, and `Bottom` are never constructed`
+- [x] `51 variants `Edge` and `Tile` are never constructed`
+- [x] `58 function `edge_at` is never used`
+- [x] `77 function `split_point` is never used`
+- [x] `85 function `ratio_at` is never used`
+- [x] `93 function `stage_target` is never used`
+- [x] `218 function `preview` is never used`
 
 ## crates/desktop/src/workspace_bridge.rs
 

@@ -39,7 +39,6 @@ use crate::layout::{self, Drag, Pane, PaneState, Plan};
 use crate::screen_geometry::TouchTransform;
 use crate::session_tree;
 use crate::theme;
-use crate::tiling::{self, DividerDrag, SessionDrag, Target};
 use crate::ui_metrics::PreviewIdentity;
 use lotus_protocol::debug::{DebugCommand as D, GpuCapture};
 
@@ -300,11 +299,6 @@ pub struct LotusWindow {
     /// preferences is never changed by a split.
     overlay_width: f32,
     overlay_drag: bool,
-    /// Where the session being dragged would land, with its snap preview as fractions of
-    /// the stage (lotus#68). Cleared whenever no drag is active.
-    drop_target: Option<(Target, (f32, f32, f32, f32))>,
-    /// Split ratio while the divider is dragged; committed on release.
-    ratio_drag: Option<f32>,
     /// Last split plan, so `Auto` holds its choice near a crossover (lotus#69).
     split_held: Cell<Option<SplitPlan>>,
     /// A placed framework drag is over the sidebar; release untiles it.
@@ -548,8 +542,6 @@ impl LotusWindow {
             tiles: BTreeMap::new(),
             overlay_width: layout::INSPECTOR_DEFAULT,
             overlay_drag: false,
-            drop_target: None,
-            ratio_drag: None,
             split_held: Cell::new(None),
             tile_over_sidebar: false,
             console_visibility: BTreeMap::new(),
@@ -2021,7 +2013,7 @@ impl LotusWindow {
             self.workspace.revision += 1;
             return;
         }
-        self.send(Command::Workspace(workspace::Operation::SetScreenLayout {
+        self.send(Command::Workspace(Operation::SetScreenLayout {
             viewport,
             screens,
         }));
@@ -2180,8 +2172,6 @@ impl LotusWindow {
             "escape" => {
                 // Cancels a drag-and-drop or divider drag without committing it.
                 if cx.stop_active_drag(window) {
-                    self.drop_target = None;
-                    self.ratio_drag = None;
                     cx.notify();
                 }
                 cx.notify();
@@ -2405,60 +2395,6 @@ impl LotusWindow {
         })
     }
 
-    /// Split orientation and ratio as drawn, for drop zones and the divider (lotus#68).
-    fn drawn_split(&self) -> (bool, f32) {
-        let vertical = self.split_held.get().is_some_and(|plan| plan.vertical);
-        let ratio = match &self.workspace.layout {
-            Layout::Split { ratio, .. } => self.ratio_drag.unwrap_or(*ratio),
-            _ => workspace::RATIO_DEFAULT,
-        };
-        (vertical, ratio)
-    }
-
-    /// Commit a dropped session at the target its preview showed. The operation carries
-    /// the revision the drag started on, so a layout changed meanwhile refuses it.
-    fn drop_session(&mut self, drag: &SessionDrag) {
-        let Some((target, _)) = self.drop_target.take() else {
-            return;
-        };
-        // Ended while it was being dragged.
-        if !self.sessions.iter().any(|s| s.info.id == drag.session) {
-            return;
-        }
-        let (vertical, _) = self.drawn_split();
-        let Some(operation) = tiling::operation(drag, target, &self.workspace.layout, vertical)
-        else {
-            return;
-        };
-        self.send(Command::WorkspaceAt(operation, drag.revision));
-    }
-
-    /// Track a session drag over the sidebar: a tile dropped there returns to it.
-    fn drag_over_sidebar(&mut self, event: &DragMoveEvent<SessionDrag>, cx: &mut Context<Self>) {
-        let inside = event.bounds.contains(&event.event.position);
-        let target = if inside {
-            let (vertical, _) = self.drawn_split();
-            tiling::operation(
-                event.drag(cx),
-                Target::Sidebar,
-                &self.workspace.layout,
-                vertical,
-            )
-            .map(|_| (Target::Sidebar, (0.0, 0.0, 1.0, 1.0)))
-        } else if self
-            .drop_target
-            .is_some_and(|(target, _)| target == Target::Sidebar)
-        {
-            None
-        } else {
-            return;
-        };
-        if self.drop_target != target {
-            self.drop_target = target;
-            cx.notify();
-        }
-    }
-
     /// Keyboard equivalents of the drag actions in a split (lotus#68): Ctrl+Shift+H/V
     /// left/right or top/bottom, R swap, W return the unfocused tile to the sidebar,
     /// Left/Up and Right/Down move the divider by 5%, D equalizes it. Shifted symbols are
@@ -2511,25 +2447,13 @@ impl LotusWindow {
     /// The sidebar as a drop target: a tile dragged here leaves the split, still running.
     fn render_drop_sidebar(&self, sidebar: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
-        let active = self
-            .drop_target
-            .is_some_and(|(target, _)| target == Target::Sidebar);
         let root = div()
             .id("drop-sidebar")
             .relative()
             .flex()
             .flex_none()
             .h_full()
-            .child(sidebar)
-            .on_drag_move(
-                cx.listener(|view, event: &DragMoveEvent<SessionDrag>, _, cx| {
-                    view.drag_over_sidebar(event, cx)
-                }),
-            )
-            .on_drop(cx.listener(|view, drag: &SessionDrag, _, cx| {
-                view.drop_session(drag);
-                cx.notify();
-            }));
+            .child(sidebar);
         let root = root
             .on_drag_move(cx.listener(
                 |view, event: &DragMoveEvent<silvestris::tiling::TileDrag>, _, cx| {
@@ -2546,7 +2470,7 @@ impl LotusWindow {
                     view.drop_console_on_sidebar(drag, cx);
                 }),
             );
-        let highlight = active || self.tile_over_sidebar;
+        let highlight = self.tile_over_sidebar;
         root.when(highlight, |sidebar| {
             sidebar.child(
                 div()
@@ -3120,11 +3044,7 @@ impl Render for LotusWindow {
         // `poll`; the window clears a stale drag gesture here.
         if !cx.has_active_drag() {
             // A drag released outside every drop target, or cancelled.
-            self.drop_target = None;
-            self.ratio_drag = None;
-            {
-                self.tile_over_sidebar = false;
-            }
+            self.tile_over_sidebar = false;
         }
         self.sync_shared_commands(_window, cx);
         self.ensure_command_palette(_window, cx);
@@ -3147,11 +3067,6 @@ impl Render for LotusWindow {
             .text_size(px(theme.ui_size))
             .track_focus(&self.focus)
             .when(self.drag.is_some(), |root| root.cursor_col_resize())
-            .on_drop(cx.listener(|view, _: &DividerDrag, _, _| {
-                if let (Some(ratio), true) = (view.ratio_drag.take(), view.split()) {
-                    view.send(Command::Workspace(Operation::SetRatio { ratio }));
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)),
@@ -3532,10 +3447,8 @@ mod tests {
         let sent = cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 let view_id = view.workspace_bridge.ids_mut().view("a");
-                let mut drag = silvestris::tiling::TileDrag::candidate(
-                    view_id,
-                    gpui::SharedString::from("a"),
-                );
+                let mut drag =
+                    silvestris::tiling::TileDrag::candidate(view_id, gpui::SharedString::from("a"));
                 // Unplaced drag: no source, must be a no-op.
                 view.drop_console_on_sidebar(&drag, cx);
                 let stub = view.pending;
@@ -3555,7 +3468,10 @@ mod tests {
         // the observable contract is that the call above did not panic and
         // cleared the hover flag. The Untile operation itself is asserted in
         // workspace_bridge row_drop_cases tests on the new path.
-        assert_eq!(sent.0, sent.1, "drop path leaves pending count unchanged without a controller");
+        assert_eq!(
+            sent.0, sent.1,
+            "drop path leaves pending count unchanged without a controller"
+        );
         assert!(
             !cx.update(|_, cx| view.read(cx).tile_over_sidebar),
             "sidebar hover clears after drop"

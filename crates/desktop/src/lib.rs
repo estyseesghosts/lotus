@@ -31,7 +31,6 @@ pub(crate) mod session_tree;
 pub(crate) mod settings_window;
 pub mod shared_host;
 pub(crate) mod theme;
-pub(crate) mod tiling;
 mod toolbar_artwork;
 pub mod ui_framework;
 pub(crate) mod ui_metrics;
