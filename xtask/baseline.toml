@@ -271,7 +271,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 267
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::status_notes" = 83
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
-"S03 crates/desktop/src/settings_window/shared.rs settings_window_matches_a_headless_server_on_the_same_host_configuration" = 307
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
 "S03 crates/desktop/tests/input_routing.rs controller_pairing_policy_against_running_sessions" = 160
 "S03 crates/desktop/tests/input_routing.rs two_pads_soak_without_crossover_or_stuck_input" = 201
@@ -823,7 +822,7 @@
 "clippy::too_many_lines crates/desktop/src/settings_window/bindings.rs" = 3
 "clippy::too_many_lines crates/desktop/src/settings_window/controllers.rs" = 3
 "clippy::too_many_lines crates/desktop/src/settings_window/editors.rs" = 4
-"clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 5
+"clippy::too_many_lines crates/desktop/src/settings_window/shared.rs" = 4
 "clippy::too_many_lines crates/desktop/src/workspace_bridge.rs" = 4
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 5
 "clippy::too_many_lines crates/desktop/tests/native_controller.rs" = 1

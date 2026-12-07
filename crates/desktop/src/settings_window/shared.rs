@@ -1062,21 +1062,113 @@ mod tests {
         let _ = std::fs::remove_dir_all(storage);
     }
 
-    /// lotus#56, lotus#58 (headless parity), lotus#154 (settings tools): one host.json,
-    /// parsed as `lotus-desktop` and `lotus-mcp` parse it, backs the mounted Settings
-    /// window and a separate headless server on the same storage root. Host rows match
-    /// what the server enforces, each side reads the other's saved changes and presets,
-    /// and the window's rows are the schema the server publishes.
-    #[gpui::test]
-    fn settings_window_matches_a_headless_server_on_the_same_host_configuration() {
-        use lotus_mcp::tool_arguments::{
-            InputPresetArgs, InputPresetOperation, SettingsArgs, SettingsChangeArgs,
-            SettingsOperation, SettingsSchemaArgs, SettingsScope, SettingsTargetArg,
-        };
+    /// One storage root parsed as both frontends (G3 fixture): a mounted
+    /// Settings window and a headless server over the same host.
+    struct SettingsParity {
+        storage: std::path::PathBuf,
+        headless: lotus_mcp::LotusServer,
+        runtime: tokio::runtime::Runtime,
+        settings: Entity<SettingsWindow>,
+    }
+
+    impl SettingsParity {
+        fn read_settings(&self, target: lotus_mcp::tool_arguments::SettingsTargetArg) -> Value {
+            use lotus_mcp::tool_arguments::SettingsArgs;
+            use rmcp::handler::server::wrapper::Parameters;
+            parity_tool(
+                &self.runtime.block_on(
+                    self.headless
+                        .lotus_settings(Parameters(SettingsArgs { target })),
+                ),
+            )
+        }
+
+        fn change_settings(
+            &self,
+            target: lotus_mcp::tool_arguments::SettingsTargetArg,
+            operation: lotus_mcp::tool_arguments::SettingsOperation,
+            key: &str,
+            value: Option<Value>,
+        ) -> Value {
+            use lotus_mcp::tool_arguments::SettingsChangeArgs;
+            use rmcp::handler::server::wrapper::Parameters;
+            parity_tool(
+                &self
+                    .runtime
+                    .block_on(self.headless.lotus_settings_change(Parameters(
+                        SettingsChangeArgs {
+                            target,
+                            operation,
+                            key: Some(key.into()),
+                            value,
+                        },
+                    ))),
+            )
+        }
+
+        fn schema(&self, scope: lotus_mcp::tool_arguments::SettingsScope) -> Value {
+            use lotus_mcp::tool_arguments::SettingsSchemaArgs;
+            use rmcp::handler::server::wrapper::Parameters;
+            parity_tool(
+                &self.runtime.block_on(
+                    self.headless
+                        .lotus_settings_schema(Parameters(SettingsSchemaArgs {
+                            scope: Some(scope),
+                        })),
+                ),
+            )
+        }
+
+        fn presets(&self, args: lotus_mcp::tool_arguments::InputPresetArgs) -> Value {
+            use rmcp::handler::server::wrapper::Parameters;
+            parity_tool(
+                &self
+                    .runtime
+                    .block_on(self.headless.lotus_input_presets(Parameters(args))),
+            )
+        }
+
+        fn status(&self) -> Value {
+            serde_json::from_str(&self.runtime.block_on(self.headless.lotus_status())).unwrap()
+        }
+    }
+
+    fn parity_tool(result: &rmcp::model::CallToolResult) -> Value {
+        let text = serde_json::to_value(&result.content[0]).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(result.is_error, Some(true), "{text}");
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn draw_parity(cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    /// The window's report once its settings equal `want`'s, or the last one seen.
+    fn shown_settings(
+        settings: &Entity<SettingsWindow>,
+        cx: &mut gpui::VisualTestContext,
+        want: &Value,
+    ) -> Value {
+        let mut last = Value::Null;
+        for _ in 0..100 {
+            draw_parity(cx);
+            last = cx.update(|_, cx| settings.read(cx).report.clone().unwrap_or_default());
+            if last["settings"] == want["settings"] {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        last
+    }
+
+    fn open_settings_parity() -> (SettingsParity, &'static mut gpui::VisualTestContext) {
         use lotus_mcp::LotusServer;
         use lotus_protocol::envelope::SessionUuid;
         use lotus_session::supervisor::HostConfig;
-        use rmcp::handler::server::wrapper::Parameters;
 
         let storage =
             std::env::temp_dir().join(format!("lotus-settings-parity-{}", SessionUuid::generate()));
@@ -1099,36 +1191,13 @@ mod tests {
             lotus_mcp::server::Frontend::Headless,
             Default::default(),
         );
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let tool = |result: rmcp::model::CallToolResult| -> Value {
-            let text = serde_json::to_value(&result.content[0]).unwrap()["text"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            assert_ne!(result.is_error, Some(true), "{text}");
-            serde_json::from_str(&text).unwrap()
-        };
-        let read = |target: SettingsTargetArg| {
-            tool(runtime.block_on(headless.lotus_settings(Parameters(SettingsArgs { target }))))
-        };
-        let change = |target, operation, key: &str, value: Option<Value>| {
-            tool(runtime.block_on(
-                headless.lotus_settings_change(Parameters(SettingsChangeArgs {
-                    target,
-                    operation,
-                    key: Some(key.into()),
-                    value,
-                })),
-            ))
-        };
-        let card = || SettingsTargetArg::Card { card: "dev".into() };
-
         let mut app = TestAppContext::single();
         app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
         let (main, _) = app.add_window_view(test_preview);
+        let app: &'static mut TestAppContext = Box::leak(Box::new(app));
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
                 main.downgrade(),
@@ -1139,39 +1208,77 @@ mod tests {
                 cx,
             )
         });
-        let draw = |cx: &mut gpui::VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-        };
-        // The window's report once its settings equal `want`'s, or the last one seen.
-        let shown = |cx: &mut gpui::VisualTestContext, want: &Value| {
-            let mut last = Value::Null;
-            for _ in 0..100 {
-                draw(cx);
-                last = cx.update(|_, cx| settings.read(cx).report.clone().unwrap_or_default());
-                if last["settings"] == want["settings"] {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            last
-        };
+        (
+            SettingsParity {
+                storage,
+                headless,
+                runtime: tokio::runtime::Runtime::new().unwrap(),
+                settings,
+            },
+            cx,
+        )
+    }
 
-        // Schema: every row the window offers at a scope, in order, and nothing else.
+    fn close_settings_parity(fx: SettingsParity) {
+        let SettingsParity {
+            storage, headless, ..
+        } = fx;
+        drop(headless);
+        let _ = std::fs::remove_dir_all(storage);
+    }
+
+    fn limit_note(limit: &Value) -> String {
+        match limit.as_u64() {
+            Some(limit) => format!("In effect: {limit}."),
+            None => "In effect: unlimited.".to_string(),
+        }
+    }
+
+    /// (value the server enforces) or (the note the row must show for an unset budget).
+    fn enforced_value(key: &str, status: &Value) -> Option<Result<Value, String>> {
+        let policy = &status["policy"];
+        Some(match key {
+            "lotus.host.max_sessions" => Ok(status["max_sessions"].clone()),
+            "lotus.host.allow_control" => Ok(status["control"].clone()),
+            "lotus.host.policy.workload" => Ok(policy["workload"].clone()),
+            "lotus.host.policy.focus_priority" => Ok(policy["focus_priority"].clone()),
+            "lotus.host.policy.snapshot_queue_limit" => {
+                Ok(policy["snapshots"]["queue_limit"].clone())
+            }
+            "lotus.host.policy.memory_reserve_mib" => Ok(policy["memory"]["reserve_mib"].clone()),
+            "lotus.host.artifacts.max_count" => Ok(status["artifacts"]["max_count"].clone()),
+            "lotus.host.artifacts.max_bytes" => Ok(status["artifacts"]["max_bytes"].clone()),
+            "lotus.host.artifacts.lease_seconds" => {
+                Ok(status["artifacts"]["lease_seconds"].clone())
+            }
+            "lotus.host.policy.rewind_sessions" => Err(limit_note(&policy["rewind"]["limit"])),
+            "lotus.host.policy.rewind_memory_mib" => {
+                Err(limit_note(&policy["rewind"]["memory_limit_mib"]))
+            }
+            "lotus.host.policy.gpu_capture_sessions" => {
+                Err(limit_note(&policy["gpu_capture"]["limit"]))
+            }
+            "lotus.host.policy.snapshot_slots" => Err(limit_note(&policy["snapshots"]["limit"])),
+            _ => return None,
+        })
+    }
+
+    /// lotus#58 (headless parity): every row the window offers at a scope,
+    /// in order, is exactly the row the server publishes for that scope.
+    #[gpui::test]
+    fn window_rows_match_published_schema_at_both_scopes() {
+        use lotus_mcp::tool_arguments::SettingsScope;
+        let (fx, cx) = open_settings_parity();
         for (target, scope) in [
             (Target::Global, SettingsScope::Global),
             (Target::Card("dev".into()), SettingsScope::Primary),
         ] {
-            let schema =
-                tool(runtime.block_on(
-                    headless.lotus_settings_schema(Parameters(SettingsSchemaArgs {
-                        scope: Some(scope),
-                    })),
-                ));
+            let schema = fx.schema(scope);
             cx.update(|_, cx| {
-                settings.update(cx, |view, cx| view.set_target(target.clone(), cx));
+                fx.settings
+                    .update(cx, |view, cx| view.set_target(target.clone(), cx));
             });
-            draw(cx);
+            draw_parity(cx);
             for group in schema["groups"].as_array().unwrap() {
                 let published: Vec<&str> = group["settings"]
                     .as_array()
@@ -1191,7 +1298,7 @@ mod tests {
                     .find(|g| serde_json::to_value(g).unwrap() == group["group"])
                     .unwrap();
                 let rows: Vec<String> = cx.update(|_, cx| {
-                    settings
+                    fx.settings
                         .read(cx)
                         .rows(group)
                         .iter()
@@ -1201,48 +1308,20 @@ mod tests {
                 assert_eq!(rows, published, "{target:?} {group:?}");
             }
         }
-        cx.update(|_, cx| settings.update(cx, |view, cx| view.set_target(Target::Global, cx)));
+        close_settings_parity(fx);
+    }
 
-        // Host rows: the same parsed configuration, and what the headless server enforces.
-        let status: Value =
-            serde_json::from_str(&runtime.block_on(headless.lotus_status())).unwrap();
-        let policy = &status["policy"];
-        let headless_config = serde_json::to_value(headless.host().unwrap().config()).unwrap();
-        let limit_note = |limit: &Value| match limit.as_u64() {
-            Some(limit) => format!("In effect: {limit}."),
-            None => "In effect: unlimited.".to_string(),
-        };
-        // (value the server enforces) or (the note the row must show for an unset budget).
-        let enforced = |key: &str| -> Option<Result<Value, String>> {
-            Some(match key {
-                "lotus.host.max_sessions" => Ok(status["max_sessions"].clone()),
-                "lotus.host.allow_control" => Ok(status["control"].clone()),
-                "lotus.host.policy.workload" => Ok(policy["workload"].clone()),
-                "lotus.host.policy.focus_priority" => Ok(policy["focus_priority"].clone()),
-                "lotus.host.policy.snapshot_queue_limit" => {
-                    Ok(policy["snapshots"]["queue_limit"].clone())
-                }
-                "lotus.host.policy.memory_reserve_mib" => {
-                    Ok(policy["memory"]["reserve_mib"].clone())
-                }
-                "lotus.host.artifacts.max_count" => Ok(status["artifacts"]["max_count"].clone()),
-                "lotus.host.artifacts.max_bytes" => Ok(status["artifacts"]["max_bytes"].clone()),
-                "lotus.host.artifacts.lease_seconds" => {
-                    Ok(status["artifacts"]["lease_seconds"].clone())
-                }
-                "lotus.host.policy.rewind_sessions" => Err(limit_note(&policy["rewind"]["limit"])),
-                "lotus.host.policy.rewind_memory_mib" => {
-                    Err(limit_note(&policy["rewind"]["memory_limit_mib"]))
-                }
-                "lotus.host.policy.gpu_capture_sessions" => {
-                    Err(limit_note(&policy["gpu_capture"]["limit"]))
-                }
-                "lotus.host.policy.snapshot_slots" => {
-                    Err(limit_note(&policy["snapshots"]["limit"]))
-                }
-                _ => return None,
-            })
-        };
+    /// Host rows show the same parsed configuration the server enforces:
+    /// enforced values where a budget bites, the limit note where it does not.
+    #[gpui::test]
+    fn host_rows_match_parsed_config_and_enforced_policy() {
+        let (fx, cx) = open_settings_parity();
+        cx.update(|_, cx| {
+            fx.settings
+                .update(cx, |view, cx| view.set_target(Target::Global, cx))
+        });
+        let status = fx.status();
+        let headless_config = serde_json::to_value(fx.headless.host().unwrap().config()).unwrap();
         let mut compared = 0;
         for descriptor in Registry::builtin()
             .descriptors()
@@ -1250,7 +1329,7 @@ mod tests {
             .filter(|d| d.owner == Owner::Host)
         {
             let (value, note) = cx.update(|_, cx| {
-                let view = settings.read(cx);
+                let view = fx.settings.read(cx);
                 (
                     view.value(descriptor, cx).0,
                     view.pending_note(&descriptor.key),
@@ -1266,7 +1345,7 @@ mod tests {
                 parsed = &parsed[part];
             }
             assert_eq!(&value, parsed, "{}", descriptor.key);
-            match enforced(&descriptor.key) {
+            match enforced_value(&descriptor.key, &status) {
                 Some(Ok(effective)) => assert_eq!(value, effective, "{}", descriptor.key),
                 Some(Err(effective)) => {
                     assert_eq!(
@@ -1280,16 +1359,27 @@ mod tests {
             }
             compared += 1;
         }
-        assert_eq!(compared, 13);
+        assert_eq!(compared, 13, "thirteen host rows compared");
+        close_settings_parity(fx);
+    }
 
-        // Saved settings: a desktop edit is what the headless server reads, and back.
-        let global = read(SettingsTargetArg::Global);
-        assert_eq!(shown(cx, &global)["settings"], global["settings"]);
+    /// Saved settings: a desktop edit is what the headless server reads,
+    /// and the window reports the server's saved value back.
+    #[gpui::test]
+    fn desktop_toggle_is_read_by_headless_and_shown_back() {
+        use lotus_mcp::tool_arguments::SettingsTargetArg;
+        let (fx, cx) = open_settings_parity();
+        let global = fx.read_settings(SettingsTargetArg::Global);
+        assert_eq!(
+            shown_settings(&fx.settings, cx, &global)["settings"],
+            global["settings"],
+            "window initially shows the server settings"
+        );
         let key = "use_hw_shader";
         let descriptor = Registry::builtin().get(key).unwrap();
         let before = global["settings"][key]["value"].as_bool().unwrap();
         cx.update(|window, cx| {
-            settings.update(cx, |view, cx| {
+            fx.settings.update(cx, |view, cx| {
                 view.show_group(descriptor.group, window, cx);
                 view.prefs
                     .tabs
@@ -1297,84 +1387,134 @@ mod tests {
                 view.prefs.reveal = Some(descriptor);
             });
         });
-        draw(cx);
-        draw(cx);
+        draw_parity(cx);
+        draw_parity(cx);
         let bounds = cx.debug_bounds("toggle-use_hw_shader").unwrap();
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-        let mut global = read(SettingsTargetArg::Global);
+        let mut global = fx.read_settings(SettingsTargetArg::Global);
         for _ in 0..100 {
             if global["settings"][key]["value"] == Value::Bool(!before) {
                 break;
             }
-            draw(cx);
+            draw_parity(cx);
             std::thread::sleep(std::time::Duration::from_millis(10));
-            global = read(SettingsTargetArg::Global);
+            global = fx.read_settings(SettingsTargetArg::Global);
         }
-        assert_eq!(global["settings"][key]["source"], "global", "{global}");
-        assert_eq!(global["settings"][key]["value"], !before, "{global}");
-        assert_eq!(shown(cx, &global)["settings"], global["settings"]);
+        assert_eq!(
+            global["settings"][key]["source"], "global",
+            "toggle saved at global scope: {global}"
+        );
+        assert_eq!(
+            global["settings"][key]["value"], !before,
+            "headless reads the flipped value: {global}"
+        );
+        assert_eq!(
+            shown_settings(&fx.settings, cx, &global)["settings"],
+            global["settings"],
+            "window catches up to the saved value"
+        );
+        close_settings_parity(fx);
+    }
 
+    /// Headless changes land on the card scope the window reads, inherit
+    /// globals, and a reset returns the key to its default in both views.
+    #[gpui::test]
+    fn headless_changes_read_on_card_scope_and_reset_restores_default() {
+        use lotus_mcp::tool_arguments::{SettingsOperation, SettingsTargetArg};
+        let (fx, cx) = open_settings_parity();
+        let card = || SettingsTargetArg::Card { card: "dev".into() };
         let interval = "lotus.debug.rewind.interval_frames";
         let capture = "lotus.debug.gpu.capture";
-        change(
+        let key = "use_hw_shader";
+        fx.change_settings(
             SettingsTargetArg::Global,
             SettingsOperation::Set,
             capture,
             Some("events".into()),
         );
-        let changed = change(card(), SettingsOperation::Set, interval, Some(7.into()));
-        assert_eq!(changed["settings"][interval]["source"], "card", "{changed}");
+        let changed = fx.change_settings(card(), SettingsOperation::Set, interval, Some(7.into()));
+        assert_eq!(
+            changed["settings"][interval]["source"], "card",
+            "card set reports card source: {changed}"
+        );
         cx.update(|_, cx| {
-            settings.update(cx, |view, cx| {
-                view.set_target(Target::Card("dev".into()), cx);
+            fx.settings.update(cx, |view, cx| {
+                view.set_target(Target::Card("dev".into()), cx)
             });
         });
-        let on_card = read(card());
+        // In the original journey the desktop toggle had already saved this
+        // key at global scope; reproduce that saved-global state headlessly
+        // so the card read below has a global source to inherit.
+        let global_before = fx.read_settings(SettingsTargetArg::Global);
+        let flipped = !global_before["settings"][key]["value"].as_bool().unwrap();
+        fx.change_settings(
+            SettingsTargetArg::Global,
+            SettingsOperation::Set,
+            key,
+            Some(Value::Bool(flipped)),
+        );
+        let on_card = fx.read_settings(card());
         assert_eq!(
             on_card["settings"][capture]["source"], "global",
-            "{on_card}"
+            "capture inherits global: {on_card}"
         );
-        assert_eq!(shown(cx, &on_card)["settings"], on_card["settings"]);
+        assert_eq!(
+            shown_settings(&fx.settings, cx, &on_card)["settings"],
+            on_card["settings"],
+            "window shows the card settings"
+        );
         for (key, source) in [(interval, "card"), (capture, "global"), (key, "global")] {
             let descriptor = Registry::builtin().get(key).unwrap();
-            let (value, from) = cx.update(|_, cx| settings.read(cx).value(descriptor, cx));
+            let (value, from) = cx.update(|_, cx| fx.settings.read(cx).value(descriptor, cx));
             assert_eq!(value, on_card["settings"][key]["value"], "{key}");
             assert_eq!(from, source, "{key}");
         }
-        change(card(), SettingsOperation::Reset, interval, None);
-        let reset = read(card());
-        assert_eq!(reset["settings"][interval]["source"], "default", "{reset}");
-        cx.update(|_, cx| settings.update(cx, |view, cx| view.refresh(cx)));
-        assert_eq!(shown(cx, &reset)["settings"], reset["settings"]);
+        fx.change_settings(card(), SettingsOperation::Reset, interval, None);
+        let reset = fx.read_settings(card());
+        assert_eq!(
+            reset["settings"][interval]["source"], "default",
+            "reset returns to default: {reset}"
+        );
+        cx.update(|_, cx| fx.settings.update(cx, |view, cx| view.refresh(cx)));
+        assert_eq!(
+            shown_settings(&fx.settings, cx, &reset)["settings"],
+            reset["settings"],
+            "window shows the reset"
+        );
+        close_settings_parity(fx);
+    }
 
-        // Presets: a preset duplicated headless is offered by the window's preset control.
+    /// lotus#154 (settings tools): a preset duplicated headless is offered
+    /// by the window's preset control.
+    #[gpui::test]
+    fn headless_preset_duplication_is_offered_by_window() {
+        use lotus_mcp::tool_arguments::{InputPresetArgs, InputPresetOperation};
+        let (fx, cx) = open_settings_parity();
         let presets = |operation, name: Option<&str>, to: Option<&str>| InputPresetArgs {
             operation,
             name: name.map(str::to_string),
             to: to.map(str::to_string),
             json: None,
         };
-        tool(
-            runtime.block_on(headless.lotus_input_presets(Parameters(presets(
-                InputPresetOperation::Duplicate,
-                Some("xbox-labels"),
-                Some("pad-b"),
-            )))),
+        fx.presets(presets(
+            InputPresetOperation::Duplicate,
+            Some("xbox-labels"),
+            Some("pad-b"),
+        ));
+        let listed = fx.presets(presets(InputPresetOperation::List, None, None));
+        assert_eq!(
+            listed["saved"],
+            serde_json::json!(["pad-b"]),
+            "headless lists the duplicated preset"
         );
-        let listed = tool(
-            runtime.block_on(headless.lotus_input_presets(Parameters(presets(
-                InputPresetOperation::List,
-                None,
-                None,
-            )))),
+        cx.update(|_, cx| fx.settings.update(cx, |view, cx| view.refresh(cx)));
+        draw_parity(cx);
+        let offered = cx.update(|_, cx| fx.settings.read(cx).presets.clone());
+        assert_eq!(
+            serde_json::to_value(&offered).unwrap(),
+            listed["saved"],
+            "window offers the headless preset"
         );
-        assert_eq!(listed["saved"], serde_json::json!(["pad-b"]));
-        cx.update(|_, cx| settings.update(cx, |view, cx| view.refresh(cx)));
-        draw(cx);
-        let offered = cx.update(|_, cx| settings.read(cx).presets.clone());
-        assert_eq!(serde_json::to_value(&offered).unwrap(), listed["saved"]);
-
-        drop(headless);
-        let _ = std::fs::remove_dir_all(storage);
+        close_settings_parity(fx);
     }
 }
