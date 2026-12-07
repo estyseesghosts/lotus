@@ -257,7 +257,6 @@
 "S03 crates/desktop/src/lotus_window/shared_navigation.rs mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback" = 141
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 101
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
-"S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar_overflow_preserves_group_order_and_dispatches_through_registry" = 164
 "S03 crates/desktop/src/lotus_window/snapshots_panel.rs LotusWindow::render_snapshots_panel" = 262
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
@@ -813,7 +812,7 @@
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_commands/tests.rs" = 1
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_navigation.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_shell.rs" = 4
-"clippy::too_many_lines crates/desktop/src/lotus_window/shared_toolbar.rs" = 5
+"clippy::too_many_lines crates/desktop/src/lotus_window/shared_toolbar.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/snapshots_panel.rs" = 2
 "clippy::too_many_lines crates/desktop/src/presence.rs" = 2
 "clippy::too_many_lines crates/desktop/src/settings_window.rs" = 1

@@ -557,11 +557,54 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Overflow moves whole groups, keeps the required order at all three
-    /// baseline widths, and its menu entries dispatch through the same registry
-    /// as the direct buttons.
+    /// Click the overflow control, assert its menu opened, and return the
+    /// control centre for callers that need it.
+    fn open_overflow_at(cx: &mut VisualTestContext, context: &str) -> gpui::Point<gpui::Pixels> {
+        let overflow = cx
+            .debug_bounds("toolbar-overflow")
+            .unwrap_or_else(|| panic!("{context}: overflow control missing"))
+            .center();
+        cx.simulate_click(overflow, gpui::Modifiers::default());
+        draw(cx);
+        assert!(
+            cx.debug_bounds("menu-panel-0").is_some(),
+            "{context}: overflow menu did not open"
+        );
+        overflow
+    }
+
+    fn overflow_submenu_center(
+        cx: &mut VisualTestContext,
+        index: usize,
+        what: &str,
+    ) -> gpui::Point<gpui::Pixels> {
+        cx.debug_bounds(Box::leak(format!("menu-item-0-{index}").into_boxed_str()))
+            .unwrap_or_else(|| panic!("{what}"))
+            .center()
+    }
+
+    /// Shrink from 720 px until the direct Screens slot overflows.
+    fn shrink_until_screens_hidden(theme: silvestris::ThemeId, cx: &mut VisualTestContext) -> f32 {
+        let mut width = 720.;
+        loop {
+            if cx.debug_bounds("shared-screens").is_none() {
+                break;
+            }
+            width -= 40.;
+            assert!(
+                width >= 400.,
+                "{theme:?}: no Screens overflow at a usable width"
+            );
+            cx.simulate_resize(size(px(width), px(880.)));
+            draw(cx);
+        }
+        width
+    }
+
+    /// Overflow moves whole groups and keeps the required order at all
+    /// three baseline widths, in every theme.
     #[test]
-    fn toolbar_overflow_preserves_group_order_and_dispatches_through_registry() {
+    fn overflow_preserves_group_order_at_all_baseline_widths() {
         for theme in silvestris::ThemeId::ALL {
             let mut app = gpui::TestAppContext::single();
             app.update(|cx| cx.set_reduce_motion(true));
@@ -572,7 +615,7 @@ mod tests {
                 )
             });
             let detached_slot = DetachedSlot::default();
-            let (view, cx) =
+            let (_view, cx) =
                 app.add_window_view(|window, cx| overflow_fixture(window, cx, &detached_slot));
 
             for (width, height) in [(1280, 880), (1000, 880), (720, 560)] {
@@ -593,10 +636,27 @@ mod tests {
                     );
                 }
             }
+        }
+    }
 
-            // At 720 px the centre groups that do not fit are reachable through
-            // the overflow control, and the first hidden group's first entry
-            // reaches the same registry handler as its direct button.
+    /// At 720 px the first hidden group's first entry is reachable through
+    /// the overflow menu and reaches the same registry handler as its
+    /// direct button.
+    #[test]
+    fn first_hidden_group_overflow_entry_dispatches_through_registry() {
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = gpui::TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let detached_slot = DetachedSlot::default();
+            let (view, cx) =
+                app.add_window_view(|window, cx| overflow_fixture(window, cx, &detached_slot));
+
             cx.simulate_resize(size(px(720.), px(560.)));
             draw(cx);
             let hidden = hidden_groups(cx);
@@ -616,26 +676,17 @@ mod tests {
             };
             let layout_before = cx.update(|_, cx| view.read(cx).focused_screens());
 
-            let overflow = cx
-                .debug_bounds("toolbar-overflow")
-                .unwrap_or_else(|| panic!("{theme:?} at 720px: overflow control"))
-                .center();
-            cx.simulate_click(overflow, gpui::Modifiers::default());
-            draw(cx);
-            assert!(
-                cx.debug_bounds("menu-panel-0").is_some(),
-                "{theme:?} at 720px: overflow menu did not open"
-            );
+            open_overflow_at(cx, &format!("{theme:?} at 720px"));
             let submenu_index = hidden
                 .iter()
                 .position(|candidate| *candidate == group)
                 .expect("hidden group in overflow");
-            let submenu = cx
-                .debug_bounds(Box::leak(
-                    format!("menu-item-0-{submenu_index}").into_boxed_str(),
-                ))
-                .unwrap_or_else(|| panic!("{theme:?} at 720px: {group:?} overflow submenu"));
-            cx.simulate_click(submenu.center(), gpui::Modifiers::default());
+            let submenu = overflow_submenu_center(
+                cx,
+                submenu_index,
+                &format!("{theme:?} at 720px: {group:?} overflow submenu"),
+            );
+            cx.simulate_click(submenu, gpui::Modifiers::default());
             draw(cx);
             let entry = cx
                 .debug_bounds("menu-item-1-0")
@@ -659,22 +710,29 @@ mod tests {
                     );
                 }
             }
+        }
+    }
 
-            // Keep shrinking until the Display group is hidden as well. The
-            // framework must still keep both edge groups direct.
-            let mut width = 720.;
-            loop {
-                if cx.debug_bounds("shared-screens").is_none() {
-                    break;
-                }
-                width -= 40.;
-                assert!(
-                    width >= 400.,
-                    "{theme:?}: no Screens overflow at a usable width"
-                );
-                cx.simulate_resize(size(px(width), px(880.)));
-                draw(cx);
-            }
+    /// Keep shrinking until the Display group is hidden as well; the edge
+    /// groups stay direct and the Screens descriptor stays enabled.
+    #[test]
+    fn shrinking_overflows_display_group_while_edge_groups_stay_direct() {
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = gpui::TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let detached_slot = DetachedSlot::default();
+            let (view, cx) =
+                app.add_window_view(|window, cx| overflow_fixture(window, cx, &detached_slot));
+
+            cx.simulate_resize(size(px(720.), px(560.)));
+            draw(cx);
+            let width = shrink_until_screens_hidden(theme, cx);
             assert_width_contract(theme, cx, width);
             assert!(
                 hidden_groups(cx).contains(&ToolbarGroup::Display),
@@ -690,28 +748,42 @@ mod tests {
                     "{theme:?} at {width}px: Screens descriptor missing or disabled"
                 );
             });
-            let before = cx.update(|_, cx| view.read(cx).focused_screens());
-            let overflow = cx
-                .debug_bounds("toolbar-overflow")
-                .expect("overflow control")
-                .center();
-            cx.simulate_click(overflow, gpui::Modifiers::default());
+        }
+    }
+
+    /// The Screens entry in the Display overflow submenu reaches the
+    /// registry at the narrow width.
+    #[test]
+    fn screens_overflow_entry_dispatches_through_registry() {
+        for theme in silvestris::ThemeId::ALL {
+            let mut app = gpui::TestAppContext::single();
+            app.update(|cx| cx.set_reduce_motion(true));
+            app.update(|cx| {
+                silvestris::test_support::initialize(
+                    silvestris::ThemePreference::explicit(theme),
+                    cx,
+                )
+            });
+            let detached_slot = DetachedSlot::default();
+            let (view, cx) =
+                app.add_window_view(|window, cx| overflow_fixture(window, cx, &detached_slot));
+
+            cx.simulate_resize(size(px(720.), px(560.)));
             draw(cx);
-            assert!(
-                cx.debug_bounds("menu-panel-0").is_some(),
-                "{theme:?} at {width}px: overflow menu did not open"
-            );
+            let width = shrink_until_screens_hidden(theme, cx);
+            let before = cx.update(|_, cx| view.read(cx).focused_screens());
+            open_overflow_at(cx, &format!("{theme:?} at {width}px"));
             let hidden = hidden_groups(cx);
             let submenu_index = hidden
                 .iter()
                 .position(|group| *group == ToolbarGroup::Display)
                 .expect("Display in overflow");
-            let submenu = cx
-                .debug_bounds(Box::leak(
-                    format!("menu-item-0-{submenu_index}").into_boxed_str(),
-                ))
-                .unwrap_or_else(|| panic!("{theme:?} at {width}px: Display overflow submenu"));
-            cx.simulate_click(submenu.center(), gpui::Modifiers::default());
+            let submenu = overflow_submenu_center(
+                cx,
+                submenu_index,
+                &format!("{theme:?} at {width}px: Display overflow submenu"),
+            );
+            cx.simulate_click(submenu, gpui::Modifiers::default());
             draw(cx);
             let entry = cx
                 .debug_bounds("menu-item-1-0")
@@ -727,7 +799,6 @@ mod tests {
             );
         }
     }
-
     /// The checked state of a toggle through the same registry the toolbar
     /// and its overflow menu dispatch.
     fn toggle_checked(
