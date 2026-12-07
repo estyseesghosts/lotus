@@ -275,7 +275,6 @@
 "S03 crates/desktop/tests/native_inspector.rs snapshots_and_movies_use_the_owned_fixture" = 170
 "S03 crates/desktop/tests/native_inspector.rs source_breakpoints_and_steps_follow_the_bound_build" = 536
 "S03 crates/desktop/tests/native_inspector.rs source_identity_binds_only_the_loaded_build" = 221
-"S03 crates/desktop/tests/native_inspector.rs timeline_preserves_event_loss_and_citrace_provenance" = 155
 "S03 crates/desktop/tests/native_inspector.rs variables_follow_dwarf_locations" = 361
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
