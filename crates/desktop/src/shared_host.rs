@@ -193,7 +193,7 @@ fn pid_alive_impl(pid: u32) -> bool {
         };
         let mut code = 0;
         let ok = GetExitCodeProcess(process, &mut code).is_ok();
-        let _ = CloseHandle(process);
+        drop(CloseHandle(process));
         ok && code == STILL_ACTIVE.0 as u32
     }
 }
