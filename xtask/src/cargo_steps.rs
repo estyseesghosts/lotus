@@ -138,7 +138,9 @@ pub(crate) fn win_check(root: &Path) -> Result<bool> {
         return Ok(false);
     }
     let mut passed = true;
-    for package in ["lotus-session", "lotus-mcp", "lotus-cli", "lotus-input"] {
+    // lotus-cli has no library target, so `--lib` would make cargo fail
+    // before compiling its binary and tests.
+    for package in ["lotus-session", "lotus-mcp", "lotus-input"] {
         passed &= run(
             root,
             "cargo",
@@ -155,6 +157,20 @@ pub(crate) fn win_check(root: &Path) -> Result<bool> {
             ],
         )?;
     }
+    passed &= run(
+        root,
+        "cargo",
+        &[
+            "check",
+            "--locked",
+            "-p",
+            "lotus-cli",
+            "--target",
+            "x86_64-pc-windows-gnu",
+            "--bins",
+            "--tests",
+        ],
+    )?;
     passed &= run(
         root,
         "cargo",
