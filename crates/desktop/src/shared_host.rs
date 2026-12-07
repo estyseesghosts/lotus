@@ -28,16 +28,17 @@ pub use crate::local_socket::Endpoint;
 #[cfg(unix)]
 pub use process_liveness::effective_uid;
 pub use process_liveness::pid_alive;
-pub use request_policy::{backend_of, check_compatible, Blocked, RequestPolicy};
+pub use request_policy::{check_compatible, BackendKind, Blocked, PolicyDigest, RequestPolicy};
 pub use spawn::{await_ready, request_activation, root_busy, take_activation, wait_or_spawn};
 pub use state_document::{
-    clear_state, live_state, read_state, state_path, write_state, HostState, StateDocument,
+    clear_state, current_instance, live_state, read_state, state_path, write_state, HostState,
+    InstanceId, StateDocument,
 };
 
 /// Version of the lifecycle document. Old documents are ignored, not interpreted.
-pub const STATE_VERSION: u32 = 2;
+pub const STATE_VERSION: u32 = 3;
 /// Version of the transport naming scheme and compatibility rules.
-pub const HANDSHAKE_VERSION: u32 = 1;
+pub const HANDSHAKE_VERSION: u32 = 2;
 /// Longest wait for a genuinely starting host.
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -57,11 +58,21 @@ mod tests {
     fn state_round_trips_and_a_dead_owner_is_not_live() {
         let root = std::env::temp_dir().join(format!("lotus-state-{}", std::process::id()));
         fs::create_dir_all(&root).expect("root");
-        let policy = RequestPolicy::of(&config(&root));
+        let policy = RequestPolicy::of(&config(&root), BackendKind::Citnlo);
         write_state(&root, &policy, HostState::Starting, None).expect("write");
         let document = read_state(&root).expect("read");
         assert_eq!(document.state, HostState::Starting);
         assert_eq!(document.policy, policy);
+        assert_eq!(
+            document.policy_digest,
+            policy.digest(),
+            "digest round-trips"
+        );
+        assert_eq!(
+            document.instance,
+            current_instance(),
+            "instance is this process's"
+        );
         assert!(live_state(&root).is_some());
         let mut dead = document;
         dead.pid = u32::MAX;
@@ -92,17 +103,19 @@ mod tests {
     fn narrower_requests_are_reported_with_the_differing_setting() {
         let root = std::env::temp_dir().join(format!("lotus-compat-{}", std::process::id()));
         fs::create_dir_all(&root).expect("root");
-        let mut served = RequestPolicy::of(&config(&root));
+        let mut served = RequestPolicy::of(&config(&root), BackendKind::Citnlo);
         let mut requested = served.clone();
         requested.allow_control = true;
         assert!(matches!(
             check_compatible(
                 &StateDocument {
                     version: STATE_VERSION,
+                    instance: InstanceId(0),
                     pid: std::process::id(),
                     state: HostState::Ready,
                     error: None,
                     storage_root: root.clone(),
+                    policy_digest: served.digest(),
                     policy: served.clone(),
                 },
                 &requested,
@@ -120,10 +133,12 @@ mod tests {
             check_compatible(
                 &StateDocument {
                     version: STATE_VERSION,
+                    instance: InstanceId(0),
                     pid: std::process::id(),
                     state: HostState::Ready,
                     error: None,
                     storage_root: root.clone(),
+                    policy_digest: served.digest(),
                     policy: served,
                 },
                 &requested,

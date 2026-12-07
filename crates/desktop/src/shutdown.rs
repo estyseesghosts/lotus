@@ -322,7 +322,13 @@ mod tests {
         let host = crate::test_host::TestHost::new();
         let handle = host.handle();
         let root = host.storage_root();
-        let policy = crate::shared_host::RequestPolicy::of(handle.host().config());
+        let policy = crate::shared_host::RequestPolicy::of(
+            handle.host().config(),
+            crate::shared_host::BackendKind::from_resolved(
+                lotus_session::host_resolve::Backend::CitnLo,
+                &handle.host().config().worker,
+            ),
+        );
         crate::shared_host::write_state(&root, &policy, crate::shared_host::HostState::Ready, None)
             .expect("state written");
         assert!(

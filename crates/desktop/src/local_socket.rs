@@ -131,8 +131,9 @@ impl Endpoint {
         config: &HostConfig,
         executable: &Path,
         arguments: &[OsString],
+        backend_kind: shared_host::BackendKind,
     ) -> io::Result<()> {
-        let policy = RequestPolicy::of(config);
+        let policy = RequestPolicy::of(config, backend_kind);
         let log = self.root.join("desktop-mcp.log");
         shared_host::wait_or_spawn(&self.root, &policy, || {
             spawn_host(executable, arguments, &log)

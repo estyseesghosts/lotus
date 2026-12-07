@@ -715,9 +715,19 @@ impl Loops {
         // transport stop, so they report quitting instead of a missing host.
         let mut failures: Vec<crate::shutdown::StepFailure> = Vec::new();
         let config = self.host.config();
+        // Reuse the published policy (the backend classification is the
+        // launcher's to make; only the state transition matters here).
+        let policy = crate::shared_host::read_state(&config.storage_root)
+            .map(|document| document.policy)
+            .unwrap_or_else(|| {
+                crate::shared_host::RequestPolicy::of(
+                    config,
+                    crate::shared_host::BackendKind::Custom,
+                )
+            });
         if let Err(error) = crate::shared_host::write_state(
             &config.storage_root,
-            &crate::shared_host::RequestPolicy::of(config),
+            &policy,
             crate::shared_host::HostState::Quitting,
             None,
         ) {

@@ -1,21 +1,115 @@
 //! What a client asks the host to provide, and how compatibility is decided.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
+use lotus_session::host_resolve::{self, Backend};
 use lotus_session::supervisor::HostConfig;
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use sha2::{Digest, Sha256};
 
 use super::process_liveness::pid_alive;
 use super::state_document::{HostState, StateDocument};
+
+/// Which worker backend a policy asks for. Taken from the launch
+/// resolver (E3): the packaged backend the resolver selected, or
+/// `Custom` when the worker is an explicit non-bundled path. Never
+/// guessed from path components.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendKind {
+    Citnlo,
+    Azahar,
+    Custom,
+}
+
+impl BackendKind {
+    /// Classify a resolved launch: bundled workers keep the resolver's
+    /// backend; any other worker path is `Custom` (its exact path is
+    /// still compared via `RequestPolicy::worker`).
+    #[must_use]
+    pub fn from_resolved(backend: Backend, worker: &Path) -> Self {
+        if !host_resolve::is_bundled_worker(worker) {
+            return Self::Custom;
+        }
+        match backend {
+            Backend::CitnLo => Self::Citnlo,
+            Backend::Azahar => Self::Azahar,
+        }
+    }
+}
+
+impl fmt::Display for BackendKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Citnlo => "citnlo",
+            Self::Azahar => "azahar",
+            Self::Custom => "custom",
+        })
+    }
+}
+
+/// SHA-256 of a policy's canonical JSON (sorted maps via `BTreeMap`,
+/// normalized paths via `RequestPolicy::of`). The handshake compares
+/// digests so no MCP byte moves before policies match (E3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyDigest(pub [u8; 32]);
+
+impl PolicyDigest {
+    #[must_use]
+    pub fn of(policy: &RequestPolicy) -> Self {
+        let bytes = serde_json::to_vec(policy).expect("policy serializes");
+        Self(Sha256::digest(bytes).into())
+    }
+}
+
+impl fmt::Display for PolicyDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for PolicyDigest {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let error = || format!("policy digest must be 64 hex digits, got {text:?}");
+        if text.len() != 64 {
+            return Err(error());
+        }
+        let mut bytes = [0u8; 32];
+        for (index, pair) in text.as_bytes().chunks(2).enumerate() {
+            let pair = std::str::from_utf8(pair).map_err(|_| error())?;
+            bytes[index] = u8::from_str_radix(pair, 16).map_err(|_| error())?;
+        }
+        Ok(Self(bytes))
+    }
+}
+
+impl Serialize for PolicyDigest {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for PolicyDigest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(de::Error::custom)
+    }
+}
 
 /// What a client asks the host to provide. Only the parts that decide authority are
 /// compared; the host may approve more content at runtime without invalidating a bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestPolicy {
-    /// `citnlo`, `azahar` or `custom`, from the worker directory.
-    pub backend: String,
+    pub backend: BackendKind,
     pub worker: PathBuf,
     pub allow_control: bool,
     pub assets: BTreeMap<String, PathBuf>,
@@ -24,10 +118,12 @@ pub struct RequestPolicy {
 }
 
 impl RequestPolicy {
+    /// Build from a resolved host config and its backend classification.
+    /// Paths are normalized so equal policies serialize identically.
     #[must_use]
-    pub fn of(config: &HostConfig) -> Self {
+    pub fn of(config: &HostConfig, backend: BackendKind) -> Self {
         Self {
-            backend: backend_of(&config.worker),
+            backend,
             worker: normalize(&config.worker),
             allow_control: config.allow_control,
             assets: normalize_map(&config.assets),
@@ -35,20 +131,12 @@ impl RequestPolicy {
             scenarios: normalize_map(&config.scenarios),
         }
     }
-}
 
-/// Backend a worker path belongs to, for the compatibility handshake.
-#[must_use]
-pub fn backend_of(worker: &Path) -> String {
-    for part in worker.components() {
-        if let std::path::Component::Normal(part) = part {
-            let part = part.to_string_lossy().to_ascii_lowercase();
-            if part == "citnlo" || part == "azahar" {
-                return part;
-            }
-        }
+    /// SHA-256 of this policy's canonical JSON (see `PolicyDigest`).
+    #[must_use]
+    pub fn digest(&self) -> PolicyDigest {
+        PolicyDigest::of(self)
     }
-    "custom".to_string()
 }
 
 fn normalize(path: &Path) -> PathBuf {

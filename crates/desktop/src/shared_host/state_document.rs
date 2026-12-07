@@ -1,15 +1,73 @@
 //! The versioned lifecycle document (E4 module tree): what the host publishes,
 //! atomically, for bridges and later launches to compare against.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::OnceLock;
 
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 use super::process_liveness::pid_alive;
-use super::request_policy::RequestPolicy;
+use super::request_policy::{PolicyDigest, RequestPolicy};
 use super::STATE_VERSION;
+
+/// One host process's identity, generated once and carried in the state
+/// document and the transport handshake (E3). Unlike the PID it is never
+/// reused, so a restarted host cannot be confused with its predecessor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InstanceId(pub u128);
+
+impl InstanceId {
+    /// A fresh identity from the process-unique session generator.
+    #[must_use]
+    pub fn generate() -> Self {
+        Self(u128::from_be_bytes(
+            lotus_protocol::envelope::SessionUuid::generate().0,
+        ))
+    }
+}
+
+impl fmt::Display for InstanceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:032x}", self.0)
+    }
+}
+
+impl FromStr for InstanceId {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.len() != 32 {
+            return Err(format!("instance id must be 32 hex digits, got {text:?}"));
+        }
+        u128::from_str_radix(text, 16)
+            .map(Self)
+            .map_err(|_| format!("instance id must be 32 hex digits, got {text:?}"))
+    }
+}
+
+impl Serialize for InstanceId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for InstanceId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(de::Error::custom)
+    }
+}
+
+/// This process's instance identity, generated on first use.
+#[must_use]
+pub fn current_instance() -> InstanceId {
+    static INSTANCE: OnceLock<InstanceId> = OnceLock::new();
+    *INSTANCE.get_or_init(InstanceId::generate)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,14 +82,17 @@ pub enum HostState {
 #[serde(deny_unknown_fields)]
 pub struct StateDocument {
     pub version: u32,
-    /// Instance generation: a restarted host has a different PID, so a stale
-    /// document from a previous instance is never mistaken for the current one.
+    /// Which host instance published this document (E3). The PID below is
+    /// only a liveness hint; PIDs are reused, instance ids are not.
+    pub instance: InstanceId,
     pub pid: u32,
     pub state: HostState,
     #[serde(default)]
     pub error: Option<String>,
     pub storage_root: PathBuf,
     pub policy: RequestPolicy,
+    /// Digest of `policy`, repeated for handshake comparison (E3).
+    pub policy_digest: PolicyDigest,
 }
 
 pub fn state_path(root: &Path) -> PathBuf {
@@ -47,10 +108,12 @@ pub fn write_state(
 ) -> io::Result<()> {
     let document = StateDocument {
         version: STATE_VERSION,
+        instance: current_instance(),
         pid: std::process::id(),
         state,
         error,
         storage_root: root.to_path_buf(),
+        policy_digest: policy.digest(),
         policy: policy.clone(),
     };
     let bytes = serde_json::to_vec_pretty(&document).map_err(io::Error::other)?;

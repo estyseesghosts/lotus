@@ -53,6 +53,7 @@ fn main() {
         eprintln!("LOTUS: {error}");
         std::process::exit(2);
     });
+    let backend_kind = shared_host::BackendKind::from_resolved(resolved.backend, &resolved.worker);
     // The one place LOTUS_DESKTOP_PREFERENCES is read: an explicit
     // override wins over the resolved desktop-preferences path. It is
     // passed down explicitly; nothing is published back into the
@@ -73,7 +74,7 @@ fn main() {
     }
     let config = resolved.config;
     if args.mode == LaunchMode::Bridge {
-        bridge_stdio(config);
+        bridge_stdio(config, backend_kind);
         return;
     }
     // Ordinary, packaged and --mcp-host launches share one host;
@@ -83,7 +84,7 @@ fn main() {
         _ => McpMode::Shared,
     };
     let host_root = if mcp == McpMode::Shared {
-        Some(prepare_host(&config))
+        Some(prepare_host(&config, backend_kind))
     } else {
         None
     };
@@ -92,8 +93,11 @@ fn main() {
 
 /// Resolve the shared host for this storage root, activating a live one or claiming the
 /// root for a new host. A second desktop never touches the first host's stores.
-fn prepare_host(config: &HostConfig) -> (PathBuf, RequestPolicy, HostLock) {
-    let policy = RequestPolicy::of(config);
+fn prepare_host(
+    config: &HostConfig,
+    backend_kind: shared_host::BackendKind,
+) -> (PathBuf, RequestPolicy, HostLock) {
+    let policy = RequestPolicy::of(config, backend_kind);
     let endpoint = shared_host::Endpoint::for_config(config).unwrap_or_else(|error| {
         eprintln!("LOTUS: {error}");
         std::process::exit(2);
@@ -187,7 +191,7 @@ fn wait_for_release(root: &Path) {
 }
 
 /// Bridge this process's stdin/stdout to the shared desktop, starting it when necessary.
-fn bridge_stdio(config: HostConfig) {
+fn bridge_stdio(config: HostConfig, backend_kind: shared_host::BackendKind) {
     let endpoint = shared_host::Endpoint::for_config(&config).unwrap_or_else(|error| {
         eprintln!("LOTUS shared MCP: {error}");
         std::process::exit(1);
@@ -206,7 +210,7 @@ fn bridge_stdio(config: HostConfig) {
         eprintln!("LOTUS shared MCP: {error}");
         std::process::exit(1);
     });
-    if let Err(error) = endpoint.bridge(&config, &executable, &arguments) {
+    if let Err(error) = endpoint.bridge(&config, &executable, &arguments, backend_kind) {
         eprintln!("LOTUS shared MCP: {error}");
         std::process::exit(1);
     }
@@ -377,7 +381,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("root dir");
         let config = HostConfig::new(std::env::current_exe().expect("exe"), &root);
-        let policy = RequestPolicy::of(&config);
+        let policy = RequestPolicy::of(&config, shared_host::BackendKind::Custom);
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500))
             .expect("make root read-only");
         let message = publish_ready(&root, &policy).expect_err("read-only root refuses");

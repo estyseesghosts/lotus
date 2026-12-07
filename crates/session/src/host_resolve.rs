@@ -363,7 +363,8 @@ fn resolve_worker(config: &HostConfig, package: &Path, backend: Backend) -> io::
 }
 
 /// Whether `path` lives in a `runtimes/<backend>/ctr-worker[.exe]` package layout.
-fn is_bundled_worker(path: &Path) -> bool {
+#[must_use]
+pub fn is_bundled_worker(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
