@@ -4457,18 +4457,26 @@ fn variables_marker(name: &str) -> u32 {
         + 1
 }
 
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
-fn variables_follow_dwarf_locations() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
+/// Variables fixture (G3): controller + MCP server over a mock host with
+/// the clang and gcc fixture builds registered.
+struct VariablesFixture {
+    root: PathBuf,
+    builds: Vec<(String, PathBuf)>,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+}
+
+fn open_variables() -> VariablesFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
     let builds = [
         (
             "clang",
-            PathBuf::from(std::env::var_os("LOTUS_VARIABLES_FIXTURE").unwrap()),
+            PathBuf::from(std::env::var_os("LOTUS_VARIABLES_FIXTURE").expect("clang fixture")),
         ),
         (
             "gcc",
-            PathBuf::from(std::env::var_os("LOTUS_VARIABLES_FIXTURE_GCC").unwrap()),
+            PathBuf::from(std::env::var_os("LOTUS_VARIABLES_FIXTURE_GCC").expect("gcc fixture")),
         ),
     ];
     let root = std::env::temp_dir().join(format!("lotus-variables-{}", SessionUuid::generate()));
@@ -4480,143 +4488,204 @@ fn variables_follow_dwarf_locations() {
             .assets
             .insert(format!("{name}_elf"), fixture.with_extension("elf"));
     }
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let send = |command| controller.commands.send(command).unwrap();
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let mcp = controller.mcp_server();
-    let call = |target: &SessionTarget, command| {
-        runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
+    VariablesFixture {
+        root,
+        builds: builds
+            .iter()
+            .map(|(n, p)| ((*n).to_string(), p.clone()))
+            .collect(),
+        controller,
+        runtime,
+        mcp,
+    }
+}
+
+fn close_variables(fx: VariablesFixture) {
+    drop(fx.controller);
+    let _ = std::fs::remove_dir_all(&fx.root);
+}
+
+fn create_variables_session(fx: &VariablesFixture, build: &str, known: &[String]) -> SessionTarget {
+    fx.controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some(build.into()),
+        })
+        .expect("create session");
+    wait(&fx.controller, |update| {
+        !known.contains(&update.selected)
+            && update
+                .sessions
+                .iter()
+                .any(|summary| summary.info.id == update.selected)
+    });
+    let target = selected_target(&fx.controller);
+    fx.controller
+        .commands
+        .send(Command::Pause(target.id.clone()))
+        .expect("pause session");
+    wait(&fx.controller, |update| {
+        target
+            .resolve(&update.sessions)
+            .is_some_and(|summary| summary.telemetry.state == lotus_session::SessionState::Paused)
+    });
+    ok_debug(
+        fx,
+        &target,
+        D::LoadSymbols {
+            asset: format!("{build}_elf"),
+        },
+    );
+    target
+}
+
+fn call_debug(fx: &VariablesFixture, target: &SessionTarget, command: D) -> CallToolResult {
+    fx.runtime
+        .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
             command,
         })))
-    };
-    let ok = |target: &SessionTarget, command| tool_json(call(target, command));
-    let mut known: Vec<String> = Vec::new();
-    for (build, fixture) in &builds {
-        let elf = fixture.with_extension("elf");
-        send(Command::Create {
-            kind: SessionKind::Secondary { parent: None },
-            asset: Some((*build).into()),
-        });
-        wait(&controller, |update| {
-            !known.contains(&update.selected)
-                && update
-                    .sessions
-                    .iter()
-                    .any(|summary| summary.info.id == update.selected)
-        });
-        let target = selected_target(&controller);
-        known.push(target.id.clone());
-        send(Command::Pause(target.id.clone()));
-        wait(&controller, |update| {
-            target.resolve(&update.sessions).is_some_and(|summary| {
-                summary.telemetry.state == lotus_session::SessionState::Paused
-            })
-        });
-        ok(
-            &target,
-            D::LoadSymbols {
-                asset: format!("{build}_elf"),
-            },
-        );
-        let stop_at = |marker: &str| -> Value {
-            let set = ok(
-                &target,
-                D::SourceBreakpointSet {
-                    file: "fixture.c".into(),
-                    line: variables_marker(marker),
-                },
-            );
-            let ids: Vec<Value> = set["sites"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|site| site["breakpoint"].clone())
-                .collect();
-            ok(&target, D::Continue);
-            let deadline = Instant::now() + Duration::from_secs(30);
-            loop {
-                let status = ok(&target, D::Status);
-                if status["paused"] == true
-                    && status["stop"]["reason"] == "breakpoint"
-                    && ids.contains(&status["stop"]["breakpoint"])
-                {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "{build}: no stop at {marker}: {status}"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            ok(
-                &target,
-                D::SourceBreakpointRemove {
-                    id: set["id"].as_u64().unwrap(),
-                },
-            );
-            set
-        };
-        let frame = |frame: u32, depth: u32| {
-            ok(
-                &target,
-                D::InspectVariable {
-                    core: 0,
-                    frame,
-                    name: None,
-                    depth,
-                },
-            )
-        };
-        let expression = |text: &str, depth: u32| {
-            call(
-                &target,
-                D::InspectExpression {
-                    core: 0,
-                    frame: 0,
-                    expression: text.into(),
-                    depth,
-                },
-            )
-        };
-        let var = |reply: &Value, name: &str| -> Value {
-            reply["variables"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|v| v["name"] == name)
-                .unwrap_or_else(|| panic!("{build}: no {name} in {reply}"))
-                .clone()
-        };
-        let field = |node: &Value, path: &[&str]| -> Value {
-            let mut node = node.clone();
-            for name in path {
-                node = node["children"]
-                    .as_array()
-                    .and_then(|children| children.iter().find(|c| c["name"] == *name))
-                    .unwrap_or_else(|| panic!("{build}: no {name} in {node}"))
-                    .clone();
-            }
-            node
-        };
-        let functions = |reply: &Value| -> Vec<String> {
-            reply["frames"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|f| f["function"].as_str().unwrap().to_string())
-                .collect()
-        };
-        let value = |text: &str, depth: u32| tool_json(expression(text, depth))["value"].clone();
-        let record = nm_address(&elf, "record");
-        let wrapped = |kept: u32| u64::from((-3i32 as u32).wrapping_mul(kept).wrapping_add(4));
+}
 
+fn ok_debug(fx: &VariablesFixture, target: &SessionTarget, command: D) -> Value {
+    tool_json(call_debug(fx, target, command))
+}
+
+fn stop_at_marker(
+    fx: &VariablesFixture,
+    target: &SessionTarget,
+    build: &str,
+    marker: &str,
+) -> Value {
+    let set = ok_debug(
+        fx,
+        target,
+        D::SourceBreakpointSet {
+            file: "fixture.c".into(),
+            line: variables_marker(marker),
+        },
+    );
+    let ids: Vec<Value> = set["sites"]
+        .as_array()
+        .expect("breakpoint sites")
+        .iter()
+        .map(|site| site["breakpoint"].clone())
+        .collect();
+    ok_debug(fx, target, D::Continue);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let status = ok_debug(fx, target, D::Status);
+        if status["paused"] == true
+            && status["stop"]["reason"] == "breakpoint"
+            && ids.contains(&status["stop"]["breakpoint"])
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{build}: no stop at {marker}: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ok_debug(
+        fx,
+        target,
+        D::SourceBreakpointRemove {
+            id: set["id"].as_u64().expect("breakpoint id"),
+        },
+    );
+    set
+}
+
+fn inspect_frame(fx: &VariablesFixture, target: &SessionTarget, frame: u32, depth: u32) -> Value {
+    ok_debug(
+        fx,
+        target,
+        D::InspectVariable {
+            core: 0,
+            frame,
+            name: None,
+            depth,
+        },
+    )
+}
+
+fn eval_expression(
+    fx: &VariablesFixture,
+    target: &SessionTarget,
+    text: &str,
+    depth: u32,
+) -> CallToolResult {
+    call_debug(
+        fx,
+        target,
+        D::InspectExpression {
+            core: 0,
+            frame: 0,
+            expression: text.into(),
+            depth,
+        },
+    )
+}
+
+fn eval_value(fx: &VariablesFixture, target: &SessionTarget, text: &str, depth: u32) -> Value {
+    tool_json(eval_expression(fx, target, text, depth))["value"].clone()
+}
+
+fn find_var(reply: &Value, name: &str, build: &str) -> Value {
+    reply["variables"]
+        .as_array()
+        .expect("variables array")
+        .iter()
+        .find(|v| v["name"] == name)
+        .unwrap_or_else(|| panic!("{build}: no {name} in {reply}"))
+        .clone()
+}
+
+fn field_of(node: &Value, path: &[&str], build: &str) -> Value {
+    let mut node = node.clone();
+    for name in path {
+        node = node["children"]
+            .as_array()
+            .and_then(|children| children.iter().find(|c| c["name"] == *name))
+            .unwrap_or_else(|| panic!("{build}: no {name} in {node}"))
+            .clone();
+    }
+    node
+}
+
+fn frame_functions(reply: &Value) -> Vec<String> {
+    reply["frames"]
+        .as_array()
+        .expect("frames array")
+        .iter()
+        .map(|f| f["function"].as_str().expect("function name").to_string())
+        .collect()
+}
+
+fn wrapped(kept: u32) -> u64 {
+    u64::from((-3i32 as u32).wrapping_mul(kept).wrapping_add(4))
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn values_are_read_only_from_a_paused_guest() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, _fixture) in &fx.builds {
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
         // Values are read only from a paused guest.
-        ok(&target, D::Continue);
-        let running = tool_error(call(
+        ok_debug(&fx, &target, D::Continue);
+        let running = tool_error(call_debug(
+            &fx,
             &target,
             D::InspectVariable {
                 core: 0,
@@ -4626,109 +4695,283 @@ fn variables_follow_dwarf_locations() {
             },
         ));
         assert!(running.contains("paused"), "{build}: {running}");
-        ok(&target, D::Pause);
+        ok_debug(&fx, &target, D::Pause);
+    }
+    close_variables(fx);
+}
 
-        // Registers, location lists and callee-saved registers restored by unwinding.
-        stop_at("probe_after");
-        let probe = frame(0, 1);
+/// Caller-frame depth/below restoration and the missing-frame refusal,
+/// checked at the probe_after stop.
+fn assert_caller_frames(fx: &VariablesFixture, target: &SessionTarget, build: &str) {
+    for (index, depth) in [(2, 1), (3, 2)] {
+        let caller = inspect_frame(fx, target, index, 0);
+        let restored = find_var(&caller, "depth", build);
         assert_eq!(
-            functions(&probe),
+            restored["value"], depth,
+            "{build} frame {index}: {restored}"
+        );
+        assert_eq!(
+            restored["location"]["register"], "r4",
+            "{build} frame {index} depth register"
+        );
+        assert_eq!(
+            find_var(&caller, "below", build)["state"],
+            "optimized_out",
+            "{build} frame {index} below"
+        );
+    }
+    let innermost = find_var(&inspect_frame(fx, target, 1, 0), "depth", build);
+    assert_eq!(innermost["state"], "unavailable", "{build}: {innermost}");
+    assert!(
+        innermost["reason"]
+            .as_str()
+            .expect("depth reason")
+            .contains("AAPCS"),
+        "{innermost}"
+    );
+    let missing_frame = tool_error(call_debug(
+        fx,
+        target,
+        D::InspectVariable {
+            core: 0,
+            frame: 63,
+            name: None,
+            depth: 0,
+        },
+    ));
+    assert!(
+        missing_frame.contains("no frame 63"),
+        "missing frame refused: {missing_frame}"
+    );
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn probe_frame_restores_registers_and_callee_saved() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, _fixture) in &fx.builds {
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
+        // Registers, location lists and callee-saved registers restored by unwinding.
+        stop_at_marker(&fx, &target, build, "probe_after");
+        let probe = inspect_frame(&fx, &target, 0, 1);
+        assert_eq!(
+            frame_functions(&probe),
             ["probe", "descend", "descend", "descend", "main", "_start"],
             "{build}"
         );
-        assert_eq!(probe["frame"]["line"], variables_marker("probe_after"));
-        assert_eq!(probe["consistency"]["paused"], true);
-        assert_eq!(probe["address_space"]["kind"], "guest_virtual");
-        assert_eq!(probe["image"]["elf_asset"], format!("{build}_elf"));
-        let counter = value("counter", 0)["value"].as_u64().unwrap() as u32;
-        let kept = var(&probe, "kept");
         assert_eq!(
-            kept["value"],
-            u64::from(counter.wrapping_add(40)),
-            "{build}: {kept}"
+            probe["frame"]["line"],
+            variables_marker("probe_after"),
+            "{build} probe line"
         );
-        assert_eq!(kept["location"]["kind"], "register");
-        let kept = counter.wrapping_add(40);
-        assert_eq!(var(&probe, "mixed")["value"], wrapped(kept), "{build}");
-        assert_eq!(var(&probe, "summed")["value"], 9, "{build}");
-        if *build == "clang" {
-            // clang's location list ends once the volatile load's value is dead; GCC
-            // describes `lost` as r3 for the whole function and is reported as such.
-            assert_eq!(var(&probe, "lost")["state"], "optimized_out");
-        }
-        // The pointer argument survives only as an entry value the call site never records.
-        let r = var(&probe, "r");
-        assert_eq!(r["state"], "unavailable", "{build}: {r}");
-        assert!(r["reason"].as_str().unwrap().contains("call site"), "{r}");
-        for (index, depth) in [(2, 1), (3, 2)] {
-            let caller = frame(index, 0);
-            let restored = var(&caller, "depth");
-            assert_eq!(
-                restored["value"], depth,
-                "{build} frame {index}: {restored}"
-            );
-            assert_eq!(restored["location"]["register"], "r4");
-            assert_eq!(var(&caller, "below")["state"], "optimized_out", "{build}");
-        }
-        let innermost = var(&frame(1, 0), "depth");
-        assert_eq!(innermost["state"], "unavailable", "{build}: {innermost}");
-        assert!(innermost["reason"].as_str().unwrap().contains("AAPCS"));
-        let missing_frame = tool_error(call(
-            &target,
-            D::InspectVariable {
-                core: 0,
-                frame: 63,
-                name: None,
-                depth: 0,
-            },
-        ));
-        assert!(missing_frame.contains("no frame 63"), "{missing_frame}");
-
-        // A global with nested structs, an array, bit-fields, an enum, a union, a cyclic
-        // list, a pointer into unmapped memory, a function pointer and a 64-bit integer.
-        let whole = value("record", 3);
-        assert_eq!(whole["address"], record);
-        assert_eq!(whole["location"]["kind"], "memory");
-        assert_eq!(field(&whole, &["label"])["string"], "probe");
-        assert_eq!(field(&whole, &["origin", "x"])["value"], -3);
-        assert_eq!(field(&whole, &["origin", "y"])["value"], 4);
-        assert_eq!(field(&whole, &["path", "[2]", "y"])["value"], 6);
-        for (name, expected) in [("ready", 1), ("level", 5), ("delta", -6), ("tail", 100)] {
-            assert_eq!(
-                field(&whole, &["flags", name])["value"],
-                expected,
-                "{build} {name}"
-            );
-        }
-        assert_eq!(field(&whole, &["mode"])["value"], "MODE_RUN");
-        assert_eq!(field(&whole, &["mode"])["raw"], 2);
-        assert_eq!(field(&whole, &["word", "raw"])["value"], 0x1122_3344);
-        assert_eq!(field(&whole, &["word", "bytes", "[0]"])["value"], 0x44);
-        assert_eq!(field(&whole, &["ring"])["symbol"], "ring_a");
-        assert_eq!(field(&whole, &["ring", "*", "id"])["value"], 1);
-        assert_eq!(field(&whole, &["missing", "*"])["state"], "invalid_pointer");
-        assert_eq!(field(&whole, &["hook"])["symbol"], "hook");
-        assert_eq!(field(&whole, &["big"])["value"], -1_234_567_890_123i64);
-        assert!(
-            value("record.ring", 8).to_string().contains("\"cycle\""),
+        assert_eq!(probe["consistency"]["paused"], true, "{build} paused");
+        assert_eq!(
+            probe["address_space"]["kind"], "guest_virtual",
+            "{build} address space"
+        );
+        assert_eq!(
+            probe["image"]["elf_asset"],
+            format!("{build}_elf"),
+            "{build} image elf asset"
+        );
+        let counter = eval_value(&fx, &target, "counter", 0)["value"]
+            .as_u64()
+            .expect("counter value") as u32;
+        let kept_value = counter.wrapping_add(40);
+        let kept = find_var(&probe, "kept", build);
+        assert_eq!(kept["value"], u64::from(kept_value), "{build}: {kept}");
+        assert_eq!(
+            kept["location"]["kind"], "register",
+            "{build} kept location"
+        );
+        assert_eq!(
+            find_var(&probe, "mixed", build)["value"],
+            wrapped(kept_value),
             "{build}"
         );
-        assert_eq!(value("record.path[2].y", 0)["value"], 6);
-        assert_eq!(value("record.label[0]", 0)["value"], 112);
-        assert_eq!(value("&record.origin", 0)["points_to"], record + 4);
-        assert_eq!(value("(*record.ring).next->id", 0)["value"], 2);
-        assert_eq!(value("*record.missing", 0)["state"], "invalid_pointer");
+        assert_eq!(find_var(&probe, "summed", build)["value"], 9, "{build}");
+        if build == "clang" {
+            // clang's location list ends once the volatile load's value is dead; GCC
+            // describes `lost` as r3 for the whole function and is reported as such.
+            assert_eq!(
+                find_var(&probe, "lost", build)["state"],
+                "optimized_out",
+                "{build} lost"
+            );
+        }
+        // The pointer argument survives only as an entry value the call site never records.
+        let r = find_var(&probe, "r", build);
+        assert_eq!(r["state"], "unavailable", "{build}: {r}");
+        assert!(
+            r["reason"]
+                .as_str()
+                .expect("r reason")
+                .contains("call site"),
+            "{r}"
+        );
+        assert_caller_frames(&fx, &target, build);
+    }
+    close_variables(fx);
+}
+
+/// Scalar record fields: flags bit-fields, mode enum, word union,
+/// ring/hook symbols and the 64-bit integer.
+fn assert_record_scalar_fields(whole: &Value, build: &str) {
+    for (name, expected) in [("ready", 1), ("level", 5), ("delta", -6), ("tail", 100)] {
+        assert_eq!(
+            field_of(whole, &["flags", name], build)["value"],
+            expected,
+            "{build} {name}"
+        );
+    }
+    assert_eq!(
+        field_of(whole, &["mode"], build)["value"],
+        "MODE_RUN",
+        "{build} mode"
+    );
+    assert_eq!(
+        field_of(whole, &["mode"], build)["raw"],
+        2,
+        "{build} mode raw"
+    );
+    assert_eq!(
+        field_of(whole, &["word", "raw"], build)["value"],
+        0x1122_3344,
+        "{build} word raw"
+    );
+    assert_eq!(
+        field_of(whole, &["word", "bytes", "[0]"], build)["value"],
+        0x44,
+        "{build} word byte"
+    );
+    assert_eq!(
+        field_of(whole, &["ring"], build)["symbol"],
+        "ring_a",
+        "{build} ring symbol"
+    );
+    assert_eq!(
+        field_of(whole, &["ring", "*", "id"], build)["value"],
+        1,
+        "{build} ring id"
+    );
+    assert_eq!(
+        field_of(whole, &["missing", "*"], build)["state"],
+        "invalid_pointer",
+        "{build} missing pointer"
+    );
+    assert_eq!(
+        field_of(whole, &["hook"], build)["symbol"],
+        "hook",
+        "{build} hook symbol"
+    );
+    assert_eq!(
+        field_of(whole, &["big"], build)["value"],
+        -1_234_567_890_123i64,
+        "{build} big value"
+    );
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn record_tree_fields_resolve() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, fixture) in &fx.builds {
+        let elf = fixture.with_extension("elf");
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
+        stop_at_marker(&fx, &target, build, "probe_after");
+        let record = nm_address(&elf, "record");
+        // A global with nested structs, an array, bit-fields, an enum, a union, a cyclic
+        // list, a pointer into unmapped memory, a function pointer and a 64-bit integer.
+        let whole = eval_value(&fx, &target, "record", 3);
+        assert_eq!(whole["address"], record, "{build} record address");
+        assert_eq!(
+            whole["location"]["kind"], "memory",
+            "{build} record location"
+        );
+        assert_eq!(
+            field_of(&whole, &["label"], build)["string"],
+            "probe",
+            "{build} label"
+        );
+        assert_eq!(
+            field_of(&whole, &["origin", "x"], build)["value"],
+            -3,
+            "{build} origin.x"
+        );
+        assert_eq!(
+            field_of(&whole, &["origin", "y"], build)["value"],
+            4,
+            "{build} origin.y"
+        );
+        assert_eq!(
+            field_of(&whole, &["path", "[2]", "y"], build)["value"],
+            6,
+            "{build} path[2].y"
+        );
+        assert_record_scalar_fields(&whole, build);
+    }
+    close_variables(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn expression_evaluation_resolves_pointers_and_refuses_bad_paths() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, _fixture) in &fx.builds {
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
+        stop_at_marker(&fx, &target, build, "probe_after");
+        let record = nm_address(&_fixture_elf(&fx, build), "record");
+        assert!(
+            eval_value(&fx, &target, "record.ring", 8)
+                .to_string()
+                .contains("\"cycle\""),
+            "{build} ring cycle reported"
+        );
+        assert_eq!(
+            eval_value(&fx, &target, "record.path[2].y", 0)["value"],
+            6,
+            "{build} path expr"
+        );
+        assert_eq!(
+            eval_value(&fx, &target, "record.label[0]", 0)["value"],
+            112,
+            "{build} label expr"
+        );
+        assert_eq!(
+            eval_value(&fx, &target, "&record.origin", 0)["points_to"],
+            record + 4,
+            "{build} origin address"
+        );
+        assert_eq!(
+            eval_value(&fx, &target, "(*record.ring).next->id", 0)["value"],
+            2,
+            "{build} ring next id"
+        );
+        assert_eq!(
+            eval_value(&fx, &target, "*record.missing", 0)["state"],
+            "invalid_pointer",
+            "{build} deref missing"
+        );
         for (text, expected) in [
             ("record.path[3]", "outside"),
             ("record + 1", "unexpected"),
             ("record.nope", "no member"),
             ("nowhere", "no variable"),
         ] {
-            let error = tool_error(expression(text, 0));
+            let error = tool_error(eval_expression(&fx, &target, text, 0));
             assert!(error.contains(expected), "{text}: {error}");
         }
-        let too_deep = tool_error(expression("record", 9));
-        assert!(too_deep.contains("depth"), "{too_deep}");
+        let too_deep = tool_error(eval_expression(&fx, &target, "record", 9));
+        assert!(
+            too_deep.contains("depth"),
+            "depth limit reported: {too_deep}"
+        );
         // The desktop request path returns the same value tree.
         let origin = D::InspectExpression {
             core: 0,
@@ -4737,75 +4980,172 @@ fn variables_follow_dwarf_locations() {
             depth: 1,
         };
         let desktop = completed(desktop_command(
-            &controller,
+            &fx.controller,
             &target,
             Panel::Result,
             origin.clone(),
         ));
         assert_eq!(
             result_rows(&desktop, ".value"),
-            flattened(&ok(&target, origin)["value"], ".value")
+            flattened(&ok_debug(&fx, &target, origin)["value"], ".value"),
+            "{build} desktop and MCP value trees match"
         );
+    }
+    close_variables(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn inlined_frame_shows_before_caller_at_same_pc() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, _fixture) in &fx.builds {
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
         // An inlined frame, shown in front of its caller at the same PC.
-        stop_at("inline_body");
-        let inline = frame(0, 1);
-        assert_eq!(functions(&inline)[..2], ["mix", "probe"], "{build}");
-        assert_eq!(inline["frames"][0]["inline"], true);
-        assert_eq!(inline["frames"][1]["inline"], false);
-        assert_eq!(inline["frames"][0]["pc"], inline["frames"][1]["pc"]);
-        let kept = var(&frame(1, 0), "kept")["value"].as_u64().unwrap() as u32;
-        assert_eq!(var(&inline, "p")["points_to"], record + 4, "{build}");
-        assert_eq!(var(&inline, "p")["symbol"], "record+0x4");
-        assert_eq!(var(&inline, "local")["value"], wrapped(kept), "{build}");
-        let k = var(&inline, "k");
-        if *build == "gcc" {
+        stop_at_marker(&fx, &target, build, "inline_body");
+        let inline = inspect_frame(&fx, &target, 0, 1);
+        assert_eq!(frame_functions(&inline)[..2], ["mix", "probe"], "{build}");
+        assert_eq!(inline["frames"][0]["inline"], true, "{build} mix inlined");
+        assert_eq!(
+            inline["frames"][1]["inline"], false,
+            "{build} probe not inlined"
+        );
+        assert_eq!(
+            inline["frames"][0]["pc"], inline["frames"][1]["pc"],
+            "{build} inline frame shares the PC"
+        );
+        let kept = find_var(&inspect_frame(&fx, &target, 1, 0), "kept", build)["value"]
+            .as_u64()
+            .expect("kept value") as u32;
+        assert_eq!(
+            find_var(&inline, "p", build)["points_to"],
+            nm_address(&_fixture_elf(&fx, build), "record") + 4,
+            "{build} p points at record.origin"
+        );
+        assert_eq!(
+            find_var(&inline, "p", build)["symbol"],
+            "record+0x4",
+            "{build} p symbol"
+        );
+        assert_eq!(
+            find_var(&inline, "local", build)["value"],
+            wrapped(kept),
+            "{build} local"
+        );
+        let k = find_var(&inline, "k", build);
+        if build == "gcc" {
             assert_eq!(k["value"], u64::from(kept), "{k}");
         } else {
             // clang's inlined copy has no DIE for `k`; it comes from the abstract instance.
             assert_eq!(k["state"], "optimized_out", "{k}");
-            assert!(k["reason"].as_str().unwrap().contains("inlined copy"));
+            assert!(
+                k["reason"]
+                    .as_str()
+                    .expect("k reason")
+                    .contains("inlined copy"),
+                "{k}"
+            );
         }
+    }
+    close_variables(fx);
+}
 
+fn _fixture_elf(fx: &VariablesFixture, build: &str) -> PathBuf {
+    fx.builds
+        .iter()
+        .find(|(name, _)| name == build)
+        .map(|(_, fixture)| fixture.with_extension("elf"))
+        .expect("build fixture")
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn stack_args_read_from_memory_and_entry_values() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, _fixture) in &fx.builds {
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
         // Arguments past the fourth word are on the stack (AAPCS 6.5).
-        stop_at("stack_args");
-        let six = frame(0, 0);
-        assert_eq!(functions(&six)[..2], ["six", "probe"], "{build}");
-        let kept = var(&frame(1, 0), "kept")["value"].clone();
-        assert_eq!(var(&six, "a")["value"], kept, "{build}");
+        stop_at_marker(&fx, &target, build, "stack_args");
+        let six = inspect_frame(&fx, &target, 0, 0);
+        assert_eq!(frame_functions(&six)[..2], ["six", "probe"], "{build}");
+        let kept = find_var(&inspect_frame(&fx, &target, 1, 0), "kept", build)["value"].clone();
+        assert_eq!(find_var(&six, "a", build)["value"], kept, "{build}");
         for (name, expected) in [("d", 4), ("e", 5), ("f", 6)] {
-            assert_eq!(var(&six, name)["value"], expected, "{build} {name}");
+            assert_eq!(
+                find_var(&six, name, build)["value"],
+                expected,
+                "{build} {name}"
+            );
         }
-        assert_eq!(var(&six, "e")["location"]["kind"], "memory");
-        assert_eq!(var(&six, "f")["location"]["kind"], "memory");
-        if *build == "gcc" {
+        assert_eq!(
+            find_var(&six, "e", build)["location"]["kind"],
+            "memory",
+            "{build} e location"
+        );
+        assert_eq!(
+            find_var(&six, "f", build)["location"]["kind"],
+            "memory",
+            "{build} f location"
+        );
+        if build == "gcc" {
             // Entry values resolved through the caller's DW_TAG_call_site parameters.
-            assert_eq!(var(&six, "b")["value"], 2);
-            assert_eq!(var(&six, "c")["value"], 3);
+            assert_eq!(find_var(&six, "b", build)["value"], 2, "{build} b");
+            assert_eq!(find_var(&six, "c", build)["value"], 3, "{build} c");
         } else {
             // clang's call site records only r0.
-            assert_eq!(var(&six, "c")["state"], "unavailable");
+            assert_eq!(
+                find_var(&six, "c", build)["state"],
+                "unavailable",
+                "{build} c"
+            );
         }
+    }
+    close_variables(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_VARIABLES_FIXTURE(_GCC) builds with adjacent ELFs"]
+fn thumb_frame_unwinds_to_arm_caller_and_cpu_lists_vars() {
+    let fx = open_variables();
+    let mut known: Vec<String> = Vec::new();
+    for (build, _fixture) in &fx.builds {
+        let target = create_variables_session(&fx, build, &known);
+        known.push(target.id.clone());
         // A Thumb frame, and its ARM caller unwound from it.
-        stop_at("thumb_loop");
-        let sum = frame(0, 0);
-        assert_eq!(functions(&sum)[..2], ["thumb_sum", "probe"], "{build}");
-        assert_eq!(sum["frames"][0]["thumb"], true);
-        assert_eq!(sum["frames"][1]["thumb"], false);
-        assert_eq!(var(&sum, "total")["value"], 0, "{build}");
-        if *build == "gcc" {
-            assert_eq!(var(&sum, "count")["value"], 3);
+        stop_at_marker(&fx, &target, build, "thumb_loop");
+        let sum = inspect_frame(&fx, &target, 0, 0);
+        assert_eq!(
+            frame_functions(&sum)[..2],
+            ["thumb_sum", "probe"],
+            "{build}"
+        );
+        assert_eq!(sum["frames"][0]["thumb"], true, "{build} thumb frame");
+        assert_eq!(sum["frames"][1]["thumb"], false, "{build} arm caller");
+        assert_eq!(find_var(&sum, "total", build)["value"], 0, "{build} total");
+        if build == "gcc" {
+            assert_eq!(find_var(&sum, "count", build)["value"], 3, "{build} count");
         }
-        assert_eq!(var(&frame(1, 0), "kept")["state"], "ok", "{build}");
+        assert_eq!(
+            find_var(&inspect_frame(&fx, &target, 1, 0), "kept", build)["state"],
+            "ok",
+            "{build} caller kept"
+        );
         // The CPU inspector lists the stopped frame's variables.
-        send(Command::Select(target.id.clone()));
-        controller.select_inspection(InspectionSelection::first_page(Panel::Cpu));
-        controller.inspector.store(true, Ordering::Release);
-        wait(&controller, |update| {
+        fx.controller
+            .commands
+            .send(Command::Select(target.id.clone()))
+            .expect("select target");
+        fx.controller
+            .select_inspection(InspectionSelection::first_page(Panel::Cpu));
+        fx.controller.inspector.store(true, Ordering::Release);
+        let target_clone = target.clone();
+        wait(&fx.controller, |update| {
             update.inspection.as_ref().is_some_and(|snapshot| {
                 snapshot.panel == Panel::Cpu
-                    && snapshot.target.as_ref() == Some(&target)
+                    && snapshot.target.as_ref() == Some(&target_clone)
                     && snapshot.view.rows.iter().any(|row| {
                         row.lane == "Vars" && row.key == "total" && row.value == "u32 = 0"
                     })
@@ -4816,227 +5156,14 @@ fn variables_follow_dwarf_locations() {
                         .any(|row| row.lane == "Vars" && row.value.starts_with("thumb_sum"))
             })
         });
-        controller.inspector.store(false, Ordering::Release);
-        send(Command::Stop(target.id.clone()));
+        fx.controller.inspector.store(false, Ordering::Release);
+        fx.controller
+            .commands
+            .send(Command::Stop(target.id.clone()))
+            .expect("stop session");
     }
-    drop(controller);
-    let _ = std::fs::remove_dir_all(root);
+    close_variables(fx);
 }
-
-/// DevkitPro-build fixture (G3, Windows-only): controller with two
-/// secondary sessions A and B and the four build profiles registered.
-#[cfg(windows)]
-struct BuildFixture {
-    root: PathBuf,
-    controller: DesktopController,
-    runtime: tokio::runtime::Runtime,
-    mcp: lotus_mcp::LotusServer,
-    a: SessionTarget,
-    b: SessionTarget,
-}
-
-#[cfg(windows)]
-fn create_build_session(controller: &DesktopController, known: &[String]) -> SessionTarget {
-    controller
-        .commands
-        .send(Command::Create {
-            kind: SessionKind::Secondary { parent: None },
-            asset: None,
-        })
-        .expect("create session");
-    wait(controller, |update| {
-        !known.contains(&update.selected)
-            && update.sessions.iter().any(|s| s.info.id == update.selected)
-    });
-    selected_target(controller)
-}
-
-#[cfg(windows)]
-fn open_build_host() -> BuildFixture {
-    use lotus_session::supervisor::{BuildProfile, BuildTool};
-
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
-    let root = std::env::temp_dir().join(format!("lotus-build-{}", SessionUuid::generate()));
-    let make = PathBuf::from("C:/devkitPro/msys2/usr/bin/make.exe");
-    let mut config = HostConfig::new(worker, root.join("host"));
-    config.allow_control = true;
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/build");
-    for (name, directory, target, step) in [
-        ("a", "a", "all", 1),
-        ("b", "b", "all", 3),
-        ("broken", "a", "fail", 1),
-        ("slow", "a", "slow", 1),
-    ] {
-        let project = root.join(directory);
-        std::fs::create_dir_all(project.join("source")).expect("project source dir");
-        std::fs::copy(fixture.join("Makefile"), project.join("Makefile")).expect("copy Makefile");
-        std::fs::copy(fixture.join("source/main.c"), project.join("source/main.c"))
-            .expect("copy main.c");
-        std::fs::copy(fixture.join("source/step.h"), project.join("source/step.h"))
-            .expect("copy step.h");
-        if step != 1 {
-            std::fs::write(
-                project.join("source/step.h"),
-                format!("#define STEP_VALUE {step}\n"),
-            )
-            .expect("write step.h");
-        }
-        config.build_profiles.insert(
-            name.into(),
-            BuildProfile {
-                root: project,
-                tool: BuildTool::Make {
-                    program: make.clone(),
-                    targets: vec![target.into()],
-                    jobs: None,
-                },
-                output: "fixture.3dsx".into(),
-                elf: Some("fixture.elf".into()),
-                map: Some("fixture.map".into()),
-                sources: Some("source".into()),
-                env: BTreeMap::from([
-                    ("DEVKITPRO".into(), "/c/devkitPro".into()),
-                    (
-                        "PATH".into(),
-                        "/usr/bin:/c/devkitPro/devkitARM/bin:/c/devkitPro/tools/bin".into(),
-                    ),
-                ]),
-                timeout_secs: 40,
-            },
-        );
-    }
-    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
-    let a = create_build_session(&controller, &[]);
-    let known = vec![a.id.clone()];
-    let b = create_build_session(&controller, &known);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
-    let mcp = controller.mcp_server();
-    BuildFixture {
-        root,
-        controller,
-        runtime,
-        mcp,
-        a,
-        b,
-    }
-}
-
-#[cfg(windows)]
-fn close_build_host(fx: BuildFixture) {
-    drop(fx.controller);
-    std::fs::remove_dir_all(&fx.root).expect("remove build root");
-}
-
-#[cfg(windows)]
-fn build_debug(fx: &BuildFixture, session: &SessionTarget, command: D) -> Value {
-    tool_json(
-        fx.runtime
-            .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
-                session: session.id.clone(),
-                command,
-            }))),
-    )
-}
-
-#[cfg(windows)]
-fn start_build(fx: &BuildFixture, session: &SessionTarget, profile: &str) -> u64 {
-    build_debug(
-        fx,
-        session,
-        D::Build {
-            profile: profile.into(),
-        },
-    )["job"]
-        .as_u64()
-        .expect("build job id")
-}
-
-#[cfg(windows)]
-fn build_status(fx: &BuildFixture, job: u64) -> Value {
-    build_debug(
-        fx,
-        &fx.a,
-        D::BuildStatus {
-            job: Some(job),
-            log_from: 0,
-        },
-    )
-}
-
-#[cfg(windows)]
-fn wait_build_done(fx: &BuildFixture, job: u64, expected: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let value = build_status(fx, job);
-        if value["state"] != "running" {
-            assert_eq!(value["state"], expected, "{value:#}");
-            break value;
-        }
-        assert!(Instant::now() < deadline, "{value:#}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-#[cfg(windows)]
-fn build_both(fx: &BuildFixture) -> (u64, u64, Value, Value) {
-    let first = start_build(fx, &fx.a, "a");
-    let second = start_build(fx, &fx.b, "b");
-    let first_build = wait_build_done(fx, first, "succeeded");
-    let second_build = wait_build_done(fx, second, "succeeded");
-    (first, second, first_build, second_build)
-}
-
-#[cfg(windows)]
-fn relaunch_build(fx: &BuildFixture, session: &SessionTarget, job: u64) -> Value {
-    build_debug(fx, session, D::RelaunchBuild { job })
-}
-
-#[cfg(windows)]
-fn symbolize_image(fx: &BuildFixture, session: &SessionTarget) -> Value {
-    build_debug(
-        fx,
-        session,
-        D::Symbolize {
-            addresses: vec![0x100000],
-        },
-    )
-}
-
-#[cfg(windows)]
-fn main_address(root: &std::path::Path) -> u32 {
-    let nm = std::process::Command::new("C:/devkitPro/devkitARM/bin/arm-none-eabi-nm.exe")
-        .arg(root.join("a/fixture.elf"))
-        .output()
-        .expect("arm nm runs");
-    assert!(nm.status.success(), "arm nm succeeded");
-    let symbols = String::from_utf8(nm.stdout).expect("nm output");
-    let (address, _) = symbols
-        .lines()
-        .find_map(|line| line.split_once(" T main"))
-        .expect("main symbol");
-    u32::from_str_radix(address, 16).expect("main address parses")
-}
-
-#[cfg(windows)]
-fn set_main_breakpoint(fx: &BuildFixture) -> Value {
-    let address = main_address(&fx.root);
-    let location = build_debug(
-        fx,
-        &fx.a,
-        D::Symbolize {
-            addresses: vec![address],
-        },
-    );
-    let file = location["locations"][0]["file"]
-        .as_str()
-        .expect("location file")
-        .to_owned();
-    build_debug(fx, &fx.a, D::SourceBreakpointSet { file, line: 8 })
-}
-
 #[test]
 #[cfg(windows)]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
