@@ -786,6 +786,79 @@ mod tests {
         );
     }
 
+    /// E5: Settings Add File opens the shared Silvestris OpenPanel in its
+    /// own window (not the OS prompt).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn settings_add_file_opens_the_shared_open_panel() {
+        use crate::lotus_window::LotusWindow;
+        use lotus_protocol::envelope::SessionUuid;
+        use lotus_session::supervisor::HostConfig;
+
+        let storage =
+            std::env::temp_dir().join(format!("lotus-settings-panel-{}", SessionUuid::generate()));
+        let host = Arc::new(
+            Supervisor::new(HostConfig::new(std::env::current_exe().unwrap(), &storage)).unwrap(),
+        );
+        let mut app = TestAppContext::single();
+        app.update(|cx| cx.set_reduce_motion(true));
+        app.update(|cx| {
+            silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
+        });
+        let (main, _) = app.add_window_view(test_preview);
+        let before = app.windows().len();
+        {
+            let (settings, cx) = app.add_window_view(|window, cx| {
+                SettingsWindow::new(
+                    main.downgrade(),
+                    Some(host),
+                    true,
+                    Target::Global,
+                    window,
+                    cx,
+                )
+            });
+            let draw = |cx: &mut gpui::VisualTestContext| {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            };
+            draw(cx);
+            cx.update(|window, cx| {
+                settings.update(cx, |view, cx| {
+                    view.show_group(Group::SessionsStorage, window, cx)
+                });
+            });
+            draw(cx);
+            let add_file = cx
+                .debug_bounds("assets-add-file")
+                .expect("Add File button in the assets section");
+            cx.simulate_click(add_file.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
+        let opened: Vec<_> = app
+            .windows()
+            .into_iter()
+            .filter(|handle| {
+                handle.downcast::<SettingsWindow>().is_none()
+                    && handle.downcast::<LotusWindow>().is_none()
+            })
+            .collect();
+        assert_eq!(opened.len(), 1, "exactly one new window: {opened:?}");
+        assert_eq!(
+            app.windows().len(),
+            before + 2,
+            "main + settings + panel windows"
+        );
+        let mut panel_cx = gpui::VisualTestContext::from_window(opened[0], &app);
+        panel_cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            panel_cx.debug_bounds("column-browser").is_some()
+                || panel_cx.debug_bounds("panel-buttons").is_some(),
+            "the shared OpenPanel is showing"
+        );
+        drop(std::fs::remove_dir_all(&storage));
+    }
+
     #[test]
     #[cfg(debug_assertions)]
     fn mounted_card_override_and_confirmed_reset_leave_global_settings_intact() {

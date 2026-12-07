@@ -233,6 +233,9 @@ pub(crate) struct SettingsWindow {
     /// One retained entity: rebuilding it per render would lose field focus
     /// and drag state. It reads the runtime scale every frame.
     scale_section: gpui::Entity<silvestris::preferences::ScaleSection>,
+    /// Asset-approval panel state, seeded from desktop preferences and
+    /// written back on change (E5; see assets.rs AssetPanelStore).
+    assets_panel_state: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
     /// Bridge from `WindowControlsSetting`'s callback, which has no `App`, to
     /// the Lotus setter. The callback never touches storage itself.
     control_side_tx:
@@ -242,6 +245,16 @@ pub(crate) struct SettingsWindow {
 }
 
 impl SettingsWindow {
+    fn initial_assets_panel(
+        cx: &App,
+    ) -> std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>> {
+        std::rc::Rc::new(std::cell::RefCell::new(
+            crate::desktop_preferences::get(cx).map_or_else(Default::default, |prefs| {
+                prefs.read(cx).values().assets_panel.clone()
+            }),
+        ))
+    }
+
     fn new(
         lotus: WeakEntity<LotusWindow>,
         host: Option<Arc<Supervisor>>,
@@ -316,6 +329,7 @@ impl SettingsWindow {
             presets: Vec::new(),
             binding_editor: bindings::Editor::default(),
             scale_section,
+            assets_panel_state: Self::initial_assets_panel(cx),
             control_side_tx,
             control_side_rx,
         };

@@ -50,7 +50,7 @@ impl LotusWindow {
                     .unwrap_or_default();
                 self.open_file(window, target, cx);
             }
-            GlobalCommand::OpenTrace => self.open_trace(cx),
+            GlobalCommand::OpenTrace => self.open_trace(window, cx),
             GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands, cx),
             GlobalCommand::Gdb => self.show_panel(Panel::Gdb, cx),
             #[cfg(windows)]

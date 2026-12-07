@@ -212,7 +212,7 @@
 "S03 crates/desktop/src/desktop_controller.rs Loops::run" = 211
 "S03 crates/desktop/src/desktop_controller.rs Loops::shutdown_sequence" = 83
 "S03 crates/desktop/src/desktop_controller/commands.rs Loops::drain_commands" = 104
-"S03 crates/desktop/src/desktop_controller/commands.rs Loops::execute" = 147
+"S03 crates/desktop/src/desktop_controller/commands.rs Loops::execute" = 154
 "S03 crates/desktop/src/desktop_controller/debug.rs Loops::format_debug" = 81
 "S03 crates/desktop/src/desktop_controller/debug.rs Loops::run_debug" = 132
 "S03 crates/desktop/src/desktop_controller/lifecycle.rs DesktopController::start_owned" = 111
@@ -223,7 +223,7 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 170
+"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 171
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 349
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::publish_render_observations" = 100
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::render_controllers" = 125
@@ -267,7 +267,7 @@
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
 "S03 crates/desktop/src/regression_window.rs RegressionWindow::render" = 161
-"S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 112
+"S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 127
 "S03 crates/desktop/src/settings_window/bindings.rs SettingsWindow::render_binding_preview" = 174
 "S03 crates/desktop/src/settings_window/bindings.rs mounted_secondary_bindings_capture_and_reset_without_saving_a_card_override" = 154
 "S03 crates/desktop/src/settings_window/controllers.rs SettingsWindow::render_controllers" = 104
@@ -347,20 +347,20 @@
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 66
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 182
-"S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 20
-"S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 56
+"S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
+"S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 896
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 2979
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 2990
 "S05 crates/desktop/src/lotus_window/console.rs production-lines" = 918
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2471
+"S05 crates/session/src/supervisor.rs production-lines" = 2495
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
@@ -497,7 +497,6 @@
 "S11 crates/desktop/src/settings_window.rs close@let-underscore" = 1
 "S11 crates/desktop/src/settings_window.rs closing@let-underscore" = 1
 "S11 crates/desktop/src/settings_window.rs open@let-underscore" = 1
-"S11 crates/desktop/src/settings_window/assets.rs SettingsWindow::add_asset@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/bindings.rs SettingsWindow::init_binding_editor@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/scope.rs SettingsWindow::scope_popup@let-underscore" = 1
@@ -655,7 +654,7 @@
 "clippy::let_underscore_must_use crates/desktop/src/presence.rs" = 10
 "clippy::let_underscore_must_use crates/desktop/src/settings_window.rs" = 17
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/appearance.rs" = 6
-"clippy::let_underscore_must_use crates/desktop/src/settings_window/assets.rs" = 4
+"clippy::let_underscore_must_use crates/desktop/src/settings_window/assets.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/bindings.rs" = 3
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/src/settings_window/scope.rs" = 2
@@ -715,7 +714,7 @@
 "clippy::let_underscore_untyped crates/desktop/src/presence.rs" = 10
 "clippy::let_underscore_untyped crates/desktop/src/settings_window.rs" = 17
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/appearance.rs" = 6
-"clippy::let_underscore_untyped crates/desktop/src/settings_window/assets.rs" = 4
+"clippy::let_underscore_untyped crates/desktop/src/settings_window/assets.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/bindings.rs" = 3
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/controllers.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/src/settings_window/scope.rs" = 2
@@ -951,7 +950,7 @@
 "let_underscore_drop crates/desktop/src/presence.rs" = 6
 "let_underscore_drop crates/desktop/src/settings_window.rs" = 17
 "let_underscore_drop crates/desktop/src/settings_window/appearance.rs" = 4
-"let_underscore_drop crates/desktop/src/settings_window/assets.rs" = 4
+"let_underscore_drop crates/desktop/src/settings_window/assets.rs" = 2
 "let_underscore_drop crates/desktop/src/settings_window/bindings.rs" = 3
 "let_underscore_drop crates/desktop/src/settings_window/controllers.rs" = 1
 "let_underscore_drop crates/desktop/src/settings_window/scope.rs" = 2

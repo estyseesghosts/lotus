@@ -536,6 +536,25 @@ pub struct Supervisor {
     ownership_path: PathBuf,
 }
 
+/// Borrowed local approvals for one render (see `Supervisor::local_approvals`).
+pub struct LocalApprovals<'a> {
+    document: MutexGuard<'a, crate::asset_catalog::Document>,
+}
+
+impl LocalApprovals<'_> {
+    /// Approved files, by handle.
+    #[must_use]
+    pub fn files(&self) -> &BTreeMap<String, PathBuf> {
+        &self.document.assets
+    }
+
+    /// Approved directories, by handle.
+    #[must_use]
+    pub fn directories(&self) -> &BTreeMap<String, PathBuf> {
+        &self.document.directories
+    }
+}
+
 impl Supervisor {
     /// Open the host and claim its storage root.
     pub fn new(config: HostConfig) -> io::Result<Self> {
@@ -918,9 +937,13 @@ impl Supervisor {
     }
 
     /// Local approvals for Settings: files and directories, by handle.
+    /// Borrows the catalog under its lock for the guard's lifetime, so a
+    /// render reads both maps without cloning (E5).
     #[must_use]
-    pub fn local_approvals(&self) -> (BTreeMap<String, PathBuf>, BTreeMap<String, PathBuf>) {
-        (self.catalog.assets(), self.catalog.directories())
+    pub fn local_approvals(&self) -> LocalApprovals<'_> {
+        LocalApprovals {
+            document: self.catalog.approvals(),
+        }
     }
 
     /// Request a rescan from the refresh worker. Coalesces with a scan in flight.
@@ -928,9 +951,10 @@ impl Supervisor {
         self.asset_index.request();
     }
 
-    /// Scan now on the calling thread and publish the result. Used where no refresh worker
-    /// runs (tests and short-lived hosts) and by tests to observe directory changes.
-    pub fn rescan_assets(&self) {
+    /// Scan now on the calling thread and publish the result. Blocks for
+    /// the scan's duration: for tests and hosts without a refresh worker
+    /// only. Approvals use `asset_index.request()` instead (E5).
+    pub fn rescan_assets_now(&self) {
         let snapshot = scan_assets(&self.config, &self.catalog, &self.builds);
         let generation = self.asset_index.dirty.load(Ordering::Acquire);
         self.asset_index.publish(snapshot, generation);
@@ -945,14 +969,16 @@ impl Supervisor {
     /// approval is durable before it becomes usable.
     pub fn approve_local_asset(&self, path: &Path) -> io::Result<String> {
         let handle = self.catalog.approve_file(path)?;
-        self.rescan_assets();
+        // The listing catches up on the refresh worker; resolve_asset
+        // already rechecks the catalog, so the file loads at once (E5).
+        self.asset_index.request();
         Ok(handle)
     }
 
     /// Approve a directory whose direct `.3dsx` children become `<handle>/<file>`.
     pub fn approve_asset_directory(&self, path: &Path) -> io::Result<String> {
         let handle = self.catalog.approve_directory(path)?;
-        self.rescan_assets();
+        self.asset_index.request();
         Ok(handle)
     }
 
@@ -960,7 +986,7 @@ impl Supervisor {
     pub fn revoke_asset(&self, handle: &str) -> io::Result<bool> {
         let revoked = self.catalog.revoke(handle)?;
         if revoked {
-            self.rescan_assets();
+            self.asset_index.request();
         }
         Ok(revoked)
     }
@@ -2618,7 +2644,7 @@ mod tests {
         );
         fs::create_dir_all(&late).expect("late dir");
         fs::write(late.join("demo.3dsx"), b"3DSX").expect("content");
-        host.rescan_assets(); // the refresh worker also does this periodically
+        host.rescan_assets_now(); // the refresh worker also does this periodically
         assert_eq!(host.assets(), vec!["late/demo.3dsx".to_string()]);
         assert!(host.resolve_asset("late/demo.3dsx").is_ok());
         assert!(host.unavailable_asset_directories().is_empty());
@@ -2663,11 +2689,14 @@ mod tests {
             .expect("file");
         let handle = host.approve_asset_directory(&builds).expect("directory");
         assert_eq!(handle, "dir/builds");
+        // No refresh worker runs in this fixture: rescan explicitly to
+        // publish the listing (approvals themselves only request one).
+        host.rescan_assets_now();
         assert!(host
             .assets()
             .contains(&"dir/builds/artifact.3dsx".to_string()));
         assert!(host.resolve_asset("dir/builds/artifact.3dsx").is_ok());
-        assert!(host.local_approvals().0.contains_key(&file));
+        assert!(host.local_approvals().files().contains_key(&file));
         drop(host);
 
         let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
@@ -2679,7 +2708,7 @@ mod tests {
         // Revocation excludes future resolves before the next scan sees it.
         assert!(host.revoke_asset("dir/builds").unwrap());
         assert!(host.resolve_asset("dir/builds/artifact.3dsx").is_err());
-        host.rescan_assets();
+        host.rescan_assets_now();
         assert!(!host
             .assets()
             .contains(&"dir/builds/artifact.3dsx".to_string()));
@@ -2693,7 +2722,7 @@ mod tests {
         let (base, host) = host("content", true);
         let content = host.content_directory().to_path_buf();
         fs::write(content.join("dropped.3dsx"), b"3DSX").expect("content file");
-        host.rescan_assets();
+        host.rescan_assets_now();
         assert!(host.assets().contains(&"content/dropped.3dsx".to_string()));
         assert!(host.resolve_asset("content/dropped.3dsx").is_ok());
         // A file that cannot be recorded in the catalog is not made usable either.
@@ -2719,7 +2748,7 @@ mod tests {
         assert_eq!(host.assets(), vec!["builds/demo.3dsx".to_string()]);
         host.refresh_assets();
         // The refresh worker is not running in this test; a rescan publishes directly.
-        host.rescan_assets();
+        host.rescan_assets_now();
         assert!(host.assets().contains(&"builds/late.3dsx".to_string()));
         let _ = fs::remove_dir_all(base);
     }
@@ -2799,8 +2828,10 @@ mod tests {
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         *lock(&SCAN_HOOK) = Some(Box::new(move || {
-            let _ = started_tx.send(());
-            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let _sent = started_tx.send(());
+            match release_rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(()) | Err(_) => {}
+            }
         }));
         host.start_asset_refresh();
         host.refresh_assets();
@@ -2820,9 +2851,11 @@ mod tests {
             host.resolve_asset(&handle).is_ok(),
             "just-approved resolves before the listing refreshes"
         );
-        let _ = release_tx.send(());
+        match release_tx.send(()) {
+            Ok(()) | Err(_) => {}
+        }
         drop(host);
-        let _ = fs::remove_dir_all(base);
+        drop(fs::remove_dir_all(base));
     }
 
     /// E5: a revocation during an in-flight scan refuses immediately —
@@ -2839,8 +2872,10 @@ mod tests {
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         *lock(&SCAN_HOOK) = Some(Box::new(move || {
-            let _ = started_tx.send(());
-            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            let _sent = started_tx.send(());
+            match release_rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(()) | Err(_) => {}
+            }
         }));
         host.start_asset_refresh();
         host.refresh_assets();
@@ -2858,9 +2893,11 @@ mod tests {
             host.resolve_asset(&handle).is_err(),
             "just-revoked refused even while a scan is in flight"
         );
-        let _ = release_tx.send(());
+        match release_tx.send(()) {
+            Ok(()) | Err(_) => {}
+        }
         drop(host);
-        let _ = fs::remove_dir_all(base);
+        drop(fs::remove_dir_all(base));
     }
 
     #[test]

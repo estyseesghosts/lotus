@@ -23,7 +23,17 @@ impl SettingsWindow {
         }
         let host = self.host.clone()?;
         let theme = theme::palette(cx);
-        let (files, folders) = host.local_approvals();
+        let approvals = host.local_approvals();
+        let files = approvals.files();
+        let folders = approvals.directories();
+        // Handles the refresh worker has not listed yet read as pending
+        // (E5): the listing is briefly stale after an approval.
+        let listed = host.assets();
+        let is_listed = |handle: &str| {
+            listed
+                .iter()
+                .any(|entry| entry == handle || entry.starts_with(&format!("{handle}/")))
+        };
         let unavailable = host.unavailable_asset_directories();
         let mut rows: Vec<FormRow> = Vec::new();
         rows.push(FormRow::new(
@@ -57,17 +67,22 @@ impl SettingsWindow {
                 .items_center()
                 .gap(crate::ui_scale::ui_px(8.0, cx))
                 .child(
-                    Button::new("assets-add-file", "Add File…").on_click(
-                        cx.listener(|view, _: &ClickEvent, _, cx| view.add_asset(false, cx)),
-                    ),
+                    Button::new("assets-add-file", "Add File…").on_click(cx.listener(
+                        |view, _: &ClickEvent, window, cx| view.add_asset(false, window, cx),
+                    )),
                 )
                 .child(
-                    Button::new("assets-add-folder", "Add Folder…").on_click(
-                        cx.listener(|view, _: &ClickEvent, _, cx| view.add_asset(true, cx)),
-                    ),
+                    Button::new("assets-add-folder", "Add Folder…").on_click(cx.listener(
+                        |view, _: &ClickEvent, window, cx| view.add_asset(true, window, cx),
+                    )),
                 ),
         ));
         for (handle, _) in files.iter().chain(folders.iter()) {
+            let label = if is_listed(handle) {
+                handle.clone()
+            } else {
+                format!("{handle} — Approved; refreshing…")
+            };
             let id = SharedString::from(format!("assets-remove-{handle}"));
             let target = handle.clone();
             rows.push(FormRow::new(
@@ -80,7 +95,7 @@ impl SettingsWindow {
                     .flex()
                     .items_center()
                     .gap(crate::ui_scale::ui_px(8.0, cx))
-                    .child(div().flex_1().child(handle.clone()))
+                    .child(div().flex_1().child(label))
                     .child(Button::new(id, "Remove").on_click(cx.listener(
                         move |view, _: &ClickEvent, _, cx| {
                             let Some(host) = view.host.clone() else {
@@ -132,46 +147,93 @@ impl SettingsWindow {
         Some(section.into_any_element())
     }
 
-    /// Approve a file or directory chosen in the system picker. Runs off the render path;
-    /// a failed durable write is reported instead of showing the handle as approved.
-    fn add_asset(&mut self, directory: bool, cx: &mut Context<Self>) {
+    /// Approve a file or directory through the shared Silvestris open
+    /// panel (E5), configured like Open Content. The durable write runs
+    /// on the background executor, as before.
+    fn add_asset(&mut self, directory: bool, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        use silvestris::file_panel::OpenPanel;
+
         let Some(host) = self.host.clone() else {
             return;
         };
-        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: !directory,
-            directories: directory,
-            multiple: false,
-            prompt: Some(if directory {
-                "Approve a folder (its direct .3dsx files become assets)".into()
-            } else {
-                "Approve homebrew (.3dsx)".into()
-            }),
+        let provider = std::rc::Rc::new(silvestris::file_panel::StdFsProvider::new());
+        let start_directory = provider.home().unwrap_or_else(|| provider.root());
+        let store = std::rc::Rc::new(AssetPanelStore {
+            owner: cx.weak_entity(),
+            state: self.assets_panel_state.clone(),
         });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = prompt.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            // The durable write and the catalog rescan touch the filesystem; keep them
-            // off GPUI so a slow or unavailable directory cannot stall the window.
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    if directory {
-                        host.approve_asset_directory(&path)
-                    } else {
-                        host.approve_local_asset(&path)
-                    }
+        let mut panel = OpenPanel::new(provider)
+            .directory(start_directory)
+            .title(if directory {
+                "Lotus: Approve a Folder"
+            } else {
+                "Lotus: Approve Homebrew"
+            })
+            .can_choose_files(!directory)
+            .can_choose_directories(directory)
+            .allows_multiple(false)
+            .allows_other_types(false)
+            .state_store(store);
+        if !directory {
+            panel = panel.allowed_types(["3dsx"]);
+        }
+        let owner = cx.weak_entity();
+        panel
+            .on_finish(move |outcome, cx| {
+                if !outcome.accepted() {
+                    return;
+                }
+                let Some(path) = outcome.first_path().cloned() else {
+                    return;
+                };
+                let host = host.clone();
+                let owner = owner.clone();
+                cx.spawn(async move |cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            if directory {
+                                host.approve_asset_directory(&path)
+                            } else {
+                                host.approve_local_asset(&path)
+                            }
+                        })
+                        .await;
+                    drop(owner.update(cx, |view, cx| {
+                        view.prefs.asset_error = result.err().map(|error| error.to_string());
+                        cx.notify();
+                    }));
                 })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.prefs.asset_error = result.err().map(|error| error.to_string());
-                cx.notify();
-            });
-        })
-        .detach();
+                .detach();
+            })
+            .run_modal(window, cx);
+    }
+}
+
+/// Persists the asset panel's state through the main window's desktop
+/// preferences, mirroring `OpenPanelStates` for Open Content (E5).
+struct AssetPanelStore {
+    owner: gpui::WeakEntity<SettingsWindow>,
+    state: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
+}
+
+impl silvestris::file_panel::PanelStateStore for AssetPanelStore {
+    fn load(&self, _: &gpui::App) -> silvestris::file_panel::PanelState {
+        self.state.borrow().clone()
+    }
+
+    fn save(&self, state: silvestris::file_panel::PanelState, cx: &mut gpui::App) {
+        *self.state.borrow_mut() = state.clone();
+        drop(self.owner.update(cx, move |_view, cx| {
+            if let Some(prefs) = crate::desktop_preferences::get(cx) {
+                let state = state.clone();
+                prefs.update(cx, |prefs, cx| {
+                    prefs.mutate(cx, |store| {
+                        store.values.assets_panel = state;
+                    });
+                });
+            }
+            cx.notify();
+        }));
     }
 }

@@ -19,8 +19,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     div, px, relative, AnyElement, App, AppContext, ClickEvent, Context, Div, DragMoveEvent,
     FocusHandle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathPromptOptions, Render, RenderImage, Rgba, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window,
+    MouseUpEvent, ParentElement, Render, RenderImage, Rgba, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window,
 };
 use lotus_session::supervisor::{HostConfig, SessionKind, SessionSummary};
 use lotus_session::workspace::{self, Axis, Layout, Operation, Snapshot, Viewport};
@@ -441,6 +441,7 @@ impl LotusWindow {
         preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
         let values = preferences.read(cx).values().clone();
         let open_panel_state = preferences.read(cx).values().open_content_panel.clone();
+        let trace_panel_state = preferences.read(cx).values().trace_panel.clone();
         let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
         if let Some(controller) = &controller {
             controller.set_preview_visible(window.is_visible());
@@ -538,7 +539,7 @@ impl LotusWindow {
                 Pane::Sessions
             },
             preferences,
-            modals: modal::Modals::new(open_panel_state),
+            modals: modal::Modals::new(open_panel_state, trace_panel_state),
             drag: None,
             gauges_expanded: false,
             zoom: Zoom::Fit,
@@ -2606,24 +2607,34 @@ impl LotusWindow {
             command,
         });
     }
-    fn open_trace(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Open event trace (JSONL, up to 64 MiB)".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
-                if let Some(path) = paths.into_iter().next() {
-                    let _ = this.update(cx, |view, _| {
-                        view.choose_inspection(Panel::Result);
-                        view.send(Command::OpenTrace { path });
-                    });
+    fn open_trace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use silvestris::file_panel::OpenPanel;
+
+        let owner = cx.entity().downgrade();
+        let (provider, state_store) = self.modals.trace_panel(owner.clone());
+        let directory = modal::open_directory(&provider);
+        OpenPanel::new(provider)
+            .directory(directory)
+            .title("Lotus: Open Event Trace")
+            .can_choose_files(true)
+            .can_choose_directories(false)
+            .allows_multiple(false)
+            .allowed_types(["jsonl"])
+            .allows_other_types(false)
+            .state_store(state_store)
+            .on_finish(move |outcome, cx| {
+                if !outcome.accepted() {
+                    return;
                 }
-            }
-        })
-        .detach();
+                let Some(path) = outcome.first_path().cloned() else {
+                    return;
+                };
+                let _ = owner.update(cx, move |view, _| {
+                    view.choose_inspection(Panel::Result);
+                    view.send(Command::OpenTrace { path });
+                });
+            })
+            .run_modal(window, cx);
     }
     /// Select an inspector view and make sure the panel shows it.
     fn show_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {

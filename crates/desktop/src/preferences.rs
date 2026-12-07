@@ -44,6 +44,11 @@ pub struct Preferences {
     /// View/chrome state for Lotus's File > Open (Open Content) panel. Keyed
     /// by purpose rather than shared with unrelated dialogs.
     pub open_content_panel: silvestris::file_panel::PanelState,
+    /// Settings asset-approval panel state (E5), keyed by purpose like
+    /// the open-content panel.
+    pub assets_panel: silvestris::file_panel::PanelState,
+    /// Inspector trace-open panel state (E5).
+    pub trace_panel: silvestris::file_panel::PanelState,
 }
 
 impl Default for Preferences {
@@ -60,6 +65,8 @@ impl Default for Preferences {
             split_ratio: RATIO_DEFAULT,
             settings_bounds: None,
             open_content_panel: silvestris::file_panel::PanelState::default(),
+            assets_panel: silvestris::file_panel::PanelState::default(),
+            trace_panel: silvestris::file_panel::PanelState::default(),
         }
     }
 }
@@ -543,7 +550,12 @@ mod tests {
         // Panel state is application-owned persistence, not a registry row.
         let fields: Vec<_> = all_fields
             .iter()
-            .filter(|(key, _)| key.as_str() != "open_content_panel")
+            .filter(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    "open_content_panel" | "assets_panel" | "trace_panel"
+                )
+            })
             .collect();
         let desktop: Vec<_> = Registry::builtin()
             .descriptors()

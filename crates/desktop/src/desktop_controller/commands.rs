@@ -200,7 +200,14 @@ impl Loops {
                     .await?;
             }
             Command::OpenFile { target, path } => {
-                let asset = host.approve_local_asset(&path)?;
+                // Approval writes the catalog durably; keep that off the
+                // async executor (E5). Errors propagate unchanged.
+                let asset = {
+                    let host = self.host.clone();
+                    tokio::task::spawn_blocking(move || host.approve_local_asset(&path))
+                        .await
+                        .map_err(io::Error::other)??
+                };
                 let session = match target {
                     OpenTarget::Existing(target) => {
                         let (info, epoch) = host

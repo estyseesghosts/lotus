@@ -22,12 +22,12 @@ const VERSION: u32 = 1;
 /// reported rather than silently rewritten without them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Document {
+pub(crate) struct Document {
     version: u32,
     #[serde(default)]
-    assets: BTreeMap<String, PathBuf>,
+    pub(crate) assets: BTreeMap<String, PathBuf>,
     #[serde(default)]
-    directories: BTreeMap<String, PathBuf>,
+    pub(crate) directories: BTreeMap<String, PathBuf>,
 }
 
 impl Default for Document {
@@ -108,6 +108,11 @@ impl AssetCatalog {
     #[must_use]
     pub(crate) fn directories(&self) -> BTreeMap<String, PathBuf> {
         lock(&self.document).directories.clone()
+    }
+
+    /// Borrow both approval maps under the one catalog lock (E5).
+    pub(crate) fn approvals(&self) -> std::sync::MutexGuard<'_, Document> {
+        lock(&self.document)
     }
 
     /// Approve a file. Returns its handle; an already approved path keeps its handle.

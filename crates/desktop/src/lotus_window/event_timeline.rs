@@ -494,7 +494,7 @@ impl LotusWindow {
             }
             controls = controls.child(
                 small_button("events-import", "Import event JSONL", Tone::Plain, true)
-                    .on_click(cx.listener(|view, _, _, cx| view.open_trace(cx))),
+                    .on_click(cx.listener(|view, _, window, cx| view.open_trace(window, cx))),
             );
         }
         controls
