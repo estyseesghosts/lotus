@@ -1685,13 +1685,33 @@ fn wait_port_closed(address: SocketAddr) {
     }
 }
 
-fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, pc: u32) {
-    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+struct GdbSession {
+    address: SocketAddr,
+    runtime: tokio::runtime::Runtime,
+    server: lotus_mcp::LotusServer,
+}
+
+fn gdb_mcp(
+    session: &GdbSession,
+    target: &SessionTarget,
+    operation: GdbOperation,
+) -> CallToolResult {
+    session
+        .runtime
+        .block_on(session.server.lotus_gdb(Parameters(GdbArgs {
+            session: target.id.clone(),
+            operation,
+            port: 0,
+        })))
+}
+
+fn gdb_occupied_port_refused(controller: &DesktopController, target: &SessionTarget) {
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("occupied listener");
     gdb_action(
         controller,
         target,
         GdbAction::Start {
-            port: occupied.local_addr().unwrap().port(),
+            port: occupied.local_addr().expect("occupied port").port(),
         },
     );
     wait(controller, |update| {
@@ -1704,53 +1724,83 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
         )
     });
     drop(occupied);
+}
 
+fn gdb_start_and_status(controller: &DesktopController, target: &SessionTarget) -> GdbSession {
     gdb_action(controller, target, GdbAction::Start { port: 0 });
     let address = listener(controller, target);
-    assert!(address.ip().is_loopback() && address.port() != 0);
+    assert!(
+        address.ip().is_loopback() && address.port() != 0,
+        "gdb listener is loopback on a real port"
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let server = controller.mcp_server();
-    let mcp = |operation| {
-        runtime.block_on(server.lotus_gdb(Parameters(GdbArgs {
-            session: target.id.clone(),
-            operation,
-            port: 0,
-        })))
+    let session = GdbSession {
+        address,
+        runtime,
+        server,
     };
-    let status = tool_json(mcp(GdbOperation::Status));
-    assert_eq!(status["address"], address.to_string());
-    assert_eq!(status["backend_supported"], true);
-    assert_eq!(status["leased"], false);
-    let conflict = mcp(GdbOperation::Start);
-    assert_eq!(conflict.is_error, Some(true));
-    assert!(conflict.content[0]
-        .as_text()
-        .unwrap()
-        .text
-        .contains(&address.to_string()));
+    let status = tool_json(gdb_mcp(&session, target, GdbOperation::Status));
+    assert_eq!(
+        status["address"],
+        address.to_string(),
+        "status reports the listener address"
+    );
+    assert_eq!(status["backend_supported"], true, "backend supports gdb");
+    assert_eq!(status["leased"], false, "no lease before a client attaches");
+    let conflict = gdb_mcp(&session, target, GdbOperation::Start);
+    assert_eq!(conflict.is_error, Some(true), "second MCP start is refused");
+    assert!(
+        conflict.content[0]
+            .as_text()
+            .expect("conflict text")
+            .text
+            .contains(&address.to_string()),
+        "conflict names the running address"
+    );
+    session
+}
 
-    let mut socket = attach(address);
+fn gdb_attach_blocks_mutations(
+    controller: &DesktopController,
+    gdb: &GdbSession,
+    target: &SessionTarget,
+    pc: u32,
+) {
+    let mut socket = attach(gdb.address);
     wait(controller, |update| {
         target
             .resolve(&update.sessions)
             .is_some_and(|summary| summary.telemetry.desktop_debug_lease_blocked)
     });
-    let status = tool_json(mcp(GdbOperation::Status));
-    assert_eq!(status["connected"], true);
-    assert_eq!(status["leased"], true);
-    let mutation = runtime.block_on(server.lotus_debug(Parameters(DebugArgs {
-        session: target.id.clone(),
-        command: D::Advance { frames: 1 },
-    })));
-    assert_eq!(mutation.is_error, Some(true));
-    assert!(mutation.content[0]
-        .as_text()
-        .unwrap()
-        .text
-        .contains("debug lease held by another client"));
+    let status = tool_json(gdb_mcp(gdb, target, GdbOperation::Status));
+    assert_eq!(
+        status["connected"], true,
+        "status reports the attached client"
+    );
+    assert_eq!(status["leased"], true, "status reports the lease held");
+    let mutation = gdb
+        .runtime
+        .block_on(gdb.server.lotus_debug(Parameters(DebugArgs {
+            session: target.id.clone(),
+            command: D::Advance { frames: 1 },
+        })));
+    assert_eq!(
+        mutation.is_error,
+        Some(true),
+        "MCP mutation refused under the gdb lease"
+    );
+    assert!(
+        mutation.content[0]
+            .as_text()
+            .expect("mutation text")
+            .text
+            .contains("debug lease held by another client"),
+        "mutation refusal names the debug lease"
+    );
 
     controller.select_inspection(InspectionSelection::first_page(Panel::Breakpoints));
     controller
@@ -1760,7 +1810,7 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
             panel: Panel::Breakpoints,
             command: D::Advance { frames: 1 },
         })
-        .unwrap();
+        .expect("send breakpoints advance");
     wait(controller, |update| {
         update.debug_result(Panel::Breakpoints).is_some_and(|request| {
             matches!(&request.status, DebugStatus::Failed { kind: ErrorKind::PermissionDenied, message }
@@ -1777,7 +1827,7 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
                 length: 16,
             },
         })
-        .unwrap();
+        .expect("send memory read");
     wait(controller, |update| {
         update.debug_result(Panel::Memory).is_some_and(|request| {
             matches!(&request.status, DebugStatus::Finished { view, .. }
@@ -1794,7 +1844,7 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
             },
             original: vec![0],
         })
-        .unwrap();
+        .expect("send patch memory");
     wait(controller, |update| {
         update.debug_result(Panel::Memory).is_some_and(|request| {
             request.operation == "write_memory"
@@ -1807,33 +1857,67 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
                 )
         })
     });
-    assert_eq!(gdb_packet(&mut socket, "D"), b"OK");
+    assert_eq!(
+        gdb_packet(&mut socket, "D"),
+        b"OK",
+        "gdb detach packet answered"
+    );
     wait(controller, |update| {
         target
             .resolve(&update.sessions)
             .is_some_and(|summary| !summary.telemetry.desktop_debug_lease_blocked)
     });
     drop(socket);
-    let socket = attach(address);
-    assert_eq!(tool_json(mcp(GdbOperation::Status))["leased"], true);
+}
+
+fn gdb_disconnect_releases_lease(gdb: &GdbSession, target: &SessionTarget) {
+    let socket = attach(gdb.address);
+    assert_eq!(
+        tool_json(gdb_mcp(gdb, target, GdbOperation::Status))["leased"],
+        true,
+        "reattached client holds the lease"
+    );
     drop(socket); // Disconnect without a protocol detach.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while tool_json(mcp(GdbOperation::Status))["leased"] == true {
+    while tool_json(gdb_mcp(gdb, target, GdbOperation::Status))["leased"] == true {
         assert!(
             Instant::now() < deadline,
             "GDB did not release the lease after disconnect"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    let stopped = tool_json(mcp(GdbOperation::Stop));
-    assert_eq!(stopped["stopped"], true);
-    assert!(port_closed(address));
+    let stopped = tool_json(gdb_mcp(gdb, target, GdbOperation::Stop));
+    assert_eq!(stopped["stopped"], true, "gdb stopped over MCP");
+    assert!(port_closed(gdb.address), "gdb port closed after stop");
+}
 
-    let started = tool_json(mcp(GdbOperation::Start));
-    let started_address: SocketAddr = started["address"].as_str().unwrap().parse().unwrap();
-    assert_eq!(listener(controller, target), started_address);
-    drop(server);
-    drop(runtime); // The desktop still owns the listener.
+fn gdb_mcp_restart(
+    controller: &DesktopController,
+    gdb: &GdbSession,
+    target: &SessionTarget,
+) -> SocketAddr {
+    let started = tool_json(gdb_mcp(gdb, target, GdbOperation::Start));
+    let started_address: SocketAddr = started["address"]
+        .as_str()
+        .expect("started address")
+        .parse()
+        .expect("started address parses");
+    assert_eq!(
+        listener(controller, target),
+        started_address,
+        "desktop listener is the MCP-started address"
+    );
+    started_address
+}
+
+fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, pc: u32) {
+    gdb_occupied_port_refused(controller, target);
+    let gdb = gdb_start_and_status(controller, target);
+    gdb_attach_blocks_mutations(controller, &gdb, target, pc);
+    gdb_disconnect_releases_lease(&gdb, target);
+    let started_address = gdb_mcp_restart(controller, &gdb, target);
+    drop(gdb.server);
+    drop(gdb.runtime); // The desktop still owns the listener.
     let _socket = attach(started_address);
     gdb_action(controller, target, GdbAction::Stop);
     let mut retry = Instant::now();
@@ -1858,7 +1942,10 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
                 .resolve(&update.sessions)
                 .is_some_and(|summary| !summary.telemetry.desktop_debug_lease_blocked)
     });
-    assert!(port_closed(started_address));
+    assert!(
+        port_closed(started_address),
+        "gdb port closed after desktop stop"
+    );
     controller
         .commands
         .send(Command::DebugAt {
@@ -1866,14 +1953,13 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
             panel: Panel::Breakpoints,
             command: D::Advance { frames: 1 },
         })
-        .unwrap();
+        .expect("send advance after stop");
     wait(controller, |update| {
         update
             .debug_result(Panel::Breakpoints)
             .is_some_and(|request| matches!(&request.status, DebugStatus::Finished { .. }))
     });
 }
-
 #[test]
 #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
 fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {

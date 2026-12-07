@@ -263,7 +263,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::status_notes" = 83
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/desktop/tests/native_inspector.rs check_gdb_ownership" = 186
 "S03 crates/desktop/tests/native_inspector.rs cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture" = 363
 "S03 crates/desktop/tests/native_inspector.rs devkitpro_builds_relaunch_in_the_window_host" = 245
 "S03 crates/desktop/tests/native_inspector.rs inspectors_use_shared_debugger_and_parse_large_traces_in_background" = 483
@@ -836,7 +835,7 @@
 "clippy::unwrap_used crates/debugger/src/variables/materialize.rs" = 4
 "clippy::unwrap_used crates/desktop/src/lotus_window/shared_navigation.rs" = 4
 "clippy::unwrap_used crates/desktop/src/pica_texture.rs" = 4
-"clippy::unwrap_used crates/desktop/tests/native_inspector.rs" = 66
+"clippy::unwrap_used crates/desktop/tests/native_inspector.rs" = 55
 "clippy::unwrap_used crates/mcp/src/evidence.rs" = 2
 "clippy::unwrap_used crates/runner/tests/native_recording.rs" = 2
 "clippy::unwrap_used crates/session/src/root_lock.rs" = 2
