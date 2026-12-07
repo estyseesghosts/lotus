@@ -775,20 +775,18 @@ impl Supervisor {
                     }
                     result["readback_verified"] = true.into();
                 }
-                {
+                let _telemetry_done: bool = {
                     let mut telemetry = handle.telemetry();
                     telemetry.epoch = native.epoch();
                     if matches!(command, DebugCommand::GpuConfigure { .. }) {
                         telemetry.gpu_capture =
                             crate::telemetry::AcceptedGpuCapture::deserialize(&result)
                                 .ok()
-                                .filter(|accepted| {
-                                    accepted.epoch == native.epoch()
-                                        && accepted.stop_events.len() <= 8
-                                })
+                                .filter(|a| a.epoch == native.epoch() && a.stop_events.len() <= 8)
                                 .map(Arc::new);
                     }
-                }
+                    true
+                };
                 // Keep the ledger in worker command order even when another
                 // request acquires this session's native lock immediately.
                 if let Some((permit, active)) = permit {

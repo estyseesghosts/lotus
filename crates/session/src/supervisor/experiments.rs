@@ -63,12 +63,11 @@ impl Supervisor {
             .info()
             .asset
             .ok_or_else(|| io::Error::other("matrix requires approved loaded content"))?;
-        {
-            let mut native = parent.native.lock().await;
-            check_lease(&parent, client)?;
-            parent.set_playing(false);
-            pause_if_running(&mut native).await?;
-        }
+        let mut native = parent.native.lock().await;
+        check_lease(&parent, client)?;
+        parent.set_playing(false);
+        pause_if_running(&mut native).await?;
+        drop(native);
         // Resolve every selector before starting any target.
         for profile in profiles {
             if profile

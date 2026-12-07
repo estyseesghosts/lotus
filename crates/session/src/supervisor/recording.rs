@@ -318,9 +318,10 @@ impl Supervisor {
         let handle = self.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
-        {
-            let mut recording = lock(&handle.recording);
-            let recording = recording.as_mut().ok_or_else(not_recording)?;
+        // Scope the recording guard so it ends before take_mark awaits.
+        let _recording_checked: bool = {
+            let mut guard = lock(&handle.recording);
+            let recording = guard.as_mut().ok_or_else(not_recording)?;
             if !recording.same_guest(native.epoch()) || !recording.is_active() {
                 return Err(io::Error::other(
                     recording
@@ -334,7 +335,8 @@ impl Supervisor {
                     "a recording holds at most {MAX_MARKS} marks"
                 )));
             }
-        }
+            true
+        };
         let playing = handle.is_playing();
         handle.set_playing(false);
         let mark = Self::take_mark(&handle, &mut native, label, reads, regions, actor).await;
@@ -421,18 +423,17 @@ impl Supervisor {
             memory,
             source: actor.into(),
         };
+        let mut guard = lock(&handle.recording);
+        let recording = guard.as_mut().ok_or_else(not_recording)?;
+        if recording
+            .marks
+            .last()
+            .is_some_and(|last| last.frame > frame)
         {
-            let mut recording = lock(&handle.recording);
-            let recording = recording.as_mut().ok_or_else(not_recording)?;
-            if recording
-                .marks
-                .last()
-                .is_some_and(|last| last.frame > frame)
-            {
-                return Err(io::Error::other("marks must not go back in time"));
-            }
-            recording.marks.push(mark.clone());
+            return Err(io::Error::other("marks must not go back in time"));
         }
+        recording.marks.push(mark.clone());
+        drop(guard);
         Ok(mark)
     }
 
