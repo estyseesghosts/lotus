@@ -199,8 +199,7 @@ fn pid_alive_impl(pid: u32) -> bool {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn pid_alive_impl(pid: u32) -> bool {
-    let _ = pid;
+fn pid_alive_impl(_pid: u32) -> bool {
     false
 }
 
