@@ -1101,89 +1101,158 @@ mod tests {
         assert!(store.set(&card_a, "lotus.input.bind.x", Some(bad)).is_err());
     }
 
-    #[test]
-    fn input_preset_library_round_trip() {
-        use lotus_input::layout::Preset;
+    fn open_preset_store() -> (PathBuf, SettingsStore) {
         let root = root("input-presets");
-        let store = SettingsStore::new(&root, &BTreeMap::new()).unwrap();
+        let store = SettingsStore::new(&root, &BTreeMap::new()).expect("preset store");
+        (root, store)
+    }
+
+    fn close_preset_store(root: &Path) {
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn save_preset(
+        store: &SettingsStore,
+        preset: &layout::Preset,
+        replace: bool,
+    ) -> io::Result<(String, Vec<layout::Problem>)> {
+        store.change_preset(PresetChange::Save {
+            preset: preset.clone(),
+            replace,
+        })
+    }
+
+    fn mine_preset() -> layout::Preset {
+        use lotus_input::layout::{Action, Preset};
         let mut mine = Preset::builtin();
         mine.name = "mine".into();
-        mine.bindings.insert(lotus_input::layout::Action::A, vec![]);
-        let save = |preset: &Preset, replace| {
-            store.change_preset(PresetChange::Save {
-                preset: preset.clone(),
-                replace,
-            })
-        };
-        assert_eq!(save(&mine, false).unwrap(), ("mine".to_string(), vec![]));
+        mine.bindings.insert(Action::A, vec![]);
+        mine
+    }
+
+    /// Save mine and import its export back, creating mine-2.
+    fn seed_mine_and_copy(store: &SettingsStore) {
+        save_preset(store, &mine_preset(), false).expect("save mine");
+        let exported = store.export_preset("mine").expect("export mine");
+        store
+            .change_preset(PresetChange::Import { json: exported })
+            .expect("import mine copy");
+    }
+
+    #[test]
+    fn save_new_preset_rejects_duplicate_and_bad_builtin_names() {
+        use lotus_input::layout::Preset;
+        let (root, store) = open_preset_store();
+        let mine = mine_preset();
         assert_eq!(
-            save(&mine, false).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
+            save_preset(&store, &mine, false).expect("first save"),
+            ("mine".to_string(), vec![]),
+            "first save reports the name and no warnings"
         );
-        save(&mine, true).unwrap();
+        assert_eq!(
+            save_preset(&store, &mine, false)
+                .expect_err("duplicate save refused")
+                .kind(),
+            io::ErrorKind::AlreadyExists,
+            "duplicate save is AlreadyExists"
+        );
+        save_preset(&store, &mine, true).expect("replace save");
         let mut builtin = Preset::builtin();
         assert_eq!(
-            save(&builtin, true).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
+            save_preset(&store, &builtin, true)
+                .expect_err("builtin replace refused")
+                .kind(),
+            io::ErrorKind::PermissionDenied,
+            "replacing a builtin is PermissionDenied"
         );
         builtin.name = "My Pad".into();
         assert_eq!(
-            save(&builtin, false).unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
+            save_preset(&store, &builtin, false)
+                .expect_err("bad name refused")
+                .kind(),
+            io::ErrorKind::InvalidInput,
+            "a name with a space is InvalidInput"
         );
+        close_preset_store(&root);
+    }
 
-        // Import of a taken name gets a suffix; export/import keeps the bindings.
-        let exported = store.export_preset("mine").unwrap();
+    #[test]
+    fn import_of_taken_name_gets_suffix_and_export_round_trips() {
+        let (root, store) = open_preset_store();
+        save_preset(&store, &mine_preset(), false).expect("save mine");
+        let exported = store.export_preset("mine").expect("export mine");
         let imported = store
             .change_preset(PresetChange::Import {
                 json: exported.clone(),
             })
-            .unwrap()
+            .expect("import mine")
             .0;
-        assert_eq!(imported, "mine-2");
-        let json = store.export_preset("xbox-labels").unwrap();
+        assert_eq!(imported, "mine-2", "taken import name gets the -2 suffix");
+        let json = store.export_preset("xbox-labels").expect("export builtin");
         assert_eq!(
             store
                 .change_preset(PresetChange::Import { json })
-                .unwrap()
+                .expect("import builtin")
                 .0,
-            "xbox-labels-2"
+            "xbox-labels-2",
+            "builtin import also gets the -2 suffix"
         );
-        assert!(store
-            .change_preset(PresetChange::Import {
-                json: r#"{"version":9,"name":"x"}"#.into()
-            })
-            .is_err());
+        assert!(
+            store
+                .change_preset(PresetChange::Import {
+                    json: r#"{"version":9,"name":"x"}"#.into()
+                })
+                .is_err(),
+            "a newer-version import is refused"
+        );
+        close_preset_store(&root);
+    }
 
+    #[test]
+    fn duplicate_rename_and_delete_presets_with_builtin_guards() {
+        let (root, store) = open_preset_store();
+        seed_mine_and_copy(&store);
         store
             .change_preset(PresetChange::Duplicate {
                 from: "default".into(),
                 to: "copy".into(),
             })
-            .unwrap();
+            .expect("duplicate default");
         store
             .change_preset(PresetChange::Rename {
                 from: "copy".into(),
                 to: "renamed".into(),
             })
-            .unwrap();
-        assert!(store
-            .change_preset(PresetChange::Rename {
-                from: "default".into(),
-                to: "x".into()
-            })
-            .is_err());
+            .expect("rename copy");
+        assert!(
+            store
+                .change_preset(PresetChange::Rename {
+                    from: "default".into(),
+                    to: "x".into()
+                })
+                .is_err(),
+            "renaming a builtin is refused"
+        );
         store
             .change_preset(PresetChange::Delete {
                 name: "mine-2".into(),
             })
-            .unwrap();
-        assert!(store
-            .change_preset(PresetChange::Delete {
-                name: "default".into()
-            })
-            .is_err());
+            .expect("delete mine-2");
+        assert!(
+            store
+                .change_preset(PresetChange::Delete {
+                    name: "default".into()
+                })
+                .is_err(),
+            "deleting a builtin is refused"
+        );
+        close_preset_store(&root);
+    }
 
+    #[test]
+    fn malformed_import_refused_nothing_written_dropped_entries_warn() {
+        use lotus_input::layout::Problem as P;
+        let (root, store) = open_preset_store();
         // lotus#114: a list of the wrong type is refused and nothing is written; dropped
         // entries come back as warnings.
         let malformed = r#"{"version":1,"name":"broken-a","bindings":{"a":null}}"#;
@@ -1191,49 +1260,112 @@ mod tests {
             .change_preset(PresetChange::Import {
                 json: malformed.into(),
             })
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert!(error.to_string().contains("bindings.a"), "{error}");
-        assert!(!store.presets_dir().join("broken-a.json").exists());
+            .expect_err("malformed import refused");
+        assert_eq!(
+            error.kind(),
+            io::ErrorKind::InvalidInput,
+            "malformed bindings are InvalidInput"
+        );
+        assert!(
+            error.to_string().contains("bindings.a"),
+            "error names the bad field: {error}"
+        );
+        assert!(
+            !store.presets_dir().join("broken-a.json").exists(),
+            "refused import wrote no file"
+        );
         let (name, warnings) = store
             .change_preset(PresetChange::Import {
                 json: r#"{"version":1,"name":"partial","bindings":{
                     "a":[{"device":"wheel"}],"teleport":[]}}"#
                     .into(),
             })
-            .unwrap();
-        assert_eq!(name, "partial");
-        use lotus_input::layout::Problem as P;
-        assert!(warnings.contains(&P::UnknownAction("teleport".into())));
-        assert!(warnings
-            .iter()
-            .any(|p| matches!(p, P::InvalidBinding { .. })));
-        assert!(warnings.iter().any(|p| matches!(p, P::MissingAction(_))));
+            .expect("partial import");
+        assert_eq!(name, "partial", "partial import keeps its name");
+        assert!(
+            warnings.contains(&P::UnknownAction("teleport".into())),
+            "unknown action reported as a warning"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|p| matches!(p, P::InvalidBinding { .. })),
+            "invalid binding entry reported as a warning"
+        );
+        assert!(
+            warnings.iter().any(|p| matches!(p, P::MissingAction(_))),
+            "missing actions reported as warnings"
+        );
         fs::remove_file(store.presets_dir().join("partial.json")).unwrap();
+        close_preset_store(&root);
+    }
 
+    #[test]
+    fn save_never_replaces_a_file_this_build_cannot_read() {
+        use lotus_input::layout::Preset;
+        let (root, store) = open_preset_store();
         // Save never replaces a file this build cannot read.
+        fs::create_dir_all(store.presets_dir()).expect("presets dir");
         let newer = store.presets_dir().join("newer.json");
         fs::write(&newer, r#"{"version":9,"name":"newer"}"#).unwrap();
         let mut over = Preset::builtin();
         over.name = "newer".into();
         assert_eq!(
-            save(&over, true).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
+            save_preset(&store, &over, true)
+                .expect_err("replace refused")
+                .kind(),
+            io::ErrorKind::InvalidData,
+            "replacing an unreadable file is InvalidData"
         );
         assert_eq!(
             fs::read_to_string(&newer).unwrap(),
-            r#"{"version":9,"name":"newer"}"#
+            r#"{"version":9,"name":"newer"}"#,
+            "the newer file is unchanged"
         );
         fs::remove_file(&newer).unwrap();
+        close_preset_store(&root);
+    }
 
+    #[test]
+    fn stray_files_are_reported_not_loaded() {
+        let (root, store) = open_preset_store();
+        save_preset(&store, &mine_preset(), false).expect("save mine");
+        store
+            .change_preset(PresetChange::Duplicate {
+                from: "default".into(),
+                to: "copy".into(),
+            })
+            .expect("duplicate default");
+        store
+            .change_preset(PresetChange::Rename {
+                from: "copy".into(),
+                to: "renamed".into(),
+            })
+            .expect("rename copy");
+        let json = store.export_preset("xbox-labels").expect("export builtin");
+        store
+            .change_preset(PresetChange::Import { json })
+            .expect("import builtin");
         // A stray file with a bad name or content is reported, not loaded.
         fs::write(store.presets_dir().join("Bad Name.json"), "{}").unwrap();
         fs::write(store.presets_dir().join("broken.json"), "{").unwrap();
         let (presets, problems) = store.input_presets();
         let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["mine", "renamed", "xbox-labels-2"]);
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert_eq!(presets[0].bindings[&lotus_input::layout::Action::A], vec![]);
-        let _ = fs::remove_dir_all(&root);
+        assert_eq!(
+            names,
+            ["mine", "renamed", "xbox-labels-2"],
+            "only well-formed presets load"
+        );
+        assert_eq!(
+            problems.len(),
+            2,
+            "both stray files are reported: {problems:?}"
+        );
+        assert_eq!(
+            presets[0].bindings[&layout::Action::A],
+            vec![],
+            "mine kept its cleared A binding"
+        );
+        close_preset_store(&root);
     }
 }

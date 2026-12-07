@@ -308,7 +308,6 @@
 "S03 crates/session/src/controlled_worker.rs ControlledWorker::spawn" = 120
 "S03 crates/session/src/mock_native.rs Machine::handle" = 184
 "S03 crates/session/src/native_session.rs NativeSession::debug" = 85
-"S03 crates/session/src/settings_store.rs input_preset_library_round_trip" = 132
 "S03 crates/session/src/source_debug.rs walk" = 220
 "S03 crates/session/src/supervisor.rs Supervisor::clone_card" = 87
 "S03 crates/session/src/supervisor.rs Supervisor::create_seeded" = 156
@@ -833,7 +832,6 @@
 "clippy::too_many_lines crates/session/src/controlled_worker.rs" = 2
 "clippy::too_many_lines crates/session/src/mock_native.rs" = 2
 "clippy::too_many_lines crates/session/src/native_session.rs" = 2
-"clippy::too_many_lines crates/session/src/settings_store.rs" = 1
 "clippy::too_many_lines crates/session/src/source_debug.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor.rs" = 6
 "clippy::too_many_lines crates/session/src/supervisor/debug_dispatch.rs" = 4
