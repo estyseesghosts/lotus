@@ -667,13 +667,49 @@ mod tests {
         );
     }
 
-    #[test]
-    #[cfg(debug_assertions)]
-    fn mounted_source_drag_commits_the_previewed_edge_and_shares_its_revision() {
+    /// Live fixture for the source-drag scenarios (G3): a primary and a
+    /// copy on a real mock host, committed to `Single(primary)`.
+    struct SourceDragFixture {
+        host: Arc<lotus_session::supervisor::Supervisor>,
+        view: gpui::Entity<LotusWindow>,
+        primary: String,
+        copy: String,
+        single_revision: u64,
+        _test_host: crate::test_host::TestHost,
+    }
+
+    fn source_wait(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut VisualTestContext,
+        predicate: &dyn Fn(&LotusWindow) -> bool,
+    ) {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let ready = cx.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.poll(cx);
+                    cx.notify();
+                    predicate(view)
+                })
+            });
+            if ready {
+                draw(cx);
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "workspace did not reach expected state"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn open_source_drag() -> (SourceDragFixture, &'static mut VisualTestContext) {
         use lotus_session::telemetry::Actor;
-        use std::time::Instant;
+
         let test_host = crate::test_host::TestHost::new();
-        let mut app = TestAppContext::single();
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -703,29 +739,8 @@ mod tests {
                 .unwrap();
             controller.host().clone()
         });
-        let wait = |cx: &mut VisualTestContext, predicate: &dyn Fn(&LotusWindow) -> bool| {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            loop {
-                let ready = cx.update(|_, cx| {
-                    view.update(cx, |view, cx| {
-                        view.poll(cx);
-                        cx.notify();
-                        predicate(view)
-                    })
-                });
-                if ready {
-                    draw(cx);
-                    return;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "workspace did not reach expected state"
-                );
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        };
         cx.simulate_resize(size(px(1280.), px(880.)));
-        wait(cx, &|view| view.sessions.len() == 1);
+        source_wait(&view, cx, &|view: &LotusWindow| view.sessions.len() == 1);
         cx.update(|_, cx| {
             view.read(cx)
                 .controller
@@ -740,7 +755,7 @@ mod tests {
                 })
                 .unwrap();
         });
-        wait(cx, &|view| {
+        source_wait(&view, cx, &|view: &LotusWindow| {
             view.sessions.len() == 2 && !view.workspace.layout.visible().is_empty()
         });
         let (primary, copy) = cx.update(|_, cx| {
@@ -765,9 +780,31 @@ mod tests {
                 Actor::Mcp,
             )
             .unwrap();
-        wait(cx, &|view| view.workspace.revision == single.revision);
+        let single_revision = single.revision;
+        source_wait(&view, cx, &|view: &LotusWindow| {
+            view.workspace.revision == single_revision
+        });
+        (
+            SourceDragFixture {
+                host,
+                view,
+                primary,
+                copy,
+                single_revision,
+                _test_host: test_host,
+            },
+            cx,
+        )
+    }
+
+    /// Drag the copy's sidebar row to the workspace's right edge and
+    /// return the release point. The preview is live on return.
+    fn drag_copy_to_right_edge(
+        fx: &SourceDragFixture,
+        cx: &mut VisualTestContext,
+    ) -> (gpui::Point<gpui::Pixels>, Modifiers) {
         // GPUI accepts a static selector even for dynamically named rows.
-        let selector = format!("source-row-session:{copy}").leak();
+        let selector = format!("source-row-session:{}", fx.copy).leak();
         let source = cx.debug_bounds(selector).unwrap();
         let start = point(source.left() + px(70.), source.center().y);
         let stage = cx.debug_bounds("tiled-workspace-1").unwrap();
@@ -778,8 +815,16 @@ mod tests {
         draw(cx);
         cx.simulate_mouse_move(right, MouseButton::Left, mods);
         draw(cx);
+        (right, mods)
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn source_drag_preview_shows_accepted_right_edge() {
+        let (fx, cx) = open_source_drag();
+        drag_copy_to_right_edge(&fx, cx);
         cx.update(|_, cx| {
-            let tiled = view.read(cx).tiled.clone().expect("mounted workspace");
+            let tiled = fx.view.read(cx).tiled.clone().expect("mounted workspace");
             let tiled = tiled.read(cx);
             let preview = tiled.drop_preview().expect("the edge shows a preview");
             match preview.zone {
@@ -789,25 +834,60 @@ mod tests {
                 ) => {}
                 zone => panic!("expected the right edge, got {zone:?}"),
             }
-            assert!(matches!(
-                preview.outcome,
-                silvestris::tiling::DropOutcome::Accepted(_)
-            ));
+            assert!(
+                matches!(
+                    preview.outcome,
+                    silvestris::tiling::DropOutcome::Accepted(_)
+                ),
+                "right-edge preview is accepted"
+            );
         });
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn source_drag_drop_commits_split_at_next_revision() {
+        let (fx, cx) = open_source_drag();
+        let (right, mods) = drag_copy_to_right_edge(&fx, cx);
         cx.simulate_mouse_up(right, MouseButton::Left, mods);
-        wait(cx, &|view| {
+        let primary = fx.primary.clone();
+        let copy = fx.copy.clone();
+        source_wait(&fx.view, cx, &|view: &LotusWindow| {
             view.workspace.layout.visible() == [primary.as_str(), copy.as_str()]
         });
-        let tiled = host.workspace().snapshot;
-        assert_eq!(tiled.revision, single.revision + 1);
-        assert!(matches!(
-            tiled.layout,
-            Layout::Split {
-                axis: Axis::Horizontal,
-                ..
-            }
-        ));
-        let vertical = host
+        let tiled = fx.host.workspace().snapshot;
+        assert_eq!(
+            tiled.revision,
+            fx.single_revision + 1,
+            "drag commit advances the revision by one"
+        );
+        assert!(
+            matches!(
+                tiled.layout,
+                Layout::Split {
+                    axis: Axis::Horizontal,
+                    ..
+                }
+            ),
+            "drop on the right edge splits horizontally"
+        );
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn axis_change_after_drag_shares_committed_revision() {
+        use lotus_session::telemetry::Actor;
+        let (fx, cx) = open_source_drag();
+        let (right, mods) = drag_copy_to_right_edge(&fx, cx);
+        cx.simulate_mouse_up(right, MouseButton::Left, mods);
+        let primary = fx.primary.clone();
+        let copy = fx.copy.clone();
+        source_wait(&fx.view, cx, &|view: &LotusWindow| {
+            view.workspace.layout.visible() == [primary.as_str(), copy.as_str()]
+        });
+        let tiled = fx.host.workspace().snapshot;
+        let vertical = fx
+            .host
             .update_workspace(
                 &Operation::SetAxis {
                     axis: Axis::Vertical,
@@ -816,13 +896,21 @@ mod tests {
                 Actor::Mcp,
             )
             .unwrap();
-        wait(cx, &|view| view.workspace == vertical);
-        assert_eq!(host.workspace().snapshot, vertical);
-        drop(test_host);
+        let vertical_clone = vertical.clone();
+        source_wait(&fx.view, cx, &|view: &LotusWindow| {
+            view.workspace == vertical_clone
+        });
+        assert_eq!(
+            fx.host.workspace().snapshot,
+            vertical,
+            "host snapshot is the vertical layout at the shared revision"
+        );
     }
-    #[test]
-    fn mounted_source_list_selects_target_without_guest_keys_or_refresh_feedback() {
-        let mut app = TestAppContext::single();
+
+    /// Detached source-list fixture (G3): primary + copy sessions, cards
+    /// dev/saved, sidebar open at 264 px, primary selected.
+    fn open_source_list() -> (gpui::Entity<LotusWindow>, &'static mut VisualTestContext) {
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -856,15 +944,40 @@ mod tests {
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
         draw(cx);
-        let copy = cx
-            .debug_bounds("source-row-session:copy")
-            .expect("shared copy row is mounted");
+        (view, cx)
+    }
+
+    fn copy_row_bounds(cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+        cx.debug_bounds("source-row-session:copy")
+            .expect("shared copy row is mounted")
+    }
+
+    fn click_copy_row(cx: &mut VisualTestContext) {
+        let copy = copy_row_bounds(cx);
         cx.simulate_click(
             point(copy.left() + px(70.), copy.center().y),
             Modifiers::default(),
         );
         draw(cx);
-        cx.update(|_, cx| assert_eq!(view.read(cx).selection.selected(), "copy"));
+    }
+
+    #[test]
+    fn source_row_click_selects_copy() {
+        let (view, cx) = open_source_list();
+        click_copy_row(cx);
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).selection.selected(),
+                "copy",
+                "row click selects the copy"
+            )
+        });
+    }
+
+    #[test]
+    fn source_accessory_click_keeps_guest_focus_and_keys() {
+        let (view, cx) = open_source_list();
+        click_copy_row(cx);
         let action = cx.debug_bounds("source-actions-session:copy").unwrap();
         cx.simulate_click(action.center(), Modifiers::default());
         draw(cx);
@@ -886,17 +999,41 @@ mod tests {
             let cancel = cx.debug_bounds("cancel").expect("cancel button");
             cx.simulate_click(cancel.center(), Modifiers::default());
             draw(cx);
-            assert!(cx.debug_bounds("silvestris-alert").is_none());
+            assert!(
+                cx.debug_bounds("silvestris-alert").is_none(),
+                "cancel dismisses the confirmation sheet"
+            );
         }
+    }
+
+    #[test]
+    fn source_row_right_click_opens_menu_without_changing_selection() {
+        let (view, cx) = open_source_list();
+        click_copy_row(cx);
+        let copy = copy_row_bounds(cx);
         cx.simulate_mouse_down(copy.center(), MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(copy.center(), MouseButton::Right, Modifiers::default());
         draw(cx);
         cx.update(|_, cx| {
-            assert!(view.read(cx).shared_commands.menu.read(cx).is_open());
-            assert_eq!(view.read(cx).selection.selected(), "copy");
+            assert!(
+                view.read(cx).shared_commands.menu.read(cx).is_open(),
+                "row popup menu is open"
+            );
+            assert_eq!(
+                view.read(cx).selection.selected(),
+                "copy",
+                "right click keeps the selection"
+            );
         });
         cx.simulate_keystrokes("escape");
         draw(cx);
+    }
+
+    #[test]
+    fn loaded_source_row_retains_drag_support() {
+        let (_view, cx) = open_source_list();
+        click_copy_row(cx);
+        let copy = copy_row_bounds(cx);
         let start = point(copy.left() + px(70.), copy.center().y);
         cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(
@@ -924,6 +1061,12 @@ mod tests {
             Modifiers::default(),
         );
         draw(cx);
+    }
+
+    #[test]
+    fn card_disclosure_collapses_without_changing_selection() {
+        let (view, cx) = open_source_list();
+        click_copy_row(cx);
         let card = cx.debug_bounds("source-row-card:dev").unwrap();
         cx.simulate_click(
             point(card.left() + px(10.), card.center().y),
@@ -936,15 +1079,30 @@ mod tests {
                 "copy",
                 "disclosure is independent of workspace selection"
             );
-            assert!(!view
-                .read(cx)
-                .shared_sources
-                .read(cx)
-                .state()
-                .rows()
-                .iter()
-                .any(|r| r.id == "session:copy"));
+            assert!(
+                !view
+                    .read(cx)
+                    .shared_sources
+                    .read(cx)
+                    .state()
+                    .rows()
+                    .iter()
+                    .any(|r| r.id == "session:copy"),
+                "collapsed card hides its session rows"
+            );
         });
+    }
+
+    #[test]
+    fn model_sync_does_not_press_sentinel_or_change_selection() {
+        let (view, cx) = open_source_list();
+        click_copy_row(cx);
+        let card = cx.debug_bounds("source-row-card:dev").unwrap();
+        cx.simulate_click(
+            point(card.left() + px(10.), card.center().y),
+            Modifiers::default(),
+        );
+        draw(cx);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.selection.select("primary"); // controller/MCP-owned snapshot change
@@ -960,11 +1118,11 @@ mod tests {
         cx.update(|_, cx| {
             assert_eq!(
                 view.read(cx).shared_sources.read(cx).state().selected(),
-                Some("card:dev")
+                Some("card:dev"),
+                "source list selection follows the collapsed card"
             )
         });
     }
-
     /// A scale change re-renders the source list but keeps selection by row
     /// identity; the same row remains mounted and selected.
     #[test]
