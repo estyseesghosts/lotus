@@ -40,8 +40,47 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-#[test]
-fn desktop_input_and_agent_marks_share_one_recording() {
+/// Live recording fixture (G3): two mock sessions on a real supervisor,
+/// recording already started on A by the desktop and A playing again.
+struct RecordFixture {
+    base: std::path::PathBuf,
+    host: Arc<Supervisor>,
+    runtime: tokio::runtime::Runtime,
+    store: std::path::PathBuf,
+    routing: Arc<InputRouting>,
+    a: String,
+    b: String,
+}
+
+impl RecordFixture {
+    fn operation(
+        &self,
+        session: &str,
+        op: RecordTestOperation,
+        actor: Actor,
+    ) -> std::io::Result<serde_json::Value> {
+        self.runtime
+            .block_on(record_test_operation(&self.host, session, op, actor))
+    }
+
+    fn recording(&self, session: &str) -> Option<TestRecording> {
+        self.host.record_test(session).expect("record_test")
+    }
+
+    fn root(&self, id: &str) -> std::path::PathBuf {
+        self.store.join("scratch").join(id)
+    }
+
+    fn summary(&self, id: &str) -> lotus_session::supervisor::SessionSummary {
+        self.host
+            .summaries()
+            .into_iter()
+            .find(|s| s.info.id == id)
+            .expect("summary")
+    }
+}
+
+fn open_record_fixture() -> RecordFixture {
     let base = std::env::temp_dir().join(format!("lotus-record-{}", SessionUuid::generate()));
     std::fs::create_dir_all(&base).expect("base");
     let content = base.join("demo.3dsx");
@@ -67,28 +106,44 @@ fn desktop_input_and_agent_marks_share_one_recording() {
             })
         })
         .collect();
-    let (a, b) = (ids[0].as_str(), ids[1].as_str());
+    let (a, b) = (ids[0].clone(), ids[1].clone());
     let store = base.join("store").canonicalize().expect("store");
-    let root = |id: &str| store.join("scratch").join(id);
-    let operation = |session: &str, op: RecordTestOperation, actor: Actor| {
-        runtime.block_on(record_test_operation(&host, session, op, actor))
-    };
-    let recording = |session: &str| -> Option<TestRecording> {
-        host.record_test(session).expect("record_test")
-    };
-
-    // The desktop starts the recording on A; the reload leaves A paused, so play it.
-    operation(a, RecordTestOperation::Start, Actor::Desktop).expect("start");
-    runtime.block_on(host.run(a, Actor::Desktop)).expect("run");
     let routing = InputRouting::new(host.clone());
-
-    routing.keyboard(Some(a), bits::A);
-    until("keyboard A recorded", || {
-        recording(a).is_some_and(|r| r.inputs.iter().any(|i| i.state.buttons == bits::A))
-    });
-    // An agent mark between desktop inputs: it pauses at a frame boundary and resumes.
-    let agent = operation(
+    let fx = RecordFixture {
+        base,
+        host,
+        runtime,
+        store,
+        routing,
         a,
+        b,
+    };
+    // The desktop starts the recording on A; the reload leaves A paused, so play it.
+    fx.operation(&fx.a.clone(), RecordTestOperation::Start, Actor::Desktop)
+        .expect("start");
+    fx.runtime
+        .block_on(fx.host.run(&fx.a.clone(), Actor::Desktop))
+        .expect("run");
+    fx
+}
+
+fn close_record_fixture(fx: &RecordFixture) {
+    fx.runtime.block_on(fx.host.close());
+    let _ = std::fs::remove_dir_all(&fx.base);
+}
+
+fn record_keyboard_a(fx: &RecordFixture) {
+    fx.routing.keyboard(Some(&fx.a), bits::A);
+    let a = fx.a.clone();
+    until("keyboard A recorded", || {
+        fx.recording(&a)
+            .is_some_and(|r| r.inputs.iter().any(|i| i.state.buttons == bits::A))
+    });
+}
+
+fn agent_mark(fx: &RecordFixture) -> serde_json::Value {
+    fx.operation(
+        &fx.a.clone(),
         RecordTestOperation::Mark {
             label: "agent".into(),
             memory: Vec::new(),
@@ -102,44 +157,84 @@ fn desktop_input_and_agent_marks_share_one_recording() {
         },
         Actor::Mcp,
     )
-    .expect("agent mark");
-    assert_eq!(agent["regions"].as_array().map(Vec::len), Some(1));
-    let summary = |id: &str| {
-        host.summaries()
-            .into_iter()
-            .find(|s| s.info.id == id)
-            .expect("summary")
-    };
-    assert!(summary(a).telemetry.playing, "the mark resumed playback");
+    .expect("agent mark")
+}
 
-    routing.keyboard(Some(a), 0);
-    routing.pointer(Some(a), Some((100, 120)));
+fn touch_a(fx: &RecordFixture) {
+    fx.routing.pointer(Some(&fx.a), Some((100, 120)));
+    let a = fx.a.clone();
     until("touch recorded", || {
-        recording(a).is_some_and(|r| r.inputs.iter().any(|i| i.state.touch))
+        fx.recording(&a)
+            .is_some_and(|r| r.inputs.iter().any(|i| i.state.touch))
     });
-    routing.pointer(Some(a), None);
+    fx.routing.pointer(Some(&fx.a), None);
+}
 
-    // Keyboard focus moves to B. B's input is not A's, and A stays the recording target.
-    let before = recording(a).expect("recording").inputs.len();
-    routing.keyboard(Some(b), bits::X);
-    until("X reached B", || {
-        buttons(&root(b)).last() == Some(&u64::from(bits::X))
-    });
-    routing.keyboard(None, 0);
+#[test]
+fn agent_mark_between_desktop_inputs_pauses_and_resumes() {
+    let fx = open_record_fixture();
+    record_keyboard_a(&fx);
+    // An agent mark between desktop inputs: it pauses at a frame boundary and resumes.
+    let agent = agent_mark(&fx);
+    assert_eq!(
+        agent["regions"].as_array().map(Vec::len),
+        Some(1),
+        "agent mark reports one region"
+    );
     assert!(
-        recording(b).is_none(),
+        fx.summary(&fx.a).telemetry.playing,
+        "the mark resumed playback"
+    );
+    close_record_fixture(&fx);
+}
+
+#[test]
+fn desktop_touch_input_is_recorded_on_a() {
+    let fx = open_record_fixture();
+    record_keyboard_a(&fx);
+    touch_a(&fx);
+    let done = fx.recording(&fx.a).expect("recording");
+    assert!(
+        done.inputs.iter().any(|i| i.state.touch),
+        "the touch pointer reached the recording"
+    );
+    close_record_fixture(&fx);
+}
+
+#[test]
+fn keyboard_focus_move_does_not_leak_into_a_recording() {
+    let fx = open_record_fixture();
+    record_keyboard_a(&fx);
+    // Keyboard focus moves to B. B's input is not A's, and A stays the recording target.
+    let before = fx.recording(&fx.a).expect("recording").inputs.len();
+    fx.routing.keyboard(Some(&fx.b), bits::X);
+    let b_root = fx.root(&fx.b);
+    until("X reached B", || {
+        buttons(&b_root).last() == Some(&u64::from(bits::X))
+    });
+    fx.routing.keyboard(None, 0);
+    assert!(
+        fx.recording(&fx.b).is_none(),
         "focus change started a recording on B"
     );
-    let after = recording(a).expect("recording");
+    let after = fx.recording(&fx.a).expect("recording");
     assert!(
         after.inputs[before..]
             .iter()
             .all(|input| input.state.buttons & bits::X == 0),
         "B's key reached A's recording"
     );
+    close_record_fixture(&fx);
+}
 
-    operation(
-        a,
+#[test]
+fn recording_stops_with_only_desktop_inputs_and_ordered_marks() {
+    let fx = open_record_fixture();
+    record_keyboard_a(&fx);
+    agent_mark(&fx);
+    touch_a(&fx);
+    fx.operation(
+        &fx.a.clone(),
         RecordTestOperation::Mark {
             label: "desktop".into(),
             memory: Vec::new(),
@@ -148,22 +243,35 @@ fn desktop_input_and_agent_marks_share_one_recording() {
         Actor::Desktop,
     )
     .expect("desktop mark");
-    operation(a, RecordTestOperation::Stop, Actor::Mcp).expect("stop");
-    let done = recording(a).expect("recording");
-    assert!(done.invalid.is_none(), "{:?}", done.invalid);
-    assert!(done.inputs.iter().all(|i| i.source == InputSource::Desktop));
+    fx.operation(&fx.a.clone(), RecordTestOperation::Stop, Actor::Mcp)
+        .expect("stop");
+    let done = fx.recording(&fx.a).expect("recording");
+    assert!(
+        done.invalid.is_none(),
+        "recording is valid: {:?}",
+        done.invalid
+    );
+    assert!(
+        done.inputs.iter().all(|i| i.source == InputSource::Desktop),
+        "every recorded input came from the desktop"
+    );
     assert_eq!(
         done.marks.iter().map(|m| m.source).collect::<Vec<_>>(),
-        [InputSource::Mcp, InputSource::Desktop]
+        [InputSource::Mcp, InputSource::Desktop],
+        "marks are the agent mark then the desktop mark"
     );
-    assert!(done.marks[0].frame <= done.marks[1].frame);
-    assert!(done.interventions.is_empty());
-    let input = summary(a).telemetry.input;
+    assert!(
+        done.marks[0].frame <= done.marks[1].frame,
+        "marks are in frame order"
+    );
+    assert!(done.interventions.is_empty(), "no interventions recorded");
+    let input = fx.summary(&fx.a).telemetry.input;
     assert_eq!((input.denied, input.failed), (0, 0), "ownership collision");
     // Every recorded input frame is at or before the stop frame.
     let stop = done.stopped_at_frame.expect("stopped");
-    assert!(done.inputs.iter().all(|i| i.frame <= stop));
-
-    runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    assert!(
+        done.inputs.iter().all(|i| i.frame <= stop),
+        "no input recorded after the stop frame"
+    );
+    close_record_fixture(&fx);
 }

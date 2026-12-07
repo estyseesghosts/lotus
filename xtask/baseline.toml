@@ -282,7 +282,6 @@
 "S03 crates/desktop/tests/native_inspector.rs source_identity_binds_only_the_loaded_build" = 221
 "S03 crates/desktop/tests/native_inspector.rs timeline_preserves_event_loss_and_citrace_provenance" = 155
 "S03 crates/desktop/tests/native_inspector.rs variables_follow_dwarf_locations" = 361
-"S03 crates/desktop/tests/record_test.rs desktop_input_and_agent_marks_share_one_recording" = 124
 "S03 crates/desktop/tests/responsive_controller.rs a_stalled_preview_and_inspector_do_not_delay_the_next_selection" = 163
 "S03 crates/desktop/tests/responsive_controller.rs a_stalled_selected_worker_never_freezes_the_window_or_its_siblings" = 157
 "S03 crates/desktop/tests/responsive_controller.rs tile_inspector_targets_its_own_session_and_never_changes_selection" = 135
@@ -817,7 +816,6 @@
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 5
 "clippy::too_many_lines crates/desktop/tests/native_controller.rs" = 1
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 15
-"clippy::too_many_lines crates/desktop/tests/record_test.rs" = 1
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 7
 "clippy::too_many_lines crates/gdb/src/lib.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
