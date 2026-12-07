@@ -2373,6 +2373,11 @@ struct AssetIndex {
     dirty: AtomicU64,
     wake: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Runs once at the start of the next worker scan, then forgotten.
+    /// Production never sets this; stalled-scan tests install a hook that
+    /// blocks the worker so they can observe reads and approvals landing
+    /// while a scan is in flight (G1: no cfg(test) in production bodies).
+    hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl AssetIndex {
@@ -2382,6 +2387,22 @@ impl AssetIndex {
             dirty: AtomicU64::new(0),
             wake: Mutex::new(None),
             worker: Mutex::new(None),
+            hook: Mutex::new(None),
+        }
+    }
+
+    /// Install the one-shot scan hook. Test-only in practice: production
+    /// hosts never call this, so every production scan runs hook-free
+    /// through the same code path the tests exercise.
+    fn set_scan_hook(&self, hook: Box<dyn FnOnce() + Send>) {
+        *lock(&self.hook) = Some(hook);
+    }
+
+    /// Take and run the pending scan hook, if any. Called by the refresh
+    /// worker only; synchronous rescans never consume it.
+    fn run_scan_hook(&self) {
+        if let Some(hook) = lock(&self.hook).take() {
+            hook();
         }
     }
 
@@ -2424,6 +2445,7 @@ impl AssetIndex {
                 {
                     let Some(host) = host.upgrade() else { break };
                     let generation = host.asset_index.dirty.load(Ordering::Acquire);
+                    host.asset_index.run_scan_hook();
                     let snapshot = scan_assets(&host.config, &host.catalog, &host.builds);
                     host.asset_index.publish_if_current(snapshot, generation);
                 }
@@ -2441,11 +2463,9 @@ impl Drop for AssetIndex {
     }
 }
 
-#[cfg(test)]
-static SCAN_HOOK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
-
-/// Serializes the SCAN_HOOK tests: the hook is process-global, so two
-/// stalled-scan tests must never run concurrently.
+/// Serializes the scan-hook tests: each installs a hook on its own host's
+/// `AssetIndex`, but the tests share the process, so they must never run
+/// concurrently and confuse each other's timing assertions.
 #[cfg(test)]
 static SCAN_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -2454,10 +2474,6 @@ fn scan_assets(
     catalog: &crate::asset_catalog::AssetCatalog,
     builds: &crate::build::Builds,
 ) -> AssetSnapshot {
-    #[cfg(test)]
-    if let Some(hook) = lock(&SCAN_HOOK).take() {
-        hook();
-    }
     let mut handles: Vec<String> = config.assets.keys().cloned().collect();
     let mut unavailable = BTreeMap::new();
     let mut directories: Vec<(String, PathBuf)> = config
@@ -2783,7 +2799,7 @@ mod tests {
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        *lock(&SCAN_HOOK) = Some(Box::new(move || {
+        host.asset_index.set_scan_hook(Box::new(move || {
             let _ = started_tx.send(());
             let _ = release_rx.recv_timeout(Duration::from_secs(5));
         }));
@@ -2827,7 +2843,7 @@ mod tests {
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        *lock(&SCAN_HOOK) = Some(Box::new(move || {
+        host.asset_index.set_scan_hook(Box::new(move || {
             let _sent = started_tx.send(());
             match release_rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(()) | Err(_) => {}
@@ -2871,7 +2887,7 @@ mod tests {
         assert!(host.resolve_asset(&handle).is_ok(), "approved resolves");
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        *lock(&SCAN_HOOK) = Some(Box::new(move || {
+        host.asset_index.set_scan_hook(Box::new(move || {
             let _sent = started_tx.send(());
             match release_rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(()) | Err(_) => {}
