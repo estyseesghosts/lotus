@@ -1805,66 +1805,129 @@ fn inspectors_use_shared_debugger_and_parse_large_traces_in_background() {
     }
 }
 
-#[test]
-#[ignore = "requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE"]
-fn gdb_reports_unsupported_on_azahar() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_AZAHAR_WORKER").unwrap());
-    let fixture = PathBuf::from(std::env::var_os("LOTUS_FIXTURE").unwrap());
+/// AZAHAR gdb fixture (G3): one session on the Azahar worker with its
+/// gdb status published.
+struct AzaharGdbFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    target: SessionTarget,
+}
+
+fn open_azahar_gdb() -> AzaharGdbFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_AZAHAR_WORKER").expect("azahar worker"));
+    let fixture = PathBuf::from(std::env::var_os("LOTUS_FIXTURE").expect("fixture"));
     let root = std::env::temp_dir().join(format!("lotus-gdb-azahar-{}", SessionUuid::generate()));
     let mut config = HostConfig::new(worker, &root);
     config.allow_control = true;
     config.assets.insert("fixture".into(), fixture);
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
     controller
         .commands
         .send(Command::Create {
             kind: SessionKind::Secondary { parent: None },
             asset: Some("fixture".into()),
         })
-        .unwrap();
+        .expect("create session");
     wait(&controller, |update| !update.gdb_status.is_empty());
     let target = controller
         .latest
         .lock()
-        .unwrap()
+        .expect("snapshot")
         .gdb_status
         .keys()
         .next()
-        .unwrap()
+        .expect("gdb target")
         .clone();
-    {
-        let update = controller.latest.lock().unwrap();
-        assert_eq!(update.gdb_status[&target].backend, "AZAHAR");
-        assert_eq!(update.gdb_status[&target].backend_support(), Some(false));
+    AzaharGdbFixture {
+        root,
+        controller,
+        target,
     }
-    gdb_action(&controller, &target, GdbAction::Start { port: 0 });
-    wait(&controller, |update| {
+}
+
+fn close_azahar_gdb(fx: AzaharGdbFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove azahar root");
+}
+
+fn azahar_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+}
+
+#[test]
+#[ignore = "requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE"]
+fn azahar_gdb_status_reports_no_backend_support() {
+    let fx = open_azahar_gdb();
+    let update = fx.controller.latest.lock().expect("snapshot");
+    assert_eq!(
+        update.gdb_status[&fx.target].backend, "AZAHAR",
+        "gdb backend is AZAHAR"
+    );
+    assert_eq!(
+        update.gdb_status[&fx.target].backend_support(),
+        Some(false),
+        "AZAHAR reports no gdb support"
+    );
+    drop(update);
+    close_azahar_gdb(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE"]
+fn azahar_gdb_start_is_refused_as_unsupported() {
+    let fx = open_azahar_gdb();
+    gdb_action(&fx.controller, &fx.target, GdbAction::Start { port: 0 });
+    wait(&fx.controller, |update| {
         matches!(
-            update.gdb_feedback.get(&target),
+            update.gdb_feedback.get(&fx.target),
             Some(GdbFeedback::Failed { kind: ErrorKind::Unsupported, message })
             if message.contains("requires the CITnLO backend")
         )
     });
     assert_eq!(
-        controller.latest.lock().unwrap().gdb_status[&target].address,
-        None
+        fx.controller.latest.lock().expect("snapshot").gdb_status[&fx.target].address,
+        None,
+        "no gdb listener address after refusal"
     );
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let mcp = controller.mcp_server();
+    close_azahar_gdb(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE"]
+fn azahar_gdb_start_refused_over_mcp_too() {
+    let fx = open_azahar_gdb();
+    let runtime = azahar_runtime();
+    let mcp = fx.controller.mcp_server();
     let gdb = runtime.block_on(mcp.lotus_gdb(Parameters(GdbArgs {
-        session: target.id.clone(),
+        session: fx.target.id.clone(),
         operation: GdbOperation::Start,
         port: 0,
     })));
-    assert_eq!(gdb.is_error, Some(true));
-    assert!(gdb.content[0]
-        .as_text()
-        .unwrap()
-        .text
-        .contains("requires the CITnLO backend"));
+    assert_eq!(gdb.is_error, Some(true), "MCP gdb start refused on AZAHAR");
+    assert!(
+        gdb.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("requires the CITnLO backend"),
+        "MCP refusal names the CITnLO backend"
+    );
+    close_azahar_gdb(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE"]
+fn azahar_gpu_capture_refused_over_desktop_and_mcp() {
+    let fx = open_azahar_gdb();
+    let runtime = azahar_runtime();
+    let mcp = fx.controller.mcp_server();
     let configure = D::GpuConfigure {
         enabled: true,
         stop_events: vec![],
@@ -1873,25 +1936,32 @@ fn gdb_reports_unsupported_on_azahar() {
         max_draws: None,
         resources: None,
     };
-    controller
+    fx.controller
         .commands
         .send(Command::DebugAt {
-            target: target.clone(),
+            target: fx.target.clone(),
             panel: Panel::Gpu,
             command: configure.clone(),
         })
-        .unwrap();
+        .expect("send gpu configure");
     let refused = runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
-        session: target.id.clone(),
+        session: fx.target.id.clone(),
         command: configure,
     })));
-    assert_eq!(refused.is_error, Some(true));
-    assert!(refused.content[0]
-        .as_text()
-        .unwrap()
-        .text
-        .contains("gpu_capture_levels"));
-    wait(&controller, |update| {
+    assert_eq!(
+        refused.is_error,
+        Some(true),
+        "MCP gpu capture refused on AZAHAR"
+    );
+    assert!(
+        refused.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("gpu_capture_levels"),
+        "MCP refusal names gpu_capture_levels"
+    );
+    wait(&fx.controller, |update| {
         update.debug_result(Panel::Gpu).is_some_and(|request| {
             matches!(
                 &request.status, DebugStatus::Failed { kind: ErrorKind::Unsupported, message }
@@ -1899,9 +1969,21 @@ fn gdb_reports_unsupported_on_azahar() {
             )
         })
     });
-    assert!(target
-        .resolve(&controller.latest.lock().unwrap().sessions)
-        .is_some_and(|summary| summary.telemetry.gpu_capture.is_none()));
+    assert!(
+        fx.target
+            .resolve(&fx.controller.latest.lock().expect("snapshot").sessions)
+            .is_some_and(|summary| summary.telemetry.gpu_capture.is_none()),
+        "no gpu capture active after refusal"
+    );
+    close_azahar_gdb(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_AZAHAR_WORKER and LOTUS_FIXTURE"]
+fn azahar_debug_commands_are_all_unsupported() {
+    let fx = open_azahar_gdb();
+    let runtime = azahar_runtime();
+    let mcp = fx.controller.mcp_server();
     for (panel, command) in [
         (
             Panel::Memory,
@@ -1931,7 +2013,7 @@ fn gdb_reports_unsupported_on_azahar() {
         (Panel::Timeline, D::CitraceStatus),
         (Panel::Threads, D::ThreadRegisters { thread: 1 }),
     ] {
-        let reply = desktop_command(&controller, &target, panel, command.clone());
+        let reply = desktop_command(&fx.controller, &fx.target, panel, command.clone());
         let DebugStatus::Failed {
             kind: ErrorKind::Unsupported,
             message,
@@ -1939,23 +2021,30 @@ fn gdb_reports_unsupported_on_azahar() {
         else {
             panic!("AZAHAR {command:?} should be unsupported: {reply:?}");
         };
-        assert!(message.contains("CITnLO"));
+        assert!(
+            message.contains("CITnLO"),
+            "desktop refusal for {command:?} names CITnLO"
+        );
         let refused = runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
-            session: target.id.clone(),
+            session: fx.target.id.clone(),
             command,
         })));
-        assert_eq!(refused.is_error, Some(true));
-        assert!(refused.content[0]
-            .as_text()
-            .unwrap()
-            .text
-            .contains("CITnLO"));
+        assert_eq!(
+            refused.is_error,
+            Some(true),
+            "MCP refusal for the same command"
+        );
+        assert!(
+            refused.content[0]
+                .as_text()
+                .unwrap()
+                .text
+                .contains("CITnLO"),
+            "MCP refusal names CITnLO"
+        );
     }
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    close_azahar_gdb(fx);
 }
-
 #[test]
 #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE with the adjacent owned ELF"]
 fn cpu_steps_and_symbols_use_the_owned_arm_thumb_fixture() {
