@@ -33,6 +33,10 @@ CMakeFiles/
 *.gba
 *.iso
 
+# Root transcripts and scratch text files; SHA256SUMS.txt is tracked.
+/*.txt
+!/SHA256SUMS.txt
+
 # IDE / OS
 .idea/
 .vscode/

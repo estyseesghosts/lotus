@@ -19,7 +19,7 @@ These rules apply to both chat responses, and to written documentation.
 
 Follow the [Google Rust Style Guide](https://google.github.io/styleguide/rustguide.html)
 for Rust changes. The rules above stay authoritative where they are more
-project-specific.
+project-specific. The offline reference copy is `docs/reference/rust_style_guide.html`.
 
 ## Truth and Citations 
 

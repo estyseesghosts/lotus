@@ -14,9 +14,6 @@
 "D02 crates/trace/Cargo.toml thiserror" = 1
 "D03 crates/desktop/Cargo.toml gpui_platform" = 1
 "D03 crates/desktop/Cargo.toml sha2" = 1
-"H01 2026-12-05-091716-read-docssilvestris-02102-appearance-scalin.txt 2026-12-05-091716-read-docssilvestris-02102-appearance-scalin.txt" = 1
-"H01 rust_style_guide.html rust_style_guide.html" = 1
-"H02 2026-12-05-091716-read-docssilvestris-02102-appearance-scalin.txt 2026-12-05-091716-read-docssilvestris-02102-appearance-scalin.txt" = 1
 "H03 docs/41-silvestris-migration-record.md 7085bc9a" = 1
 "H03 docs/silvestris-0.2.1/evidence/decomposition.md 7085bc9a" = 1
 "H04 crates/session/src/supervisor.rs mojibake" = 1
