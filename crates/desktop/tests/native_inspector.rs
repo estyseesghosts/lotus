@@ -3422,23 +3422,69 @@ fn sha256_file(path: &std::path::Path) -> String {
     format!("{:x}", Sha256::digest(std::fs::read(path).unwrap()))
 }
 
-#[test]
-#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs"]
-fn source_identity_binds_only_the_loaded_build() {
-    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").unwrap());
-    let clang = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").unwrap());
-    let gcc = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE_GCC").unwrap());
-    let shifted = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE_SHIFTED").unwrap());
+/// Source-identity fixture (G3): sessions A (rebuild/clang content) and
+/// B (gcc content), both paused, on one controller with an MCP server.
+struct SourceIdFixture {
+    root: PathBuf,
+    rebuild: PathBuf,
+    clang: PathBuf,
+    gcc: PathBuf,
+    shifted: PathBuf,
+    clang_elf: PathBuf,
+    gcc_elf: PathBuf,
+    shifted_elf: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    a: SessionTarget,
+    b: SessionTarget,
+}
+
+fn create_paused(controller: &DesktopController, asset: &str, known: &[String]) -> SessionTarget {
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some(asset.into()),
+        })
+        .expect("create session");
+    wait(controller, |update| {
+        !known.contains(&update.selected)
+            && update
+                .sessions
+                .iter()
+                .any(|summary| summary.info.id == update.selected)
+    });
+    let target = selected_target(controller);
+    controller
+        .commands
+        .send(Command::Pause(target.id.clone()))
+        .expect("pause session");
+    wait(controller, |update| {
+        target.resolve(&update.sessions).is_some_and(|summary| {
+            !summary.telemetry.playing
+                && summary.telemetry.state == lotus_session::SessionState::Paused
+        })
+    });
+    target
+}
+
+fn open_source_identity() -> SourceIdFixture {
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let clang = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("clang fixture"));
+    let gcc = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE_GCC").expect("gcc fixture"));
+    let shifted =
+        PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE_SHIFTED").expect("shifted fixture"));
     let (clang_elf, gcc_elf, shifted_elf) = (
         clang.with_extension("elf"),
         gcc.with_extension("elf"),
         shifted.with_extension("elf"),
     );
     let root = std::env::temp_dir().join(format!("lotus-source-id-{}", SessionUuid::generate()));
-    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&root).expect("root dir");
     // The worker re-reads this file on reset, so overwriting it is a rebuild.
     let rebuild = root.join("rebuild.3dsx");
-    std::fs::copy(&clang, &rebuild).unwrap();
+    std::fs::copy(&clang, &rebuild).expect("copy clang fixture");
     let mut config = HostConfig::new(worker, root.join("host"));
     config.allow_control = true;
     config.assets = BTreeMap::from([
@@ -3448,114 +3494,224 @@ fn source_identity_binds_only_the_loaded_build() {
         ("gcc_elf".into(), gcc_elf.clone()),
         ("shifted_elf".into(), shifted_elf.clone()),
     ]);
-    let controller = DesktopController::start(config, McpMode::Off).unwrap();
-    let send = |command| controller.commands.send(command).unwrap();
-    let create = |asset: &str, known: &[String]| {
-        send(Command::Create {
-            kind: SessionKind::Secondary { parent: None },
-            asset: Some(asset.into()),
-        });
-        wait(&controller, |update| {
-            !known.contains(&update.selected)
-                && update
-                    .sessions
-                    .iter()
-                    .any(|summary| summary.info.id == update.selected)
-        });
-        let target = selected_target(&controller);
-        send(Command::Pause(target.id.clone()));
-        wait(&controller, |update| {
-            target.resolve(&update.sessions).is_some_and(|summary| {
-                !summary.telemetry.playing
-                    && summary.telemetry.state == lotus_session::SessionState::Paused
-            })
-        });
-        target
-    };
-    let a = create("rebuild", &[]);
-    let b = create("gcc", std::slice::from_ref(&a.id));
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    let a = create_paused(&controller, "rebuild", &[]);
+    let known = vec![a.id.clone()];
+    let b = create_paused(&controller, "gcc", &known);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .unwrap();
+        .expect("runtime");
     let mcp = controller.mcp_server();
-    let call = |target: &SessionTarget, command| {
-        runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
+    SourceIdFixture {
+        root,
+        rebuild,
+        clang,
+        gcc,
+        shifted,
+        clang_elf,
+        gcc_elf,
+        shifted_elf,
+        controller,
+        runtime,
+        mcp,
+        a,
+        b,
+    }
+}
+
+fn close_source_identity(fx: SourceIdFixture) {
+    drop(fx.controller);
+    assert!(
+        fx.root.is_absolute() && fx.root.starts_with(std::env::temp_dir()),
+        "root is a temp dir"
+    );
+    std::fs::remove_dir_all(&fx.root).expect("remove source-id root");
+}
+
+fn source_call(fx: &SourceIdFixture, target: &SessionTarget, command: D) -> CallToolResult {
+    fx.runtime
+        .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
             command,
         })))
-    };
-    let load = |asset: &str| D::LoadSymbols {
+}
+
+fn load_symbols(asset: &str) -> D {
+    D::LoadSymbols {
         asset: asset.into(),
-    };
-    let refused = |target: &SessionTarget, asset: &str| {
-        let message = tool_error(call(target, load(asset)));
-        match desktop_command(&controller, target, Panel::Result, load(asset)) {
-            DebugStatus::Failed {
+    }
+}
+
+/// MCP load must fail with `message`, and the desktop load must fail
+/// identically (InvalidData, same message). Returns the MCP message.
+fn refused_binding(fx: &SourceIdFixture, target: &SessionTarget, asset: &str) -> String {
+    let message = tool_error(source_call(fx, target, load_symbols(asset)));
+    match desktop_command(&fx.controller, target, Panel::Result, load_symbols(asset)) {
+        DebugStatus::Failed {
+            kind,
+            message: desktop,
+        } => {
+            assert_eq!(
                 kind,
-                message: desktop,
-            } => {
-                assert_eq!(kind, ErrorKind::InvalidData);
-                assert_eq!(desktop, message);
-            }
-            status => panic!("{asset} bound to the wrong build: {status:?}"),
+                ErrorKind::InvalidData,
+                "desktop refusal kind for {asset}"
+            );
+            assert_eq!(desktop, message, "desktop and MCP refusal messages agree");
         }
-        message
-    };
+        status => panic!("{asset} bound to the wrong build: {status:?}"),
+    }
+    message
+}
 
-    // A different compiler and a changed layout both fail the byte comparison.
-    assert!(refused(&a, "gcc_elf").contains("differs from guest memory"));
-    assert!(refused(&a, "shifted_elf").contains("differs from guest memory"));
-    assert!(refused(&b, "clang_elf").contains("differs from guest memory"));
-    let probe = D::Symbolize {
-        addresses: vec![0x0010_0000],
+/// Flatten a successful desktop load reply into the bound summary shape.
+fn bound_summary(bound: &Inspection) -> Value {
+    let row = |key: &str| {
+        result_rows(bound, key)
+            .remove(key)
+            .expect("bound summary row")
     };
-    assert!(tool_error(call(&a, probe.clone())).contains("load an approved ELF"));
-
-    let bound = completed(desktop_command(
-        &controller,
-        &a,
-        Panel::Result,
-        load("clang_elf"),
-    ));
-    let row = |key: &str| result_rows(&bound, key).remove(key).unwrap();
-    let bound = serde_json::json!({
+    serde_json::json!({
         "mapping": row(".mapping"), "elf_sha256": row(".elf_sha256"),
         "content": {"sha256": row(".content.sha256")}, "process": row(".process"),
         "generation": row(".generation"),
         "sections": (0..)
-            .map(|i| result_rows(&bound, &format!(".sections[{i}].")))
+            .map(|i| result_rows(bound, &format!(".sections[{i}].")))
             .take_while(|fields| !fields.is_empty())
             .map(|fields| fields
                 .into_iter()
-                .map(|(key, value)| (key.rsplit('.').next().unwrap().to_string(), value))
+                .map(|(key, value)| (key.rsplit('.').next().expect("section field").to_string(), value))
                 .collect::<serde_json::Map<_, _>>())
             .collect::<Vec<_>>(),
-    });
-    assert_eq!(bound["mapping"], "verified_bytes");
-    assert_eq!(bound["elf_sha256"], sha256_file(&clang_elf));
-    assert_eq!(bound["content"]["sha256"], sha256_file(&clang));
-    assert!(bound["process"].as_u64().unwrap() > 0);
-    let sections = bound["sections"].as_array().unwrap();
-    let section = |name: &str| sections.iter().find(|s| s["name"] == name).unwrap();
-    assert_eq!(section(".text")["verified"], true);
-    assert_eq!(section(".rodata")["verified"], true);
-    assert_eq!(section(".data")["verified"], false);
-    let bound_b = tool_json(call(&b, load("gcc_elf")));
-    assert_eq!(bound_b["elf_sha256"], sha256_file(&gcc_elf));
-    assert_eq!(bound_b["content"]["sha256"], sha256_file(&gcc));
+    })
+}
 
+fn resolve_thumb_tick(fx: &SourceIdFixture, target: &SessionTarget) -> Value {
+    tool_json(source_call(
+        fx,
+        target,
+        D::ResolveSymbol {
+            query: "thumb_tick".into(),
+        },
+    ))["addresses"][0]
+        .clone()
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs"]
+fn wrong_build_load_is_refused_on_both_clients() {
+    let fx = open_source_identity();
+    // A different compiler and a changed layout both fail the byte comparison.
+    assert!(
+        refused_binding(&fx, &fx.a, "gcc_elf").contains("differs from guest memory"),
+        "gcc ELF refused for the clang session"
+    );
+    assert!(
+        refused_binding(&fx, &fx.a, "shifted_elf").contains("differs from guest memory"),
+        "shifted ELF refused for the clang session"
+    );
+    assert!(
+        refused_binding(&fx, &fx.b, "clang_elf").contains("differs from guest memory"),
+        "clang ELF refused for the gcc session"
+    );
+    let probe = D::Symbolize {
+        addresses: vec![0x0010_0000],
+    };
+    assert!(
+        tool_error(source_call(&fx, &fx.a, probe)).contains("load an approved ELF"),
+        "symbolize before binding is refused"
+    );
+    close_source_identity(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs"]
+fn correct_build_binds_with_verified_sections() {
+    let fx = open_source_identity();
+    let bound_reply = completed(desktop_command(
+        &fx.controller,
+        &fx.a,
+        Panel::Result,
+        load_symbols("clang_elf"),
+    ));
+    let bound = bound_summary(&bound_reply);
+    assert_eq!(
+        bound["mapping"], "verified_bytes",
+        "binding verified by bytes"
+    );
+    assert_eq!(
+        bound["elf_sha256"],
+        sha256_file(&fx.clang_elf),
+        "elf sha256 matches the clang ELF file"
+    );
+    assert_eq!(
+        bound["content"]["sha256"],
+        sha256_file(&fx.clang),
+        "content sha256 matches the clang fixture"
+    );
+    assert!(
+        bound["process"].as_u64().expect("process id") > 0,
+        "bound process id is positive"
+    );
+    let sections = bound["sections"].as_array().expect("sections array");
+    let section = |name: &str| {
+        sections
+            .iter()
+            .find(|s| s["name"] == name)
+            .expect("named section")
+    };
+    assert_eq!(section(".text")["verified"], true, ".text verified");
+    assert_eq!(section(".rodata")["verified"], true, ".rodata verified");
+    assert_eq!(section(".data")["verified"], false, ".data not verified");
+    let bound_b = tool_json(source_call(&fx, &fx.b, load_symbols("gcc_elf")));
+    assert_eq!(
+        bound_b["elf_sha256"],
+        sha256_file(&fx.gcc_elf),
+        "gcc elf sha256 matches"
+    );
+    assert_eq!(
+        bound_b["content"]["sha256"],
+        sha256_file(&fx.gcc),
+        "gcc content sha256 matches"
+    );
+    close_source_identity(fx);
+}
+
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs"]
+fn each_session_resolves_symbols_against_its_own_build() {
+    let fx = open_source_identity();
+    let bound = bound_summary(&completed(desktop_command(
+        &fx.controller,
+        &fx.a,
+        Panel::Result,
+        load_symbols("clang_elf"),
+    )));
+    let bound_b = tool_json(source_call(&fx, &fx.b, load_symbols("gcc_elf")));
     // A/B builds share symbol names; each session resolves against its own build.
-    for (target, elf, image) in [(&a, &clang_elf, &bound), (&b, &gcc_elf, &bound_b)] {
+    for (target, elf, image) in [
+        (&fx.a, &fx.clang_elf, &bound),
+        (&fx.b, &fx.gcc_elf, &bound_b),
+    ] {
         let resolve = D::ResolveSymbol {
             query: "thumb_tick".into(),
         };
-        let via_mcp = tool_json(call(target, resolve.clone()));
-        assert_eq!(via_mcp["addresses"][0], nm_address(elf, "thumb_tick"));
-        let via_desktop = completed(desktop_command(&controller, target, Panel::Result, resolve));
+        let via_mcp = tool_json(source_call(&fx, target, resolve.clone()));
+        assert_eq!(
+            via_mcp["addresses"][0],
+            nm_address(elf, "thumb_tick"),
+            "thumb_tick resolves in the bound build"
+        );
+        let via_desktop = completed(desktop_command(
+            &fx.controller,
+            target,
+            Panel::Result,
+            resolve,
+        ));
         assert_eq!(
             result_rows(&via_desktop, ".addresses"),
-            flattened(&via_mcp["addresses"], ".addresses")
+            flattened(&via_mcp["addresses"], ".addresses"),
+            "desktop and MCP resolve identically"
         );
 
         let functions = ["tick", "thumb_tick", "main", "lotus_tick_body"];
@@ -3564,90 +3720,150 @@ fn source_identity_binds_only_the_loaded_build() {
         let command = D::Symbolize {
             addresses: addresses.clone(),
         };
-        let via_mcp = tool_json(call(target, command.clone()));
-        let via_desktop = completed(desktop_command(&controller, target, Panel::Result, command));
+        let via_mcp = tool_json(source_call(&fx, target, command.clone()));
+        let via_desktop = completed(desktop_command(
+            &fx.controller,
+            target,
+            Panel::Result,
+            command,
+        ));
         assert_eq!(
             result_rows(&via_desktop, ".locations"),
-            flattened(&via_mcp["locations"], ".locations")
+            flattened(&via_mcp["locations"], ".locations"),
+            "desktop and MCP symbolize identically"
         );
-        assert_eq!(via_mcp["image"]["process"], image["process"]);
-        let locations = via_mcp["locations"].as_array().unwrap();
+        assert_eq!(
+            via_mcp["image"]["process"], image["process"],
+            "symbolize image is the bound process"
+        );
+        let locations = via_mcp["locations"].as_array().expect("locations array");
         for (index, function) in functions.iter().enumerate() {
             let (file, line) = addr2line(elf, addresses[index]);
             let location = &locations[index];
             assert_eq!(location["section"], ".text", "{function}");
             assert_eq!(location["line"], line, "{function} in {}", elf.display());
-            let reported = location["file"].as_str().unwrap().replace('\\', "/");
-            assert!(file.ends_with("fixture.c") && reported.ends_with("fixture.c"));
+            let reported = location["file"]
+                .as_str()
+                .expect("location file")
+                .replace('\\', "/");
+            assert!(
+                file.ends_with("fixture.c") && reported.ends_with("fixture.c"),
+                "{function} resolves to fixture.c"
+            );
         }
         let data = &locations[functions.len()];
-        assert_eq!(data["section"], ".data");
-        assert_eq!(data["symbol"], "watched");
-        assert_eq!(data["line"], Value::Null);
+        assert_eq!(data["section"], ".data", "watched is in .data");
+        assert_eq!(data["symbol"], "watched", "data symbol name");
+        assert_eq!(data["line"], Value::Null, "data symbol has no line");
         let outside = &locations[functions.len() + 1];
-        assert_eq!(outside["section"], Value::Null);
-        assert_eq!(outside["symbol"], Value::Null);
+        assert_eq!(
+            outside["section"],
+            Value::Null,
+            "outside address has no section"
+        );
+        assert_eq!(
+            outside["symbol"],
+            Value::Null,
+            "outside address has no symbol"
+        );
     }
+    close_source_identity(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs"]
+fn rebuild_reset_drops_binding_and_rebinds_shifted() {
+    let fx = open_source_identity();
+    let bound = bound_summary(&completed(desktop_command(
+        &fx.controller,
+        &fx.a,
+        Panel::Result,
+        load_symbols("clang_elf"),
+    )));
+    tool_json(source_call(&fx, &fx.b, load_symbols("gcc_elf")));
     // A rebuild with a changed layout: reset re-reads the file and drops the binding.
-    std::fs::copy(&shifted, &rebuild).unwrap();
-    tool_json(call(&a, D::Reset));
-    let stale = tool_error(call(&a, probe.clone()));
+    std::fs::copy(&fx.shifted, &fx.rebuild).expect("copy shifted fixture");
+    tool_json(source_call(&fx, &fx.a, D::Reset));
+    let probe = D::Symbolize {
+        addresses: vec![0x0010_0000],
+    };
+    let stale = tool_error(source_call(&fx, &fx.a, probe.clone()));
     assert!(
         stale.contains("ELF binding dropped: guest epoch"),
-        "{stale}"
+        "binding dropped on reset: {stale}"
     );
-    let old = tool_error(call(&a, load("clang_elf")));
-    assert!(old.contains("differs from guest memory"), "{old}");
-    let rebound = tool_json(call(&a, load("shifted_elf")));
-    assert_eq!(rebound["content"]["sha256"], sha256_file(&shifted));
-    assert!(rebound["generation"].as_u64() > bound["generation"].as_u64());
-    let thumb_tick = |target| {
-        tool_json(call(
-            target,
-            D::ResolveSymbol {
-                query: "thumb_tick".into(),
-            },
-        ))["addresses"][0]
-            .clone()
-    };
-    assert_eq!(thumb_tick(&a), nm_address(&shifted_elf, "thumb_tick"));
+    let old = tool_error(source_call(&fx, &fx.a, load_symbols("clang_elf")));
+    assert!(
+        old.contains("differs from guest memory"),
+        "old ELF refused after rebuild: {old}"
+    );
+    let rebound = tool_json(source_call(&fx, &fx.a, load_symbols("shifted_elf")));
+    assert_eq!(
+        rebound["content"]["sha256"],
+        sha256_file(&fx.shifted),
+        "rebound content is the shifted fixture"
+    );
+    assert!(
+        rebound["generation"].as_u64().expect("generation")
+            > bound["generation"].as_u64().expect("bound generation"),
+        "rebound generation advanced"
+    );
+    assert_eq!(
+        resolve_thumb_tick(&fx, &fx.a),
+        nm_address(&fx.shifted_elf, "thumb_tick"),
+        "A resolves against the shifted build"
+    );
     // The sibling's binding is unaffected by A's reset.
-    assert_eq!(thumb_tick(&b), nm_address(&gcc_elf, "thumb_tick"));
+    assert_eq!(
+        resolve_thumb_tick(&fx, &fx.b),
+        nm_address(&fx.gcc_elf, "thumb_tick"),
+        "B still resolves against the gcc build"
+    );
+    close_source_identity(fx);
+}
 
+#[test]
+#[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE(_GCC, _SHIFTED) builds with adjacent ELFs"]
+fn svc_exit_removes_process_and_unmaps_bound_sections() {
+    let fx = open_source_identity();
+    let bound_b = tool_json(source_call(&fx, &fx.b, load_symbols("gcc_elf")));
     // svcExitProcess removes B's process and its mappings within the same epoch.
-    let mode = nm_address(&gcc_elf, "mode");
-    tool_json(call(
-        &b,
+    let mode = nm_address(&fx.gcc_elf, "mode");
+    tool_json(source_call(
+        &fx,
+        &fx.b,
         D::WriteMemory {
             address: mode,
             bytes: vec![9, 0, 0, 0],
         },
     ));
-    tool_json(call(&b, D::Advance { frames: 2 }));
-    let processes = tool_json(call(&b, D::Processes));
+    tool_json(source_call(&fx, &fx.b, D::Advance { frames: 2 }));
+    let processes = tool_json(source_call(&fx, &fx.b, D::Processes));
     assert!(
         processes["processes"]
             .as_array()
-            .unwrap()
+            .expect("processes array")
             .iter()
             .all(|p| p["id"] != bound_b["process"]),
-        "{processes}"
+        "bound process gone after exit: {processes}"
     );
-    let exited = tool_error(call(&b, probe));
+    let probe = D::Symbolize {
+        addresses: vec![0x0010_0000],
+    };
+    let exited = tool_error(source_call(&fx, &fx.b, probe));
     assert!(
         exited.contains("no longer maps the bound ELF sections"),
-        "{exited}"
+        "symbolize after exit refused: {exited}"
     );
-    for target in [&a, &b] {
-        send(Command::Stop(target.id.clone()));
+    for target in [&fx.a, &fx.b] {
+        fx.controller
+            .commands
+            .send(Command::Stop(target.id.clone()))
+            .expect("stop session");
     }
-    wait(&controller, |update| update.sessions.is_empty());
-    drop(controller);
-    assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
-    std::fs::remove_dir_all(root).unwrap();
+    wait(&fx.controller, |update| update.sessions.is_empty());
+    close_source_identity(fx);
 }
-
 /// Line of the `// @name` marker in the owned C++ source fixture.
 fn marker(name: &str) -> u32 {
     let source =
