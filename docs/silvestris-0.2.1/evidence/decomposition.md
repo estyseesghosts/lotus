@@ -1,3 +1,5 @@
+Corrections: see `errata.md`. This record is preserved as written at `5ce3821`.
+
 # Decomposition and ownership record (phase 5)
 
 Source baseline: Lotus `7085bc9a` (branch `migration/silvestris-7085bc9a`),

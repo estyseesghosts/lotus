@@ -1,3 +1,5 @@
+Corrections: see `errata.md`. This record is preserved as written at `5ce3821`.
+
 # Phase 5 release acceptance
 
 Code under test: `2dabbc3` (`migration/silvestris-7085bc9a`). This record's
