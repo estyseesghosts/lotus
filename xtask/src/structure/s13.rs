@@ -19,7 +19,7 @@ const METHODS: &[&str] = &[
 ];
 
 /// Check S13.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for file in context.files {
         if context

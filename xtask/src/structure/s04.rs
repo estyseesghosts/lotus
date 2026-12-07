@@ -20,7 +20,7 @@ struct TypeInfo {
 }
 
 /// Check S04.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut types: BTreeMap<(String, String), TypeInfo> = BTreeMap::new();
     for file in context.files {
         if context.is_test_file(&file.path) {

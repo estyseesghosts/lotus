@@ -14,35 +14,35 @@ use crate::report::Finding;
 /// `xtask/structure.toml`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct Config {
-    pub keyboard_allowlist: FileList,
-    pub composition_roots: TypeList,
-    pub root_allowlist: EntryList,
-    pub foreign_shas: std::collections::BTreeMap<String, String>,
-    pub mutation_targets: FileList,
+pub(crate) struct Config {
+    pub(crate) keyboard_allowlist: FileList,
+    pub(crate) composition_roots: TypeList,
+    pub(crate) root_allowlist: EntryList,
+    pub(crate) foreign_shas: std::collections::BTreeMap<String, String>,
+    pub(crate) mutation_targets: FileList,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct FileList {
-    pub files: Vec<String>,
+pub(crate) struct FileList {
+    pub(crate) files: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct TypeList {
-    pub types: Vec<String>,
+pub(crate) struct TypeList {
+    pub(crate) types: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct EntryList {
-    pub entries: Vec<String>,
+pub(crate) struct EntryList {
+    pub(crate) entries: Vec<String>,
 }
 
 impl Config {
     /// Load `xtask/structure.toml`, or the defaults when it is absent.
-    pub fn load(root: &Path) -> Result<Self> {
+    pub(crate) fn load(root: &Path) -> Result<Self> {
         let path = root.join("xtask/structure.toml");
         if !path.is_file() {
             return Ok(Self::default());
@@ -54,23 +54,23 @@ impl Config {
 }
 
 /// Everything a rule may read.
-pub struct Context<'a> {
-    pub root: &'a Path,
-    pub files: &'a [RustFile],
-    pub test_files: &'a BTreeSet<PathBuf>,
-    pub modules: &'a [CrateModules],
-    pub config: &'a Config,
+pub(crate) struct Context<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) files: &'a [RustFile],
+    pub(crate) test_files: &'a BTreeSet<PathBuf>,
+    pub(crate) modules: &'a [CrateModules],
+    pub(crate) config: &'a Config,
 }
 
 impl Context<'_> {
     /// Whether a file is test code.
-    pub fn is_test_file(&self, path: &Path) -> bool {
+    pub(crate) fn is_test_file(&self, path: &Path) -> bool {
         self.test_files.contains(path)
     }
 }
 
 /// Run every structural rule against `root`.
-pub fn findings(root: &Path) -> Result<Vec<Finding>> {
+pub(crate) fn findings(root: &Path) -> Result<Vec<Finding>> {
     let files = source::discover(root)?;
     let test_files = source::test_files(&files);
     let modules = module_map::build(root, &files)?;
@@ -106,8 +106,16 @@ pub fn findings(root: &Path) -> Result<Vec<Finding>> {
     Ok(out)
 }
 
+/// Options for `cargo xtask structure`.
+pub(crate) struct RunOptions<'a> {
+    pub(crate) report: bool,
+    pub(crate) rule: Option<&'a str>,
+    pub(crate) json: bool,
+}
+
 /// `cargo xtask structure`: measurements with `--report`, rules otherwise.
-pub fn run(root: &Path, report: bool, rule: Option<&str>, json: bool) -> Result<bool> {
+pub(crate) fn run(root: &Path, options: &RunOptions<'_>) -> Result<bool> {
+    let RunOptions { report, rule, json } = *options;
     if report {
         super::measure::print(root, rule, json)?;
         return Ok(true);
@@ -121,7 +129,7 @@ pub fn run(root: &Path, report: bool, rule: Option<&str>, json: bool) -> Result<
 }
 
 /// Make a ratchet item unique within its file by appending an occurrence count.
-pub fn unique(counts: &mut std::collections::BTreeMap<String, usize>, name: &str) -> String {
+pub(crate) fn unique(counts: &mut std::collections::BTreeMap<String, usize>, name: &str) -> String {
     let count = counts.entry(name.to_string()).or_insert(0);
     *count += 1;
     if *count == 1 {
@@ -132,7 +140,7 @@ pub fn unique(counts: &mut std::collections::BTreeMap<String, usize>, name: &str
 }
 
 #[cfg(test)]
-pub use tests::TestContext;
+pub(crate) use tests::TestContext;
 
 #[cfg(test)]
 mod tests {
@@ -143,23 +151,23 @@ mod tests {
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     /// A temporary checkout written from in-memory sources, deleted on drop.
-    pub struct TestContext {
-        pub files: Vec<RustFile>,
-        pub test_files: BTreeSet<PathBuf>,
-        pub modules: Vec<CrateModules>,
-        pub config: Config,
-        pub root: PathBuf,
+    pub(crate) struct TestContext {
+        pub(crate) files: Vec<RustFile>,
+        pub(crate) test_files: BTreeSet<PathBuf>,
+        pub(crate) modules: Vec<CrateModules>,
+        pub(crate) config: Config,
+        pub(crate) root: PathBuf,
     }
 
     impl TestContext {
         /// Write `sources` as `(relative path, contents)` into a fresh directory.
-        pub fn new(sources: &[(&str, &str)]) -> Self {
+        pub(crate) fn new(sources: &[(&str, &str)]) -> Self {
             let root = std::env::temp_dir().join(format!(
                 "xtask-rule-test-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
-            let _ = std::fs::remove_dir_all(&root);
+            let _removed = std::fs::remove_dir_all(&root);
             for (rel, text) in sources {
                 let path = root.join(rel);
                 std::fs::create_dir_all(path.parent().expect("a source has a parent"))
@@ -179,7 +187,7 @@ mod tests {
         }
 
         /// Borrow the fields as a rule context.
-        pub fn context(&self) -> Context<'_> {
+        pub(crate) fn context(&self) -> Context<'_> {
             Context {
                 root: &self.root,
                 files: &self.files,
@@ -192,7 +200,7 @@ mod tests {
 
     impl Drop for TestContext {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
+            let _removed = std::fs::remove_dir_all(&self.root);
         }
     }
 }

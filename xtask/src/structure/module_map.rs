@@ -12,40 +12,40 @@ use super::source::{self, RustFile};
 
 /// One `use` item, kept with its module so S08 can resolve `super::`.
 #[derive(Clone)]
-pub struct UseRecord {
-    pub tree: UseTree,
-    pub line: usize,
+pub(crate) struct UseRecord {
+    pub(crate) tree: UseTree,
+    pub(crate) line: usize,
 }
 
 /// What one module holds.
-pub struct ModuleInfo {
-    pub path: Vec<String>,
-    pub file: PathBuf,
-    pub defs: BTreeSet<String>,
-    pub public_uses: BTreeSet<String>,
-    pub private_uses: BTreeSet<String>,
-    pub uses: Vec<UseRecord>,
-    pub pub_mods: Vec<(String, usize)>,
+pub(crate) struct ModuleInfo {
+    pub(crate) path: Vec<String>,
+    pub(crate) file: PathBuf,
+    pub(crate) defs: BTreeSet<String>,
+    pub(crate) public_uses: BTreeSet<String>,
+    pub(crate) private_uses: BTreeSet<String>,
+    pub(crate) uses: Vec<UseRecord>,
+    pub(crate) pub_mods: Vec<(String, usize)>,
 }
 
 /// Modules reached from one crate root.
-pub struct ModuleTree {
-    pub modules: BTreeMap<Vec<String>, ModuleInfo>,
-    pub files: BTreeSet<PathBuf>,
+pub(crate) struct ModuleTree {
+    pub(crate) modules: BTreeMap<Vec<String>, ModuleInfo>,
+    pub(crate) files: BTreeSet<PathBuf>,
 }
 
 /// Everything known about one package.
-pub struct CrateModules {
-    pub crate_name: String,
-    pub package_name: String,
-    pub package_dir: PathBuf,
-    pub lib: Option<ModuleTree>,
-    pub bins: Vec<ModuleTree>,
-    pub test_files: BTreeSet<PathBuf>,
+pub(crate) struct CrateModules {
+    pub(crate) crate_name: String,
+    pub(crate) package_name: String,
+    pub(crate) package_dir: PathBuf,
+    pub(crate) lib: Option<ModuleTree>,
+    pub(crate) bins: Vec<ModuleTree>,
+    pub(crate) test_files: BTreeSet<PathBuf>,
 }
 
 /// Build the module map for every workspace package.
-pub fn build(root: &Path, files: &[RustFile]) -> Result<Vec<CrateModules>> {
+pub(crate) fn build(root: &Path, files: &[RustFile]) -> Result<Vec<CrateModules>> {
     let by_path: BTreeMap<PathBuf, &RustFile> =
         files.iter().map(|file| (file.path.clone(), file)).collect();
     let mut crates = Vec::new();

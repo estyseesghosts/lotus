@@ -12,7 +12,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Check S06.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let enums = enums_by_package(context);
     let mut out = Vec::new();
     for file in context.files {
@@ -26,12 +26,13 @@ pub fn check(context: &Context) -> Result<Vec<Finding>> {
             &mut |item, is_test| match item {
                 Item::Use(item) => check_tree(
                     &file.rel,
-                    &mut counts,
+                    &mut Verdict {
+                        counts: &mut counts,
+                        enums: &package_enums,
+                    },
                     &mut out,
                     &item.tree,
-                    is_test,
-                    false,
-                    &package_enums,
+                    Scope::ModuleLevel { test: is_test },
                     item.span().start().line,
                 ),
                 Item::Fn(function) => {
@@ -69,7 +70,7 @@ fn package_key(rel: &str) -> String {
     rel.split('/').take(2).collect::<Vec<_>>().join("/")
 }
 
-fn enums_by_package(context: &Context) -> BTreeMap<String, BTreeSet<String>> {
+fn enums_by_package(context: &Context<'_>) -> BTreeMap<String, BTreeSet<String>> {
     let mut enums: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for file in context.files {
         let package = package_key(&file.rel);
@@ -85,17 +86,33 @@ fn enums_by_package(context: &Context) -> BTreeMap<String, BTreeSet<String>> {
     enums
 }
 
-#[expect(clippy::too_many_arguments, reason = "the rule needs the file, counters, verdict and scope in one call")]
+/// Where a use tree was found: module level or inside a function body.
+#[derive(Clone, Copy)]
+enum Scope {
+    ModuleLevel { test: bool },
+    FnBody { test: bool },
+}
+
+/// Counters and scope for one glob-import verdict.
+struct Verdict<'a> {
+    counts: &'a mut BTreeMap<String, usize>,
+    enums: &'a BTreeSet<String>,
+}
+
 fn check_tree(
     file: &str,
-    counts: &mut BTreeMap<String, usize>,
+    verdict: &mut Verdict<'_>,
     out: &mut Vec<Finding>,
     tree: &UseTree,
-    is_test: bool,
-    in_fn_body: bool,
-    enums: &BTreeSet<String>,
+    scope: Scope,
     line: usize,
 ) {
+    let (is_test, in_fn_body) = match scope {
+        Scope::ModuleLevel { test } => (test, false),
+        Scope::FnBody { test } => (test, true),
+    };
+    let unique_counts = &mut *verdict.counts;
+    let enums = verdict.enums;
     if !source::has_glob(tree) {
         return;
     }
@@ -118,7 +135,7 @@ fn check_tree(
     if allowed {
         return;
     }
-    let item = unique(counts, &rendered);
+    let item = unique(unique_counts, &rendered);
     out.push(Finding::new(
         "S06",
         file,
@@ -142,12 +159,17 @@ impl<'ast> Visit<'ast> for GlobUses<'_> {
     fn visit_item_use(&mut self, item: &syn::ItemUse) {
         check_tree(
             self.file,
-            self.counts,
+            &mut Verdict {
+                counts: self.counts,
+                enums: self.enums,
+            },
             self.out,
             &item.tree,
-            self.is_test,
-            self.in_fn_body,
-            self.enums,
+            if self.in_fn_body {
+                Scope::FnBody { test: self.is_test }
+            } else {
+                Scope::ModuleLevel { test: self.is_test }
+            },
             item.span().start().line,
         );
         syn::visit::visit_item_use(self, item);

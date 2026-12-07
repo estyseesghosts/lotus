@@ -11,7 +11,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Check S12.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for file in context.files {
         let file_test = context.is_test_file(&file.path);
@@ -86,16 +86,14 @@ impl<'ast> Visit<'ast> for PoisonRecovery {
                     self.hits.push(expr.span().start().line);
                 }
             }
-            Expr::MethodCall(call) => {
+            Expr::MethodCall(call)
                 if matches!(
                     call.method.to_string().as_str(),
                     "unwrap_or_else" | "unwrap_or" | "unwrap_or_default"
                 ) && contains_lock(&call.receiver)
-                {
-                    if call.args.iter().any(closure_recovers) {
-                        self.hits.push(call.method.span().start().line);
-                    }
-                }
+                    && call.args.iter().any(closure_recovers) =>
+            {
+                self.hits.push(call.method.span().start().line);
             }
             _ => {}
         }

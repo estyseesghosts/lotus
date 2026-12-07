@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 use crate::report::Finding;
 
 /// Run D01-D04.
-pub fn findings(root: &Path) -> Result<Vec<Finding>> {
+pub(crate) fn findings(root: &Path) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     out.extend(single_git_source(root)?);
     for package in packages(root)? {
@@ -154,7 +154,7 @@ fn dependencies(manifest: &toml::Value) -> Vec<Dependency> {
                 ("build-dependencies", false),
             ] {
                 if let Some(deps) = table.get(kind).and_then(toml::Value::as_table) {
-                    push_dependencies(&mut out, deps, dev, Some(target.clone()));
+                    push_dependencies(&mut out, deps, dev, Some(target.as_str()));
                 }
             }
         }
@@ -166,7 +166,7 @@ fn push_dependencies(
     out: &mut Vec<Dependency>,
     table: &toml::map::Map<String, toml::Value>,
     dev: bool,
-    target: Option<String>,
+    target: Option<&str>,
 ) {
     for (key, value) in table {
         let package = value
@@ -178,7 +178,7 @@ fn push_dependencies(
             key: key.clone(),
             package,
             dev,
-            target: target.clone(),
+            target: target.map(str::to_string),
         });
     }
 }

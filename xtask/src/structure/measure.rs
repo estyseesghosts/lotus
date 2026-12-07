@@ -14,7 +14,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Print the measurements, optionally filtered to one rule id.
-pub fn print(root: &Path, rule: Option<&str>, json: bool) -> Result<()> {
+pub(crate) fn print(root: &Path, rule: Option<&str>, json: bool) -> Result<()> {
     let files = source::discover(root)?;
     let test_files = source::test_files(&files);
     let modules = module_map::build(root, &files)?;
@@ -36,7 +36,7 @@ pub fn print(root: &Path, rule: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn function_rows(context: &Context) -> Result<Vec<Finding>> {
+fn function_rows(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut rows = Vec::new();
     for file in context.files {
         let file_test = context.is_test_file(&file.path);
@@ -96,7 +96,7 @@ struct TypeMeasurement {
     impl_files: BTreeSet<String>,
 }
 
-fn type_rows(context: &Context) -> Result<Vec<Finding>> {
+fn type_rows(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut types: BTreeMap<(String, String), TypeMeasurement> = BTreeMap::new();
     for file in context.files {
         let package = package_key(&file.rel);
@@ -168,7 +168,7 @@ fn type_rows(context: &Context) -> Result<Vec<Finding>> {
     Ok(rows)
 }
 
-fn file_rows(context: &Context) -> Result<Vec<Finding>> {
+fn file_rows(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut rows = Vec::new();
     for file in context.files {
         if context.is_test_file(&file.path) {

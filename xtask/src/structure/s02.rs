@@ -8,7 +8,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Check S02.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for file in context.files {
         if context.is_test_file(&file.path) {
@@ -33,9 +33,9 @@ pub fn check(context: &Context) -> Result<Vec<Finding>> {
                     if free_functions > 2 || lines > 20 {
                         out.push(Finding::new(
                             "S02",
-                            &file.rel,
+                            file.rel.as_str(),
                             line,
-                            &function.sig.ident.to_string(),
+                            function.sig.ident.to_string(),
                             lines as u64,
                             format!("non-leaf module holds a {lines}-line free function"),
                         ));

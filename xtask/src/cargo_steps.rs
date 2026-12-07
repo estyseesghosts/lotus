@@ -8,8 +8,8 @@ use anyhow::{bail, Context, Result};
 use crate::report::Finding;
 
 /// Run a program in `root`, inheriting stdout and stderr. Returns success.
-pub fn run(root: &Path, program: &str, args: &[&str]) -> Result<bool> {
-    println!("$ {program} {}", args.join(" "));
+pub(crate) fn run(root: &Path, program: &str, args: &[&str]) -> Result<bool> {
+    crate::report::say(&format!("$ {program} {}", args.join(" ")));
     let status = Command::new(program)
         .args(args)
         .current_dir(root)
@@ -19,7 +19,7 @@ pub fn run(root: &Path, program: &str, args: &[&str]) -> Result<bool> {
 }
 
 /// Run a program and capture its output.
-pub fn capture(root: &Path, program: &str, args: &[&str]) -> Result<Output> {
+pub(crate) fn capture(root: &Path, program: &str, args: &[&str]) -> Result<Output> {
     Command::new(program)
         .args(args)
         .current_dir(root)
@@ -29,7 +29,7 @@ pub fn capture(root: &Path, program: &str, args: &[&str]) -> Result<Output> {
 }
 
 /// Run git and return its standard output as text.
-pub fn git(root: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = capture(root, "git", args)?;
     if !output.status.success() {
         bail!(
@@ -42,13 +42,13 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String> {
 }
 
 /// Run git and return the raw output, including a failure status.
-pub fn git_output(root: &Path, args: &[&str]) -> Result<Output> {
+pub(crate) fn git_output(root: &Path, args: &[&str]) -> Result<Output> {
     capture(root, "git", args)
 }
 
 /// X-FMT.
-pub fn fmt_check(root: &Path) -> Result<Vec<Finding>> {
-    println!("$ cargo fmt --all -- --check");
+pub(crate) fn fmt_check(root: &Path) -> Result<Vec<Finding>> {
+    crate::report::say("$ cargo fmt --all -- --check");
     let status = Command::new("cargo")
         .args(["fmt", "--all", "--", "--check"])
         .current_dir(root)
@@ -68,14 +68,23 @@ pub fn fmt_check(root: &Path) -> Result<Vec<Finding>> {
     }
 }
 
+/// Options for `cargo xtask check`.
+pub(crate) struct CheckOptions {
+    pub(crate) remote: bool,
+    pub(crate) json: bool,
+}
+
 /// `cargo xtask check`: every rule, the clippy ratchet and workspace unit tests.
-pub fn check(root: &Path, remote: bool, json: bool) -> Result<bool> {
+pub(crate) fn check(root: &Path, options: &CheckOptions) -> Result<bool> {
+    let remote = options.remote;
+    let json = options.json;
     let mut findings = crate::toolchain::check(root)?;
     findings.extend(fmt_check(root)?);
     let mut raw = crate::structure::findings(root)?;
     raw.extend(crate::hygiene::findings(root, remote)?);
     raw.extend(crate::deps::findings(root)?);
     findings.extend(crate::ratchet::gate(root, &raw)?);
+    findings.extend(crate::ratchet::check_exceptions(root)?);
     findings.extend(crate::ratchet::check_clippy(root)?);
     crate::report::emit(&findings, json);
     if !findings.is_empty() {
@@ -91,7 +100,7 @@ pub fn check(root: &Path, remote: bool, json: bool) -> Result<bool> {
 }
 
 /// `cargo xtask test`: the mock native worker, all targets and doc tests.
-pub fn test(root: &Path) -> Result<bool> {
+pub(crate) fn test(root: &Path) -> Result<bool> {
     let mock = run(
         root,
         "cargo",
@@ -119,7 +128,7 @@ pub fn test(root: &Path) -> Result<bool> {
 }
 
 /// X-WIN-CHECK: compile the Windows target for both input backends.
-pub fn win_check(root: &Path) -> Result<bool> {
+pub(crate) fn win_check(root: &Path) -> Result<bool> {
     if !tool_in_path("x86_64-w64-mingw32-windres") {
         eprintln!(
             "X-WIN-CHECK: x86_64-w64-mingw32-windres is not on PATH. \
@@ -185,7 +194,7 @@ pub fn win_check(root: &Path) -> Result<bool> {
 }
 
 /// Whether an executable is found on `PATH`.
-pub fn tool_in_path(name: &str) -> bool {
+pub(crate) fn tool_in_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).any(|directory| directory.join(name).is_file()))
         .unwrap_or(false)

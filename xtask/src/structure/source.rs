@@ -9,16 +9,16 @@ use proc_macro2::Span;
 use syn::{Attribute, Item, ItemImpl, Meta, UseTree};
 
 /// One parsed Rust source file.
-pub struct RustFile {
-    pub path: PathBuf,
-    pub rel: String,
-    pub text: String,
-    pub syntax: syn::File,
+pub(crate) struct RustFile {
+    pub(crate) path: PathBuf,
+    pub(crate) rel: String,
+    pub(crate) text: String,
+    pub(crate) syntax: syn::File,
 }
 
 impl RustFile {
     /// Parse a file at `path`.
-    pub fn parse(root: &Path, path: &Path) -> Result<Self> {
+    pub(crate) fn parse(root: &Path, path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
         let syntax =
@@ -38,7 +38,7 @@ impl RustFile {
 }
 
 /// Discover every Rust file under `crates/*/{src,tests,examples}` and `xtask/src`.
-pub fn discover(root: &Path) -> Result<Vec<RustFile>> {
+pub(crate) fn discover(root: &Path) -> Result<Vec<RustFile>> {
     let mut paths = Vec::new();
     let crates = root.join("crates");
     if crates.is_dir() {
@@ -86,7 +86,7 @@ fn walk(directory: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 
 /// Files that count as test code: everything under `tests/`, plus files reached
 /// through a `#[cfg(test)] mod` declaration.
-pub fn test_files(files: &[RustFile]) -> BTreeSet<PathBuf> {
+pub(crate) fn test_files(files: &[RustFile]) -> BTreeSet<PathBuf> {
     let mut set = BTreeSet::new();
     for file in files {
         if file.rel.contains("/tests/") {
@@ -113,7 +113,7 @@ fn collect_cfg_test_mods(items: &[Item], parent: &Path, set: &mut BTreeSet<PathB
 }
 
 /// Resolve `mod name;` next to `parent`.
-pub fn resolve_mod_file(parent: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_mod_file(parent: &Path, name: &str) -> Option<PathBuf> {
     let directory = parent.parent()?;
     let flat = directory.join(format!("{name}.rs"));
     if flat.is_file() {
@@ -127,7 +127,7 @@ pub fn resolve_mod_file(parent: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// Whether an attribute list contains `cfg(test)` or `cfg(all(test, ...))`.
-pub fn has_cfg_test(attrs: &[Attribute]) -> bool {
+pub(crate) fn has_cfg_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("cfg") {
             return false;
@@ -138,7 +138,7 @@ pub fn has_cfg_test(attrs: &[Attribute]) -> bool {
     })
 }
 
-pub fn meta_has_test(meta: &Meta) -> bool {
+pub(crate) fn meta_has_test(meta: &Meta) -> bool {
     match meta {
         Meta::Path(path) => path.is_ident("test"),
         Meta::List(list) => {
@@ -180,7 +180,11 @@ fn item_attrs(item: &Item) -> &[Attribute] {
 
 /// Walk every item, tracking whether it is inside a test module or carries
 /// its own `#[cfg(test)]`.
-pub fn walk_items<'a>(items: &'a [Item], is_test: bool, visit: &mut dyn FnMut(&'a Item, bool)) {
+pub(crate) fn walk_items<'a>(
+    items: &'a [Item],
+    is_test: bool,
+    visit: &mut dyn FnMut(&'a Item, bool),
+) {
     for item in items {
         let test = is_test || has_cfg_test(item_attrs(item));
         match item {
@@ -196,18 +200,18 @@ pub fn walk_items<'a>(items: &'a [Item], is_test: bool, visit: &mut dyn FnMut(&'
 }
 
 /// Start and end line of a span, 1-based and inclusive.
-pub fn span_lines(span: Span) -> (usize, usize) {
+pub(crate) fn span_lines(span: Span) -> (usize, usize) {
     (span.start().line, span.end().line)
 }
 
 /// Physical line count of a block's body, braces excluded.
-pub fn block_lines(block: &syn::Block) -> usize {
+pub(crate) fn block_lines(block: &syn::Block) -> usize {
     let (start, end) = span_lines(block.brace_token.span.join());
     end.saturating_sub(start).saturating_sub(1)
 }
 
 /// Expand every leaf of a use tree into a full path string.
-pub fn use_paths(tree: &UseTree) -> Vec<String> {
+pub(crate) fn use_paths(tree: &UseTree) -> Vec<String> {
     match tree {
         UseTree::Path(path) => use_paths(&path.tree)
             .into_iter()
@@ -221,7 +225,7 @@ pub fn use_paths(tree: &UseTree) -> Vec<String> {
 }
 
 /// Whether a use tree contains a glob.
-pub fn has_glob(tree: &UseTree) -> bool {
+pub(crate) fn has_glob(tree: &UseTree) -> bool {
     match tree {
         UseTree::Path(path) => has_glob(&path.tree),
         UseTree::Glob(_) => true,
@@ -231,7 +235,7 @@ pub fn has_glob(tree: &UseTree) -> bool {
 }
 
 /// Whether a use tree has `::` inside a brace group.
-pub fn group_contains_path(tree: &UseTree) -> bool {
+pub(crate) fn group_contains_path(tree: &UseTree) -> bool {
     match tree {
         UseTree::Group(group) => group
             .items
@@ -243,7 +247,7 @@ pub fn group_contains_path(tree: &UseTree) -> bool {
 }
 
 /// The base type name of an inherent impl's self type.
-pub fn impl_self_name(item: &ItemImpl) -> Option<String> {
+pub(crate) fn impl_self_name(item: &ItemImpl) -> Option<String> {
     match &*item.self_ty {
         syn::Type::Path(path) => path
             .path
@@ -255,12 +259,12 @@ pub fn impl_self_name(item: &ItemImpl) -> Option<String> {
 }
 
 /// Whether an impl block is inherent (no trait).
-pub fn is_inherent(item: &ItemImpl) -> bool {
+pub(crate) fn is_inherent(item: &ItemImpl) -> bool {
     item.trait_.is_none()
 }
 
 /// Every method in an impl block.
-pub fn impl_methods(item: &ItemImpl) -> impl Iterator<Item = &syn::ImplItemFn> {
+pub(crate) fn impl_methods(item: &ItemImpl) -> impl Iterator<Item = &syn::ImplItemFn> {
     item.items.iter().filter_map(|item| match item {
         syn::ImplItem::Fn(function) => Some(function),
         _ => None,
@@ -268,7 +272,7 @@ pub fn impl_methods(item: &ItemImpl) -> impl Iterator<Item = &syn::ImplItemFn> {
 }
 
 /// Whether a method takes `&mut self`.
-pub fn takes_mut_self(function: &syn::ImplItemFn) -> bool {
+pub(crate) fn takes_mut_self(function: &syn::ImplItemFn) -> bool {
     function.sig.inputs.iter().any(|argument| {
         matches!(
             argument,

@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use crate::report::Finding;
 
 /// Compare `rustc -vV` against the pinned channel.
-pub fn check(root: &Path) -> Result<Vec<Finding>> {
+pub(crate) fn check(root: &Path) -> Result<Vec<Finding>> {
     let path = root.join("rust-toolchain.toml");
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;

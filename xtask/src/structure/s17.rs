@@ -13,7 +13,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Check S17.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let roots = context
         .config
         .composition_roots
@@ -60,7 +60,7 @@ pub fn check(context: &Context) -> Result<Vec<Finding>> {
     Ok(out)
 }
 
-fn defining_files(context: &Context, roots: &BTreeSet<String>) -> BTreeSet<String> {
+fn defining_files(context: &Context<'_>, roots: &BTreeSet<String>) -> BTreeSet<String> {
     let mut defining = BTreeSet::new();
     for file in context.files {
         source::walk_items(&file.syntax.items, false, &mut |item, _| {

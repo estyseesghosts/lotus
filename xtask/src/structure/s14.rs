@@ -12,7 +12,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Check S14.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for krate in context.modules {
         let Some(lib) = &krate.lib else {
@@ -43,7 +43,7 @@ pub fn check(context: &Context) -> Result<Vec<Finding>> {
 }
 
 fn external_files(
-    context: &Context,
+    context: &Context<'_>,
     krate: &CrateModules,
     lib: &super::module_map::ModuleTree,
 ) -> BTreeSet<std::path::PathBuf> {
@@ -64,7 +64,7 @@ fn external_files(
 }
 
 fn referenced_modules(
-    context: &Context,
+    context: &Context<'_>,
     krate: &CrateModules,
     external: &BTreeSet<std::path::PathBuf>,
 ) -> BTreeSet<String> {

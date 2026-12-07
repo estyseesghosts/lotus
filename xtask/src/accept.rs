@@ -11,7 +11,12 @@ use crate::cargo_steps;
 use crate::structure::Config;
 
 /// `cargo xtask accept <platform>`.
-pub fn run(root: &Path, platform: &str, native: bool, display: Option<&str>) -> Result<bool> {
+pub(crate) fn run(
+    root: &Path,
+    platform: &str,
+    native: bool,
+    display: Option<&str>,
+) -> Result<bool> {
     if platform != "linux" {
         eprintln!("accept {platform}: Windows acceptance is phase K; only linux runs before it");
         return Ok(false);
@@ -112,93 +117,61 @@ struct Harness {
     command: fn(&Paths) -> Option<Vec<String>>,
 }
 
+fn harness(name: &'static str, command: fn(&Paths) -> Option<Vec<String>>) -> Harness {
+    Harness { name, command }
+}
+
+/// The harness gets the desktop, worker and output directory as arguments.
+macro_rules! desktop_harness {
+    ($dir:literal) => {
+        |paths: &Paths| {
+            Some(vec![
+                paths.desktop.display().to_string(),
+                paths.worker.display().to_string(),
+                paths.output.join($dir).display().to_string(),
+            ])
+        }
+    };
+}
+
 fn harnesses(native: bool) -> Vec<Harness> {
+    let no_args: fn(&Paths) -> Option<Vec<String>> = |_| Some(Vec::new());
     let mut list = vec![
-        Harness {
-            name: "test_build_config.py",
-            command: |_| Some(Vec::new()),
-        },
-        Harness {
-            name: "test_package_linux.py",
-            command: |_| Some(Vec::new()),
-        },
-        Harness {
-            name: "test_apprun.py",
-            command: |_| Some(Vec::new()),
-        },
-        Harness {
-            name: "test_headless_smoke.py",
-            command: |paths| Some(vec![paths.root.join("target/debug").display().to_string()]),
-        },
-        Harness {
-            name: "test_shared_desktop_linux.py",
-            command: |paths| {
-                Some(vec![
-                    paths.desktop.display().to_string(),
-                    paths.worker.display().to_string(),
-                    paths.output.join("shared-desktop").display().to_string(),
-                ])
-            },
-        },
-        Harness {
-            name: "test_shared_desktop_gestures.py",
-            command: |paths| {
-                Some(vec![
-                    paths.desktop.display().to_string(),
-                    paths.worker.display().to_string(),
-                    paths.output.join("gestures").display().to_string(),
-                ])
-            },
-        },
-        Harness {
-            name: "test_installed_launch.py",
-            command: |paths| {
-                Some(vec![
-                    paths.desktop.display().to_string(),
-                    paths.worker.display().to_string(),
-                    paths.output.join("installed-launch").display().to_string(),
-                ])
-            },
-        },
-        Harness {
-            name: "test_packaged_appdir.py",
-            command: |paths| {
-                Some(vec![
-                    paths.desktop.display().to_string(),
-                    paths.mcp.display().to_string(),
-                    paths.worker.display().to_string(),
-                    paths.output.join("packaged-appdir").display().to_string(),
-                ])
-            },
-        },
-        Harness {
-            name: "test_host_ownership.py",
-            command: |paths| {
-                Some(vec![
-                    paths.desktop.display().to_string(),
-                    paths.worker.display().to_string(),
-                    paths.output.join("host-ownership").display().to_string(),
-                ])
-            },
-        },
+        harness("test_build_config.py", no_args),
+        harness("test_package_linux.py", no_args),
+        harness("test_apprun.py", no_args),
+        harness("test_headless_smoke.py", |paths| {
+            Some(vec![paths.root.join("target/debug").display().to_string()])
+        }),
+        harness(
+            "test_shared_desktop_linux.py",
+            desktop_harness!("shared-desktop"),
+        ),
+        harness(
+            "test_shared_desktop_gestures.py",
+            desktop_harness!("gestures"),
+        ),
+        harness(
+            "test_installed_launch.py",
+            desktop_harness!("installed-launch"),
+        ),
+        harness("test_packaged_appdir.py", |paths| {
+            Some(vec![
+                paths.desktop.display().to_string(),
+                paths.mcp.display().to_string(),
+                paths.worker.display().to_string(),
+                paths.output.join("packaged-appdir").display().to_string(),
+            ])
+        }),
+        harness("test_host_ownership.py", desktop_harness!("host-ownership")),
     ];
     if native {
-        list.push(Harness {
-            name: "test_windowed_mcp.py",
-            command: native_windowed,
-        });
-        list.push(Harness {
-            name: "test_control_backpressure.py",
-            command: native_backpressure,
-        });
-        list.push(Harness {
-            name: "test_mcp_native.py",
-            command: native_mcp,
-        });
+        list.push(harness("test_windowed_mcp.py", native_windowed));
+        list.push(harness("test_control_backpressure.py", native_backpressure));
+        list.push(harness("test_mcp_native.py", native_mcp));
     }
     list
 }
-
 fn native_windowed(paths: &Paths) -> Option<Vec<String>> {
     let config = std::env::var_os("LOTUS_TEST_CONFIG")?;
     let asset = std::env::var_os("LOTUS_FIXTURE")?;
@@ -268,7 +241,7 @@ fn run_harness(
     session: &DisplaySession,
 ) -> Result<Entry> {
     let command = format!("python3 tests/{name} {}", args.join(" "));
-    println!("$ {command}");
+    crate::report::say("$ {command}");
     let log_path = paths
         .output
         .join(format!("{}.log", name.trim_end_matches(".py")));
@@ -427,8 +400,8 @@ impl DisplaySession {
 impl Drop for DisplaySession {
     fn drop(&mut self) {
         for child in &mut self.children {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _killed = child.kill();
+            let _waited = child.wait();
         }
     }
 }
@@ -445,9 +418,11 @@ fn wait_for(condition: impl Fn() -> bool, timeout: Duration) -> bool {
 }
 
 /// `cargo xtask coverage`.
-pub fn coverage(root: &Path, record: bool) -> Result<bool> {
+pub(crate) fn coverage(root: &Path, record: bool) -> Result<bool> {
     if !cargo_tool(root, "llvm-cov")? {
-        println!("install: cargo install cargo-llvm-cov (and rustup component add llvm-tools)");
+        crate::report::say(
+            "install: cargo install cargo-llvm-cov (and rustup component add llvm-tools)",
+        );
         return Ok(false);
     }
     let status = cargo_steps::run(
@@ -468,7 +443,7 @@ pub fn coverage(root: &Path, record: bool) -> Result<bool> {
     let text = std::fs::read_to_string(root.join("target/lcov.info"))?;
     let percentages = parse_lcov(&text);
     for (package, percentage) in &percentages {
-        println!("{package}: {percentage:.2}%");
+        crate::report::say(&format!("{package}: {percentage:.2}%"));
     }
     if record {
         crate::ratchet::record_coverage(root, percentages)?;
@@ -479,12 +454,12 @@ pub fn coverage(root: &Path, record: bool) -> Result<bool> {
     for (package, percentage) in &percentages {
         match baseline.coverage.get(package) {
             Some(base) if *percentage + 0.5 < *base => {
-                println!("{package}: {percentage:.2}% is below the {base:.2}% baseline");
+                crate::report::say("{package}: {percentage:.2}% is below the {base:.2}% baseline");
                 passed = false;
             }
             Some(_) => {}
             None => {
-                println!("{package}: no baseline; run cargo xtask coverage --record");
+                crate::report::say("{package}: no baseline; run cargo xtask coverage --record");
                 passed = false;
             }
         }
@@ -544,14 +519,14 @@ fn parse_lcov(text: &str) -> BTreeMap<String, f64> {
 }
 
 /// `cargo xtask mutants`.
-pub fn mutants(root: &Path) -> Result<bool> {
+pub(crate) fn mutants(root: &Path) -> Result<bool> {
     let config = Config::load(root)?;
     if config.mutation_targets.files.is_empty() {
-        println!("no [mutation_targets] configured");
+        crate::report::say("no [mutation_targets] configured");
         return Ok(true);
     }
     if !cargo_tool(root, "mutants")? {
-        println!("install: cargo install cargo-mutants");
+        crate::report::say("install: cargo install cargo-mutants");
         return Ok(false);
     }
     let allowed = load_mutation_allow(root)?;
@@ -581,7 +556,7 @@ pub fn mutants(root: &Path) -> Result<bool> {
             {
                 continue;
             }
-            println!("MUTANT {mutant_file} {function}: survived with no explanation");
+            crate::report::say("MUTANT {mutant_file} {function}: survived with no explanation");
             unexplained += 1;
         }
         if !status && !outcomes.exists() {

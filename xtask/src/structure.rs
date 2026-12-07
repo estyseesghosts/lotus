@@ -24,6 +24,6 @@ mod s17;
 mod s18;
 mod source;
 
-pub use context::Config;
-pub use context::{findings, run};
-pub use source::{span_lines, walk_items as walk_for_commits};
+pub(crate) use context::Config;
+pub(crate) use context::{findings, run, RunOptions};
+pub(crate) use source::{span_lines, walk_items as walk_for_commits};

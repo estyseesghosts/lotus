@@ -1,0 +1,4 @@
+# Permanent exceptions to the structural rules. Each entry needs rule, file,
+# item, reason, and gsg (an anchor id in the style-guide copy). No S01 entry
+# is allowed. Empty until a task earns one with owner review.
+exceptions = []

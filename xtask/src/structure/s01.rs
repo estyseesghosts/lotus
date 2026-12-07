@@ -11,7 +11,7 @@ use super::source;
 use crate::report::Finding;
 
 /// Check S01.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for file in context.files {
         let mut defined = BTreeSet::new();

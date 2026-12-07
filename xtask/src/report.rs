@@ -5,21 +5,21 @@ use serde::Serialize;
 
 /// One rule violation or measurement.
 #[derive(Debug, Clone, Serialize)]
-pub struct Finding {
-    pub rule: String,
-    pub path: String,
-    pub line: usize,
-    pub message: String,
+pub(crate) struct Finding {
+    pub(crate) rule: String,
+    pub(crate) path: String,
+    pub(crate) line: usize,
+    pub(crate) message: String,
     /// Stable ratchet key within `(rule, path)`; never a line number.
     #[serde(skip)]
-    pub item: String,
+    pub(crate) item: String,
     /// Measured value for the ratchet (1 for boolean rules).
     #[serde(skip)]
-    pub value: u64,
+    pub(crate) value: u64,
 }
 
 impl Finding {
-    pub fn new(
+    pub(crate) fn new(
         rule: impl Into<String>,
         path: impl Into<String>,
         line: usize,
@@ -38,24 +38,34 @@ impl Finding {
     }
 
     /// Ratchet key: `RULE path item`.
-    pub fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         format!("{} {} {}", self.rule, self.path, self.item)
     }
 }
 
+/// Print one progress or result line. xtask is a reporting tool; this is
+/// the only sanctioned `println!` in the crate.
+#[expect(
+    clippy::print_stdout,
+    reason = "xtask reports directly to the terminal; findings also go through emit"
+)]
+pub(crate) fn say(line: &str) {
+    println!("{line}");
+}
+
 /// Print findings in human or JSON-line form.
-pub fn emit(findings: &[Finding], json: bool) {
+pub(crate) fn emit(findings: &[Finding], json: bool) {
     for finding in findings {
         if json {
             match serde_json::to_string(finding) {
-                Ok(line) => println!("{line}"),
+                Ok(line) => say(&line),
                 Err(error) => eprintln!("xtask: cannot encode finding: {error}"),
             }
         } else {
-            println!(
+            say(&format!(
                 "{} {}:{} {}",
                 finding.rule, finding.path, finding.line, finding.message
-            );
+            ));
         }
     }
 }

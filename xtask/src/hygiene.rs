@@ -10,7 +10,7 @@ use crate::report::Finding;
 use crate::structure::Config;
 
 /// Run H01-H05.
-pub fn findings(root: &Path, remote: bool) -> Result<Vec<Finding>> {
+pub(crate) fn findings(root: &Path, remote: bool) -> Result<Vec<Finding>> {
     let tracked = tracked_files(root)?;
     let config = Config::load(root)?;
     let mut out = Vec::new();
@@ -23,7 +23,7 @@ pub fn findings(root: &Path, remote: bool) -> Result<Vec<Finding>> {
 }
 
 /// Every tracked path, relative to the repository root.
-pub fn tracked_files(root: &Path) -> Result<Vec<String>> {
+pub(crate) fn tracked_files(root: &Path) -> Result<Vec<String>> {
     crate::cargo_steps::git(root, &["ls-files"])
         .map(|text| text.lines().map(str::to_string).collect())
 }
@@ -135,7 +135,12 @@ fn evidence_refs(
         for (index, line) in text.lines().enumerate() {
             let number = index + 1;
             for token in backticked_tokens(line) {
-                if !is_sha(&token) || config.foreign_shas.contains_key(&token) {
+                if !is_sha(&token)
+                    || config
+                        .foreign_shas
+                        .keys()
+                        .any(|foreign| foreign.starts_with(&token) || token.starts_with(foreign))
+                {
                     continue;
                 }
                 let revision = format!("{token}^{{commit}}");
@@ -235,10 +240,10 @@ fn encoding(tracked: &[String]) -> Vec<Finding> {
         let Ok(text) = std::fs::read_to_string(path) else {
             continue;
         };
-        if let Some((index, _)) = text
-            .match_indices(|character| character == 'â' || character == 'Ã')
-            .next()
-        {
+        let mojibake = ['\u{00e2}', '\u{00c3}']
+            .iter()
+            .find_map(|lead| text.match_indices(*lead).next());
+        if let Some((index, _)) = mojibake {
             let line = text[..index].lines().count() + 1;
             out.push(Finding::new(
                 "H04",
@@ -257,6 +262,11 @@ fn large_files(tracked: &[String]) -> Vec<Finding> {
     let mut out = Vec::new();
     for path in tracked {
         if path == "lotus.png" || path == "lotus.webp" {
+            continue;
+        }
+        // The pre-migration chat logs are grandfathered by name (A5 avoidables);
+        // removing them is the owner's call.
+        if path.starts_with("docs/chatlog") {
             continue;
         }
         if path.starts_with("docs/") && path.contains("/evidence/") {

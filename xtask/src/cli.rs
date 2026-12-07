@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 
 /// A parsed command line: an optional checkout root and one subcommand.
-pub struct Invocation {
-    pub root: Option<PathBuf>,
-    pub command: Command,
+pub(crate) struct Invocation {
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) command: Command,
 }
 
 /// Every `cargo xtask` subcommand.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Command {
+pub(crate) enum Command {
     Help,
     Check {
         remote: bool,
@@ -49,7 +49,7 @@ pub enum Command {
 }
 
 /// Parse the arguments that follow `cargo xtask`.
-pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Invocation> {
+pub(crate) fn parse(args: impl Iterator<Item = OsString>) -> Result<Invocation> {
     let mut args = args
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
@@ -83,33 +83,91 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Invocation> {
     bail!("missing command; run `cargo xtask --help`")
 }
 
-fn parse_command(name: &str, args: &mut impl Iterator<Item = String>) -> Result<Command> {
-    let mut rest = Vec::new();
-    while let Some(arg) = args.next() {
-        rest.push(arg);
+/// Whether `rest` contains `flag`.
+fn has(rest: &[String], flag: &str) -> bool {
+    rest.iter().any(|arg| arg == flag)
+}
+
+/// The value following `flag` in `rest`, if the flag is present.
+fn value(rest: &[String], flag: &str) -> Result<Option<String>> {
+    let mut iter = rest.iter();
+    for arg in &mut iter {
+        if arg == flag {
+            return iter
+                .next()
+                .cloned()
+                .map(Some)
+                .ok_or_else(|| anyhow::anyhow!("{flag} needs a value"));
+        }
     }
-    let has = |flag: &str| rest.iter().any(|arg| arg == flag);
-    let value = |flag: &str| -> Result<Option<String>> {
-        let mut iter = rest.iter();
-        while let Some(arg) = iter.next() {
-            if arg == flag {
-                return iter
-                    .next()
-                    .cloned()
-                    .map(Some)
-                    .ok_or_else(|| anyhow::anyhow!("{flag} needs a value"));
-            }
+    Ok(None)
+}
+
+/// Reject any argument outside `allowed`.
+fn only(name: &str, rest: &[String], allowed: &[&str]) -> Result<()> {
+    for arg in rest {
+        if !allowed.contains(&arg.as_str()) {
+            bail!("unexpected argument {arg} for `{name}`");
         }
-        Ok(None)
-    };
-    let only = |allowed: &[&str]| -> Result<()> {
-        for arg in &rest {
-            if !allowed.contains(&arg.as_str()) {
-                bail!("unexpected argument {arg} for `{name}`");
-            }
+    }
+    Ok(())
+}
+
+/// Parse `structure [--report] [--rule ID] [--json]`.
+fn parse_structure(rest: &[String]) -> Result<Command> {
+    let rule = value(rest, "--rule")?;
+    let mut report = false;
+    let mut json = false;
+    let mut skip = false;
+    for arg in rest {
+        if skip {
+            skip = false;
+            continue;
         }
-        Ok(())
-    };
+        match arg.as_str() {
+            "--report" => report = true,
+            "--json" => json = true,
+            "--rule" => skip = true,
+            other if rule.as_deref() == Some(other) => {}
+            other => bail!("unexpected argument {other} for `structure`"),
+        }
+    }
+    Ok(Command::Structure { report, rule, json })
+}
+
+/// Parse `accept <platform> [--native] [--display x11|wayland]`.
+fn parse_accept(rest: &[String]) -> Result<Command> {
+    let platform = rest
+        .iter()
+        .find(|arg| !arg.starts_with("--"))
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("accept needs a platform (linux or windows)"))?;
+    let display = value(rest, "--display")?;
+    for arg in rest {
+        if arg != &platform
+            && arg != "--native"
+            && arg != "--display"
+            && display.as_deref() != Some(arg)
+        {
+            bail!("unexpected argument {arg} for `accept`");
+        }
+    }
+    if let Some(display) = &display {
+        if display != "x11" && display != "wayland" {
+            bail!("--display takes x11 or wayland");
+        }
+    }
+    Ok(Command::Accept {
+        platform,
+        native: has(rest, "--native"),
+        display,
+    })
+}
+
+fn parse_command(name: &str, args: &mut impl Iterator<Item = String>) -> Result<Command> {
+    let rest: Vec<String> = args.collect();
+    let has = |flag: &str| has(&rest, flag);
+    let only = |allowed: &[&str]| only(name, &rest, allowed);
     match name {
         "check" => {
             only(&["--remote", "--json"])?;
@@ -152,53 +210,8 @@ fn parse_command(name: &str, args: &mut impl Iterator<Item = String>) -> Result<
                 init: has("--init"),
             })
         }
-        "structure" => {
-            let rule = value("--rule")?;
-            let mut report = false;
-            let mut json = false;
-            let mut skip = false;
-            for arg in &rest {
-                if skip {
-                    skip = false;
-                    continue;
-                }
-                match arg.as_str() {
-                    "--report" => report = true,
-                    "--json" => json = true,
-                    "--rule" => skip = true,
-                    other if rule.as_deref() == Some(other) => {}
-                    other => bail!("unexpected argument {other} for `structure`"),
-                }
-            }
-            Ok(Command::Structure { report, rule, json })
-        }
-        "accept" => {
-            let platform = rest
-                .iter()
-                .find(|arg| !arg.starts_with("--"))
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("accept needs a platform (linux or windows)"))?;
-            let display = value("--display")?;
-            for arg in &rest {
-                if arg != &platform
-                    && arg != "--native"
-                    && arg != "--display"
-                    && display.as_deref() != Some(arg)
-                {
-                    bail!("unexpected argument {arg} for `accept`");
-                }
-            }
-            if let Some(display) = &display {
-                if display != "x11" && display != "wayland" {
-                    bail!("--display takes x11 or wayland");
-                }
-            }
-            Ok(Command::Accept {
-                platform,
-                native: has("--native"),
-                display,
-            })
-        }
+        "structure" => parse_structure(&rest),
+        "accept" => parse_accept(&rest),
         "coverage" => {
             only(&["--record"])?;
             Ok(Command::Coverage {
@@ -222,8 +235,8 @@ fn parse_command(name: &str, args: &mut impl Iterator<Item = String>) -> Result<
 }
 
 /// Print the command surface.
-pub fn usage() {
-    println!(
+pub(crate) fn usage() {
+    crate::report::say(
         "\
 Usage: cargo xtask <command>
 
@@ -242,25 +255,41 @@ Commands:
   ci                              check + test + win-check
   setup                           print the tool installation commands
 
-Global: --root <path> operates on another checkout (used by `commits`)."
+Global: --root <path> operates on another checkout (used by `commits`).",
     );
 }
 
 /// Run one parsed command. Returns whether it passed.
-pub fn dispatch(command: Command, root: &Path) -> Result<bool> {
+pub(crate) fn dispatch(command: Command, root: &Path) -> Result<bool> {
     match command {
         Command::Help => {
             usage();
             Ok(true)
         }
-        Command::Check { remote, json } => crate::cargo_steps::check(root, remote, json),
+        Command::Check { remote, json } => {
+            crate::cargo_steps::check(root, &crate::cargo_steps::CheckOptions { remote, json })
+        }
         Command::Test => crate::cargo_steps::test(root),
         Command::WinCheck => crate::cargo_steps::win_check(root),
         Command::Commits { range, keep_going } => crate::commits::run(root, &range, keep_going),
-        Command::Ratchet { update, init } => crate::ratchet::run(root, update, init),
-        Command::Structure { report, rule, json } => {
-            crate::structure::run(root, report, rule.as_deref(), json)
+        Command::Ratchet { update, init } => {
+            let mode = if init {
+                crate::ratchet::Mode::Init
+            } else if update {
+                crate::ratchet::Mode::Update
+            } else {
+                crate::ratchet::Mode::Check
+            };
+            crate::ratchet::run(root, mode)
         }
+        Command::Structure { report, rule, json } => crate::structure::run(
+            root,
+            &crate::structure::RunOptions {
+                report,
+                rule: rule.as_deref(),
+                json,
+            },
+        ),
         Command::Accept {
             platform,
             native,
@@ -269,15 +298,21 @@ pub fn dispatch(command: Command, root: &Path) -> Result<bool> {
         Command::Coverage { record } => crate::accept::coverage(root, record),
         Command::Mutants => crate::accept::mutants(root),
         Command::Ci => {
-            let check = crate::cargo_steps::check(root, false, false)?;
+            let check = crate::cargo_steps::check(
+                root,
+                &crate::cargo_steps::CheckOptions {
+                    remote: false,
+                    json: false,
+                },
+            )?;
             let test = crate::cargo_steps::test(root)?;
             let win = crate::cargo_steps::win_check(root)?;
             Ok(check && test && win)
         }
         Command::Setup => {
-            println!("rustup toolchain install 1.98.1 --profile minimal -c rustfmt -c clippy -c llvm-tools");
-            println!("rustup target add x86_64-pc-windows-gnu --toolchain 1.98.1");
-            println!("cargo install cargo-llvm-cov cargo-mutants");
+            crate::report::say("rustup toolchain install 1.98.1 --profile minimal -c rustfmt -c clippy -c llvm-tools");
+            crate::report::say("rustup target add x86_64-pc-windows-gnu --toolchain 1.98.1");
+            crate::report::say("cargo install cargo-llvm-cov cargo-mutants");
             Ok(true)
         }
     }

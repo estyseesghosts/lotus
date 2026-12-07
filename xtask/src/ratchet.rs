@@ -13,17 +13,17 @@ use crate::report::Finding;
 
 /// `xtask/baseline.toml`.
 #[derive(Debug, Default, Deserialize, Serialize)]
-pub struct Baseline {
+pub(crate) struct Baseline {
     #[serde(default)]
-    pub structure: BTreeMap<String, u64>,
+    pub(crate) structure: BTreeMap<String, u64>,
     #[serde(default)]
-    pub clippy: BTreeMap<String, u64>,
+    pub(crate) clippy: BTreeMap<String, u64>,
     #[serde(default)]
-    pub coverage: BTreeMap<String, f64>,
+    pub(crate) coverage: BTreeMap<String, f64>,
 }
 
 /// Read the baseline, or an empty one.
-pub fn load(root: &Path) -> Result<Baseline> {
+pub(crate) fn load(root: &Path) -> Result<Baseline> {
     let path = root.join("xtask/baseline.toml");
     if !path.is_file() {
         return Ok(Baseline::default());
@@ -40,16 +40,92 @@ fn save(root: &Path, baseline: &Baseline) -> Result<()> {
 }
 
 /// Every current structural, hygiene and dependency finding.
-pub fn current_findings(root: &Path) -> Result<Vec<Finding>> {
+pub(crate) fn current_findings(root: &Path) -> Result<Vec<Finding>> {
     let mut findings = crate::structure::findings(root)?;
     findings.extend(crate::hygiene::findings(root, false)?);
     findings.extend(crate::deps::findings(root)?);
     Ok(findings)
 }
 
+/// One `xtask/exceptions.toml` entry: a permanent, reviewed exception.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Exception {
+    pub(crate) rule: String,
+    pub(crate) file: String,
+    pub(crate) item: String,
+    pub(crate) reason: String,
+    pub(crate) gsg: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ExceptionsFile {
+    #[serde(default)]
+    exceptions: Vec<Exception>,
+}
+
+fn style_guide_anchors(root: &Path) -> Result<std::collections::BTreeSet<String>> {
+    for candidate in [
+        "docs/reference/rust_style_guide.html",
+        "rust_style_guide.html",
+    ] {
+        let path = root.join(candidate);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let mut anchors = std::collections::BTreeSet::new();
+            for part in text.split("id=\"") {
+                if let Some(end) = part.find('"') {
+                    anchors.insert(part[..end].to_string());
+                }
+            }
+            return Ok(anchors);
+        }
+    }
+    bail!("style guide copy not found (docs/reference/rust_style_guide.html)");
+}
+
+/// Validate `xtask/exceptions.toml`: every `gsg` must be an anchor in the
+/// style-guide copy, and no entry may excuse S01.
+pub(crate) fn check_exceptions(root: &Path) -> Result<Vec<Finding>> {
+    let path = root.join("xtask/exceptions.toml");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let file: ExceptionsFile =
+        toml::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))?;
+    let anchors = style_guide_anchors(root)?;
+    let mut out = Vec::new();
+    for entry in &file.exceptions {
+        if entry.rule == "S01" {
+            out.push(Finding::new(
+                "RATCHET",
+                "xtask/exceptions.toml",
+                1,
+                &entry.file,
+                1,
+                format!("S01 exemptions are not allowed ({})", entry.item),
+            ));
+        }
+        if !anchors.contains(&entry.gsg) {
+            out.push(Finding::new(
+                "RATCHET",
+                "xtask/exceptions.toml",
+                1,
+                &entry.file,
+                1,
+                format!(
+                    "gsg anchor {} is not in the style guide copy (reason: {})",
+                    entry.gsg, entry.reason
+                ),
+            ));
+        }
+    }
+    Ok(out)
+}
+
 /// Keep only the findings the baseline does not already excuse, and report
 /// baselined findings that are gone or smaller.
-pub fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
+pub(crate) fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
     let baseline = load(root)?;
     let current: BTreeMap<String, u64> = findings
         .iter()
@@ -98,14 +174,22 @@ pub fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
     Ok(failures)
 }
 
+/// What `cargo xtask ratchet` should do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Init,
+    Update,
+    Check,
+}
+
 /// `cargo xtask ratchet`: init, update or check the clippy half.
-pub fn run(root: &Path, update: bool, init: bool) -> Result<bool> {
-    if init {
+pub(crate) fn run(root: &Path, mode: Mode) -> Result<bool> {
+    if mode == Mode::Init {
         let findings = current_findings(root)?;
         let (clippy, errors) = clippy_counts(root)?;
         if !errors.is_empty() {
             for error in errors {
-                println!("X-CLIPPY {error}");
+                crate::report::say(&format!("X-CLIPPY {error}"));
             }
             return Ok(false);
         }
@@ -118,19 +202,19 @@ pub fn run(root: &Path, update: bool, init: bool) -> Result<bool> {
             coverage: load(root)?.coverage,
         };
         save(root, &baseline)?;
-        println!(
+        crate::report::say(&format!(
             "wrote xtask/baseline.toml with {} entries",
             baseline.structure.len()
-        );
+        ));
         return Ok(true);
     }
-    if update {
+    if mode == Mode::Update {
         let old = load(root)?;
         let findings = current_findings(root)?;
         let (clippy, errors) = clippy_counts(root)?;
         if !errors.is_empty() {
             for error in errors {
-                println!("X-CLIPPY {error}");
+                crate::report::say(&format!("X-CLIPPY {error}"));
             }
             return Ok(false);
         }
@@ -163,7 +247,7 @@ pub fn run(root: &Path, update: bool, init: bool) -> Result<bool> {
                 coverage: old.coverage,
             },
         )?;
-        println!("lowered xtask/baseline.toml");
+        crate::report::say("lowered xtask/baseline.toml");
         return Ok(true);
     }
     let findings = current_findings(root)?;
@@ -174,8 +258,8 @@ pub fn run(root: &Path, update: bool, init: bool) -> Result<bool> {
 }
 
 /// Run clippy once and return `(lint file) -> count` plus compiler errors.
-pub fn clippy_counts(root: &Path) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
-    println!("$ cargo clippy --locked --workspace --all-targets --message-format=json");
+pub(crate) fn clippy_counts(root: &Path) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
+    crate::report::say("$ cargo clippy --locked --workspace --all-targets --message-format=json");
     let output = Command::new("cargo")
         .args([
             "clippy",
@@ -229,7 +313,7 @@ pub fn clippy_counts(root: &Path) -> Result<(BTreeMap<String, u64>, Vec<String>)
 }
 
 /// Compare clippy against `[clippy]` in the baseline.
-pub fn check_clippy(root: &Path) -> Result<Vec<Finding>> {
+pub(crate) fn check_clippy(root: &Path) -> Result<Vec<Finding>> {
     let baseline = load(root)?;
     let (counts, errors) = clippy_counts(root)?;
     let mut failures = Vec::new();
@@ -284,7 +368,7 @@ pub fn check_clippy(root: &Path) -> Result<Vec<Finding>> {
 }
 
 /// Record the measured coverage percentages in `[coverage]`.
-pub fn record_coverage(root: &Path, coverage: BTreeMap<String, f64>) -> Result<()> {
+pub(crate) fn record_coverage(root: &Path, coverage: BTreeMap<String, f64>) -> Result<()> {
     let mut baseline = load(root)?;
     baseline.coverage = coverage;
     save(root, &baseline)
@@ -293,6 +377,17 @@ pub fn record_coverage(root: &Path, coverage: BTreeMap<String, f64>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exception_entries_parse_with_reason() {
+        let text = "exceptions = [{ rule = \"S04\", file = \"x.rs\", item = \"T\", reason = \"facade\", gsg = \"apply-api-design-rules-in-context\" }]";
+        let parsed: ExceptionsFile = toml::from_str(text).expect("exception file parses");
+        assert_eq!(parsed.exceptions.len(), 1, "one exception entry parsed");
+        assert_eq!(
+            parsed.exceptions[0].reason, "facade",
+            "the reason is retained for review"
+        );
+    }
 
     #[test]
     fn baseline_round_trips_through_toml() {

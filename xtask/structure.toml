@@ -58,6 +58,13 @@ entries = [
 "6b720973027999bae402df23d469026f4cced988" = "GPUI"
 "7b45415de5b95c8fd4f7f1835f5d8a1f98b70a65" = "AZAHAR integration"
 "64883d2940e01a4fc0a636274511dd6239598616" = "CITnLO experimental"
+"a3994c1da5d2c6e00731a20c578a54a1b6d38fc7" = "Release (quoted in docs/40-desktop-debugger-acceptance.md)"
+"8f9677c6d165ab3c8766f38fe0f9b3716672debd" = "Silvestris (superseded pin, docs/38-47)"
+"a1b78ec5d62d9f4472b8d6af7f901d6706555316" = "Silvestris vendor tree (docs/42)"
+"d1db8f0c6cbe80e80fb1dfebbb5c78990d2b9265" = "Silvestris base (docs/42)"
+"018e4ddc38f9d5dd133332d1f70bb5788c645aa4" = "Silvestris superseded pin (docs/46)"
+"0ef1bc386" = "rustc 1.100.0 Fedora build hash (docs/51, release-acceptance)"
+"f6ac9a5" = "Silvestris toolbar milestone (docs/silvestris-0.2.1/01)"
 
 [mutation_targets]
 # Pure policy modules, in the order phase A7 names them.

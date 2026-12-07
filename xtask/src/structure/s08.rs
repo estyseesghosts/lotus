@@ -10,7 +10,7 @@ use crate::report::Finding;
 use std::collections::BTreeMap;
 
 /// Check S08.
-pub fn check(context: &Context) -> Result<Vec<Finding>> {
+pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for krate in context.modules {
         let trees = krate.lib.iter().chain(krate.bins.iter());
@@ -47,7 +47,7 @@ fn check_record(
         if supers > module_path.len() {
             out.push(Finding::new(
                 "S08",
-                &record_file(modules, module_path),
+                record_file(modules, module_path).as_str(),
                 record.line,
                 &path,
                 1,
@@ -72,7 +72,7 @@ fn check_record(
         };
         out.push(Finding::new(
             "S08",
-            &record_file(modules, module_path),
+            record_file(modules, module_path),
             record.line,
             &path,
             1,

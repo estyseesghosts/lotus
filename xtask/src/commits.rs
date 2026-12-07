@@ -12,14 +12,14 @@ use syn::Item;
 use crate::cargo_steps;
 
 /// Check every commit in `range`.
-pub fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
+pub(crate) fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
     let commits = cargo_steps::git(root, &["rev-list", "--reverse", range])?;
     let commits = commits
         .lines()
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
     if commits.is_empty() {
-        println!("no commits in {range}");
+        crate::report::say("no commits in {range}");
         return Ok(true);
     }
     let worktree = prepare_worktree(root)?;
@@ -48,7 +48,7 @@ pub fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
             ));
         }
         let start = Instant::now();
-        println!("== {sha} {subject}");
+        crate::report::say("== {sha} {subject}");
         let status = Command::new(&exe)
             .arg("--root")
             .arg(&worktree)
@@ -67,18 +67,18 @@ pub fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
             "pass"
         } else {
             for rule in &rules {
-                println!("  {rule}");
+                crate::report::say(&format!("  {rule}"));
             }
             "FAIL"
         };
-        println!("{sha} {result} {size_note} {duration}s");
+        crate::report::say(&format!("{sha} {result} {size_note} {duration}s"));
         let passed = status.success() && rules.is_empty();
         all_passed &= passed;
         if !passed && !keep_going {
             break;
         }
     }
-    let _ = Command::new("git")
+    let _removal = Command::new("git")
         .args(["worktree", "remove", "--force"])
         .arg(&worktree)
         .current_dir(root)
@@ -89,7 +89,7 @@ pub fn run(root: &Path, range: &str, keep_going: bool) -> Result<bool> {
 fn prepare_worktree(root: &Path) -> Result<PathBuf> {
     let worktree = root.join("target/xtask-commits");
     if worktree.exists() {
-        let _ = Command::new("git")
+        let _removal = Command::new("git")
             .args(["worktree", "remove", "--force"])
             .arg(&worktree)
             .current_dir(root)
