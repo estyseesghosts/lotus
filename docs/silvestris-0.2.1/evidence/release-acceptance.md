@@ -42,6 +42,11 @@ commit adds documentation only. Date: 2026-12-06.
 The other pin checks (submodule pointer, GPUI lock, Silvestris lock and
 dependency form, model dependency) passed.
 
+`cargo build --locked -p lotus-desktop --no-default-features --features wgi`
+and the same with `--features xinput` both finished. Silvestris is an
+unconditional dependency in both configurations; `xinput` is a Windows-only
+gilrs backend, so only its build was exercised here.
+
 ## Ignored tests
 
 26 tests are `#[ignore]`d, all for missing external assets or real user state:

@@ -153,8 +153,9 @@ Ordering and isolation tests added by this phase:
   `cargo build --locked --release -p lotus-desktop --no-default-features --features wgi`.
 - Current desktop: Silvestris is an unconditional dependency; default is
   `wgi`; `--no-default-features --features wgi` and
-  `--no-default-features --features xinput` both check. The `xinput` backend
-  is Windows-only in gilrs, so its runtime path is unexecuted on Linux.
+  `--no-default-features --features xinput` both build, and the default
+  release build is what the AppImage ships. The `xinput` backend is
+  Windows-only in gilrs, so its runtime path is unexecuted on Linux.
   `silvestris-ui = []` remains only as an empty compatibility alias.
 - No `cfg(feature = "silvestris-ui")` or inverse remains in production,
   tests, scripts, workflows or packaging. Conditional compilation in
