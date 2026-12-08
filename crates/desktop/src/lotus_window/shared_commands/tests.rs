@@ -10,7 +10,7 @@ use silvestris::core::command::{CommandId, MenuEntry};
 use super::super::{
     set_host_assets, set_host_control, set_host_sessions, test_preview, LotusWindow,
 };
-use super::{GlobalCommand, SessionCommand};
+use super::{session_command_id, GlobalCommand, SessionCommand};
 use crate::inspection::Panel;
 
 fn session(id: &str, epoch: u64) -> SessionSummary {
@@ -54,7 +54,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
             let view = view.read(cx);
             (
                 view.shared_commands.registry.clone(),
-                view.session_command_id(SessionCommand::Run, cx),
+                session_command_id(view, SessionCommand::Run, cx),
             )
         });
         // The toolbar Run button and the menu row read one descriptor.
@@ -92,7 +92,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
                 silvestris::command::dispatch(&registry, None, &stale, window, cx),
                 Invocation::Missing
             );
-            let fresh = view.read(cx).session_command_id(SessionCommand::Run, cx);
+            let fresh = session_command_id(view.read(cx), SessionCommand::Run, cx);
             assert_ne!(fresh, stale);
             assert!(registry.read(cx).descriptors().get(&fresh).unwrap().enabled);
         });
@@ -106,7 +106,7 @@ fn destructive_commands_use_a_keyboard_modal_sheet() {
     let open_sheet = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             let state = view.read(cx);
-            let reset = state.session_command_id(SessionCommand::Reset, cx);
+            let reset = session_command_id(state, SessionCommand::Reset, cx);
             let registry = state.shared_commands.registry.clone();
             assert_eq!(
                 silvestris::command::dispatch(&registry, None, &reset, window, cx),
@@ -178,9 +178,9 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
         let state = view.read(cx);
         (
             state.shared_commands.registry.clone(),
-            state.session_command_id(SessionCommand::Stop, cx),
+            session_command_id(state, SessionCommand::Stop, cx),
             GlobalCommand::DebuggerCommands.id().into(),
-            state.session_command_id(SessionCommand::Run, cx),
+            session_command_id(state, SessionCommand::Run, cx),
         )
     });
     cx.update(|_, cx| {
@@ -224,7 +224,7 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
     draw(cx);
     cx.update(|_, cx| {
         let state = view.read(cx);
-        assert_eq!(state.session_command_id(SessionCommand::Run, cx), run);
+        assert_eq!(session_command_id(state, SessionCommand::Run, cx), run);
         assert_eq!(
             registry.read(cx).descriptors().get(&run).unwrap().label,
             "Pause"
@@ -258,7 +258,7 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
         (
             view.shared_commands.registry.clone(),
             view.shared_commands.menu.clone(),
-            view.session_command_id(SessionCommand::Load, cx),
+            session_command_id(view, SessionCommand::Load, cx),
         )
     });
     cx.update(|window, cx| {
@@ -565,7 +565,7 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     draw(cx);
     cx.update(|window, cx| {
         let state = view.read(cx);
-        let reset = state.session_command_id(SessionCommand::Reset, cx);
+        let reset = session_command_id(state, SessionCommand::Reset, cx);
         let registry = state.shared_commands.registry.clone();
         assert_eq!(
             silvestris::command::dispatch(&registry, None, &reset, window, cx),
@@ -688,7 +688,7 @@ fn confirmation_sheet_blocks_commands_until_answered() {
     let (view, cx, detached) = detached_stop_window();
     let open_sheet = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
-            let stop = view.read(cx).session_command_id(SessionCommand::Stop, cx);
+            let stop = session_command_id(view.read(cx), SessionCommand::Stop, cx);
             let registry = view.read(cx).shared_commands.registry.clone();
             assert_eq!(
                 silvestris::command::dispatch(&registry, None, &stop, window, cx),
@@ -763,7 +763,7 @@ fn confirmation_sheet_blocks_commands_until_answered() {
 fn closing_window_with_sheet_open_cancels_without_dispatch() {
     let (view, cx, detached) = detached_stop_window();
     cx.update(|window, cx| {
-        let stop = view.read(cx).session_command_id(SessionCommand::Stop, cx);
+        let stop = session_command_id(view.read(cx), SessionCommand::Stop, cx);
         let registry = view.read(cx).shared_commands.registry.clone();
         assert_eq!(
             silvestris::command::dispatch(&registry, None, &stop, window, cx),

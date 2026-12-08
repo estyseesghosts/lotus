@@ -15,13 +15,20 @@ mod tests;
 
 pub(crate) use descriptors::{GlobalCommand, SessionCommand};
 #[cfg(test)]
+pub(crate) use dispatch::command_inputs;
+pub(crate) use dispatch::{
+    clear_popup_commands, dispatch_inspector_command, invoke_global, invoke_session,
+    open_inspector_utilities_at, open_new_session_menu, open_popup_at, popup_action,
+    sync_shared_commands,
+};
+#[cfg(test)]
 pub(crate) use scope::toggle_tile_inspector;
 pub(crate) use scope::{
-    apply_inspector_intent, apply_workspace_intent, assign_controller, debug_command,
-    focused_screens, focused_summary, input_routing, inspection_target, open_settings, pane_state,
-    preference, presence_line, presented_summary, reveal_inspector, run_clipboard_command,
-    selected_summary, set_focused_screens, set_pane, set_preference, show_panel, split,
-    toggle_pane,
+    apply_inspector_intent, apply_workspace_intent, assign_controller, card_is_mounted,
+    debug_command, focused_screens, focused_summary, input_routing, inspection_target,
+    open_settings, pane_state, preference, presence_line, presented_summary, reveal_inspector,
+    run_clipboard_command, selected_summary, session_command_id, set_focused_screens, set_pane,
+    set_preference, show_panel, split, toggle_pane,
 };
 pub(super) use scope::{preferences_error, render_preferences_error};
 
@@ -66,7 +73,7 @@ impl SharedCommands {
                         descriptor,
                         move |_, window, cx| {
                             let _ = owner
-                                .update(cx, |view, cx| view.invoke_global(command, window, cx));
+                                .update(cx, |view, cx| invoke_global(view, command, window, cx));
                         },
                         cx,
                     )
@@ -91,7 +98,7 @@ impl SharedCommands {
                         move |_, window, cx| {
                             drop(owner.update(cx, |view, cx| {
                                 if let Some(target) = view.workspace.read(cx).focused_target() {
-                                    view.invoke_session(command, Some(&target), window, cx);
+                                    invoke_session(view, command, Some(&target), window, cx);
                                 }
                             }));
                         },

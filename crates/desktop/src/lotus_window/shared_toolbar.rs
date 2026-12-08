@@ -173,7 +173,7 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
             ToolbarSlot::Run => ToolbarItem::pictorial_command(
                 slot.id(),
                 run_label(view, cx),
-                view.session_command_id(SessionCommand::Run, cx),
+                super::shared_commands::session_command_id(view, SessionCommand::Run, cx),
                 if playing {
                     art::dual(PictorialImage::Pause, GeistCommandIcon::Pause)
                 } else {
@@ -183,13 +183,13 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
             ToolbarSlot::Stop => ToolbarItem::pictorial_command(
                 slot.id(),
                 slot.label(),
-                view.session_command_id(SessionCommand::Stop, cx),
+                super::shared_commands::session_command_id(view, SessionCommand::Stop, cx),
                 art::dual(PictorialImage::Stop, GeistCommandIcon::Stop),
             ),
             ToolbarSlot::Step => ToolbarItem::pictorial_command(
                 slot.id(),
                 slot.label(),
-                view.session_command_id(SessionCommand::Step, cx),
+                super::shared_commands::session_command_id(view, SessionCommand::Step, cx),
                 art::dual(PictorialImage::FastForward, GeistCommandIcon::StepForward),
             ),
             ToolbarSlot::Open => ToolbarItem::pictorial_command(

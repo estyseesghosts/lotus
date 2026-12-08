@@ -276,7 +276,12 @@ pub(crate) mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.invoke_global(shared_commands::GlobalCommand::DebuggerCommands, window, cx);
+                shared_commands::invoke_global(
+                    view,
+                    shared_commands::GlobalCommand::DebuggerCommands,
+                    window,
+                    cx,
+                );
             });
             window.draw(cx).clear(cx);
         });

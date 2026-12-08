@@ -32,7 +32,7 @@ pub(super) fn open_source_row_menu(
     cx: &mut Context<'_, LotusWindow>,
 ) {
     cx.stop_propagation();
-    view.clear_popup_commands(cx);
+    super::shared_commands::clear_popup_commands(view, cx);
     let mut entries = Vec::new();
     for action in actions {
         let invoke = action.action.clone();
@@ -43,7 +43,8 @@ pub(super) fn open_source_row_menu(
         if matches!(invoke, SourceAction::Stop(_)) {
             descriptor = descriptor.destructive();
         }
-        entries.push(view.popup_action(
+        entries.push(super::shared_commands::popup_action(
+            view,
             descriptor,
             move |view, _window, cx| {
                 view.navigation
@@ -52,7 +53,8 @@ pub(super) fn open_source_row_menu(
             cx,
         ));
     }
-    view.open_popup_at(
+    super::shared_commands::open_popup_at(
+        view,
         silvestris::core::command::MenuModel {
             label: "Session".into(),
             entries,
@@ -90,7 +92,13 @@ pub(super) fn defer_row_command(
             .update(cx, |_, window, cx| {
                 owner
                     .update(cx, |view, cx| {
-                        view.invoke_session(command, Some(&target), window, cx)
+                        super::shared_commands::invoke_session(
+                            view,
+                            command,
+                            Some(&target),
+                            window,
+                            cx,
+                        )
                     })
                     .ok();
             })

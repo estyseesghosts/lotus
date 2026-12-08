@@ -586,7 +586,7 @@ impl Render for LotusWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
         shared_shell::stage_workspace(self, window, cx);
-        self.sync_shared_commands(window, cx);
+        shared_commands::sync_shared_commands(self, window, cx);
         let content = shared_shell::render_shared_window(self, window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
         let root = div()
@@ -1411,7 +1411,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             // Global Run reads the paused focused console although A is playing.
-            let run = view.session_command_id(SessionCommand::Run, cx);
+            let run = shared_commands::session_command_id(view, SessionCommand::Run, cx);
             let descriptor = view
                 .shared_commands
                 .registry
@@ -1658,7 +1658,7 @@ mod tests {
         let (fx, cx) = open_mcp_single();
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let run = view.session_command_id(SessionCommand::Run, cx);
+            let run = shared_commands::session_command_id(view, SessionCommand::Run, cx);
             let descriptors = view.shared_commands.registry.read(cx);
             let run = descriptors.descriptors().get(&run).expect("run descriptor");
             assert!(run.enabled, "Run enabled for presented paused B");
@@ -2741,7 +2741,7 @@ mod tests {
                 set_host_sessions(view, vec![entry.clone()]);
                 set_host_control(view, true);
                 let target = SessionTarget::from_summary(&entry);
-                let inputs = view.command_inputs(cx);
+                let inputs = shared_commands::command_inputs(view, cx);
                 for command in GlobalCommand::ALL {
                     assert!(
                         !command.descriptor(&inputs).enabled,

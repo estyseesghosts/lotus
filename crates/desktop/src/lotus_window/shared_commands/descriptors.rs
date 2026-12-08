@@ -354,7 +354,7 @@ impl SessionCommand {
 
 impl LotusWindow {
     pub(in crate::lotus_window) fn command_menus(&self, cx: &App) -> Vec<MenuModel> {
-        let session = |command| MenuEntry::Command(self.session_command_id(command, cx));
+        let session = |command| MenuEntry::Command(super::session_command_id(self, command, cx));
         let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
         let mut view_entries = vec![
             global(GlobalCommand::Sidebar),

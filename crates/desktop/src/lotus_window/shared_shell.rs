@@ -148,7 +148,9 @@ pub(super) fn render_sidebar(
                     row.child(
                         icon_button("new-session", Icon::Plus, "New session").on_click(
                             cx.listener(|view, event: &ClickEvent, window, cx| {
-                                view.open_new_session_menu(event, window, cx);
+                                super::shared_commands::open_new_session_menu(
+                                    view, event, window, cx,
+                                );
                             }),
                         ),
                     )

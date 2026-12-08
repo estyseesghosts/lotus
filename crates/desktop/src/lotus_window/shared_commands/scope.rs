@@ -3,16 +3,21 @@
 //! creation time and epoch so a stale projection cannot act on a replacement.
 
 use gpui::{
-    div, AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Rgba,
-    SharedString, Styled, Window,
+    div, AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
+    Rgba, SharedString, Styled, Window,
 };
 use silvestris::core::command::CommandId;
 
-use super::command_inputs::{CommandFacts, CommandInputs};
-use super::{GlobalCommand, SessionCommand};
+use super::command_inputs::CommandInputs;
+use super::SessionCommand;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::small_button_helper;
 use crate::lotus_window::{LotusWindow, Tone};
+use silvestris::alert::{Alert, AlertButton, AlertRole};
+use silvestris::controls::ConfirmationFocus;
+use silvestris::modal::{ModalResult, ModalScope, ModalSession};
+
+use crate::session_tree;
 use crate::theme;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -68,133 +73,19 @@ impl SessionCommand {
     }
 }
 
-impl LotusWindow {
-    /// Gather one sync's descriptor facts from the host snapshot, child
-    /// panes and preference values.
-    pub(in crate::lotus_window) fn command_inputs(&self, cx: &App) -> CommandInputs {
-        let values = self.preferences.read(cx).values();
-        let mut facts = CommandFacts::default();
-        if self.controller.is_some() {
-            facts.insert(CommandFacts::STARTED);
-        }
-        if self.host.control {
-            facts.insert(CommandFacts::CONTROL);
-        }
-        if values.sessions_open {
-            facts.insert(CommandFacts::SESSIONS_OPEN);
-        }
-        if values.inspector_open {
-            facts.insert(CommandFacts::INSPECTOR_OPEN);
-        }
-        if inspection_target(self, cx).is_some() {
-            facts.insert(CommandFacts::HAS_INSPECTION_TARGET);
-        }
-        if split(self, cx) {
-            facts.insert(CommandFacts::IN_SPLIT);
-        }
-        CommandInputs {
-            facts,
-            zoom: self.workspace.read(cx).zoom(),
-            focused_screens: focused_screens(self, cx),
-            inspector_tab: self.inspector.read(cx).tab(),
-            sessions: self.host.sessions.clone(),
-        }
-    }
+pub(crate) fn session_command_id(
+    view: &LotusWindow,
+    command: SessionCommand,
+    cx: &App,
+) -> CommandId {
+    command.id(view.workspace.read(cx).focused_target().as_ref())
+}
 
-    pub(in crate::lotus_window) fn sync_shared_commands(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let target = self.workspace.read(cx).focused_target();
-        let inputs = self.command_inputs(cx);
-        let registry = self.shared_commands.registry.clone();
-        if self.shared_commands.target != target || self.shared_commands.session_ids.is_empty() {
-            // menus.md: the consumer invalidates an open menu whose target was
-            // replaced; its rows would otherwise name removed command IDs.
-            let menu = self.shared_commands.menu.clone();
-            if menu.read(cx).is_open() {
-                menu.update(cx, |menu, cx| menu.dismiss(window, cx, true));
-            }
-            for id in self
-                .shared_commands
-                .session_ids
-                .drain(..)
-                .chain(self.shared_commands.popup_ids.drain(..))
-            {
-                registry.update(cx, |r, cx| r.remove(&id, cx));
-            }
-            for command in SessionCommand::ALL {
-                let snapshot = target.clone();
-                let owner = cx.weak_entity();
-                let descriptor = command.descriptor(&inputs, snapshot.as_ref());
-                self.shared_commands.session_ids.push(descriptor.id.clone());
-                registry.update(cx, |r, cx| {
-                    r.register(
-                        descriptor,
-                        move |_, window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                view.invoke_session(command, snapshot.as_ref(), window, cx)
-                            });
-                        },
-                        cx,
-                    )
-                    .expect("unique scoped session command")
-                });
-            }
-            self.shared_commands.target = target.clone();
-        }
-        for command in GlobalCommand::ALL {
-            let descriptor = command.descriptor(&inputs);
-            registry.update(cx, |r, cx| {
-                r.publish(descriptor, cx)
-                    .expect("registered global UI command")
-            });
-        }
-        for command in SessionCommand::ALL {
-            let descriptor = command.descriptor(&inputs, target.as_ref());
-            registry.update(cx, |r, cx| {
-                r.publish(descriptor, cx)
-                    .expect("registered session UI command")
-            });
-        }
-        for command in [SessionCommand::Run, SessionCommand::Step] {
-            let descriptor = command.focused_descriptor(&inputs, target.as_ref());
-            registry.update(cx, |r, cx| {
-                r.publish(descriptor, cx)
-                    .expect("registered focused session UI command")
-            });
-        }
-        if cfg!(target_os = "macos") {
-            let descriptors = registry.read(cx).descriptors();
-            let state: Vec<_> = descriptors
-                .iter()
-                .filter(|descriptor| !self.shared_commands.popup_ids.contains(&descriptor.id))
-                .cloned()
-                .collect();
-            if self.shared_commands.native_menu_state != state {
-                self.shared_commands.native_menu_state = state;
-                let mut menus =
-                    silvestris::menu::native_menus(&self.command_menus(cx), descriptors);
-                menus.insert(2, silvestris::menu::native_edit_menu());
-                cx.set_menus(menus);
-            }
-        }
-    }
-
-    pub(in crate::lotus_window) fn session_command_id(
-        &self,
-        command: SessionCommand,
-        cx: &App,
-    ) -> CommandId {
-        command.id(self.workspace.read(cx).focused_target().as_ref())
-    }
-
-    pub(in crate::lotus_window) fn card_is_mounted(&self, name: &str) -> bool {
-        self.host.sessions.iter().any(
-            |summary| matches!(&summary.info.kind, SessionKind::Primary { card } if card == name),
-        )
-    }
+pub(crate) fn card_is_mounted(view: &LotusWindow, name: &str) -> bool {
+    view.host
+        .sessions
+        .iter()
+        .any(|summary| matches!(&summary.info.kind, SessionKind::Primary { card } if card == name))
 }
 
 /// A failed `desktop.json` write that the user has not dismissed.
@@ -443,7 +334,7 @@ pub(crate) fn apply_inspector_intent(
             // The old dispatch path: destructive commands confirm first.
             let (target, panel, command) = (target.clone(), *panel, command.clone());
             super::super::shared_navigation::defer_on_window(view, cx, move |view, window, cx| {
-                view.dispatch_inspector_command(&target, panel, command, window, cx)
+                super::dispatch_inspector_command(view, &target, panel, command, window, cx)
             });
         }
         InspectorIntent::Controller(command) => view.send(command.clone()),
@@ -461,7 +352,7 @@ pub(crate) fn apply_inspector_intent(
         InspectorIntent::OpenUtilities(point) => {
             let point = *point;
             super::super::shared_navigation::defer_on_window(view, cx, move |view, window, cx| {
-                view.open_inspector_utilities_at(point, window, cx)
+                super::open_inspector_utilities_at(view, point, window, cx)
             });
         }
         InspectorIntent::OpenTrace => {
@@ -538,7 +429,14 @@ pub(crate) fn run_clipboard_command(
         Ok(command) => match command.validate() {
             Ok(()) => {
                 if let Some(target) = target {
-                    view.dispatch_inspector_command(target, Panel::Result, command, window, cx);
+                    super::dispatch_inspector_command(
+                        view,
+                        target,
+                        Panel::Result,
+                        command,
+                        window,
+                        cx,
+                    );
                 }
             }
 
@@ -739,4 +637,144 @@ pub(crate) fn open_settings(
     let lotus = cx.weak_entity();
     let control = view.host.control;
     cx.defer(move |cx| crate::settings_window::open(cx, lotus, host, control, target));
+}
+
+/// A session or debug action deferred behind a confirmation sheet.
+#[derive(Clone)]
+pub(super) enum ConfirmationAction {
+    Session(SessionCommand),
+    Debug {
+        panel: Panel,
+        command: Box<lotus_protocol::debug::DebugCommand>,
+        label: &'static str,
+        warning: &'static str,
+    },
+}
+
+pub(crate) fn open_confirmation(
+    view: &mut LotusWindow,
+    command: &ConfirmationAction,
+    target: &SessionTarget,
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    let Some(summary) = target.resolve(&view.host.sessions) else {
+        return;
+    };
+    if !view.host.control {
+        return;
+    }
+    let name = session_tree::session_label(&summary.info);
+    let primary = matches!(summary.info.kind, SessionKind::Primary { .. });
+    let Some((title, message, action_label)) = confirmation_text(command, &name, primary) else {
+        return;
+    };
+    view.workspace
+        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+    let owner = cx.weak_entity();
+    let captured = target.clone();
+    let command = command.clone();
+    let focus = ConfirmationFocus::new(cx);
+    let handles = focus.handles();
+    let session = cx.new(|_| {
+        ModalSession::new(ModalScope::Document)
+            .allow("focus.next")
+            .allow("focus.previous")
+            .with_focus_stops(handles.to_vec())
+    });
+    let result_session = session.clone();
+    let alert = Alert::new(title.clone())
+        .message(message)
+        .button(AlertButton::new("cancel", "Cancel").role(AlertRole::Cancel))
+        .button(AlertButton::new("confirm", action_label).role(AlertRole::Destructive))
+        .focus_pair(handles[1].clone(), handles[0].clone())
+        .on_result(move |result, window, cx| {
+            let outcome = if result.cancelled {
+                ModalResult::Rejected
+            } else {
+                ModalResult::Accepted
+            };
+            if !silvestris::sheet::dismiss(result_session.clone(), outcome, window, cx) {
+                silvestris::modal::finish(result_session.clone(), outcome, window, cx);
+            }
+            drop(owner.update(cx, |view, cx| {
+                dispatch_confirmed(view, &command, &captured, result.cancelled, cx);
+            }));
+        });
+    let alert_entity = cx.new(|_| alert);
+    let sheet = silvestris::sheet::Sheet::new(
+        title,
+        420.0,
+        session,
+        move |_, _| alert_entity.clone().into_any_element(),
+        cx,
+    );
+    let handle = window.window_handle();
+    silvestris::sheet::present(handle, sheet, cx);
+    cx.defer(
+        move |cx| match handle.update(cx, |_, window, cx| focus.focus_cancel(window, cx)) {
+            Ok(()) | Err(_) => {}
+        },
+    );
+}
+/// Title/message/action label for a confirmation (D5).
+fn confirmation_text(
+    command: &ConfirmationAction,
+    name: &str,
+    primary: bool,
+) -> Option<(String, &'static str, &'static str)> {
+    Some(match command {
+        ConfirmationAction::Session(SessionCommand::Reset) => (
+            format!("Reset {name}?"),
+            "The current guest restarts.",
+            "Reset",
+        ),
+        ConfirmationAction::Session(SessionCommand::Stop) if primary => (
+            format!("Stop {name}?"),
+            "The session closes and its card is kept.",
+            "Stop",
+        ),
+        ConfirmationAction::Session(SessionCommand::Stop) => (
+            format!("Stop {name}?"),
+            "The session closes and its temporary card is discarded.",
+            "Stop",
+        ),
+        ConfirmationAction::Debug { label, warning, .. } => {
+            (format!("{label} on {name}?"), *warning, *label)
+        }
+        _ => return None,
+    })
+}
+/// Dispatch an accepted confirmation after re-resolving its target
+/// against current sessions (a replaced epoch refuses the action).
+fn dispatch_confirmed(
+    view: &mut LotusWindow,
+    command: &ConfirmationAction,
+    target: &SessionTarget,
+    cancelled: bool,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    if cancelled || !view.host.control {
+        return;
+    }
+    if target.resolve(&view.host.sessions).is_none() {
+        return;
+    }
+    match command {
+        ConfirmationAction::Session(SessionCommand::Stop) => {
+            view.send(Command::Stop(target.id.clone()));
+        }
+        ConfirmationAction::Session(SessionCommand::Reset) => {
+            view.send(Command::Reset(target.id.clone()));
+        }
+        ConfirmationAction::Debug {
+            panel,
+            command: debug,
+            ..
+        } => {
+            debug_command(view, &Some(target.clone()), *panel, (**debug).clone(), cx);
+        }
+        _ => {}
+    }
+    cx.notify();
 }
