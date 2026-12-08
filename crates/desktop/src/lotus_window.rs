@@ -66,7 +66,6 @@ pub(crate) mod command_palette;
 mod console;
 mod console_policy;
 mod cpu_panel;
-mod event_timeline;
 #[cfg(test)]
 mod file_panel_acceptance;
 mod gpu_capture;
@@ -260,6 +259,8 @@ pub struct LotusWindow {
     gdb_panel_entity: gpui::Entity<crate::inspector::GdbPanel>,
     snapshots_panel: gpui::Entity<crate::inspector::SnapshotsPanel>,
     kernel_panel: gpui::Entity<crate::inspector::KernelPanel>,
+    timeline_panel: gpui::Entity<crate::inspector::EventTimelinePanel>,
+    _timeline_panel_events: Option<gpui::Subscription>,
     _kernel_panel_events: Option<gpui::Subscription>,
     _snapshots_panel_events: Option<gpui::Subscription>,
     _gdb_panel_events: Option<gpui::Subscription>,
@@ -316,8 +317,6 @@ pub struct LotusWindow {
     inspection: Option<InspectionSnapshot>,
     debug_request: Option<DebugRequest>,
     debug_history: Arc<std::collections::VecDeque<DebugRequest>>,
-    timeline_forms:
-        std::collections::BTreeMap<(SessionTarget, Panel), event_timeline::TimelineForm>,
     toggled_debug_details: BTreeSet<u64>,
     inspection_panel: Panel,
     inspector_state: InspectorState,
@@ -484,6 +483,11 @@ impl LotusWindow {
         let gdb_panel_entity = cx.new(|_| crate::inspector::GdbPanel::default());
         let snapshots_panel_entity = cx.new(|_| crate::inspector::SnapshotsPanel::default());
         let kernel_panel_entity = cx.new(|_| crate::inspector::KernelPanel::default());
+        let timeline_panel_entity = cx.new(|_| crate::inspector::EventTimelinePanel::default());
+        let timeline_panel_events =
+            Some(cx.subscribe(&timeline_panel_entity, |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            }));
         let kernel_panel_events =
             Some(cx.subscribe(&kernel_panel_entity, |view, _, intent, cx| {
                 view.apply_inspector_intent(intent, cx);
@@ -513,6 +517,8 @@ impl LotusWindow {
             _snapshots_panel_events: snapshots_panel_events,
             kernel_panel: kernel_panel_entity,
             _kernel_panel_events: kernel_panel_events,
+            timeline_panel: timeline_panel_entity,
+            _timeline_panel_events: timeline_panel_events,
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
@@ -552,7 +558,6 @@ impl LotusWindow {
             breakpoint_panels: BTreeMap::new(),
             debug_request: None,
             debug_history: Arc::default(),
-            timeline_forms: Default::default(),
             toggled_debug_details: BTreeSet::new(),
             inspection_panel: Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
             surface_image: None,
@@ -1793,8 +1798,6 @@ impl LotusWindow {
             self.inspector_state.retain(&self.sessions);
             self.memory_panels
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
-            self.timeline_forms
-                .retain(|(target, _), _| target.resolve(&self.sessions).is_some());
             self.cpu_forms
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.breakpoint_panels
@@ -1898,6 +1901,23 @@ impl LotusWindow {
             self.gdb_panel_entity.update(cx, |panel, cx| {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
+            });
+        }
+        if matches!(self.inspection_panel, Panel::Timeline | Panel::Ipc) {
+            let input = self.panel_input();
+            let summary = input
+                .target
+                .as_ref()
+                .and_then(|target| target.resolve(&self.sessions).cloned());
+            let snapshot = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == self.inspection_panel)
+                .cloned();
+            let history: Vec<_> = self.debug_history.iter().cloned().collect();
+            let panel = self.inspection_panel;
+            self.timeline_panel.update(cx, |panel_entity, cx| {
+                panel_entity.set_snapshot(input, panel, snapshot, summary.as_ref(), history, cx);
             });
         }
         if self.inspection_panel == Panel::Threads {

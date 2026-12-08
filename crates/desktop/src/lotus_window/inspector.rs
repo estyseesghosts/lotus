@@ -240,10 +240,9 @@ impl LotusWindow {
         }) {
             let specialized: Option<AnyElement> = match current {
                 Panel::States => Some(self.snapshots_panel.clone().into_any_element()),
-                Panel::Timeline | Panel::Ipc => Some(
-                    self.render_event_timeline(target, current, snapshot, cx)
-                        .into_any_element(),
-                ),
+                Panel::Timeline | Panel::Ipc => {
+                    Some(self.timeline_panel.clone().into_any_element())
+                }
                 Panel::Threads => Some(self.kernel_panel.clone().into_any_element()),
                 _ => None,
             };

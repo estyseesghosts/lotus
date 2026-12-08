@@ -8,6 +8,7 @@
 //! (the pane, H1 step 3) holds the heading, the view rail and the body switch.
 
 mod builds_panel;
+mod event_timeline;
 mod gdb_panel;
 mod inspector_intent;
 mod kernel_panel;
@@ -15,6 +16,7 @@ mod panel_input;
 mod snapshots_panel;
 
 pub(crate) use builds_panel::BuildsPanel;
+pub(crate) use event_timeline::EventTimelinePanel;
 pub(crate) use gdb_panel::GdbPanel;
 pub(crate) use inspector_intent::InspectorIntent;
 pub(crate) use kernel_panel::KernelPanel;
