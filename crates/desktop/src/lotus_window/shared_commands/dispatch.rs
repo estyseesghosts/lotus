@@ -204,15 +204,34 @@ pub(crate) fn dispatch_inspector_command(
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) {
-    let (label, warning) = match &command {
-        D::SaveState { .. } if panel == Panel::States => (
-            "Save state",
-            "A checkpoint with this name will be replaced.",
-        ),
-        D::LoadState { .. } if panel == Panel::States => (
-            "Restore state",
-            "The saved checkpoint will replace the guest's current state.",
-        ),
+    let Some((label, warning)) = debug_confirmation_text(&command, panel) else {
+        super::debug_command(view, &Some(target.clone()), panel, command, cx);
+        return;
+    };
+    super::scope::open_confirmation(
+        view,
+        &ConfirmationAction::Debug {
+            panel,
+            command: Box::new(command),
+            label,
+            warning,
+        },
+        target,
+        window,
+        cx,
+    );
+}
+
+/// Confirmation label/warning for destructive debug commands; `None`
+/// dispatches immediately through `debug_command`.
+fn debug_confirmation_text(command: &D, panel: Panel) -> Option<(&'static str, &'static str)> {
+    Some(match command {
+        D::SaveState { .. } if panel == Panel::States => {
+            ("Save state", "A checkpoint with this name will be replaced.")
+        }
+        D::LoadState { .. } if panel == Panel::States => {
+            ("Restore state", "The saved checkpoint will replace the guest's current state.")
+        }
         D::CitraceStart => (
             "Record CiTrace",
             "The recording uses the reserved CiTrace checkpoint and replaces the previous trace when finished.",
@@ -237,27 +256,9 @@ pub(crate) fn dispatch_inspector_command(
             "Boot HOME Menu",
             "The current guest will be replaced by the HOME Menu.",
         ),
-        D::CheatRemove { .. } => (
-            "Remove cheat",
-            "The selected cheat will be removed from the guest's cheat list.",
-        ),
-        _ => {
-            super::debug_command(view, &Some(target.clone()), panel, command, cx);
-            return;
-        }
-    };
-    super::scope::open_confirmation(
-        view,
-        &ConfirmationAction::Debug {
-            panel,
-            command: Box::new(command),
-            label,
-            warning,
-        },
-        target,
-        window,
-        cx,
-    );
+        D::CheatRemove { .. } => ("Remove cheat", "The selected cheat will be removed from the guest's cheat list."),
+        _ => return None,
+    })
 }
 
 pub(crate) fn clear_popup_commands(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
@@ -414,7 +415,62 @@ pub(crate) fn open_load_menu(
     cx: &mut Context<'_, LotusWindow>,
 ) {
     clear_popup_commands(view, cx);
+    let entries = load_menu_entries(view, &target, cx);
+    let model = MenuModel {
+        label: "Load Content".into(),
+        entries,
+    };
+    let position = view.shared_commands.anchor;
+    view.shared_commands.menu.update(cx, |menu, cx| {
+        menu.set_model(model, window, cx);
+        menu.open(position, window, cx);
+    });
+}
+
+/// Register one asset-load command and return its menu entry id.
+fn register_load_asset(
+    view: &mut LotusWindow,
+    target: &SessionTarget,
+    scope: &str,
+    index: usize,
+    asset: &str,
+    cx: &mut Context<'_, LotusWindow>,
+) -> CommandId {
+    let id = CommandId::new(format!("session.load-asset.{index}.{scope}"));
+    let label = session_tree::asset_label(asset);
     let registry = view.shared_commands.registry.clone();
+    let (owner, target, asset) = (cx.weak_entity(), target.clone(), asset.to_string());
+    registry.update(cx, |r, cx| {
+        r.register(
+            CommandDescriptor::action(id.as_str(), &label)
+                .tooltip(&asset)
+                .enabled(view.host.control),
+            move |_, _, cx| {
+                drop(owner.update(cx, |view, cx| {
+                    // Revalidate: the session must still be this target.
+                    if view.host.control && target.resolve(&view.host.sessions).is_some() {
+                        view.send(Command::Load {
+                            target: target.clone(),
+                            asset: asset.clone(),
+                        });
+                    }
+                    cx.notify();
+                }));
+            },
+            cx,
+        )
+        .expect("unique asset command")
+    });
+    view.shared_commands.popup_ids.push(id.clone());
+    id
+}
+
+/// The load menu's entries: approved assets, or a disabled placeholder.
+fn load_menu_entries(
+    view: &mut LotusWindow,
+    target: &SessionTarget,
+    cx: &mut Context<'_, LotusWindow>,
+) -> Vec<MenuEntry> {
     let mut entries = vec![MenuEntry::Heading("Approved Content".into())];
     let scope = format!(
         "{}:{}:{}:{}",
@@ -425,6 +481,7 @@ pub(crate) fn open_load_menu(
     );
     if view.host.assets.is_empty() {
         let id = CommandId::new(format!("session.load-none.{scope}"));
+        let registry = view.shared_commands.registry.clone();
         registry.update(cx, |r, cx| {
             r.register(
                 CommandDescriptor::action(id.as_str(), "None Configured for This Host")
@@ -437,45 +494,14 @@ pub(crate) fn open_load_menu(
         view.shared_commands.popup_ids.push(id.clone());
         entries.push(MenuEntry::Command(id));
     }
-    for (index, asset) in view.host.assets.iter().enumerate() {
-        let id = CommandId::new(format!("session.load-asset.{index}.{scope}"));
-        let label = session_tree::asset_label(asset);
-        let (owner, target, asset) = (cx.weak_entity(), target.clone(), asset.clone());
-        registry.update(cx, |r, cx| {
-            r.register(
-                CommandDescriptor::action(id.as_str(), &label)
-                    .tooltip(&asset)
-                    .enabled(view.host.control),
-                move |_, _, cx| {
-                    drop(owner.update(cx, |view, cx| {
-                        // Revalidate: the session must still be this target.
-                        if view.host.control && target.resolve(&view.host.sessions).is_some() {
-                            view.send(Command::Load {
-                                target: target.clone(),
-                                asset: asset.clone(),
-                            });
-                        }
-                        cx.notify();
-                    }));
-                },
-                cx,
-            )
-            .expect("unique asset command")
-        });
-        view.shared_commands.popup_ids.push(id.clone());
+    let assets = view.host.assets.clone();
+    for (index, asset) in assets.iter().enumerate() {
+        let id = register_load_asset(view, target, &scope, index, asset, cx);
         entries.push(MenuEntry::Command(id));
     }
     entries.push(MenuEntry::Separator);
     entries.push(MenuEntry::Command(GlobalCommand::Open.id().into()));
-    let model = MenuModel {
-        label: "Load Content".into(),
-        entries,
-    };
-    let position = view.shared_commands.anchor;
-    view.shared_commands.menu.update(cx, |menu, cx| {
-        menu.set_model(model, window, cx);
-        menu.open(position, window, cx);
-    });
+    entries
 }
 
 /// `app.quit` (E2.4): drive the lifecycle coordinator installed by
