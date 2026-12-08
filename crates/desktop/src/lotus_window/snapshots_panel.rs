@@ -1,6 +1,6 @@
 use super::{
-    breakpoints, div, px, small_button, Context, Div, InspectionSnapshot, LotusWindow, Panel,
-    SessionState, SessionTarget, Tone, Value, Window, D,
+    breakpoints, div, px, small_button_helper, Context, Div, InspectionSnapshot, LotusWindow,
+    Panel, SessionState, SessionTarget, Tone, Value, Window, D,
 };
 use breakpoints::Input;
 use gpui::App;
@@ -191,7 +191,7 @@ impl LotusWindow {
             let status = rewind.clone();
             return div().flex().flex_col().flex_1().min_h_0().child(
                 body.child(
-                    small_button(
+                    small_button_helper(
                         "snapshots-edit",
                         "Open history controls",
                         Tone::Plain,
@@ -304,7 +304,7 @@ impl LotusWindow {
                 let name = name.to_owned();
                 body = body.child(
                     div().flex().justify_between().child(name.clone()).child(
-                        small_button(
+                        small_button_helper(
                             format!("checkpoint-restore-{index}"),
                             "Restore",
                             Tone::Plain,

@@ -1,0 +1,16 @@
+//! Inspector panels: one entity per view, all reading one `PanelInput`.
+//!
+//! Shared state (the per-target pages and the retained reply) stays with
+//! `InspectorPane`; a panel here only formats what it is given and asks the
+//! outside world through [`InspectorIntent`].
+//!
+//! The panel modules are extracted first (H1 step 2); `inspector.rs` itself
+//! (the pane, H1 step 3) holds the heading, the view rail and the body switch.
+
+mod builds_panel;
+mod inspector_intent;
+mod panel_input;
+
+pub(crate) use builds_panel::BuildsPanel;
+pub(crate) use inspector_intent::InspectorIntent;
+pub(crate) use panel_input::{ControlState, PanelInput};

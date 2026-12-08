@@ -1,8 +1,8 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
 use super::{
-    div, gauges, layout, px, session_tree, shared_status, shared_toolbar, small_button, theme,
-    tile_message, AnyElement, Context, Div, LotusWindow, Metrics, Pane, PaneState, Plan,
+    div, gauges, layout, px, session_tree, shared_status, shared_toolbar, small_button_helper,
+    theme, tile_message, AnyElement, Context, Div, LotusWindow, Metrics, Pane, PaneState, Plan,
     SessionSummary, Stateful, Tone, Window,
 };
 use gpui::App;
@@ -96,13 +96,12 @@ impl LotusWindow {
                     .child(message),
             )
             .child(
-                small_button("preferences-save-dismiss", "Dismiss", Tone::Plain, true).on_click(
-                    cx.listener(|view, _, _, cx| {
+                small_button_helper("preferences-save-dismiss", "Dismiss", Tone::Plain, true)
+                    .on_click(cx.listener(|view, _, _, cx| {
                         view.preferences
                             .update(cx, |prefs, cx| prefs.dismiss_error(cx));
                         cx.notify();
-                    }),
-                ),
+                    })),
             )
             .into_any_element()
     }

@@ -62,7 +62,6 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
 }
 
 mod breakpoints;
-mod builds_panel;
 mod command_palette;
 mod console;
 mod console_policy;
@@ -239,7 +238,7 @@ impl ScreenLayout {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tone {
+pub(crate) enum Tone {
     Primary,
     Plain,
     Danger,
@@ -258,6 +257,9 @@ pub struct LotusWindow {
     command_palettes: BTreeMap<SessionTarget, command_palette::CommandPalette>,
     gdb_panel: gdb_panel::GdbPanel,
     gpu_capture: gpu_capture::GpuPanel,
+    /// The Builds inspector panel; the window answers its intents.
+    builds_panel: gpui::Entity<crate::inspector::BuildsPanel>,
+    _builds_panel_events: Option<gpui::Subscription>,
     navigation: crate::navigation::Navigation,
     source_branches: std::collections::BTreeSet<String>,
     source_context: (u64, bool, String),
@@ -332,6 +334,9 @@ pub struct LotusWindow {
     /// Connected controllers and their assignments (lotus#62), refreshed with each update.
     controllers: crate::input_routing::Controllers,
     focus: FocusHandle,
+    /// Handle to this window, so a child intent that needs a `&mut Window`
+    /// (the trace picker) reaches it without a `WeakEntity<LotusWindow>`.
+    window_handle: gpui::AnyWindowHandle,
     /// Held game keys and the pointer touch stream; see [`input::InputState`].
     input: input::InputState,
     /// The application's one `desktop.json` owner. Every window reads and
@@ -470,6 +475,11 @@ impl LotusWindow {
             let registry = shared_commands.registry.clone();
             Some(cx.observe(&registry, |view, _, cx| view.adopt_runtime_scale(cx)))
         };
+        let builds_panel_entity = cx.new(|_| crate::inspector::BuildsPanel::default());
+        let builds_panel_events =
+            Some(cx.subscribe(&builds_panel_entity, |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            }));
         Self {
             shared_plan: Cell::new(None),
             shared_plan_key: Cell::new(None),
@@ -479,6 +489,8 @@ impl LotusWindow {
             command_palettes: BTreeMap::new(),
             gdb_panel: gdb_panel::GdbPanel::default(),
             gpu_capture: gpu_capture::GpuPanel::default(),
+            builds_panel: builds_panel_entity,
+            _builds_panel_events: builds_panel_events,
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
@@ -532,6 +544,7 @@ impl LotusWindow {
             artifacts: None,
             controllers: crate::input_routing::Controllers::default(),
             focus,
+            window_handle: window.window_handle().into(),
             input: input::InputState::default(),
             recent: if values.inspector_open {
                 Pane::Inspector
@@ -1858,6 +1871,19 @@ impl LotusWindow {
             self.refresh_auto_axis(cx);
         }
         self.publish_render_observations(cx);
+        // Push this update's inspection input to the extracted panels.
+        if self.inspection_panel == Panel::Builds {
+            let data = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::Builds)
+                .and_then(|snapshot| snapshot.view.data.as_deref().cloned());
+            let input = self.panel_input();
+            self.builds_panel.update(cx, |panel, cx| {
+                panel.set_input(input, cx);
+                panel.set_data(data, cx);
+            });
+        }
         ui.poll_completed();
         if changed && preview_visible {
             cx.notify();
@@ -2351,7 +2377,7 @@ impl LotusWindow {
                             "Identify"
                         };
                         row.child(
-                            small_button("identify-controller", label, Tone::Plain, true)
+                            small_button_helper("identify-controller", label, Tone::Plain, true)
                                 .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
                                     if let Some(controller) = &view.controller {
                                         controller.input().identify();
@@ -2414,7 +2440,7 @@ impl LotusWindow {
                     ("Assign", "Drive the selected session with this controller")
                 };
                 row = row.child(
-                    small_button(format!("assign-{device}"), label, Tone::Plain, true)
+                    small_button_helper(format!("assign-{device}"), label, Tone::Plain, true)
                         .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                             view.assign_controller(device, Some(session.clone()), replace);
                         }))
@@ -2423,10 +2449,17 @@ impl LotusWindow {
             }
             if pad.session.is_some() && self.control {
                 row = row.child(
-                    small_button(format!("unassign-{device}"), "Unassign", Tone::Plain, true)
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                    small_button_helper(
+                        format!("unassign-{device}"),
+                        "Unassign",
+                        Tone::Plain,
+                        true,
+                    )
+                    .on_click(cx.listener(
+                        move |view, _: &ClickEvent, _, _| {
                             view.assign_controller(device, None, false);
-                        })),
+                        },
+                    )),
                 );
             }
             section = section.child(row);
@@ -2592,6 +2625,75 @@ impl LotusWindow {
             .iter()
             .find(|s| s.info.id == self.selection.inspected())
             .map(SessionTarget::from_summary)
+    }
+
+    /// The narrow input the extracted panels read (H1). Control is derived
+    /// from `inspector_control` on the current panel.
+    fn panel_input(&self) -> crate::inspector::PanelInput {
+        let target = self.inspection_target();
+        let control = match target.as_ref() {
+            Some(target) if self.inspector_control(target, self.inspection_panel) => {
+                crate::inspector::ControlState::Allowed
+            }
+            Some(target)
+                if target
+                    .resolve(&self.sessions)
+                    .is_some_and(|summary| summary.telemetry.desktop_debug_lease_blocked) =>
+            {
+                crate::inspector::ControlState::LeaseBlocked
+            }
+            _ => crate::inspector::ControlState::Denied,
+        };
+        crate::inspector::PanelInput {
+            target,
+            control,
+            sessions: self.sessions.clone(),
+            history: self.debug_history.clone(),
+        }
+    }
+
+    /// Apply one inspector-panel intent. Each variant maps onto the window
+    /// behaviour the panel used to call directly.
+    fn apply_inspector_intent(
+        &mut self,
+        intent: &crate::inspector::InspectorIntent,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::inspector::InspectorIntent;
+        match intent {
+            InspectorIntent::Debug {
+                target,
+                panel,
+                command,
+            } => {
+                self.debug_command(&Some(target.clone()), *panel, command.clone());
+            }
+            InspectorIntent::Controller(command) => self.send(command.clone()),
+            InspectorIntent::SelectInspection(selection) => {
+                if let Some(controller) = &self.controller {
+                    controller.select_inspection(selection.clone());
+                }
+                cx.notify();
+            }
+            InspectorIntent::ShowPanel(panel) => self.show_panel(*panel, cx),
+            InspectorIntent::OpenTrace => {
+                // `open_trace` needs `&mut Window`; the intent closure has
+                // none, so the window is reached through the stored handle.
+                let owner = cx.entity().downgrade();
+                let handle = self.window_handle;
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = owner.update(cx, |view, cx| view.open_trace(window, cx));
+                });
+            }
+            InspectorIntent::ReportError(message) => {
+                self.error.clone_from(message);
+                cx.notify();
+            }
+            InspectorIntent::Confirm { .. } => {
+                self.error = "Confirmation is not wired for this panel yet".into();
+                cx.notify();
+            }
+        }
     }
 
     fn debug_command(&mut self, target: &Option<SessionTarget>, panel: Panel, command: D) {
@@ -3014,11 +3116,11 @@ fn workspace_button(
     tone: Tone,
     enabled: bool,
 ) -> silvestris::controls::Button {
-    small_button(id, label, tone, enabled).size(silvestris::controls::ControlSize::Regular)
+    small_button_helper(id, label, tone, enabled).size(silvestris::controls::ControlSize::Regular)
 }
 
 /// Inspector context command: shorter than toolbar buttons.
-fn small_button(
+pub(crate) fn small_button_helper(
     id: impl Into<SharedString>,
     label: &'static str,
     tone: Tone,

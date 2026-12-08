@@ -1,5 +1,5 @@
 use super::{
-    breakpoints, div, hex_string, inspection, px, small_button, theme, Command, Context,
+    breakpoints, div, hex_string, inspection, px, small_button_helper, theme, Command, Context,
     DebugRequest, DebugStatus, Div, InspectionSnapshot, LotusWindow, Panel, SessionState,
     SessionTarget, Tone, Value, D,
 };
@@ -300,7 +300,7 @@ impl LotusWindow {
             .any(|r| matches!(r.status, DebugStatus::Running));
         let action = |cx: &mut Context<Self>, id, label, command: D, allowed: bool| {
             let owner = target.clone();
-            small_button(id, label, Tone::Plain, allowed && !running).on_click(cx.listener(
+            small_button_helper(id, label, Tone::Plain, allowed && !running).on_click(cx.listener(
                 move |view, _, _, cx| {
                     if allowed
                         && !running
@@ -382,7 +382,7 @@ impl LotusWindow {
         body = body.child(registers.child(format!("CPSR {}", hex_string(&regs["cpsr"]))));
         let owner = target.clone();
         body = body.child(
-            small_button(
+            small_button_helper(
                 "thread-edit",
                 "Edit register…",
                 Tone::Plain,
@@ -465,7 +465,7 @@ impl LotusWindow {
                         .gap_2()
                         .child(format!("#{index} · 0x{pc:08x}"))
                         .child(
-                            small_button(
+                            small_button_helper(
                                 format!("thread-frame-{index}"),
                                 "Open CPU",
                                 Tone::Plain,

@@ -713,7 +713,7 @@ impl ConsoleView {
                 ),
             };
             header = header.child(
-                super::small_button("tile-axis", label, Tone::Plain, true)
+                super::small_button_helper("tile-axis", label, Tone::Plain, true)
                     .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         if let Some(parent) = view.parent.upgrade() {

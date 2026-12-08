@@ -14,8 +14,8 @@ use gpui::{
 };
 
 use super::{
-    cpu_panel, icon_button, inspection, small_button, theme, with_tooltip, Command, DebugStatus,
-    Icon, LotusWindow, Pane, Panel, SessionTarget, Tone, D, TOOLBAR_HEIGHT,
+    cpu_panel, icon_button, inspection, small_button_helper, theme, with_tooltip, Command,
+    DebugStatus, Icon, LotusWindow, Pane, Panel, SessionTarget, Tone, D, TOOLBAR_HEIGHT,
 };
 
 impl LotusWindow {
@@ -119,13 +119,12 @@ impl LotusWindow {
                     Tone::Plain
                 };
                 actions = actions.child(
-                    small_button(format!("debug-{label}"), label, tone, self.control).on_click(
-                        cx.listener(move |view, _, _, _| {
+                    small_button_helper(format!("debug-{label}"), label, tone, self.control)
+                        .on_click(cx.listener(move |view, _, _, _| {
                             if view.control {
                                 view.debug_command(&target, current, command.clone());
                             }
-                        }),
-                    ),
+                        })),
                 );
             }
             panel = panel.child(actions);
@@ -184,7 +183,7 @@ impl LotusWindow {
             if matches!(request.status, DebugStatus::Running) {
                 let id = request.id;
                 status = status.child(
-                    small_button("cancel-debug", "Cancel", Tone::Plain, true).on_click(
+                    small_button_helper("cancel-debug", "Cancel", Tone::Plain, true).on_click(
                         cx.listener(move |view, _, _, _| view.send(Command::CancelDebug(id))),
                     ),
                 );
@@ -201,15 +200,15 @@ impl LotusWindow {
                     "Show result"
                 };
                 status = status.child(
-                    small_button("debug-details", label, Tone::Plain, true).on_click(cx.listener(
-                        move |view, _, _, cx| {
+                    small_button_helper("debug-details", label, Tone::Plain, true).on_click(
+                        cx.listener(move |view, _, _, cx| {
                             if !view.toggled_debug_details.remove(&id) {
                                 view.toggled_debug_details.insert(id);
                             }
                             view.poll(cx);
                             cx.notify();
-                        },
-                    )),
+                        }),
+                    ),
                 );
             }
             panel = panel.child(status);
@@ -286,7 +285,7 @@ impl LotusWindow {
                         .when(offset != 0, |row| {
                             let target = target.clone();
                             row.child(
-                                small_button(
+                                small_button_helper(
                                     "inspect-previous",
                                     "Previous page",
                                     Tone::Plain,
@@ -303,7 +302,7 @@ impl LotusWindow {
                         .when_some(next, |row, next| {
                             let target = target.clone();
                             row.child(
-                                small_button("inspect-next", "Next page", Tone::Plain, true)
+                                small_button_helper("inspect-next", "Next page", Tone::Plain, true)
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         view.change_inspection_page(
                                             &target,
@@ -319,12 +318,8 @@ impl LotusWindow {
             }
         }
         if current == Panel::Builds {
-            if let Some(target) = &target {
-                panel = panel.child(self.render_builds(
-                    target,
-                    snapshot.and_then(|snapshot| snapshot.view.data.as_deref()),
-                    cx,
-                ));
+            if target.is_some() {
+                panel = panel.child(self.builds_panel.clone());
             }
         }
         if current == Panel::Builds && snapshot.is_some_and(|snapshot| snapshot.view.data.is_some())
@@ -672,44 +667,43 @@ impl LotusWindow {
         if let Some(a) = baseline {
             let a = a.clone();
             bar = bar.child(
-                small_button("clear-draw-a", "Clear A", Tone::Plain, true).on_click(cx.listener(
-                    move |view, _, _, cx| {
+                small_button_helper("clear-draw-a", "Clear A", Tone::Plain, true).on_click(
+                    cx.listener(move |view, _, _, cx| {
                         if view.inspection_target().as_ref() == Some(&a.target) {
                             view.inspector_state.panel_mut(&a.target, Panel::Gpu).draw_a = None;
                             cx.notify();
                         }
-                    },
-                )),
+                    }),
+                ),
             );
         }
         if let Some(b) = current.filter(|b| baseline.is_none_or(|a| a.draw != b.draw)) {
             let selected = b.clone();
             bar = bar.child(format!("Selected · draw {}", b.draw));
             bar = bar.child(
-                small_button("set-draw-a", "Set as A", Tone::Plain, true).on_click(cx.listener(
-                    move |view, _, _, cx| {
+                small_button_helper("set-draw-a", "Set as A", Tone::Plain, true).on_click(
+                    cx.listener(move |view, _, _, cx| {
                         if view.inspection_target().as_ref() == Some(&selected.target) {
                             view.inspector_state
                                 .panel_mut(&selected.target, Panel::Gpu)
                                 .draw_a = Some(selected.clone());
                             cx.notify();
                         }
-                    },
-                )),
+                    }),
+                ),
             );
             if let Some(a) = baseline {
                 let (a, b) = (a.clone(), b.clone());
                 bar = bar.child(
-                    small_button("compare-draws", "Compare as B", Tone::Primary, true).on_click(
-                        cx.listener(move |view, _, _, _| {
+                    small_button_helper("compare-draws", "Compare as B", Tone::Primary, true)
+                        .on_click(cx.listener(move |view, _, _, _| {
                             if view.inspection_target().as_ref() == Some(&b.target) {
                                 view.send(Command::CompareGpuDraws {
                                     a: a.clone(),
                                     b: b.clone(),
                                 });
                             }
-                        }),
-                    ),
+                        })),
                 );
             }
         }
@@ -740,7 +734,7 @@ impl LotusWindow {
                 let draw = draw.clone();
                 let resource = texture.index;
                 row = row.child(
-                    small_button(
+                    small_button_helper(
                         format!("preview-saved-texture-{resource}"),
                         "Preview",
                         Tone::Plain,

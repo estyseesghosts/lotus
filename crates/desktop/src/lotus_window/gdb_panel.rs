@@ -1,6 +1,6 @@
 use super::{
-    command_palette, div, px, small_button, theme, AnyElement, Command, Context, LotusWindow,
-    Panel, SessionTarget, Tone, Window,
+    command_palette, div, px, small_button_helper, theme, AnyElement, Command, Context,
+    LotusWindow, Panel, SessionTarget, Tone, Window,
 };
 use crate::desktop_controller::{GdbAction, GdbFeedback, Update};
 use gpui::{Entity, Subscription};
@@ -130,8 +130,8 @@ impl LotusWindow {
                     .gap_2()
                     .child(address.to_string())
                     .child(
-                        small_button("gdb-copy", "Copy address", Tone::Plain, !busy).on_click(
-                            cx.listener(move |view, _, _, cx| {
+                        small_button_helper("gdb-copy", "Copy address", Tone::Plain, !busy)
+                            .on_click(cx.listener(move |view, _, _, cx| {
                                 if view.inspection_target().as_ref() == Some(&bound)
                                     && view.gdb_panel.latest.as_ref().is_some_and(
                                         |(target, status, _)| {
@@ -143,8 +143,7 @@ impl LotusWindow {
                                         address.to_string(),
                                     ));
                                 }
-                            }),
-                        ),
+                            })),
                     ),
             );
         }
@@ -165,7 +164,7 @@ impl LotusWindow {
                     }
                     let target = target.clone();
                     actions = actions.child(
-                        small_button(
+                        small_button_helper(
                             "gdb-start",
                             "Start",
                             Tone::Primary,
@@ -182,11 +181,10 @@ impl LotusWindow {
             State::Listening => {
                 let target = target.clone();
                 actions = actions.child(
-                    small_button("gdb-stop", "Stop", Tone::Danger, !busy && self.control).on_click(
-                        cx.listener(move |view, _, _, _| {
+                    small_button_helper("gdb-stop", "Stop", Tone::Danger, !busy && self.control)
+                        .on_click(cx.listener(move |view, _, _, _| {
                             view.gdb_command(&target, GdbAction::Stop)
-                        }),
-                    ),
+                        })),
                 );
             }
             _ => {}
@@ -203,7 +201,7 @@ impl LotusWindow {
         }
         let target = target.clone();
         actions = actions.child(
-            small_button("gdb-status", "Refresh status", Tone::Plain, !busy).on_click(
+            small_button_helper("gdb-status", "Refresh status", Tone::Plain, !busy).on_click(
                 cx.listener(move |view, _, _, _| view.gdb_command(&target, GdbAction::Status)),
             ),
         );

@@ -1,6 +1,7 @@
 use super::{
-    command_palette, div, px, small_button, theme, AnyElement, BTreeSet, Context, DebugRequest,
-    DebugStatus, GpuCapture, LotusWindow, Panel, SessionTarget, SharedString, Tone, Window, D,
+    command_palette, div, px, small_button_helper, theme, AnyElement, BTreeSet, Context,
+    DebugRequest, DebugStatus, GpuCapture, LotusWindow, Panel, SessionTarget, SharedString, Tone,
+    Window, D,
 };
 use crate::{desktop_controller::Update, inspection::GpuActivity};
 use gpui::{Entity, Subscription};
@@ -424,7 +425,7 @@ impl LotusWindow {
                                 .flex()
                                 .gap_2()
                                 .child(
-                                    small_button(
+                                    small_button_helper(
                                         "gpu-capture-apply",
                                         "Apply",
                                         Tone::Primary,
@@ -439,11 +440,18 @@ impl LotusWindow {
                                     )),
                                 )
                                 .child(
-                                    small_button("gpu-capture-cancel", "Cancel", Tone::Plain, true)
-                                        .on_click(cx.listener(|view, _, _, cx| {
+                                    small_button_helper(
+                                        "gpu-capture-cancel",
+                                        "Cancel",
+                                        Tone::Plain,
+                                        true,
+                                    )
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| {
                                             view.gpu_capture.form = None;
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 ),
                         ),
                 )
@@ -466,7 +474,7 @@ impl LotusWindow {
                 .command("", "", "", false, &BTreeSet::new())
                 .expect("valid GPU preset");
             buttons = buttons.child(
-                small_button(
+                small_button_helper(
                     format!("gpu-preset-{index}"),
                     mode.label(),
                     Tone::Plain,
@@ -488,7 +496,7 @@ impl LotusWindow {
             .border_color(palette.border)
             .child(
                 buttons.child(
-                    small_button(
+                    small_button_helper(
                         "gpu-configure",
                         "Configure…",
                         Tone::Plain,

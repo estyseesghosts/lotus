@@ -1,5 +1,5 @@
 use super::{
-    breakpoints, div, hex_string, px, small_button, Command, Context, DebugStatus, Div,
+    breakpoints, div, hex_string, px, small_button_helper, Command, Context, DebugStatus, Div,
     LotusWindow, Panel, SessionTarget, Tone, Value, Window, D,
 };
 use breakpoints::Input;
@@ -139,7 +139,7 @@ impl LotusWindow {
                       allowed: bool| {
             let target = target.clone();
             let enabled = command.is_ok() && !running && allowed;
-            small_button(id, label, Tone::Plain, enabled).on_click(cx.listener(
+            small_button_helper(id, label, Tone::Plain, enabled).on_click(cx.listener(
                 move |view, _, _, cx| {
                     if enabled
                         && view.inspection_panel == Panel::Memory
@@ -288,7 +288,7 @@ impl LotusWindow {
                                                 )),
                                             )
                                             .child(
-                                                small_button(
+                                                small_button_helper(
                                                     format!("scan-open-{index}"),
                                                     "Open",
                                                     Tone::Plain,
@@ -306,7 +306,7 @@ impl LotusWindow {
                                                 }),
                                             )
                                             .child(
-                                                small_button(
+                                                small_button_helper(
                                                     format!("scan-watch-{index}"),
                                                     "Watch",
                                                     Tone::Plain,

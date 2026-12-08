@@ -1,5 +1,5 @@
 use super::{
-    breakpoints, div, inspection, px, small_button, theme, Command, Context, Div,
+    breakpoints, div, inspection, px, small_button_helper, theme, Command, Context, Div,
     InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, SharedString, Tone, Value,
     D,
 };
@@ -56,7 +56,7 @@ impl LotusWindow {
             .text_size(px(theme.small_size))
             .child(format!("{} · epoch {}", target.id, target.epoch))
             .child(
-                small_button(
+                small_button_helper(
                     "event-filters",
                     "Search and capture controls",
                     Tone::Plain,
@@ -110,14 +110,16 @@ impl LotusWindow {
             ),
         ] {
             let owner = target.clone();
-            pages = pages.child(small_button(id, label, Tone::Plain, enabled).on_click(
-                cx.listener(move |view, _, _, cx| {
-                    if enabled {
-                        view.change_inspection_page(&owner, panel, offset, destination);
-                        cx.notify();
-                    }
-                }),
-            ));
+            pages = pages.child(
+                small_button_helper(id, label, Tone::Plain, enabled).on_click(cx.listener(
+                    move |view, _, _, cx| {
+                        if enabled {
+                            view.change_inspection_page(&owner, panel, offset, destination);
+                            cx.notify();
+                        }
+                    },
+                )),
+            );
         }
         body = body.child(pages).child(format!(
             "After #{offset} · latest #{latest} · {} history evictions · {} pending drops",
@@ -358,7 +360,7 @@ impl LotusWindow {
                     let allowed =
                         control && category != EventCategory::Stopped && status[field].is_array();
                     row = row.child(
-                        small_button(
+                        small_button_helper(
                             format!("event-{field}-{key}"),
                             name,
                             if enabled { Tone::Primary } else { Tone::Plain },
@@ -468,7 +470,7 @@ impl LotusWindow {
                         artifact["sha256"]
                     ))
                     .child(
-                        small_button("citrace-export", "Save trace as…", Tone::Plain, true)
+                        small_button_helper("citrace-export", "Save trace as…", Tone::Plain, true)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 let path = cx.prompt_for_new_path(
                                     &std::path::PathBuf::new(),
@@ -486,14 +488,14 @@ impl LotusWindow {
                             })),
                     )
                     .child(
-                        small_button("citrace-copy", "Copy artifact URI", Tone::Plain, true)
+                        small_button_helper("citrace-copy", "Copy artifact URI", Tone::Plain, true)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri.clone()));
                             })),
                     );
             }
             controls = controls.child(
-                small_button("events-import", "Import event JSONL", Tone::Plain, true)
+                small_button_helper("events-import", "Import event JSONL", Tone::Plain, true)
                     .on_click(cx.listener(|view, _, window, cx| view.open_trace(window, cx))),
             );
         }

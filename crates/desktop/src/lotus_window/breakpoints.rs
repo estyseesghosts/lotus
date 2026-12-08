@@ -1,5 +1,5 @@
 use super::{
-    command_palette, div, px, small_button, theme, AnyElement, Context, DebugStatus, Div,
+    command_palette, div, px, small_button_helper, theme, AnyElement, Context, DebugStatus, Div,
     LotusWindow, Panel, SessionTarget, SharedString, Tone, Window, D,
 };
 use crate::inspection::{BreakpointEntry, BreakpointList, BreakpointSettings};
@@ -405,7 +405,7 @@ impl LotusWindow {
         let target = target.clone();
         let add_target = target.clone();
         let mut toolbar = div().flex().items_center().flex_wrap().gap_1().child(
-            small_button(
+            small_button_helper(
                 "breakpoint-add",
                 "Add…",
                 Tone::Plain,
@@ -418,7 +418,7 @@ impl LotusWindow {
         if let Some(entry) = selected {
             let (owner, address) = (target.clone(), entry.address);
             toolbar = toolbar.child(
-                small_button(
+                small_button_helper(
                     "breakpoint-open-memory",
                     "Open in Memory",
                     Tone::Plain,
@@ -436,7 +436,7 @@ impl LotusWindow {
                 let target = target.clone();
                 let id = entry.id;
                 toolbar = toolbar.child(
-                    small_button(button, label, Tone::Plain, blocked.is_none()).on_click(
+                    small_button_helper(button, label, Tone::Plain, blocked.is_none()).on_click(
                         cx.listener(move |view, _, window, cx| {
                             view.open_breakpoint_form(&target, Some(id), remove, window, cx)
                         }),
@@ -670,7 +670,7 @@ impl LotusWindow {
             .flex_wrap()
             .gap_1()
             .child(
-                small_button("breakpoint-cancel", "Cancel", Tone::Plain, true).on_click(
+                small_button_helper("breakpoint-cancel", "Cancel", Tone::Plain, true).on_click(
                     cx.listener(move |view, _, _, cx| {
                         if let Some(panel) = view.breakpoint_panels.get_mut(&cancel) {
                             panel.form = None;
@@ -680,7 +680,7 @@ impl LotusWindow {
                 ),
             )
             .child(
-                small_button(
+                small_button_helper(
                     "breakpoint-submit",
                     submit,
                     if submit == "Remove" {

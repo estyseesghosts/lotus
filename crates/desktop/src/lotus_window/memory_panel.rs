@@ -1,6 +1,6 @@
 use super::{
-    breakpoints, div, inspection, px, small_button, theme, Arc, Command, Context, DebugStatus, Div,
-    InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, Tone, D,
+    breakpoints, div, inspection, px, small_button_helper, theme, Arc, Command, Context,
+    DebugStatus, Div, InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, Tone, D,
 };
 use breakpoints::Input;
 use inspection::{MemoryInspection, MemoryPage, MEMORY_PAGE_BYTES};
@@ -129,7 +129,7 @@ impl LotusWindow {
                         hex(&bytes)
                     )))
                     .child(
-                        small_button("memory-write", "Commit write", Tone::Danger, allowed)
+                        small_button_helper("memory-write", "Commit write", Tone::Danger, allowed)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if allowed
                                     && view.inspection_panel == Panel::Memory
@@ -155,7 +155,7 @@ impl LotusWindow {
             Err(error) => body = body.child(error),
         }
         body.child(
-            small_button("memory-discard", "Discard edit", Tone::Plain, true).on_click(
+            small_button_helper("memory-discard", "Discard edit", Tone::Plain, true).on_click(
                 cx.listener(move |view, _, _, cx| {
                     if let Some(state) = view.memory_panels.get_mut(&cancel) {
                         state.edit = None;
@@ -327,8 +327,8 @@ impl LotusWindow {
             .flex_wrap()
             .gap_1()
             .child(
-                small_button("memory-open-address", "Go to address", Tone::Plain, true).on_click(
-                    cx.listener(move |view, _, window, cx| {
+                small_button_helper("memory-open-address", "Go to address", Tone::Plain, true)
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         if view.inspection_target().as_ref() == Some(&open) {
                             let state = view.memory_panels.entry(open.clone()).or_default();
                             state.address = Some(Input::new(
@@ -339,11 +339,10 @@ impl LotusWindow {
                             ));
                             cx.notify();
                         }
-                    }),
-                ),
+                    })),
             )
             .child(
-                small_button(
+                small_button_helper(
                     "memory-show-regions",
                     "Mapped regions",
                     Tone::Plain,
@@ -358,7 +357,7 @@ impl LotusWindow {
                 })),
             )
             .child(
-                small_button(
+                small_button_helper(
                     "memory-search-toggle",
                     if state.is_some_and(|state| state.searching) {
                         "Hex viewer"
@@ -395,12 +394,12 @@ impl LotusWindow {
             ] {
                 let owner = target.clone();
                 toolbar = toolbar.child(
-                    small_button(id, label, Tone::Plain, dest.is_some()).on_click(cx.listener(
-                        move |view, _, _, cx| {
+                    small_button_helper(id, label, Tone::Plain, dest.is_some()).on_click(
+                        cx.listener(move |view, _, _, cx| {
                             view.jump_to_memory(&owner, dest, cx);
                             cx.notify();
-                        },
-                    )),
+                        }),
+                    ),
                 );
             }
         }
@@ -426,7 +425,7 @@ impl LotusWindow {
                 .child(input.render("Guest address", cx))
                 .children(next.as_ref().err().cloned())
                 .child(
-                    small_button("memory-go", "Go", Tone::Plain, next.is_ok()).on_click(
+                    small_button_helper("memory-go", "Go", Tone::Plain, next.is_ok()).on_click(
                         cx.listener(move |view, _, _, cx| {
                             if let Ok(address) = next {
                                 view.jump_to_memory(&go, Some(address), cx);
@@ -495,8 +494,8 @@ impl LotusWindow {
                 .flex_wrap()
                 .gap_1()
                 .child(
-                    small_button("memory-edit", "Edit bytes", Tone::Plain, can_edit).on_click(
-                        cx.listener(move |view, _, window, cx| {
+                    small_button_helper("memory-edit", "Edit bytes", Tone::Plain, can_edit)
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             if can_edit
                                 && view.inspection_target().as_ref() == Some(&edit)
                                 && view.memory_edit_block(&edit).is_none()
@@ -515,11 +514,10 @@ impl LotusWindow {
                                     });
                                 cx.notify();
                             }
-                        }),
-                    ),
+                        })),
                 )
                 .child(
-                    small_button("memory-watch", "Watchpoint", Tone::Plain, true).on_click(
+                    small_button_helper("memory-watch", "Watchpoint", Tone::Plain, true).on_click(
                         cx.listener(move |view, _, _, cx| {
                             view.jump_to_watchpoint(&watch, cursor, cx);
                             cx.notify();
@@ -535,11 +533,12 @@ impl LotusWindow {
                 ("memory-copy-hex", "Copy hex", hex(&page.bytes)),
                 ("memory-copy-ascii", "Copy ASCII", ascii(&page.bytes)),
             ] {
-                actions = actions.child(small_button(id, label, Tone::Plain, true).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
-                    }),
-                ));
+                actions =
+                    actions.child(small_button_helper(id, label, Tone::Plain, true).on_click(
+                        cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+                        }),
+                    ));
             }
             body = body.child(actions).children(blocked);
             if let Some(edit) = state.and_then(|state| state.edit.as_ref()) {

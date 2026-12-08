@@ -14,6 +14,7 @@ pub(crate) mod gauges;
 pub(crate) mod icons;
 pub mod input_routing;
 pub mod inspection;
+pub(crate) mod inspector;
 #[cfg(windows)]
 mod investigation_window;
 pub(crate) mod keymap;

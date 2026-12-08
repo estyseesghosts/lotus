@@ -1,6 +1,6 @@
 use super::{
-    breakpoints, div, px, small_button, theme, Context, DebugStatus, Div, InspectionSnapshot,
-    LotusWindow, Panel, SessionState, SessionTarget, Tone, Window, D,
+    breakpoints, div, px, small_button_helper, theme, Context, DebugStatus, Div,
+    InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, Tone, Window, D,
 };
 use breakpoints::Input;
 use lotus_protocol::debug::SourceStepMode;
@@ -148,7 +148,7 @@ impl LotusWindow {
                 .flex()
                 .gap_1()
                 .child(
-                    small_button(
+                    small_button_helper(
                         "cpu-form-submit",
                         if jump.is_some()
                             || command.is_none() && matches!(form, CpuForm::Address { .. })
@@ -185,7 +185,7 @@ impl LotusWindow {
                     })),
                 )
                 .child(
-                    small_button("cpu-form-cancel", "Cancel", Tone::Plain, true).on_click(
+                    small_button_helper("cpu-form-cancel", "Cancel", Tone::Plain, true).on_click(
                         cx.listener(move |view, _, _, cx| {
                             view.cpu_forms.remove(&cancel);
                             cx.notify();
@@ -284,7 +284,7 @@ impl LotusWindow {
                         )),
                     )
                     .child(
-                        small_button("cpu-open-address", "Go to address", Tone::Plain, true)
+                        small_button_helper("cpu-open-address", "Go to address", Tone::Plain, true)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if view.inspection_target().as_ref() == Some(&browse) {
                                     let (text, thumb) = query.address.map_or_else(
@@ -299,7 +299,7 @@ impl LotusWindow {
                             })),
                     )
                     .child(
-                        small_button(
+                        small_button_helper(
                             "cpu-follow-pc",
                             "Follow PC",
                             Tone::Plain,
@@ -333,7 +333,7 @@ impl LotusWindow {
             ] {
                 let owner = target.clone();
                 navigation = navigation.child(
-                    small_button(id, label, Tone::Plain, destination.is_some()).on_click(
+                    small_button_helper(id, label, Tone::Plain, destination.is_some()).on_click(
                         cx.listener(move |view, _, _, cx| {
                             if let Some(destination) = destination
                                 .filter(|_| view.inspection_target().as_ref() == Some(&owner))
@@ -410,16 +410,15 @@ impl LotusWindow {
         for (label, command, enabled) in commands {
             let owner = target.clone();
             actions = actions.child(
-                small_button(format!("debug-{label}"), label, Tone::Plain, enabled).on_click(
-                    cx.listener(move |view, _, _, _| {
+                small_button_helper(format!("debug-{label}"), label, Tone::Plain, enabled)
+                    .on_click(cx.listener(move |view, _, _, _| {
                         if enabled
                             && view.cpu_query(&owner) == query
                             && (!command.mutates() || view.cpu_edit_block(&owner).is_none())
                         {
                             view.debug_command(&Some(owner.clone()), Panel::Cpu, command.clone());
                         }
-                    }),
-                ),
+                    })),
             );
         }
         let memory_address = query.address.map(|(address, _)| address).or_else(|| {
@@ -433,12 +432,11 @@ impl LotusWindow {
         if let Some(address) = memory_address {
             let owner = target.clone();
             actions = actions.child(
-                small_button("cpu-open-memory", "Open in Memory", Tone::Plain, true).on_click(
-                    cx.listener(move |view, _, _, cx| {
+                small_button_helper("cpu-open-memory", "Open in Memory", Tone::Plain, true)
+                    .on_click(cx.listener(move |view, _, _, cx| {
                         view.jump_to_memory(&owner, Some(address), cx);
                         cx.notify();
-                    }),
-                ),
+                    })),
             );
         }
         controls.child(actions).children(blocked.map(str::to_owned))

@@ -2,8 +2,8 @@ use gpui::{Entity, Subscription};
 use silvestris::controls::{Button, ControlSize, PopUpButton, TextField, TextFieldEvent};
 
 use super::{
-    div, px, relative, session_tree, small_button, theme, AnyElement, Context, LotusWindow, Panel,
-    SessionTarget, SharedString, Tone, Window, D,
+    div, px, relative, session_tree, small_button_helper, theme, AnyElement, Context, LotusWindow,
+    Panel, SessionTarget, SharedString, Tone, Window, D,
 };
 use crate::debugger_palette::{self as palette, Field, Kind, Operation};
 use lotus_session::supervisor::debug_requires_control;
@@ -293,7 +293,7 @@ impl LotusWindow {
             )
             .child(
                 div().flex().justify_end().child(
-                    small_button(
+                    small_button_helper(
                         "palette-mode",
                         if state.raw {
                             "Command form"
@@ -388,7 +388,7 @@ impl LotusWindow {
                     .gap_2()
                     .when(!state.raw && ready.is_ok(), |row| {
                         row.child(
-                            small_button(
+                            small_button_helper(
                                 "palette-preview",
                                 if state.preview {
                                     "Hide JSON"
@@ -411,7 +411,7 @@ impl LotusWindow {
                         )
                     })
                     .child(
-                        small_button(
+                        small_button_helper(
                             "palette-run",
                             "Run command",
                             Tone::Primary,
@@ -492,16 +492,15 @@ impl LotusWindow {
                             .child(op.name.replace('_', " ")),
                     )
                     .child(
-                        small_button("palette-find", "Find command", Tone::Plain, true).on_click(
-                            cx.listener(move |view, _, window, cx| {
+                        small_button_helper("palette-find", "Find command", Tone::Plain, true)
+                            .on_click(cx.listener(move |view, _, window, cx| {
                                 if let Some(palette) = view.command_palettes.get_mut(&browse_target)
                                 {
                                     palette.browsing = true;
                                     window.refresh();
                                     cx.notify();
                                 }
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
