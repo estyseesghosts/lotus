@@ -83,7 +83,8 @@ impl DesktopController {
         host.start_asset_refresh();
         // A desktop host has a window; previews follow what its workspace shows. The window
         // replaces these defaults with the saved ones.
-        host.enable_workspace(lotus_session::workspace::SplitDefaults::default());
+        host.workspace_authority()
+            .enable_workspace(lotus_session::workspace::SplitDefaults::default());
         let assembled = assemble_controller(&host, runtime, mcp, local)?;
         let (
             routing,

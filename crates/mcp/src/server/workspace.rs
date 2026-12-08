@@ -45,7 +45,7 @@ pub(super) async fn lotus_status(server: &LotusServer) -> String {
             "frontend_metrics": host.map(Supervisor::frontend_metrics).unwrap_or_default(),
             "artifacts": host.map(Supervisor::artifact_usage),
             "policy": host.map(Supervisor::policy_status),
-            "workspace": host.map(Supervisor::workspace),
+            "workspace": host.map(|host| host.workspace_authority().workspace()),
         })
         .to_string()
 }
@@ -258,11 +258,17 @@ pub(super) async fn lotus_input(server: &LotusServer, args: InputArgs) -> CallTo
 pub(super) async fn lotus_workspace(server: &LotusServer, args: WorkspaceArgs) -> CallToolResult {
     tool_result(server.require_host().and_then(|host| {
         let Some(change) = args.operation.change() else {
-            return json(&host.workspace());
+            return json(&host.workspace_authority().workspace());
         };
         // The snapshot this change committed, not a later read another client may have
         // changed meanwhile.
-        let snapshot = host.update_workspace(&change, args.expected_revision, Actor::Mcp)?;
+        let snapshot = host.workspace_authority().update_workspace(
+            &change,
+            args.expected_revision,
+            Actor::Mcp,
+            host.session_registry(),
+            host.allows_control(),
+        )?;
         Ok(serde_json::json!({"committed": true, "workspace": snapshot}))
     }))
 }

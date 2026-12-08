@@ -857,12 +857,15 @@ mod tests {
             (id(true), id(false))
         });
         let single = host
+            .workspace_authority()
             .update_workspace(
                 &Operation::Single {
                     session: primary.clone(),
                 },
                 None,
                 Actor::Mcp,
+                host.session_registry(),
+                host.allows_control(),
             )
             .unwrap();
         let single_revision = single.revision;
@@ -947,7 +950,7 @@ mod tests {
             view.workspace.read(cx).acknowledged().layout.visible()
                 == [primary.as_str(), copy.as_str()]
         });
-        let tiled = fx.host.workspace().snapshot;
+        let tiled = fx.host.workspace_authority().workspace().snapshot;
         assert_eq!(
             tiled.revision,
             fx.single_revision + 1,
@@ -978,15 +981,18 @@ mod tests {
             view.workspace.read(cx).acknowledged().layout.visible()
                 == [primary.as_str(), copy.as_str()]
         });
-        let tiled = fx.host.workspace().snapshot;
+        let tiled = fx.host.workspace_authority().workspace().snapshot;
         let vertical = fx
             .host
+            .workspace_authority()
             .update_workspace(
                 &Operation::SetAxis {
                     axis: Axis::Vertical,
                 },
                 Some(tiled.revision),
                 Actor::Mcp,
+                fx.host.session_registry(),
+                fx.host.allows_control(),
             )
             .unwrap();
         let vertical_clone = vertical.clone();
@@ -994,7 +1000,7 @@ mod tests {
             view.workspace.read(cx).acknowledged() == &vertical_clone
         });
         assert_eq!(
-            fx.host.workspace().snapshot,
+            fx.host.workspace_authority().workspace().snapshot,
             vertical,
             "host snapshot is the vertical layout at the shared revision"
         );

@@ -203,7 +203,7 @@
 "S03 crates/session/src/supervisor/settings_dispatch.rs Supervisor::session_settings" = 87
 "S03 crates/session/src/supervisor/supervision.rs poll" = 82
 "S03 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded" = 156
-"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 92
+"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 90
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
 "S03 crates/settings/src/azahar.rs group" = 124
@@ -222,7 +222,7 @@
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 979
-"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1819
+"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1754
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
 "S06 crates/debugger/src/variables.rs location::*" = 1

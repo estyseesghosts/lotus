@@ -75,7 +75,7 @@ impl CommandExecutor {
     /// A session that vanished meanwhile is refused and retried next tick.
     pub(super) fn show_selected(&self, selected: &str, reveal: bool) -> bool {
         use lotus_session::workspace::{Layout, Operation};
-        let status = self.host.workspace();
+        let status = self.host.workspace_authority().workspace();
         let shown = match &status.snapshot.layout {
             Layout::Split { .. } => true,
             Layout::Single { session, .. } => session == selected,
@@ -87,8 +87,7 @@ impl CommandExecutor {
             let single = Operation::Single {
                 session: selected.to_string(),
             };
-            self.host
-                .update_workspace(&single, None, Actor::Desktop)
+            self.commit(&single, None, Actor::Desktop)
                 .unwrap_or_else(|_| {
                     self.reveal.store(true, Ordering::Release);
                     status.snapshot
@@ -208,6 +207,22 @@ impl CommandExecutor {
             });
         }
         true
+    }
+
+    /// Commit one workspace operation through the layout authority.
+    fn commit(
+        &self,
+        operation: &lotus_session::workspace::Operation,
+        expected: Option<u64>,
+        actor: Actor,
+    ) -> io::Result<lotus_session::workspace::Snapshot> {
+        self.host.workspace_authority().update_workspace(
+            operation,
+            expected,
+            actor,
+            self.host.session_registry(),
+            self.host.allows_control(),
+        )
     }
 
     pub(super) async fn execute(
@@ -338,11 +353,11 @@ impl CommandExecutor {
             Command::Stop(id) => host.stop(&id, actor).await?,
             Command::Abort(id) => host.abort(&id, actor).await?,
             Command::Workspace(operation) => {
-                let snapshot = host.update_workspace(&operation, None, actor)?;
+                let snapshot = self.commit(&operation, None, actor)?;
                 lock(&self.published).workspace = snapshot;
             }
             Command::WorkspaceAt(operation, revision) => {
-                let snapshot = match host.update_workspace(&operation, Some(revision), actor) {
+                let snapshot = match self.commit(&operation, Some(revision), actor) {
                     Ok(snapshot) => snapshot,
                     Err(error) => {
                         let mut update = lock(&self.published);
@@ -366,9 +381,16 @@ impl CommandExecutor {
                 }
                 update.workspace = snapshot;
             }
-            Command::WorkspaceResolved(resolved) => host.report_workspace_resolved(resolved),
+            Command::WorkspaceResolved(resolved) => self.report_resolved(resolved),
         }
         Ok(())
+    }
+
+    /// Record how the window resolved `Auto` for a revision (lotus#69).
+    fn report_resolved(&self, resolved: lotus_session::workspace::Resolved) {
+        self.host
+            .workspace_authority()
+            .report_workspace_resolved(resolved);
     }
 
     pub(super) fn request_gdb(&self, target: SessionTarget, action: GdbAction) {

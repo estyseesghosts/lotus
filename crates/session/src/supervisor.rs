@@ -56,6 +56,7 @@ pub use settings_change::SettingsTarget;
 use supervisor::failure_value;
 pub use supervisor::LocalApprovals;
 pub use supervisor::Supervisor;
+pub use workspace_authority::WorkspaceAuthority;
 
 use crate::card_store::ScratchEnd;
 use crate::native_session::{Frame, InputState, NativeSession};
@@ -79,6 +80,7 @@ mod settings_change;
 mod settings_dispatch;
 mod supervision;
 mod supervisor;
+mod workspace_authority;
 
 /// Per-worker stop deadline, including the wait for a session held by a stalled exchange.
 const CLOSE_DEADLINE: Duration = Duration::from_secs(3);
@@ -641,9 +643,17 @@ mod tests {
         use crate::error::{category, FailureCategory};
         use crate::workspace::Operation;
         let (base, host) = host("workspace-errors", true);
-        host.enable_workspace(Default::default());
+        host.workspace_authority()
+            .enable_workspace(Default::default());
         let stale = host
-            .update_workspace(&Operation::Swap, Some(7), Actor::Mcp)
+            .workspace_authority()
+            .update_workspace(
+                &Operation::Swap,
+                Some(7),
+                Actor::Mcp,
+                host.session_registry(),
+                true,
+            )
             .expect_err("revision changed");
         assert_eq!(stale.kind(), io::ErrorKind::ResourceBusy);
         assert_eq!(
@@ -652,12 +662,15 @@ mod tests {
         );
         assert_eq!(category(&stale), Some(FailureCategory::StaleRevision));
         let missing = host
+            .workspace_authority()
             .update_workspace(
                 &Operation::Single {
                     session: "missing".into(),
                 },
                 None,
                 Actor::Mcp,
+                host.session_registry(),
+                true,
             )
             .expect_err("unknown session");
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);

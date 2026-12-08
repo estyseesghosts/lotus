@@ -94,6 +94,16 @@ impl StatusTicker {
 
     /// Samples supervisor state each tick without awaiting any worker. Preview, inspector polling
     /// and audio focus run as their own tasks; a slow worker delays only its own results.
+    /// The layout the workspace currently shows, for the selection fallback.
+    fn visible_layout(&self) -> lotus_session::workspace::Layout {
+        self.shared
+            .host
+            .workspace_authority()
+            .workspace()
+            .snapshot
+            .layout
+    }
+
     pub(super) async fn run(
         mut self,
         receiver: mpsc::Receiver<Command>,
@@ -186,7 +196,7 @@ impl StatusTicker {
                 if !sessions.iter().any(|s| s.info.id == update.selected) {
                     // A stopped tile collapses the split to the other one (lotus#67); keep
                     // showing that rather than replacing it with the first session.
-                    let visible = self.shared.host.workspace().snapshot.layout;
+                    let visible = self.visible_layout();
                     update.selected = visible
                         .visible()
                         .into_iter()

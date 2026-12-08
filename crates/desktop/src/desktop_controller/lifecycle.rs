@@ -110,7 +110,7 @@ fn initial_update(host: &Supervisor) -> Arc<Mutex<Update>> {
     Arc::new(Mutex::new(Update {
         max_sessions: host.max_sessions(),
         control: host.allows_control(),
-        workspace: host.workspace().snapshot,
+        workspace: host.workspace_authority().workspace().snapshot,
         ..Update::default()
     }))
 }

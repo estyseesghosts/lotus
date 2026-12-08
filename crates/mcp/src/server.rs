@@ -917,6 +917,7 @@ mod tests {
         server
             .require_host()
             .unwrap()
+            .workspace_authority()
             .enable_workspace(Default::default());
         let tile = || WorkspaceOperation::Tile {
             first: "missing-a".into(),

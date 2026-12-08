@@ -219,6 +219,7 @@ fn create_children(
         controller.presence.configure(&values);
         controller
             .host()
+            .workspace_authority()
             .enable_workspace(workspace::SplitDefaults {
                 axis: values.split_axis,
                 ratio: values.split_ratio,
@@ -1824,7 +1825,14 @@ mod tests {
                 .clone()
         });
         let single = host
-            .update_workspace(&Operation::Single { session: a.clone() }, None, Actor::Mcp)
+            .workspace_authority()
+            .update_workspace(
+                &Operation::Single { session: a.clone() },
+                None,
+                Actor::Mcp,
+                host.session_registry(),
+                host.allows_control(),
+            )
             .expect("single");
         let single_revision = single.revision;
         tiled_wait(&view, cx, "single", &|view: &LotusWindow, cx: &App| {
@@ -1881,7 +1889,7 @@ mod tests {
         use lotus_session::telemetry::Actor;
         use lotus_session::workspace::ScreenLayout as SessionScreens;
 
-        let tiled = fx.host.update_workspace(
+        let tiled = fx.host.workspace_authority().update_workspace(
             &Operation::Tile {
                 first: fx.a.clone(),
                 second: fx.b.clone(),
@@ -1891,6 +1899,8 @@ mod tests {
             },
             Some(fx.single_revision),
             Actor::Mcp,
+            fx.host.session_registry(),
+            fx.host.allows_control(),
         );
         let tiled = tiled.expect("horizontal tile");
         let revision = tiled.revision;
@@ -1921,7 +1931,14 @@ mod tests {
         use lotus_session::telemetry::Actor;
         let next = fx
             .host
-            .update_workspace(&Operation::SetAxis { axis }, Some(revision), Actor::Mcp)
+            .workspace_authority()
+            .update_workspace(
+                &Operation::SetAxis { axis },
+                Some(revision),
+                Actor::Mcp,
+                fx.host.session_registry(),
+                fx.host.allows_control(),
+            )
             .expect(what);
         let next_revision = next.revision;
         tiled_wait(&fx.view, cx, what, &|view: &LotusWindow, cx: &App| {
@@ -1935,7 +1952,14 @@ mod tests {
         use lotus_session::telemetry::Actor;
         let swapped = fx
             .host
-            .update_workspace(&Operation::Swap, Some(revision), Actor::Mcp)
+            .workspace_authority()
+            .update_workspace(
+                &Operation::Swap,
+                Some(revision),
+                Actor::Mcp,
+                fx.host.session_registry(),
+                fx.host.allows_control(),
+            )
             .expect("swap");
         let swapped_revision = swapped.revision;
         tiled_wait(&fx.view, cx, "swap", &|view: &LotusWindow, cx: &App| {
@@ -2170,10 +2194,12 @@ mod tests {
             &fx.view,
             cx,
             "measured report",
-            &|_: &LotusWindow, _: &App| fx.host.workspace().resolved.is_some(),
+            &|_: &LotusWindow, _: &App| {
+                fx.host.workspace_authority().workspace().resolved.is_some()
+            },
         );
         // The measured report matches the public split and per-console screens.
-        let status = fx.host.workspace();
+        let status = fx.host.workspace_authority().workspace();
         let resolved = status.resolved.expect("a measured split");
         assert_eq!(resolved.revision, tiled, "resolved revision");
         assert_eq!(resolved.axis, Axis::Horizontal, "resolved axis");
@@ -2257,12 +2283,22 @@ mod tests {
             );
         });
         assert_eq!(
-            fx.host.workspace().snapshot.layout.screens_of(&fx.a),
+            fx.host
+                .workspace_authority()
+                .workspace()
+                .snapshot
+                .layout
+                .screens_of(&fx.a),
             Some(SessionScreens::Stacked),
             "session a screens after swap"
         );
         assert_eq!(
-            fx.host.workspace().snapshot.layout.screens_of(&fx.b),
+            fx.host
+                .workspace_authority()
+                .workspace()
+                .snapshot
+                .layout
+                .screens_of(&fx.b),
             Some(SessionScreens::SideBySide),
             "session b screens after swap"
         );
@@ -2290,7 +2326,7 @@ mod tests {
                 "Auto is drawn as a concrete orientation"
             );
             assert_eq!(
-                fx.host.workspace().snapshot.layout,
+                fx.host.workspace_authority().workspace().snapshot.layout,
                 view.workspace.read(cx).acknowledged().layout,
                 "measuring Auto never changes the public arrangement"
             );
@@ -2326,7 +2362,10 @@ mod tests {
             );
         });
         assert!(
-            matches!(fx.host.workspace().snapshot.layout, Layout::Split { .. }),
+            matches!(
+                fx.host.workspace_authority().workspace().snapshot.layout,
+                Layout::Split { .. }
+            ),
             "public layout keeps the split while shrunk"
         );
         assert_eq!(
@@ -2487,9 +2526,10 @@ mod tests {
             fx.view
                 .update(cx, |view, _| view.send(Command::Play(c.clone())));
         });
-        let revision = fx.host.workspace().snapshot.revision;
+        let revision = fx.host.workspace_authority().workspace().snapshot.revision;
         let retiled = fx
             .host
+            .workspace_authority()
             .update_workspace(
                 &Operation::Tile {
                     first: fx.a.clone(),
@@ -2500,6 +2540,8 @@ mod tests {
                 },
                 Some(revision),
                 Actor::Mcp,
+                fx.host.session_registry(),
+                fx.host.allows_control(),
             )
             .expect("retile replacement");
         let retiled_revision = retiled.revision;
@@ -2624,12 +2666,15 @@ mod tests {
         });
         let untiled = fx
             .host
+            .workspace_authority()
             .update_workspace(
                 &Operation::Untile {
                     keep: Some(fx.a.clone()),
                 },
-                Some(fx.host.workspace().snapshot.revision),
+                Some(fx.host.workspace_authority().workspace().snapshot.revision),
                 Actor::Mcp,
+                fx.host.session_registry(),
+                fx.host.allows_control(),
             )
             .expect("untile");
         let untiled_revision = untiled.revision;
@@ -3019,15 +3064,23 @@ mod tests {
         cx.update(|_, cx| {
             view.update(cx, |view, _| {
                 let controller = view.controller.as_ref().expect("controller");
-                let revision = controller.host().workspace().snapshot.revision;
+                let revision = controller
+                    .host()
+                    .workspace_authority()
+                    .workspace()
+                    .snapshot
+                    .revision;
                 controller
                     .host()
+                    .workspace_authority()
                     .update_workspace(
                         &Operation::Single {
                             session: b.to_string(),
                         },
                         Some(revision),
                         Actor::Mcp,
+                        controller.host().session_registry(),
+                        controller.host().allows_control(),
                     )
                     .expect("single(B)");
             })

@@ -49,7 +49,7 @@ impl PreviewScheduler {
         }
         let generation = measured.generation;
         drop(measured);
-        let snapshot = self.host.workspace().snapshot;
+        let snapshot = self.host.workspace_authority().workspace().snapshot;
         let sessions = snapshot
             .layout
             .visible()

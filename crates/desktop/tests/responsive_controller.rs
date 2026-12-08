@@ -1093,12 +1093,15 @@ fn an_mcp_single_view_is_not_reverted_by_the_selection() {
         update.selected == a && update.workspace.layout.visible() == [a.as_str()]
     });
     let host = controller.host();
-    let revision = host.workspace().snapshot.revision;
+    let revision = host.workspace_authority().workspace().snapshot.revision;
     let committed = host
+        .workspace_authority()
         .update_workspace(
             &Operation::Single { session: b.clone() },
             Some(revision),
             Actor::Mcp,
+            host.session_registry(),
+            host.allows_control(),
         )
         .expect("single(B)");
     let start = ticks(&controller);
@@ -1107,7 +1110,7 @@ fn an_mcp_single_view_is_not_reverted_by_the_selection() {
         assert!(Instant::now() < deadline, "the loop stopped ticking");
         std::thread::sleep(Duration::from_millis(10));
     }
-    let status = host.workspace().snapshot;
+    let status = host.workspace_authority().workspace().snapshot;
     assert_eq!(
         status.layout.visible(),
         [b.as_str()],

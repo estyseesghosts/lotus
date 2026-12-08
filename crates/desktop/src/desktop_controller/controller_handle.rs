@@ -121,6 +121,7 @@ impl ControllerHandle {
         drop(measured);
         let logical = self
             .host
+            .workspace_authority()
             .workspace()
             .snapshot
             .layout

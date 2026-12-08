@@ -1210,7 +1210,8 @@ fn keyboard_follows_the_focused_session_through_a_reorder() {
     config.assets = BTreeMap::from([("demo".into(), content)]);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let host = Arc::new(Supervisor::new(config).expect("host"));
-    host.enable_workspace(Default::default());
+    host.workspace_authority()
+        .enable_workspace(Default::default());
     let ids: Vec<String> = (0..2)
         .map(|_| {
             runtime.block_on(async {
@@ -1232,7 +1233,14 @@ fn keyboard_follows_the_focused_session_through_a_reorder() {
     let root = |id: &str| store.join("scratch").join(id);
     let routing = InputRouting::new(host.clone());
     let apply = |operation: Operation| {
-        host.update_workspace(&operation, None, Actor::Mcp)
+        host.workspace_authority()
+            .update_workspace(
+                &operation,
+                None,
+                Actor::Mcp,
+                host.session_registry(),
+                host.allows_control(),
+            )
             .expect("workspace")
     };
     let tile = |first: &str, second: &str| Operation::Tile {

@@ -48,6 +48,7 @@ use super::SessionKind;
 use super::SessionRegistry;
 use super::SessionState;
 use super::SourceRoot;
+use super::WorkspaceAuthority;
 use super::CLOSE_DEADLINE;
 use super::MAX_SESSIONS_LIMIT;
 use super::MOUNT_WAIT;
@@ -87,11 +88,7 @@ pub struct Supervisor {
     pub(super) settings_revision: AtomicU64,
     /// Persistent notes and scoped references owned by this storage root.
     pub(super) investigations: crate::investigation::InvestigationStore,
-    /// Window layout (lotus#67). Lock order: `registry`, then `workspace`.
-    pub(super) workspace: Mutex<crate::workspace::Workspace>,
-    pub(super) workspace_resolved: Mutex<Option<crate::workspace::Resolved>>,
-    /// Set by a windowed frontend; headless hosts refuse workspace changes.
-    pub(super) workspace_available: AtomicBool,
+    pub(super) workspace_authority: WorkspaceAuthority,
     /// Host-lifetime ownership of the canonical storage root. Held until this host, and with
     /// it every session, is gone; stores and worker roots are only touched after it is taken.
     /// [`Supervisor::close`] drops it, so a restarted host may open the same root while the
@@ -223,9 +220,7 @@ impl Supervisor {
             shader_publish: tokio::sync::Mutex::default(),
             budgets: Arc::new(crate::policy::Budgets::new(policy)),
             focused: Mutex::default(),
-            workspace: Mutex::default(),
-            workspace_resolved: Mutex::default(),
-            workspace_available: AtomicBool::new(false),
+            workspace_authority: WorkspaceAuthority::default(),
             settings_edits: tokio::sync::Mutex::new(()),
             settings_revision: AtomicU64::new(0),
             ownership: Mutex::new(Some(ownership)),
@@ -388,6 +383,12 @@ impl Supervisor {
     #[must_use]
     pub fn session_registry(&self) -> &SessionRegistry {
         &self.session_registry
+    }
+
+    /// The window layout authority (lotus#67).
+    #[must_use]
+    pub fn workspace_authority(&self) -> &WorkspaceAuthority {
+        &self.workspace_authority
     }
 
     /// The host configuration this supervisor runs with (paths canonicalized).
@@ -1044,7 +1045,7 @@ impl Supervisor {
             *focused = None;
         }
         drop(focused);
-        lock(&self.workspace).remove(id);
+        lock(&self.workspace_authority.workspace).remove(id);
     }
 
     /// Host memory as admission sees it: the largest worker working set as the estimate.
@@ -1461,72 +1462,6 @@ impl Supervisor {
         self.set_focus(id);
         *lock(&self.focus_request) = Some(id.to_string());
         Ok(())
-    }
-
-    /// Called once by a windowed frontend; workspace changes are refused until then.
-    pub fn enable_workspace(&self, defaults: crate::workspace::SplitDefaults) {
-        lock(&self.workspace).set_defaults(defaults);
-        self.workspace_available.store(true, Ordering::Release);
-    }
-
-    /// Window layout for `lotus_status` and `lotus_workspace get`.
-    #[must_use]
-    pub fn workspace(&self) -> crate::workspace::Status {
-        let workspace = lock(&self.workspace);
-        let snapshot = workspace.snapshot();
-        let resolved = lock(&self.workspace_resolved)
-            .filter(|resolved| resolved.revision == snapshot.revision);
-        crate::workspace::Status {
-            available: self.workspace_available.load(Ordering::Acquire),
-            resolved: resolved
-                .filter(|_| matches!(snapshot.layout, crate::workspace::Layout::Split { .. })),
-            snapshot,
-            defaults: workspace.defaults(),
-        }
-    }
-
-    /// The window reports how it resolved `Auto` for the current revision (lotus#69).
-    /// Display only: never changes the workspace revision, a worker or renderer settings.
-    pub fn report_workspace_resolved(&self, resolved: crate::workspace::Resolved) {
-        *lock(&self.workspace_resolved) = Some(resolved);
-    }
-
-    /// Commits one workspace operation atomically or refuses it. MCP needs control
-    /// permission. Never touches a worker, the inspector target or audio focus.
-    pub fn update_workspace(
-        &self,
-        operation: &crate::workspace::Operation,
-        expected_revision: Option<u64>,
-        actor: Actor,
-    ) -> io::Result<crate::workspace::Snapshot> {
-        if !self.workspace_available.load(Ordering::Acquire) {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "no LOTUS window: workspace layout exists only in lotus-desktop",
-            ));
-        }
-        if actor == Actor::Mcp {
-            self.require_control()?;
-        }
-        let registry = lock(&self.session_registry.registry);
-        let result = lock(&self.workspace).apply(operation, expected_revision, |id| {
-            registry.sessions.contains_key(id)
-        });
-        drop(registry);
-        result.map_err(|error| {
-            let (kind, category) = match error {
-                crate::workspace::WorkspaceError::Stale { .. } => (
-                    io::ErrorKind::ResourceBusy,
-                    crate::error::FailureCategory::StaleRevision,
-                ),
-                crate::workspace::WorkspaceError::UnknownSession(_) => (
-                    io::ErrorKind::NotFound,
-                    crate::error::FailureCategory::MissingSession,
-                ),
-                _ => return io::Error::new(io::ErrorKind::InvalidInput, error.to_string()),
-            };
-            crate::error::categorized(kind, category, error.to_string())
-        })
     }
 
     #[must_use]
