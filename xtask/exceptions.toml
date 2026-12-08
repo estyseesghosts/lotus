@@ -16,4 +16,11 @@ exceptions = [
         reason = "One Arc<HostView> per poll is shared read-only by the workspace, navigation and inspector pane inputs instead of cloning the session/card/asset lists per child.",
         gsg = "avoid-rc-and-arc",
     },
+    {
+        rule = "GSG",
+        file = "crates/desktop/src/lotus_window/open_content.rs",
+        item = "OpenContent",
+        reason = "The framework file panel takes its provider as Rc<StdFsProvider> and its state store as Rc<dyn PanelStateStore> (silvestris-files/src/file_panel/open.rs:135, :168 at cb3fd8a), and the store must outlive the panel on the UI thread, so the provider and both panel states stay Rc<RefCell<..>> shared between OpenContent and the panel.",
+        gsg = "avoid-rc-and-arc",
+    },
 ]

@@ -62,7 +62,7 @@ mod breakpoint_tests;
 #[cfg(test)]
 mod file_panel_acceptance;
 mod host_view;
-mod modal;
+mod open_content;
 #[cfg(test)]
 mod palette_tests;
 pub(crate) mod preview;
@@ -246,8 +246,8 @@ pub struct LotusWindow {
     /// The application's one `desktop.json` owner. Every window reads and
     /// mutates this entity instead of holding a private store clone.
     preferences: gpui::Entity<DesktopPreferences>,
-    /// Confirmation and Open Content panel lifetimes.
-    modals: modal::Modals,
+    /// Open Content and trace-open panel provider and state.
+    open_content: open_content::OpenContent,
 }
 
 impl LotusWindow {
@@ -409,7 +409,7 @@ impl LotusWindow {
             focus,
             window_handle: window.window_handle(),
             preferences,
-            modals: modal::Modals::new(open_panel_state, trace_panel_state),
+            open_content: open_content::OpenContent::new(open_panel_state, trace_panel_state),
         }
     }
 
@@ -878,35 +878,25 @@ impl LotusWindow {
     }
 
     fn open_file(&mut self, window: &mut Window, target: OpenTarget, cx: &mut Context<'_, Self>) {
-        use silvestris::file_panel::OpenPanel;
-
         if !self.control || self.controller.is_none() {
             return;
         }
         self.workspace
             .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         let owner = cx.entity().downgrade();
-        let (provider, state_store) = self.modals.open_panel(owner.clone());
-        let directory = modal::open_directory(&provider);
-        OpenPanel::new(provider)
-            .directory(directory)
-            .title("Lotus: Open Content")
-            .can_choose_files(true)
-            .can_choose_directories(false)
-            .allows_multiple(false)
-            .allowed_types(["3dsx"])
-            .allows_other_types(false)
-            .state_store(state_store)
-            .on_finish(move |outcome, cx| {
-                if !outcome.accepted() {
-                    return;
-                }
-                let Some(path) = outcome.first_path().cloned() else {
-                    return;
-                };
+        let notify_owner = owner.clone();
+        let notify: open_content::NotifyWindow = Arc::new(move |app| {
+            drop(notify_owner.update(app, |_, cx| cx.notify()));
+        });
+        self.open_content.open_file(
+            window,
+            cx,
+            self.preferences.downgrade(),
+            notify,
+            move |path, cx| {
                 let owner = owner.clone();
                 let target = target.clone();
-                let _ = owner.update(cx, move |view, cx| {
+                drop(owner.update(cx, move |view, cx| {
                     if !view.control
                         || view.controller.is_none()
                         || !open_target_is_current(&target, &view.sessions)
@@ -918,9 +908,9 @@ impl LotusWindow {
                         path,
                     });
                     cx.notify();
-                });
-            })
-            .run_modal(window, cx);
+                }));
+            },
+        );
     }
 
     // ---- sidebar -------------------------------------------------------------
@@ -1498,34 +1488,24 @@ impl LotusWindow {
         });
     }
     fn open_trace(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        use silvestris::file_panel::OpenPanel;
-
         let owner = cx.entity().downgrade();
-        let (provider, state_store) = self.modals.trace_panel(owner.clone());
-        let directory = modal::open_directory(&provider);
-        OpenPanel::new(provider)
-            .directory(directory)
-            .title("Lotus: Open Event Trace")
-            .can_choose_files(true)
-            .can_choose_directories(false)
-            .allows_multiple(false)
-            .allowed_types(["jsonl"])
-            .allows_other_types(false)
-            .state_store(state_store)
-            .on_finish(move |outcome, cx| {
-                if !outcome.accepted() {
-                    return;
-                }
-                let Some(path) = outcome.first_path().cloned() else {
-                    return;
-                };
-                let _ = owner.update(cx, move |view, cx| {
+        let notify_owner = owner.clone();
+        let notify: open_content::NotifyWindow = Arc::new(move |app| {
+            drop(notify_owner.update(app, |_, cx| cx.notify()));
+        });
+        self.open_content.open_trace(
+            window,
+            cx,
+            self.preferences.downgrade(),
+            notify,
+            move |path, cx| {
+                drop(owner.update(cx, move |view, cx| {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Result, cx));
                     view.send(Command::OpenTrace { path });
-                });
-            })
-            .run_modal(window, cx);
+                }));
+            },
+        );
     }
     /// Select an inspector view and make sure the panel shows it.
     fn show_panel(&mut self, panel: Panel, cx: &mut Context<'_, Self>) {

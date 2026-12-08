@@ -9,7 +9,6 @@ use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
 use silvestris::ActiveTheme;
 
-use super::super::modal::ConfirmationAction;
 use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::{Command, OpenTarget};
 use crate::inspection::Panel;
@@ -23,6 +22,18 @@ use silvestris::alert::{Alert, AlertButton, AlertRole};
 use silvestris::controls::ConfirmationFocus;
 use silvestris::core::command::CommandDescriptor;
 use silvestris::modal::{ModalResult, ModalScope, ModalSession};
+
+/// A session or debug action deferred behind a confirmation sheet.
+#[derive(Clone)]
+pub(super) enum ConfirmationAction {
+    Session(SessionCommand),
+    Debug {
+        panel: Panel,
+        command: Box<lotus_protocol::debug::DebugCommand>,
+        label: &'static str,
+        warning: &'static str,
+    },
+}
 
 impl LotusWindow {
     pub(in crate::lotus_window) fn invoke_global(

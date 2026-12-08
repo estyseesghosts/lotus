@@ -255,10 +255,20 @@ fields until H5, so `refresh_host` copies each list once per poll, and the
 poll's card-change check compares contents instead of `Arc` identity.
 `max_sessions` returns to `HostView` in H5 with its readers.
 
-`OpenContent` (`crates/desktop/src/lotus_window/open_content.rs`, planned) is
-a plain struct holding the Open Content provider, its panel state and
-`open_file`. Invariant: a modal Open result is re-resolved against the
-current session before it dispatches `Load`.
+`OpenContent` (`crates/desktop/src/lotus_window/open_content.rs`) is a
+plain struct holding the file provider and both panels' resumed state
+(open content and trace open; `modal.rs` is deleted, `ConfirmationAction`
+moved to `shared_commands/dispatch.rs`, its only user). Invariant: a modal
+Open result is re-resolved against the current session before it dispatches
+`Load` — that re-resolution and the trace panel's choose+send stay in the
+root's `open_file`/`open_trace` adapters (S17 forbids naming `LotusWindow`
+here); `OpenContent` owns panel construction and `run_modal` and returns
+the chosen path through an `on_finish` callback. Panel-state stores write
+through `WeakEntity<DesktopPreferences>` plus a root-built notify
+callback (a preferences write alone does not repaint the window), which
+also keeps `LotusWindow` unnamed here. `Rc` fields carry a GSG exception:
+the framework takes `Rc<dyn PanelStateStore>`
+(silvestris-files/src/file_panel/open.rs:135 at cb3fd8a).
 
 `CommandInputs` (`crates/desktop/src/lotus_window/shared_commands/
 command_inputs.rs`, planned) is a plain struct built by the root from
