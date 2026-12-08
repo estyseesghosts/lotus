@@ -6,7 +6,9 @@
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lotus_window::preview::{breakpoint_panel_cleared, breakpoints_of};
+    use crate::lotus_window::preview::{
+        breakpoint_panel_cleared, breakpoints_of, cpu_address_field_of, cpu_register_form_of,
+    };
     use crate::lotus_window::*;
     use gpui::{Entity, Focusable};
     use lotus_protocol::debug::{BreakpointKind, Condition};
@@ -162,13 +164,7 @@ mod tests {
         let address = fx.address;
         bp_click(cx, "cpu-open-address");
         cx.update(|_, cx| {
-            let view = fx.entity.read(cx);
-            let crate::lotus_window::cpu_panel::CpuForm::Address { input, .. } =
-                &view.cpu_forms[&fx.target]
-            else {
-                panic!("address form was not open");
-            };
-            let field = input.field_entity();
+            let field = cpu_address_field_of(&fx.entity, cx).expect("address form was not open");
             field.update(cx, |field, cx| {
                 field.set_text(format!("0x{address:08x}"), cx)
             });
@@ -355,21 +351,13 @@ mod tests {
         });
         bp_click(cx, "cpu-register-0");
         cx.update(|_, cx| {
-            let view = fx.entity.read(cx);
-            let crate::lotus_window::cpu_panel::CpuForm::Register {
-                input,
-                core,
-                register,
-            } = &view.cpu_forms[&fx.target]
-            else {
-                panic!("register form was not open");
-            };
+            let (field, core, register) =
+                cpu_register_form_of(&fx.entity, cx).expect("register form was not open");
             assert_eq!(
-                (*core, *register),
+                (core, register),
                 (1, 0),
                 "register form targets core 1 register 0"
             );
-            let field = input.field_entity();
             field.update(cx, |field, cx| field.set_text("0x12345678".to_owned(), cx));
         });
         bp_click(cx, "cpu-form-submit");

@@ -9,6 +9,7 @@
 
 mod breakpoints_panel;
 mod builds_panel;
+mod cpu_panel;
 mod event_timeline;
 mod gdb_panel;
 mod gpu_capture;
@@ -21,6 +22,7 @@ mod snapshots_panel;
 
 pub(crate) use breakpoints_panel::{BreakpointLocation, BreakpointsPanel, Input};
 pub(crate) use builds_panel::BuildsPanel;
+pub(crate) use cpu_panel::{register_index, CpuForm, CpuPanel};
 pub(crate) use event_timeline::EventTimelinePanel;
 pub(crate) use gdb_panel::GdbPanel;
 pub(crate) use gpu_capture::GpuPanel;

@@ -432,6 +432,24 @@ pub(crate) fn breakpoint_panel_cleared(
     view.breakpoints_panel.read(cx).bound_target() != Some(old)
 }
 
+/// The CPU address form's field entity, for the mounted tests.
+#[cfg(test)]
+pub(crate) fn cpu_address_field_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Option<gpui::Entity<silvestris::controls::TextField>> {
+    view.read(cx).cpu_panel.read(cx).address_field()
+}
+
+/// The CPU register form's (field, core, register), for the mounted tests.
+#[cfg(test)]
+pub(crate) fn cpu_register_form_of(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Option<(gpui::Entity<silvestris::controls::TextField>, u32, u32)> {
+    view.read(cx).cpu_panel.read(cx).register_form()
+}
+
 #[cfg(test)]
 pub(crate) fn held_keys_of(
     view: &gpui::Entity<LotusWindow>,

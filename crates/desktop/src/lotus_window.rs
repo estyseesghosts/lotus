@@ -66,7 +66,6 @@ mod breakpoint_tests;
 pub(crate) mod command_palette;
 mod console;
 mod console_policy;
-mod cpu_panel;
 #[cfg(test)]
 mod file_panel_acceptance;
 mod input;
@@ -324,7 +323,8 @@ pub struct LotusWindow {
     toggled_debug_details: BTreeSet<u64>,
     inspection_panel: Panel,
     inspector_state: InspectorState,
-    cpu_forms: BTreeMap<SessionTarget, cpu_panel::CpuForm>,
+    cpu_panel: gpui::Entity<crate::inspector::CpuPanel>,
+    _cpu_panel_events: Option<gpui::Subscription>,
     breakpoints_panel: gpui::Entity<crate::inspector::BreakpointsPanel>,
     _breakpoints_panel_events: Option<gpui::Subscription>,
     surface_image: Option<Arc<RenderImage>>,
@@ -491,6 +491,10 @@ impl LotusWindow {
         let memory_panel_entity = cx.new(|_| crate::inspector::MemoryPanel::default());
         let gpu_panel_entity = cx.new(|_| crate::inspector::GpuPanel::default());
         let breakpoints_panel_entity = cx.new(|_| crate::inspector::BreakpointsPanel::default());
+        let cpu_panel_entity = cx.new(|_| crate::inspector::CpuPanel::default());
+        let cpu_panel_events = Some(cx.subscribe(&cpu_panel_entity, |view, _, intent, cx| {
+            view.apply_inspector_intent(intent, cx);
+        }));
         let breakpoints_panel_events = Some(cx.subscribe(
             &breakpoints_panel_entity,
             |view, _, intent, cx| {
@@ -576,7 +580,8 @@ impl LotusWindow {
             registers: None,
             inspection: None,
             inspector_state: InspectorState::default(),
-            cpu_forms: BTreeMap::new(),
+            cpu_panel: cpu_panel_entity,
+            _cpu_panel_events: cpu_panel_events,
             breakpoints_panel: breakpoints_panel_entity,
             _breakpoints_panel_events: breakpoints_panel_events,
             debug_request: None,
@@ -1819,8 +1824,6 @@ impl LotusWindow {
         self.retain_current_inspection(cx);
         if targets_changed {
             self.inspector_state.retain(&self.sessions);
-            self.cpu_forms
-                .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.command_palettes
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
         }
@@ -1920,6 +1923,27 @@ impl LotusWindow {
             self.gdb_panel_entity.update(cx, |panel, cx| {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
+            });
+        }
+        if self.inspection_panel == Panel::Cpu {
+            let input = self.panel_input();
+            let query = input
+                .target
+                .as_ref()
+                .map_or_else(inspection::CpuQuery::default, |target| {
+                    self.cpu_query(target)
+                });
+            let offset = input
+                .target
+                .as_ref()
+                .map_or(0, |target| self.inspection_offset(Some(target), Panel::Cpu));
+            let snapshot = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::Cpu)
+                .cloned();
+            self.cpu_panel.update(cx, |panel, cx| {
+                panel.set_snapshot(input, snapshot, query, offset, cx);
             });
         }
         if self.inspection_panel == Panel::Breakpoints {

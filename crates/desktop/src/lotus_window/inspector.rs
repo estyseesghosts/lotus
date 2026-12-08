@@ -14,8 +14,8 @@ use gpui::{
 };
 
 use super::{
-    cpu_panel, icon_button, inspection, small_button_helper, theme, with_tooltip, Command,
-    DebugStatus, Icon, LotusWindow, Pane, Panel, SessionTarget, Tone, D, TOOLBAR_HEIGHT,
+    icon_button, inspection, small_button_helper, theme, with_tooltip, Command, DebugStatus, Icon,
+    LotusWindow, Pane, Panel, SessionTarget, Tone, D, TOOLBAR_HEIGHT,
 };
 
 impl LotusWindow {
@@ -224,8 +224,8 @@ impl LotusWindow {
                         .as_ref()
                         .is_some_and(|target| snapshot.cpu == self.cpu_query(target)))
         });
-        if let Some(target) = target.as_ref().filter(|_| current == Panel::Cpu) {
-            panel = panel.child(self.render_cpu_controls(target, snapshot, cx));
+        if current == Panel::Cpu && target.is_some() {
+            panel = panel.child(self.cpu_panel.clone());
         }
         if current == Panel::Memory {
             return panel.child(self.memory_panel.clone());
@@ -484,7 +484,7 @@ impl LotusWindow {
                                 cpu_core.filter(|_| {
                                     current == Panel::Cpu && matches!(row.lane, "CPU" | "VFP")
                                 }),
-                                cpu_panel::register_index(&row.key).and_then(|index| {
+                                crate::inspector::register_index(&row.key).and_then(|index| {
                                     let first = row.value.split_whitespace().next()?;
                                     let text = first.strip_prefix("0x").unwrap_or(first);
                                     u32::from_str_radix(text, 16).ok()?;
@@ -497,14 +497,12 @@ impl LotusWindow {
                                     .cursor_pointer()
                                     .on_click(move |_, window, cx| {
                                         let _ = weak.update(cx, |view, cx| {
-                                            view.open_cpu_register(
-                                                &target,
-                                                core,
-                                                register,
-                                                text.clone(),
-                                                window,
-                                                cx,
-                                            );
+                                            let panel = view.cpu_panel.clone();
+                                            panel.update(cx, |panel, cx| {
+                                                panel.open_register(
+                                                    core, register, &text, window, cx,
+                                                )
+                                            });
                                         });
                                     });
                             }
