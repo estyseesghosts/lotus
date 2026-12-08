@@ -2,9 +2,10 @@
 //! global scope it applies to; resolving an id back to a live session checks
 //! creation time and epoch so a stale projection cannot act on a replacement.
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use silvestris::core::command::CommandId;
 
+use super::command_inputs::{CommandFacts, CommandInputs};
 use super::{GlobalCommand, SessionCommand};
 use crate::inspection::SessionTarget;
 use crate::lotus_window::LotusWindow;
@@ -21,11 +22,10 @@ impl SessionCommand {
     /// the per-target descriptor for the currently focused session.
     pub(in crate::lotus_window) fn focused_descriptor(
         self,
-        view: &LotusWindow,
-        cx: &gpui::App,
+        inputs: &CommandInputs,
+        target: Option<&SessionTarget>,
     ) -> silvestris::core::command::CommandDescriptor {
-        let target = view.workspace.read(cx).focused_target();
-        let mut descriptor = self.descriptor(view, target.as_ref());
+        let mut descriptor = self.descriptor(inputs, target);
         descriptor.id = self.focused_id();
         if matches!(self, Self::Run | Self::Step) {
             descriptor.shortcut = Some(match self {
@@ -52,12 +52,45 @@ impl SessionCommand {
 }
 
 impl LotusWindow {
+    /// Gather one sync's descriptor facts from the host snapshot, child
+    /// panes and preference values.
+    pub(in crate::lotus_window) fn command_inputs(&self, cx: &App) -> CommandInputs {
+        let values = self.preferences.read(cx).values();
+        let mut facts = CommandFacts::default();
+        if self.host.connected {
+            facts.insert(CommandFacts::STARTED);
+        }
+        if self.host.control {
+            facts.insert(CommandFacts::CONTROL);
+        }
+        if values.sessions_open {
+            facts.insert(CommandFacts::SESSIONS_OPEN);
+        }
+        if values.inspector_open {
+            facts.insert(CommandFacts::INSPECTOR_OPEN);
+        }
+        if self.inspection_target(cx).is_some() {
+            facts.insert(CommandFacts::HAS_INSPECTION_TARGET);
+        }
+        if self.split(cx) {
+            facts.insert(CommandFacts::IN_SPLIT);
+        }
+        CommandInputs {
+            facts,
+            zoom: self.workspace.read(cx).zoom(),
+            focused_screens: self.focused_screens(cx),
+            inspector_tab: self.inspector.read(cx).tab(),
+            sessions: self.host.sessions.clone(),
+        }
+    }
+
     pub(in crate::lotus_window) fn sync_shared_commands(
         &mut self,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
         let target = self.workspace.read(cx).focused_target();
+        let inputs = self.command_inputs(cx);
         let registry = self.shared_commands.registry.clone();
         if self.shared_commands.target != target || self.shared_commands.session_ids.is_empty() {
             // menus.md: the consumer invalidates an open menu whose target was
@@ -77,7 +110,7 @@ impl LotusWindow {
             for command in SessionCommand::ALL {
                 let snapshot = target.clone();
                 let owner = cx.weak_entity();
-                let descriptor = command.descriptor(self, snapshot.as_ref());
+                let descriptor = command.descriptor(&inputs, snapshot.as_ref());
                 self.shared_commands.session_ids.push(descriptor.id.clone());
                 registry.update(cx, |r, cx| {
                     r.register(
@@ -95,21 +128,21 @@ impl LotusWindow {
             self.shared_commands.target = target.clone();
         }
         for command in GlobalCommand::ALL {
-            let descriptor = command.descriptor(self, cx);
+            let descriptor = command.descriptor(&inputs);
             registry.update(cx, |r, cx| {
                 r.publish(descriptor, cx)
                     .expect("registered global UI command")
             });
         }
         for command in SessionCommand::ALL {
-            let descriptor = command.descriptor(self, target.as_ref());
+            let descriptor = command.descriptor(&inputs, target.as_ref());
             registry.update(cx, |r, cx| {
                 r.publish(descriptor, cx)
                     .expect("registered session UI command")
             });
         }
         for command in [SessionCommand::Run, SessionCommand::Step] {
-            let descriptor = command.focused_descriptor(self, cx);
+            let descriptor = command.focused_descriptor(&inputs, target.as_ref());
             registry.update(cx, |r, cx| {
                 r.publish(descriptor, cx)
                     .expect("registered focused session UI command")
@@ -135,7 +168,7 @@ impl LotusWindow {
     pub(in crate::lotus_window) fn session_command_id(
         &self,
         command: SessionCommand,
-        cx: &gpui::App,
+        cx: &App,
     ) -> CommandId {
         command.id(self.workspace.read(cx).focused_target().as_ref())
     }

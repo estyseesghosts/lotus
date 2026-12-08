@@ -13,7 +13,6 @@ use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::{Command, OpenTarget};
 use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
-use crate::layout::Pane;
 use crate::lotus_window::LotusWindow;
 use crate::session_tree;
 use lotus_session::supervisor::SessionKind;
@@ -42,84 +41,125 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if !command.descriptor(self, cx).enabled {
+        if !command.descriptor(&self.command_inputs(cx)).enabled {
             return;
         }
         self.workspace
             .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-        match command {
-            GlobalCommand::Sidebar => self.toggle_pane(Pane::Sessions, window, cx),
-            GlobalCommand::Inspector => self.toggle_pane(Pane::Inspector, window, cx),
-            GlobalCommand::Settings => {
-                self.open_settings(crate::settings_window::Target::Global, cx)
-            }
-            GlobalCommand::Quit => request_quit(cx),
-            GlobalCommand::Open => {
-                let target = self
-                    .focused_summary(cx)
-                    .filter(|s| s.telemetry.state.is_active())
-                    .map(|s| OpenTarget::existing(SessionTarget::from_summary(&s)))
-                    .unwrap_or_default();
-                self.open_file(window, target, cx);
-            }
-            GlobalCommand::OpenTrace => self.open_trace(window, cx),
-            GlobalCommand::DebuggerCommands => self.show_panel(Panel::Commands, cx),
-            GlobalCommand::Gdb => self.show_panel(Panel::Gdb, cx),
-            #[cfg(windows)]
-            GlobalCommand::Investigations
-            | GlobalCommand::RegressionHistory
-            | GlobalCommand::RecordTest => invoke_windows(self, command, window, cx),
-            GlobalCommand::Minimize => window.minimize_window(),
-            GlobalCommand::ZoomWindow => silvestris::native::zoom_window(window),
-            GlobalCommand::Keyboard => {
-                self.clear_popup_commands(cx);
-                let model = MenuModel {
-                    label: "Keyboard Shortcuts".into(),
-                    entries: keyboard_entries(&self.shared_commands.registry, cx),
-                };
-                let y = cx.theme().metrics.titlebar_height + cx.theme().metrics.toolbar_height;
-                self.open_popup_at(model, gpui::point(px(10.0), px(y)), window, cx);
-            }
-            GlobalCommand::ZoomNext => {
-                let next = self.workspace.read(cx).zoom().next();
-                self.workspace.update(cx, |pane, _| pane.set_zoom(next));
-            }
-            GlobalCommand::ScreensNext => {
-                self.set_focused_screens(self.focused_screens(cx).other(), cx)
-            }
-            GlobalCommand::Zoom(zoom) => self.workspace.update(cx, |pane, _| pane.set_zoom(zoom)),
-            GlobalCommand::Screens(layout) => self.set_focused_screens(layout, cx),
-            GlobalCommand::InspectorView(_)
-            | GlobalCommand::InspectorPrev
-            | GlobalCommand::InspectorNext => invoke_inspector(self, command, cx),
-            GlobalCommand::SplitColumns
-            | GlobalCommand::SplitRows
-            | GlobalCommand::SplitSwap
-            | GlobalCommand::SplitUntileUnfocused
-            | GlobalCommand::SplitShrink
-            | GlobalCommand::SplitGrow
-            | GlobalCommand::SplitEqualize => invoke_split(self, command, cx),
-            GlobalCommand::FocusNext => {
-                match silvestris::modal::active(window, cx) {
-                    Some(session) => silvestris::modal::cycle_focus(&session, true, window, cx),
-                    None => window.focus_next(cx),
-                }
-                self.workspace
-                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-            }
-            GlobalCommand::FocusPrevious => {
-                match silvestris::modal::active(window, cx) {
-                    Some(session) => silvestris::modal::cycle_focus(&session, false, window, cx),
-                    None => window.focus_prev(cx),
-                }
-                self.workspace
-                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-            }
-            GlobalCommand::FocusConsole => focus_console(self, window, cx),
-        }
+        let action = super::routing::route_global(command);
+        apply_global_action(self, &action, window, cx);
         cx.notify();
     }
+}
 
+fn apply_global_action(
+    view: &mut LotusWindow,
+    action: &super::routing::RootAction,
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    use super::routing::RootAction;
+    match action {
+        RootAction::None => {}
+        RootAction::TogglePane(pane) => view.toggle_pane(*pane, window, cx),
+        RootAction::OpenSettings => view.open_settings(crate::settings_window::Target::Global, cx),
+        RootAction::Quit => request_quit(cx),
+        RootAction::OpenContent => {
+            let target = view
+                .focused_summary(cx)
+                .filter(|s| s.telemetry.state.is_active())
+                .map(|s| OpenTarget::existing(SessionTarget::from_summary(&s)))
+                .unwrap_or_default();
+            view.open_file(window, target, cx);
+        }
+        RootAction::OpenTrace => view.open_trace(window, cx),
+        RootAction::ShowPanel(panel) => view.show_panel(*panel, cx),
+        #[cfg(windows)]
+        RootAction::WindowsDebug(command) => invoke_windows(view, *command, window, cx),
+        RootAction::Minimize => window.minimize_window(),
+        RootAction::ZoomWindow => silvestris::native::zoom_window(window),
+        RootAction::KeyboardHelp => {
+            view.clear_popup_commands(cx);
+            let model = MenuModel {
+                label: "Keyboard Shortcuts".into(),
+                entries: keyboard_entries(&view.shared_commands.registry, cx),
+            };
+            let y = cx.theme().metrics.titlebar_height + cx.theme().metrics.toolbar_height;
+            view.open_popup_at(model, gpui::point(px(10.0), px(y)), window, cx);
+        }
+        RootAction::ZoomNext => {
+            let next = view.workspace.read(cx).zoom().next();
+            view.workspace.update(cx, |pane, _| pane.set_zoom(next));
+        }
+        RootAction::ScreensNext => view.set_focused_screens(view.focused_screens(cx).other(), cx),
+        RootAction::SetZoom(zoom) => view.workspace.update(cx, |pane, _| pane.set_zoom(*zoom)),
+        RootAction::SetScreens(layout) => view.set_focused_screens(*layout, cx),
+        RootAction::Inspector(command) => invoke_inspector(view, *command, cx),
+        RootAction::Split(command) => invoke_split(view, *command, cx),
+        RootAction::FocusNext => {
+            match silvestris::modal::active(window, cx) {
+                Some(session) => silvestris::modal::cycle_focus(&session, true, window, cx),
+                None => window.focus_next(cx),
+            }
+            view.workspace
+                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+        }
+        RootAction::FocusPrevious => {
+            match silvestris::modal::active(window, cx) {
+                Some(session) => silvestris::modal::cycle_focus(&session, false, window, cx),
+                None => window.focus_prev(cx),
+            }
+            view.workspace
+                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+        }
+        RootAction::FocusConsole => focus_console(view, window, cx),
+        RootAction::Controller(_)
+        | RootAction::OpenLoadMenu(_)
+        | RootAction::ConfirmSession(_, _) => {}
+    }
+}
+
+/// The "Temporary Session" section of the new-session menu.
+fn temporary_session_entries(
+    view: &mut LotusWindow,
+    cards: &[String],
+    cx: &mut Context<'_, LotusWindow>,
+) -> Vec<MenuEntry> {
+    let mut entries = Vec::new();
+    entries.push(MenuEntry::Separator);
+    entries.push(MenuEntry::Heading("Temporary Session".into()));
+    entries.push(view.popup_action(
+        CommandDescriptor::action("new.empty", "Blank Card"),
+        |view, _, _| {
+            if view.control {
+                view.send(Command::Create {
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: None,
+                });
+            }
+        },
+        cx,
+    ));
+    for (index, card) in cards.iter().cloned().enumerate() {
+        entries.push(view.popup_action(
+            CommandDescriptor::action(&format!("new.copy.{index}"), &format!("Copy of {card}")),
+            move |view, _, _| {
+                if view.control && view.host.cards.contains(&card) {
+                    view.send(Command::Create {
+                        kind: SessionKind::Secondary {
+                            parent: Some(card.clone()),
+                        },
+                        asset: None,
+                    });
+                }
+            },
+            cx,
+        ));
+    }
+    entries
+}
+
+impl LotusWindow {
     pub(in crate::lotus_window) fn invoke_session(
         &mut self,
         command: SessionCommand,
@@ -127,30 +167,23 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if !command.descriptor(self, target).enabled {
+        if !command.descriptor(&self.command_inputs(cx), target).enabled {
             return;
         }
-        let Some(target) = target else {
+        let action = super::routing::route_session(command, target, &self.sessions);
+        if matches!(action, RootAction::None) {
             return;
-        };
-        let Some(summary) = target.resolve(&self.sessions) else {
-            return;
-        };
-        let id = summary.info.id.clone();
-        let playing = summary.telemetry.playing;
+        }
         self.workspace
             .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-        match command {
-            SessionCommand::Run => self.send(if playing {
-                Command::Pause(id)
-            } else {
-                Command::Play(id)
-            }),
-            SessionCommand::Step => self.send(Command::Step(id)),
-            SessionCommand::Load => self.open_load_menu(target.clone(), window, cx),
-            SessionCommand::Reset | SessionCommand::Stop => {
-                self.confirm_session_action(command, target, window, cx)
+        use super::routing::RootAction;
+        match action {
+            RootAction::Controller(command) => self.send(command),
+            RootAction::OpenLoadMenu(target) => self.open_load_menu(target, window, cx),
+            RootAction::ConfirmSession(command, target) => {
+                self.confirm_session_action(command, &target, window, cx)
             }
+            _ => {}
         }
         cx.notify();
     }
@@ -365,7 +398,10 @@ impl LotusWindow {
                         && view.host.cards.contains(&name)
                         && !view.card_is_mounted(&name)
                     {
-                        view.create(SessionKind::Primary { card: name.clone() }, None);
+                        view.send(Command::Create {
+                            kind: SessionKind::Primary { card: name.clone() },
+                            asset: None,
+                        });
                     }
                 },
                 cx,
@@ -379,43 +415,17 @@ impl LotusWindow {
                     && !view.host.cards.contains(&fresh)
                     && !view.card_is_mounted(&fresh)
                 {
-                    view.create(
-                        SessionKind::Primary {
+                    view.send(Command::Create {
+                        kind: SessionKind::Primary {
                             card: fresh.clone(),
                         },
-                        None,
-                    );
+                        asset: None,
+                    });
                 }
             },
             cx,
         ));
-        entries.push(MenuEntry::Separator);
-        entries.push(MenuEntry::Heading("Temporary Session".into()));
-        entries.push(self.popup_action(
-            CommandDescriptor::action("new.empty", "Blank Card"),
-            |view, _, _| {
-                if view.control {
-                    view.create(SessionKind::Secondary { parent: None }, None);
-                }
-            },
-            cx,
-        ));
-        for (index, card) in cards.iter().cloned().enumerate() {
-            entries.push(self.popup_action(
-                CommandDescriptor::action(&format!("new.copy.{index}"), &format!("Copy of {card}")),
-                move |view, _, _| {
-                    if view.control && view.host.cards.contains(&card) {
-                        view.create(
-                            SessionKind::Secondary {
-                                parent: Some(card.clone()),
-                            },
-                            None,
-                        );
-                    }
-                },
-                cx,
-            ));
-        }
+        entries.extend(temporary_session_entries(self, &cards, cx));
         self.open_popup_at(
             MenuModel {
                 label: "New Session".into(),

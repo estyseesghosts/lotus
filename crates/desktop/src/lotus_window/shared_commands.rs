@@ -5,8 +5,10 @@
 //! applies to; `dispatch` is the single handler set every surface invokes.
 //! Session IDs include creation and epoch, so an old menu cannot retarget its
 //! actions at a replaced session.
+mod command_inputs;
 mod descriptors;
 mod dispatch;
+mod routing;
 mod scope;
 #[cfg(test)]
 mod tests;

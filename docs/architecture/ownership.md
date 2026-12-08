@@ -270,12 +270,25 @@ also keeps `LotusWindow` unnamed here. `Rc` fields carry a GSG exception:
 the framework takes `Rc<dyn PanelStateStore>`
 (silvestris-files/src/file_panel/open.rs:135 at cb3fd8a).
 
-`CommandInputs` (`crates/desktop/src/lotus_window/shared_commands/
-command_inputs.rs`, planned) is a plain struct built by the root from
-`HostView`, `ShellLayout`, `WorkspacePane::focused()` and preference values.
-`GlobalCommand::descriptor` and `SessionCommand::descriptor` take it instead
-of `&LotusWindow`. `route_global` and `route_session` return `RootAction` — a
-pure mapping the root applies.
+`CommandInputs`
+(`crates/desktop/src/lotus_window/shared_commands/command_inputs.rs`) is
+built once per sync by `LotusWindow::command_inputs` (in `scope.rs`) from
+the `HostView` (`started`/`control`/`sessions`), preference values
+(`sessions_open`/`inspector_open`), the workspace pane (`zoom`,
+`focused_screens` via its focused target, `in_split`) and the inspector
+pane's tab. The six booleans pack into a `CommandFacts` bitflags word
+(clippy `max-struct-bools`). `GlobalCommand::descriptor` and
+`SessionCommand::descriptor` take `&CommandInputs` instead of
+`&LotusWindow`; `focused_descriptor` takes the inputs plus the focused
+target the sync already resolved. `route_global`/`route_session` in
+`routing.rs` are pure mappings to `RootAction`; `invoke_global`/
+`invoke_session` in `dispatch.rs` became descriptor gate + release input
++ apply, preserving the old guard order (an unresolvable session target
+returns before input is released). Exhaustive routing tests cover every
+`GlobalCommand::ALL` and `SessionCommand` variant. `LotusWindow` is at
+24 fields after H4; the ≤16 target lands in H5 with the reducer (which
+deletes the retained root host fields) and the single `_subscriptions`
+vec.
 
 ## H5: the root and the reducer
 

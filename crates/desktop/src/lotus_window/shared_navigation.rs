@@ -130,7 +130,10 @@ impl LotusWindow {
             NavigationIntent::OpenSettings(target) => self.open_settings(target.clone(), cx),
             NavigationIntent::StartCard(card) => {
                 if self.control {
-                    self.create(SessionKind::Primary { card: card.clone() }, None);
+                    self.send(Command::Create {
+                        kind: SessionKind::Primary { card: card.clone() },
+                        asset: None,
+                    });
                 }
             }
             NavigationIntent::Fork {
@@ -139,12 +142,12 @@ impl LotusWindow {
                 asset,
             } => {
                 if self.control && expected.resolve(&self.sessions).is_some() {
-                    self.create(
-                        SessionKind::Secondary {
+                    self.send(Command::Create {
+                        kind: SessionKind::Secondary {
                             parent: Some(card.clone()),
                         },
-                        asset.clone(),
-                    );
+                        asset: asset.clone(),
+                    });
                 }
             }
             NavigationIntent::Tile {

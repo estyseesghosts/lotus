@@ -20,7 +20,9 @@ use gpui::{
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Render, Rgba, SharedString, Stateful, Styled, Window,
 };
-use lotus_session::supervisor::{HostConfig, SessionKind, SessionSummary};
+#[cfg(test)]
+use lotus_session::supervisor::SessionKind;
+use lotus_session::supervisor::{HostConfig, SessionSummary};
 #[cfg(test)]
 use lotus_session::workspace::Operation;
 use lotus_session::workspace::{self, Layout};
@@ -871,10 +873,6 @@ impl LotusWindow {
             .as_ref()
             .and_then(|target| self.sessions.iter().find(|s| s.info.id == target.id))
             .or_else(|| self.selected_summary(cx))
-    }
-
-    fn create(&mut self, kind: SessionKind, asset: Option<String>) {
-        self.send(Command::Create { kind, asset });
     }
 
     fn open_file(&mut self, window: &mut Window, target: OpenTarget, cx: &mut Context<'_, Self>) {
@@ -3961,16 +3959,17 @@ mod tests {
                 view.sessions = Arc::new(vec![entry.clone()]);
                 view.control = true;
                 let target = SessionTarget::from_summary(&entry);
+                let inputs = view.command_inputs(cx);
                 for command in GlobalCommand::ALL {
                     assert!(
-                        !command.descriptor(view, cx).enabled,
+                        !command.descriptor(&inputs).enabled,
                         "{} disabled without a controller",
                         command.id()
                     );
                 }
                 for command in SessionCommand::ALL {
                     assert!(
-                        !command.descriptor(view, Some(&target)).enabled,
+                        !command.descriptor(&inputs, Some(&target)).enabled,
                         "{} disabled without a controller",
                         command.key()
                     );

@@ -68,18 +68,21 @@ impl LotusWindow {
                     .child(
                         workspace_button("empty-primary", "New primary", Tone::Primary, true)
                             .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                                view.create(
-                                    SessionKind::Primary {
+                                view.send(crate::desktop_controller::Command::Create {
+                                    kind: SessionKind::Primary {
                                         card: primary.clone(),
                                     },
-                                    None,
-                                );
+                                    asset: None,
+                                });
                             })),
                     )
                     .child(
                         workspace_button("empty-secondary", "New secondary", Tone::Plain, true)
                             .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
-                                view.create(SessionKind::Secondary { parent: None }, None);
+                                view.send(crate::desktop_controller::Command::Create {
+                                    kind: SessionKind::Secondary { parent: None },
+                                    asset: None,
+                                });
                             })),
                     ),
             );

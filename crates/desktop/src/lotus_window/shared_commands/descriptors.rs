@@ -6,6 +6,7 @@ use silvestris::core::command::CommandDescriptor;
 use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
 
+use super::command_inputs::{CommandFacts, CommandInputs};
 use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::LotusWindow;
@@ -13,7 +14,7 @@ use crate::lotus_window::ScreenLayout;
 use crate::workspace_pane::Zoom;
 
 /// Inspector rail/cycle descriptors share one checked-state rule.
-fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow, cx: &App) -> CommandDescriptor {
+fn inspector_descriptor(command: GlobalCommand, inputs: &CommandInputs) -> CommandDescriptor {
     match command {
         GlobalCommand::InspectorView(n) => {
             let panel = Panel::RAIL
@@ -24,17 +25,15 @@ fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow, cx: &App) ->
                 command.id(),
                 panel.label(),
                 "inspector-view",
-                view.inspector.read(cx).tab() == panel,
+                inputs.inspector_tab == panel,
             )
         }
-        GlobalCommand::InspectorPrev => CommandDescriptor::action(
-            command.id(),
-            view.inspector.read(cx).tab().cycle(false).label(),
-        ),
-        GlobalCommand::InspectorNext => CommandDescriptor::action(
-            command.id(),
-            view.inspector.read(cx).tab().cycle(true).label(),
-        ),
+        GlobalCommand::InspectorPrev => {
+            CommandDescriptor::action(command.id(), inputs.inspector_tab.cycle(false).label())
+        }
+        GlobalCommand::InspectorNext => {
+            CommandDescriptor::action(command.id(), inputs.inspector_tab.cycle(true).label())
+        }
         _ => CommandDescriptor::action(command.id(), command.id()),
     }
 }
@@ -42,11 +41,13 @@ fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow, cx: &App) ->
 /// Split-operation descriptors share one enabled rule (D3 table).
 fn split_descriptor(
     command: GlobalCommand,
-    view: &LotusWindow,
+    inputs: &CommandInputs,
     label: &'static str,
-    cx: &App,
 ) -> CommandDescriptor {
-    CommandDescriptor::action(command.id(), label).enabled(view.split(cx) && view.control)
+    CommandDescriptor::action(command.id(), label).enabled(
+        inputs.facts.contains(CommandFacts::IN_SPLIT)
+            && inputs.facts.contains(CommandFacts::CONTROL),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -213,34 +214,30 @@ impl GlobalCommand {
             _ => return None,
         })
     }
-    pub(in crate::lotus_window) fn descriptor(
-        self,
-        view: &LotusWindow,
-        cx: &App,
-    ) -> CommandDescriptor {
-        let started = view.controller.is_some();
+    pub(in crate::lotus_window) fn descriptor(self, inputs: &CommandInputs) -> CommandDescriptor {
+        let started = inputs.facts.contains(CommandFacts::STARTED);
         let descriptor = match self {
             Self::Sidebar => CommandDescriptor::toggle(
                 self.id(),
                 "Sidebar",
-                view.preferences.read(cx).values().sessions_open,
+                inputs.facts.contains(CommandFacts::SESSIONS_OPEN),
             ),
             Self::Inspector => CommandDescriptor::toggle(
                 self.id(),
                 "Inspector",
-                view.preferences.read(cx).values().inspector_open,
+                inputs.facts.contains(CommandFacts::INSPECTOR_OPEN),
             ),
             Self::Settings => CommandDescriptor::action(self.id(), "Settings").needs_input(),
             Self::Quit => CommandDescriptor::action(self.id(), "Quit Lotus"),
             Self::Open => CommandDescriptor::action(self.id(), "Open")
                 .needs_input()
-                .enabled(started && view.control),
+                .enabled(started && inputs.facts.contains(CommandFacts::CONTROL)),
             Self::OpenTrace => CommandDescriptor::action(self.id(), "Open JSONL Trace")
                 .needs_input()
                 .enabled(started),
             Self::DebuggerCommands => CommandDescriptor::action(self.id(), "Debugger Commands")
                 .needs_input()
-                .enabled(started && view.inspection_target(cx).is_some()),
+                .enabled(started && inputs.facts.contains(CommandFacts::HAS_INSPECTION_TARGET)),
             #[cfg(windows)]
             Self::Investigations => CommandDescriptor::action(self.id(), "Investigations")
                 .needs_input()
@@ -252,40 +249,35 @@ impl GlobalCommand {
             #[cfg(windows)]
             Self::RecordTest => CommandDescriptor::action(self.id(), "Record Test")
                 .needs_input()
-                .enabled(started && view.inspection_target(cx).is_some()),
+                .enabled(started && inputs.facts.contains(CommandFacts::HAS_INSPECTION_TARGET)),
             Self::Gdb => CommandDescriptor::action(self.id(), "GDB")
-                .enabled(started && view.inspection_target(cx).is_some()),
+                .enabled(started && inputs.facts.contains(CommandFacts::HAS_INSPECTION_TARGET)),
             Self::Minimize => CommandDescriptor::action(self.id(), "Minimize Window"),
             Self::ZoomWindow => CommandDescriptor::action(self.id(), "Zoom Window"),
             Self::Keyboard => CommandDescriptor::action(self.id(), "Keyboard Shortcuts"),
-            Self::ZoomNext => {
-                CommandDescriptor::action(self.id(), view.workspace.read(cx).zoom().label())
-            }
+            Self::ZoomNext => CommandDescriptor::action(self.id(), inputs.zoom.label()),
             Self::ScreensNext => {
-                CommandDescriptor::action(self.id(), view.focused_screens(cx).label())
+                CommandDescriptor::action(self.id(), inputs.focused_screens.label())
             }
-            Self::Zoom(zoom) => CommandDescriptor::radio(
-                self.id(),
-                zoom.label(),
-                "zoom",
-                view.workspace.read(cx).zoom() == zoom,
-            ),
+            Self::Zoom(zoom) => {
+                CommandDescriptor::radio(self.id(), zoom.label(), "zoom", inputs.zoom == zoom)
+            }
             Self::Screens(layout) => CommandDescriptor::radio(
                 self.id(),
                 layout.label(),
                 "screens",
-                view.focused_screens(cx) == layout,
+                inputs.focused_screens == layout,
             ),
             Self::InspectorView(_) | Self::InspectorPrev | Self::InspectorNext => {
-                inspector_descriptor(self, view, cx)
+                inspector_descriptor(self, inputs)
             }
-            Self::SplitColumns => split_descriptor(self, view, "Columns", cx),
-            Self::SplitRows => split_descriptor(self, view, "Rows", cx),
-            Self::SplitSwap => split_descriptor(self, view, "Swap Tiles", cx),
-            Self::SplitUntileUnfocused => split_descriptor(self, view, "Untile Unfocused", cx),
-            Self::SplitShrink => split_descriptor(self, view, "Shrink Split", cx),
-            Self::SplitGrow => split_descriptor(self, view, "Grow Split", cx),
-            Self::SplitEqualize => split_descriptor(self, view, "Equalize Split", cx),
+            Self::SplitColumns => split_descriptor(self, inputs, "Columns"),
+            Self::SplitRows => split_descriptor(self, inputs, "Rows"),
+            Self::SplitSwap => split_descriptor(self, inputs, "Swap Tiles"),
+            Self::SplitUntileUnfocused => split_descriptor(self, inputs, "Untile Unfocused"),
+            Self::SplitShrink => split_descriptor(self, inputs, "Shrink Split"),
+            Self::SplitGrow => split_descriptor(self, inputs, "Grow Split"),
+            Self::SplitEqualize => split_descriptor(self, inputs, "Equalize Split"),
             Self::FocusNext => CommandDescriptor::action(self.id(), "Next Control"),
             Self::FocusPrevious => CommandDescriptor::action(self.id(), "Previous Control"),
             Self::FocusConsole => CommandDescriptor::action(self.id(), "Focus Console"),
@@ -324,12 +316,12 @@ impl SessionCommand {
 
     pub(in crate::lotus_window) fn descriptor(
         self,
-        view: &LotusWindow,
+        inputs: &CommandInputs,
         target: Option<&SessionTarget>,
     ) -> CommandDescriptor {
         // The target is already the captured row or the focused presentation; the
         // sidebar selection is a separate fact and must not disable either.
-        let summary = target.and_then(|t| t.resolve(&view.sessions));
+        let summary = target.and_then(|t| t.resolve(&inputs.sessions));
         let active = summary.is_some_and(|s| s.telemetry.state.is_active());
         let loaded = summary.is_some_and(|s| s.info.asset.is_some());
         let playing = summary.is_some_and(|s| s.telemetry.playing);
@@ -341,8 +333,8 @@ impl SessionCommand {
             Self::Reset => "Reset",
             Self::Stop => "Stop",
         };
-        let enabled = view.controller.is_some()
-            && view.control
+        let enabled = inputs.facts.contains(CommandFacts::STARTED)
+            && inputs.facts.contains(CommandFacts::CONTROL)
             && summary.is_some()
             && match self {
                 Self::Run | Self::Reset => active && loaded,
