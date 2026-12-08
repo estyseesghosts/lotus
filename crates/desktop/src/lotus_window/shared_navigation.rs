@@ -590,6 +590,7 @@ pub(crate) fn defer_on_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{App, MouseButton};
 
     /// Replace the host snapshot's card list (test seeding).
     fn set_cards(view: &mut LotusWindow, cards: Arc<[String]>) {

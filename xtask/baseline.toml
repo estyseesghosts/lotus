@@ -64,8 +64,6 @@
 "S02 crates/desktop/src/desktop_controller.rs an impl" = 1
 "S02 crates/desktop/src/desktop_controller.rs lock" = 1
 "S02 crates/desktop/src/inspection.rs a struct" = 1
-"S02 crates/desktop/src/lotus_window.rs a struct" = 1
-"S02 crates/desktop/src/lotus_window.rs an impl" = 1
 "S02 crates/desktop/src/lotus_window/shared_commands.rs a struct" = 1
 "S02 crates/desktop/src/lotus_window/shared_commands.rs an impl" = 1
 "S02 crates/desktop/src/settings_window.rs a struct" = 1
@@ -195,7 +193,7 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 134
+"S03 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow::build" = 134
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 88
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 112
 "S03 crates/desktop/src/presence.rs run" = 86
@@ -248,8 +246,8 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 27
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 24
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 53
+"S04 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow.fields" = 24
+"S04 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow.methods" = 53
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
@@ -300,9 +298,9 @@
 "S07 crates/desktop/src/investigation_window.rs lotus_session::investigation::ArtifactState, lotus_session::investigation::Investigation, lotus_session::investigation::InvestigationDetails, lotus_session::investigation::InvestigationView, lotus_session::investigation::ReferenceState, lotus_session::investigation::SessionReference, lotus_session::supervisor::Supervisor" = 1
 "S07 crates/desktop/src/investigation_window.rs std::io, std::sync::Arc" = 1
 "S07 crates/desktop/src/local_mcp.rs windows::Win32::Foundation::LocalFree, windows::Win32::Foundation::ERROR_ACCESS_DENIED, windows::Win32::Foundation::ERROR_FILE_NOT_FOUND, windows::Win32::Foundation::ERROR_PIPE_BUSY, windows::Win32::Foundation::HANDLE, windows::Win32::Foundation::HLOCAL, windows::Win32::Security::Authorization::ConvertSidToStringSidW, windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW, windows::Win32::Security::Authorization::SDDL_REVISION_1, windows::Win32::Security::GetTokenInformation, windows::Win32::Security::TokenLogonSid, windows::Win32::Security::PSECURITY_DESCRIPTOR, windows::Win32::Security::SECURITY_ATTRIBUTES, windows::Win32::Security::TOKEN_GROUPS, windows::Win32::Security::TOKEN_QUERY, windows::Win32::System::Threading::GetCurrentProcess, windows::Win32::System::Threading::OpenProcessToken, windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB, windows::Win32::System::Threading::DETACHED_PROCESS" = 1
-"S07 crates/desktop/src/lotus_window.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry" = 1
-"S07 crates/desktop/src/lotus_window.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry#2" = 1
 "S07 crates/desktop/src/lotus_window/file_panel_acceptance.rs gpui::div, gpui::prelude::*, gpui::px, gpui::size, gpui::Context, gpui::Entity, gpui::Modifiers, gpui::Render, gpui::TestAppContext, gpui::VisualContext, gpui::VisualTestContext, gpui::Window" = 1
+"S07 crates/desktop/src/lotus_window/lotus_window.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry" = 1
+"S07 crates/desktop/src/lotus_window/lotus_window.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry#2" = 1
 "S07 crates/desktop/src/lotus_window/shared_navigation.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry" = 1
 "S07 crates/desktop/src/lotus_window/shared_shell.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry" = 1
 "S07 crates/desktop/src/main.rs windows::Win32::Foundation::HWND, windows::Win32::UI::WindowsAndMessaging::IsWindowVisible, windows::Win32::UI::WindowsAndMessaging::ShowWindow, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL" = 1
@@ -343,8 +341,8 @@
 "S11 crates/desktop/src/local_socket.rs Endpoint::listen@let-underscore" = 1
 "S11 crates/desktop/src/local_socket.rs runtime_directory@let-underscore" = 1
 "S11 crates/desktop/src/local_socket.rs runtime_directory@let-underscore#2" = 1
-"S11 crates/desktop/src/lotus_window.rs LotusWindow::build@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/file_panel_acceptance.rs open_dialog_at_the_minimum_does_not_clip_the_toolbar_or_buttons@let-underscore" = 1
+"S11 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow::build@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/shared_commands.rs SharedCommands::new@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/shared_commands/dispatch.rs LotusWindow::open_load_menu@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/shared_commands/dispatch.rs LotusWindow::popup_action@let-underscore" = 1
@@ -489,7 +487,7 @@
 "clippy::let_underscore_must_use crates/cli/tests/cli_smoke.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/desktop_preferences.rs" = 9
 "clippy::let_underscore_must_use crates/desktop/src/local_socket.rs" = 6
-"clippy::let_underscore_must_use crates/desktop/src/lotus_window.rs" = 2
+"clippy::let_underscore_must_use crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/lotus_window/shared_commands.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 4
 "clippy::let_underscore_must_use crates/desktop/src/lotus_window/shared_commands/scope.rs" = 2
@@ -540,8 +538,8 @@
 "clippy::let_underscore_untyped crates/cli/tests/cli_smoke.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/desktop_preferences.rs" = 9
 "clippy::let_underscore_untyped crates/desktop/src/local_socket.rs" = 6
-"clippy::let_underscore_untyped crates/desktop/src/lotus_window.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 1
+"clippy::let_underscore_untyped crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/shared_commands.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 4
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/shared_commands/scope.rs" = 2
@@ -608,7 +606,7 @@
 "clippy::print_stdout crates/input/src/bin/lotus-pads.rs" = 4
 "clippy::print_stdout crates/session/tests/native_process.rs" = 1
 "clippy::rc_buffer crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::rc_buffer crates/desktop/src/lotus_window.rs" = 4
+"clippy::rc_buffer crates/desktop/src/lotus_window/lotus_window.rs" = 4
 "clippy::string_add crates/desktop/src/settings_window/shared.rs" = 2
 "clippy::string_add crates/desktop/tests/responsive_controller.rs" = 1
 "clippy::string_add crates/gdb/src/lib.rs" = 6
@@ -638,7 +636,7 @@
 "clippy::too_many_lines crates/desktop/src/gauges.rs" = 2
 "clippy::too_many_lines crates/desktop/src/inspection/decode.rs" = 4
 "clippy::too_many_lines crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 2
+"clippy::too_many_lines crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_navigation.rs" = 1
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_shell.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_toolbar.rs" = 4
@@ -720,8 +718,8 @@
 "let_underscore_drop crates/cli/tests/cli_smoke.rs" = 2
 "let_underscore_drop crates/desktop/src/desktop_preferences.rs" = 9
 "let_underscore_drop crates/desktop/src/local_socket.rs" = 6
-"let_underscore_drop crates/desktop/src/lotus_window.rs" = 2
 "let_underscore_drop crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 1
+"let_underscore_drop crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "let_underscore_drop crates/desktop/src/lotus_window/shared_commands.rs" = 2
 "let_underscore_drop crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 4
 "let_underscore_drop crates/desktop/src/lotus_window/shared_commands/scope.rs" = 2

@@ -265,6 +265,7 @@ mod tests {
     use super::*;
     use crate::lotus_window::*;
     use gpui::{size, VisualTestContext};
+    use std::sync::Arc;
 
     const ALL: [&str; 11] = [
         "shared-open",
@@ -508,7 +509,7 @@ mod tests {
             .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
         view.selection.publish_inspected(&summary.info.id);
         view.sessions = Arc::new(vec![summary]);
-        let mut workspace = workspace::Workspace::default();
+        let mut workspace = lotus_session::workspace::Workspace::default();
         workspace
             .apply(
                 &Operation::Single {
