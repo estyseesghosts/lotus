@@ -23,6 +23,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use crate::artifacts::{Artifact, ArtifactQuota};
 use crate::artifacts::{ArtifactStore, NewArtifact};
 pub use crate::build::{BuildProfile, BuildTool};
+#[cfg(windows)]
+pub use regression_fixture::regression_workspace_bytes;
+#[cfg(windows)]
+pub use regression_fixture::RegressionFixture;
 pub use session_info::SessionInfo;
 pub use session_kind::SessionKind;
 pub use session_summary::SessionSummary;
@@ -30,18 +34,6 @@ pub use settings_change::SettingChange;
 pub use settings_change::SettingStatus;
 pub use settings_change::SettingsTarget;
 
-/// Hashed .3dsx in the host's temporary build store, valid until the host closes.
-#[cfg(windows)]
-pub struct RegressionFixture {
-    pub path: PathBuf,
-    pub sha256: String,
-}
-
-/// Bounded size check for owned Windows regression workspace files.
-#[cfg(windows)]
-pub fn regression_workspace_bytes(root: &Path, max_bytes: u64) -> io::Result<u64> {
-    crate::build::check_build_tree(root, max_bytes)
-}
 use crate::card_store::{CardStore, ScratchEnd};
 use crate::native_session::{Frame, InputState, NativeSession};
 pub use crate::source_debug::SourceRoot;
@@ -53,6 +45,7 @@ use sha2::{Digest, Sha256};
 mod debug_dispatch;
 mod experiments;
 mod recording;
+mod regression_fixture;
 mod session_info;
 mod session_kind;
 mod session_summary;

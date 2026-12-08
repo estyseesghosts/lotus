@@ -127,7 +127,6 @@
 "S02 crates/session/src/supervisor.rs check_debug_target" = 8
 "S02 crates/session/src/supervisor.rs check_lease" = 11
 "S02 crates/session/src/supervisor.rs command_name" = 8
-"S02 crates/session/src/supervisor.rs debug_requires_control" = 6
 "S02 crates/session/src/supervisor.rs default_max_sessions" = 1
 "S02 crates/session/src/supervisor.rs default_prefer_vulkan" = 1
 "S02 crates/session/src/supervisor.rs failure_value" = 7
@@ -236,7 +235,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2439
+"S05 crates/session/src/supervisor.rs production-lines" = 2432
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
