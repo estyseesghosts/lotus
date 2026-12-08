@@ -19,6 +19,7 @@ mod dwarf;
 mod expression;
 mod location;
 mod materialize;
+mod node;
 mod variable_inspector;
 
 pub use variable_inspector::{Inspect, Memory, Query, Registers, VariableInspector, MAX_DEPTH};

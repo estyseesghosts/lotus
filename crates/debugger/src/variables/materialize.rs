@@ -125,9 +125,43 @@ impl Debug {
 }
 
 impl<M: Memory> Cx<'_, '_, M> {
-    /// Unwind from the innermost frame with `.debug_frame`. Registers without a rule
-    /// keep their value only if AAPCS 6.1.1 has the callee preserve them (r4-r11; s16-s31
-    /// by 6.1.2.1); SP becomes the CFA and LR is unknown, since the call wrote it.
+    /// Recover r0-r15 of the caller frame from the CFA rules. Returns the
+    /// recovered core registers. Never panics; unreadable words stay .
+    async fn recover_core(
+        &mut self,
+        row: &crate::symbols::UnwindRow,
+        current: &Concrete,
+        cfa: u32,
+    ) -> [Option<u32>; 16] {
+        let rule = |register: u16| {
+            row.rules
+                .iter()
+                .find(|(r, _)| *r == register)
+                .map(|(_, rule)| *rule)
+        };
+        let mut core = [None; 16];
+        for (index, slot) in core.iter_mut().enumerate() {
+            let register = index as u16;
+            *slot = match rule(register) {
+                Some(RegisterRule::Offset(offset)) => {
+                    self.reads.word((i64::from(cfa) + offset) as u32).await.ok()
+                }
+                Some(RegisterRule::ValOffset(offset)) => Some((i64::from(cfa) + offset) as u32),
+                Some(RegisterRule::Register(other)) => current
+                    .registers
+                    .core
+                    .get(usize::from(other))
+                    .copied()
+                    .flatten(),
+                Some(RegisterRule::SameValue) => current.registers.core[index],
+                Some(RegisterRule::Undefined | RegisterRule::Unsupported) => None,
+                None if (4..=11).contains(&index) => current.registers.core[index],
+                None => None,
+            };
+        }
+        core
+    }
+
     pub(super) async fn unwind(&mut self, registers: Registers, thumb: bool) -> String {
         let Some(pc) = registers.core[15] else {
             return "the worker reported no PC".into();
@@ -143,7 +177,7 @@ impl<M: Memory> Cx<'_, '_, M> {
             if self.frames.len() >= MAX_FRAMES {
                 return format!("stopped after {MAX_FRAMES} frames");
             }
-            let current = self.frames.last().unwrap().clone();
+            let current = self.frames.last().expect("unwind pushed a frame").clone();
             let row = match self.symbols.unwind_row(current.lookup()) {
                 Ok(Some(row)) => row,
                 Ok(None) => {
@@ -164,33 +198,17 @@ impl<M: Memory> Cx<'_, '_, M> {
                 );
             };
             let cfa = (i64::from(base) + row.cfa_offset) as u32;
-            self.frames.last_mut().unwrap().cfa = Some(cfa);
+            self.frames
+                .last_mut()
+                .expect("just read from this slot")
+                .cfa = Some(cfa);
             let rule = |register: u16| {
                 row.rules
                     .iter()
                     .find(|(r, _)| *r == register)
                     .map(|(_, rule)| *rule)
             };
-            let mut core = [None; 16];
-            for (index, slot) in core.iter_mut().enumerate() {
-                let register = index as u16;
-                *slot = match rule(register) {
-                    Some(RegisterRule::Offset(offset)) => {
-                        self.reads.word((i64::from(cfa) + offset) as u32).await.ok()
-                    }
-                    Some(RegisterRule::ValOffset(offset)) => Some((i64::from(cfa) + offset) as u32),
-                    Some(RegisterRule::Register(other)) => current
-                        .registers
-                        .core
-                        .get(usize::from(other))
-                        .copied()
-                        .flatten(),
-                    Some(RegisterRule::SameValue) => current.registers.core[index],
-                    Some(RegisterRule::Undefined | RegisterRule::Unsupported) => None,
-                    None if (4..=11).contains(&index) => current.registers.core[index],
-                    None => None,
-                };
-            }
+            let mut core = self.recover_core(&row, &current, cfa).await;
             let return_address = match rule(row.return_address) {
                 None | Some(RegisterRule::SameValue) => current
                     .registers
@@ -246,7 +264,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         let lvalue = self
             .lvalue(frame.concrete, Some(frame.subprogram), found)
             .await;
-        let mut node = self.node(lvalue, depth).await;
+        let mut node = super::node::node(self, lvalue, depth).await;
         node["kind"] = if found.parameter {
             "parameter"
         } else {

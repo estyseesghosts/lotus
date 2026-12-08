@@ -324,9 +324,11 @@ pub(super) fn virtuals(concrete: usize, chain: Chain) -> Vec<Virtual> {
     let subprogram = chain.scopes[0].offset;
     let mut frames: Vec<Virtual> = Vec::new();
     for scope in chain.scopes {
-        if scope.tag == gimli::DW_TAG_lexical_block && !frames.is_empty() {
-            frames.last_mut().unwrap().scopes.push(scope);
-            continue;
+        if scope.tag == gimli::DW_TAG_lexical_block {
+            if let Some(last) = frames.last_mut() {
+                last.scopes.push(scope);
+                continue;
+            }
         }
         frames.push(Virtual {
             concrete,

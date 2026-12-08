@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::dwarf::{virtuals, Concrete, Virtual};
 use super::expression::{invalid, parse_expression};
 use super::location::{Cx, Reads};
+use super::node::node;
 use crate::symbols::Symbols;
 
 /// Guest memory of the stopped process.
@@ -95,25 +96,7 @@ impl<'a> VariableInspector<'a> {
             path: HashSet::new(),
         };
         let end = cx.unwind(registers, thumb).await;
-        // Frames as a user counts them: each inlined subroutine is a frame.
-        let mut listed: Vec<(Option<Virtual>, usize, u32)> = Vec::new();
-        for (index, concrete) in cx.frames.iter().enumerate() {
-            let chain = self.symbols.debug.chain(u64::from(concrete.lookup()))?;
-            match chain {
-                Some(chain) => {
-                    let mut frames = virtuals(index, chain);
-                    if index == 0 {
-                        let hidden = (request.hidden as usize).min(frames.len().saturating_sub(1));
-                        frames.drain(..hidden);
-                    }
-                    listed.extend(frames.into_iter().map(|frame| {
-                        let level = frame.level;
-                        (Some(frame), index, level)
-                    }));
-                }
-                None => listed.push((None, index, 0)),
-            }
-        }
+        let listed = listed_frames(self.symbols, &cx.frames, request.hidden)?;
         let frames: Vec<Value> = listed
             .iter()
             .enumerate()
@@ -154,11 +137,18 @@ impl<'a> VariableInspector<'a> {
             }
             Query::Name(name) => {
                 let value = cx.named(frame, name).await?;
-                reply["value"] = cx.node(value, request.depth).await;
+                reply["value"] = node(&mut cx, value, request.depth).await;
             }
             Query::Expression(_) => {
-                let value = cx.expression(frame, expression.as_ref().unwrap()).await?;
-                reply["value"] = cx.node(value, request.depth).await;
+                let value = cx
+                    .expression(
+                        frame,
+                        expression.as_ref().expect(
+                            "the Expression query arm runs only when parsing produced Some",
+                        ),
+                    )
+                    .await?;
+                reply["value"] = node(&mut cx, value, request.depth).await;
             }
         }
         reply["budget"] = json!({"nodes": cx.nodes, "bytes_read": cx.reads.bytes});
@@ -192,4 +182,34 @@ fn describe_frame(
         "line": position.as_ref().map(|p| p.line),
         "debug_information": frame.is_some(),
     }))
+}
+
+/// Frames as a user counts them: each inlined subroutine is a frame.
+///  inlined frames are dropped at the innermost concrete frame.
+/// Returns (frame, concrete index, level) per listed frame. Never panics.
+fn listed_frames(
+    symbols: &Symbols,
+    frames: &[Concrete],
+    hidden: u32,
+) -> io::Result<Vec<(Option<Virtual>, usize, u32)>> {
+    // Frames as a user counts them: each inlined subroutine is a frame.
+    let mut listed: Vec<(Option<Virtual>, usize, u32)> = Vec::new();
+    for (index, concrete) in frames.iter().enumerate() {
+        let chain = symbols.debug.chain(u64::from(concrete.lookup()))?;
+        match chain {
+            Some(chain) => {
+                let mut frames = virtuals(index, chain);
+                if index == 0 {
+                    let hidden = (hidden as usize).min(frames.len().saturating_sub(1));
+                    frames.drain(..hidden);
+                }
+                listed.extend(frames.into_iter().map(|frame| {
+                    let level = frame.level;
+                    (Some(frame), index, level)
+                }));
+            }
+            None => listed.push((None, index, 0)),
+        }
+    }
+    Ok(listed)
 }

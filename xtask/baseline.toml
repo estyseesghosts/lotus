@@ -104,10 +104,8 @@
 "S03 crates/debugger/src/variables/location.rs Cx::entry_value" = 100
 "S03 crates/debugger/src/variables/location.rs Cx::evaluate" = 90
 "S03 crates/debugger/src/variables/location.rs Cx::materialize" = 115
-"S03 crates/debugger/src/variables/location.rs Cx::node" = 314
 "S03 crates/debugger/src/variables/materialize.rs Cx::expression" = 83
-"S03 crates/debugger/src/variables/materialize.rs Cx::unwind" = 111
-"S03 crates/debugger/src/variables/variable_inspector.rs VariableInspector::inspect" = 89
+"S03 crates/debugger/src/variables/materialize.rs Cx::unwind" = 95
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 148
@@ -170,7 +168,6 @@
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
-"S05 crates/debugger/src/variables/location.rs production-lines" = 1004
 "S05 crates/gdb/src/lib.rs production-lines" = 975
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -513,9 +510,8 @@
 "clippy::too_many_lines crates/debugger/src/symbols.rs" = 2
 "clippy::too_many_lines crates/debugger/src/variables/dwarf.rs" = 4
 "clippy::too_many_lines crates/debugger/src/variables/expression.rs" = 2
-"clippy::too_many_lines crates/debugger/src/variables/location.rs" = 8
+"clippy::too_many_lines crates/debugger/src/variables/location.rs" = 6
 "clippy::too_many_lines crates/debugger/src/variables/materialize.rs" = 4
-"clippy::too_many_lines crates/debugger/src/variables/variable_inspector.rs" = 2
 "clippy::too_many_lines crates/desktop/src/debugger_coverage.rs" = 2
 "clippy::too_many_lines crates/desktop/src/desktop_controller/command_executor.rs" = 6
 "clippy::too_many_lines crates/desktop/src/desktop_controller/inspector_poller.rs" = 4
@@ -567,10 +563,6 @@
 "clippy::too_many_lines crates/settings/src/lib.rs" = 2
 "clippy::too_many_lines crates/settings/src/lotus.rs" = 4
 "clippy::unwrap_used crates/cli/tests/native_source_identity.rs" = 11
-"clippy::unwrap_used crates/debugger/src/variables/dwarf.rs" = 2
-"clippy::unwrap_used crates/debugger/src/variables/location.rs" = 2
-"clippy::unwrap_used crates/debugger/src/variables/materialize.rs" = 4
-"clippy::unwrap_used crates/debugger/src/variables/variable_inspector.rs" = 2
 "clippy::unwrap_used crates/desktop/src/pica_texture.rs" = 4
 "clippy::unwrap_used crates/desktop/tests/native_inspector.rs" = 55
 "clippy::unwrap_used crates/mcp/src/evidence.rs" = 2

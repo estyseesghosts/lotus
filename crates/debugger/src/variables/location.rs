@@ -9,10 +9,8 @@ use gimli::{AttributeValue, UnitOffset};
 use serde_json::{json, Value};
 
 use super::dwarf::{
-    Concrete, Debug, Missing, Place, Shape, Ty, MAX_ELEMENTS, MAX_ENTRY_DEPTH, MAX_MEMBERS,
-    MAX_NODES, MAX_READ_BYTES, MAX_STRING, PAGE,
+    Concrete, Debug, Missing, Place, Shape, Ty, MAX_ENTRY_DEPTH, MAX_READ_BYTES, MAX_STRING, PAGE,
 };
-use super::materialize::float;
 use super::variable_inspector::Memory;
 use crate::symbols::{Reader, Symbols};
 
@@ -95,7 +93,9 @@ impl<M: Memory> Reads<'_, M> {
 
     pub(super) async fn word(&mut self, address: u32) -> Result<u32, Failure> {
         let bytes = self.bytes(address, 4).await?;
-        Ok(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
+        Ok(u32::from_le_bytes(bytes[..4].try_into().expect(
+            "bytes() returns exactly the requested 4 bytes on Ok",
+        )))
     }
 }
 
@@ -671,7 +671,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         }
     }
 
-    async fn string(&mut self, address: u32) -> Result<String, Missing> {
+    pub(super) async fn string(&mut self, address: u32) -> Result<String, Missing> {
         let mut text = Vec::new();
         let mut at = address;
         while text.len() < MAX_STRING {
@@ -689,7 +689,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         Ok(format!("{}…", String::from_utf8_lossy(&text)))
     }
 
-    fn is_char(&self, ty: &Ty) -> bool {
+    pub(super) fn is_char(&self, ty: &Ty) -> bool {
         matches!(
             self.debug.shape(ty),
             Ok(Shape::Base {
@@ -697,325 +697,5 @@ impl<M: Memory> Cx<'_, '_, M> {
                 size: 1
             })
         )
-    }
-
-    pub(super) fn node<'a>(&'a mut self, value: Lvalue, depth: u32) -> Boxed<'a, Value>
-    where
-        M: 'a,
-    {
-        Box::pin(async move {
-            self.nodes += 1;
-            let mut out = json!({"name": value.name, "type": self.debug.type_name(&value.ty)});
-            if self.nodes > MAX_NODES {
-                Missing::Truncated(format!("node budget of {MAX_NODES} reached")).write(&mut out);
-                return out;
-            }
-            let place = match value.place {
-                Ok(place) => place,
-                Err(missing) => {
-                    missing.write(&mut out);
-                    return out;
-                }
-            };
-            if let Place::Memory(address) = place {
-                out["address"] = address.into();
-            }
-            let shape = match self.debug.shape(&value.ty) {
-                Ok(shape) => shape,
-                Err(error) => {
-                    Missing::Unsupported(error.to_string()).write(&mut out);
-                    return out;
-                }
-            };
-            if let Some((start, size)) = value.bits {
-                out["bits"] = json!({"offset": start, "size": size});
-                let first = start / 8;
-                let last = (start + size.max(1) - 1) / 8;
-                match self
-                    .load(&place.offset(first), last - first + 1, value.via_pointer)
-                    .await
-                {
-                    Ok(bytes) => {
-                        let raw = le(&bytes) >> (start % 8);
-                        let mask = if size >= 64 {
-                            u64::MAX
-                        } else {
-                            (1u64 << size) - 1
-                        };
-                        let raw = raw & mask;
-                        let signed = matches!(
-                            shape,
-                            Shape::Base {
-                                encoding: gimli::DW_ATE_signed | gimli::DW_ATE_signed_char,
-                                ..
-                            }
-                        ) || matches!(shape, Shape::Enum { .. });
-                        out["value"] =
-                            if signed && size > 0 && size < 64 && raw >> (size - 1) & 1 == 1 {
-                                json!((raw | !mask) as i64)
-                            } else if matches!(
-                                shape,
-                                Shape::Base {
-                                    encoding: gimli::DW_ATE_boolean,
-                                    ..
-                                }
-                            ) {
-                                json!(raw != 0)
-                            } else {
-                                json!(raw)
-                            };
-                        out["state"] = "ok".into();
-                    }
-                    Err(missing) => missing.write(&mut out),
-                }
-                return out;
-            }
-            match shape {
-                Shape::Void => Missing::Unsupported("void has no value".into()).write(&mut out),
-                Shape::Unknown(reason) => Missing::Unsupported(reason).write(&mut out),
-                Shape::Function => {
-                    out["kind"] = "function".into();
-                    out["state"] = "ok".into();
-                }
-                Shape::Base { encoding, size } => {
-                    match self.load(&place, size, value.via_pointer).await {
-                        Ok(bytes) => {
-                            let raw = le(&bytes);
-                            let signed = |raw: u64| {
-                                let shift = 64 - 8 * size.clamp(1, 8);
-                                ((raw << shift) as i64) >> shift
-                            };
-                            let decoded = match (encoding, size) {
-                                (gimli::DW_ATE_boolean, _) => json!(raw != 0),
-                                (gimli::DW_ATE_signed | gimli::DW_ATE_signed_char, 1..=8) => {
-                                    json!(signed(raw))
-                                }
-                                (
-                                    gimli::DW_ATE_unsigned
-                                    | gimli::DW_ATE_unsigned_char
-                                    | gimli::DW_ATE_UTF
-                                    | gimli::DW_ATE_address,
-                                    1..=8,
-                                ) => json!(raw),
-                                (gimli::DW_ATE_float, 4) => {
-                                    float(f64::from(f32::from_bits(raw as u32)))
-                                }
-                                (gimli::DW_ATE_float, 8) => float(f64::from_bits(raw)),
-                                _ => {
-                                    Missing::Unsupported(format!(
-                                        "base type {encoding} of {size} bytes"
-                                    ))
-                                    .write(&mut out);
-                                    return out;
-                                }
-                            };
-                            if matches!(
-                                encoding,
-                                gimli::DW_ATE_signed_char | gimli::DW_ATE_unsigned_char
-                            ) && size == 1
-                            {
-                                let byte = raw as u8;
-                                out["char"] = std::ascii::escape_default(byte).to_string().into();
-                            }
-                            out["value"] = decoded;
-                            out["state"] = "ok".into();
-                        }
-                        Err(missing) => missing.write(&mut out),
-                    }
-                }
-                Shape::Enum { size, unit, offset } => {
-                    match self.load(&place, size, value.via_pointer).await {
-                        Ok(bytes) => {
-                            let raw = le(&bytes);
-                            let shift = 64 - 8 * size.clamp(1, 8);
-                            let signed = ((raw << shift) as i64) >> shift;
-                            let name = self
-                                .debug
-                                .enumerator(unit, offset, signed)
-                                .ok()
-                                .flatten()
-                                .or_else(|| {
-                                    self.debug
-                                        .enumerator(unit, offset, raw as i64)
-                                        .ok()
-                                        .flatten()
-                                });
-                            out["raw"] = json!(signed);
-                            out["value"] = name.map_or(json!(signed), Value::from);
-                            out["state"] = "ok".into();
-                        }
-                        Err(missing) => missing.write(&mut out),
-                    }
-                }
-                Shape::Pointer { target, reference } => {
-                    let address = match self.load(&place, 4, value.via_pointer).await {
-                        Ok(bytes) => le(&bytes) as u32,
-                        Err(missing) => {
-                            missing.write(&mut out);
-                            return out;
-                        }
-                    };
-                    out["value"] = format!("0x{address:08x}").into();
-                    out["points_to"] = address.into();
-                    out["state"] = "ok".into();
-                    if let Some((symbol, offset)) = self.symbols.symbol_at(address) {
-                        out["symbol"] = if offset == 0 {
-                            symbol.to_string()
-                        } else {
-                            format!("{symbol}+{offset:#x}")
-                        }
-                        .into();
-                    }
-                    if address == 0 {
-                        out["null"] = true.into();
-                        return out;
-                    }
-                    let target_shape = self.debug.shape(&target).ok();
-                    if matches!(target_shape, Some(Shape::Void | Shape::Function) | None) {
-                        return out;
-                    }
-                    if self.is_char(&target) {
-                        match self.string(address).await {
-                            Ok(text) => out["string"] = text.into(),
-                            Err(missing) => {
-                                let mut error = json!({});
-                                missing.write(&mut error);
-                                out["string_error"] = error;
-                            }
-                        }
-                    }
-                    if depth == 0 {
-                        out["truncated"] = true.into();
-                        return out;
-                    }
-                    let key = (address, target.clone());
-                    let child = if self.path.contains(&key) {
-                        json!({"name": "*", "type": self.debug.type_name(&target), "address": address,
-                               "state": "cycle", "reason": "already expanded on this path"})
-                    } else {
-                        self.path.insert(key.clone());
-                        let child = self
-                            .node(
-                                Lvalue {
-                                    name: "*".into(),
-                                    ty: target,
-                                    place: Ok(Place::Memory(address)),
-                                    location: Value::Null,
-                                    via_pointer: true,
-                                    bits: None,
-                                },
-                                depth - 1,
-                            )
-                            .await;
-                        self.path.remove(&key);
-                        child
-                    };
-                    if reference {
-                        out["kind"] = "reference".into();
-                    }
-                    out["children"] = json!([child]);
-                }
-                Shape::Composite {
-                    kind,
-                    size,
-                    unit,
-                    offset,
-                } => {
-                    out["kind"] = kind.into();
-                    if size.is_none() {
-                        Missing::Unsupported(
-                            "incomplete type: the ELF declares it without a definition".into(),
-                        )
-                        .write(&mut out);
-                        return out;
-                    }
-                    out["state"] = "ok".into();
-                    if depth == 0 {
-                        out["truncated"] = true.into();
-                        return out;
-                    }
-                    let members = match self.debug.members(unit, offset, kind == "union") {
-                        Ok(members) => members,
-                        Err(error) => {
-                            Missing::Unsupported(error.to_string()).write(&mut out);
-                            return out;
-                        }
-                    };
-                    if members.len() > MAX_MEMBERS {
-                        out["truncated"] = true.into();
-                    }
-                    let mut children = Vec::new();
-                    for member in members.into_iter().take(MAX_MEMBERS) {
-                        let place = match &member.offset {
-                            Ok(offset) => Ok(place.offset(*offset)),
-                            Err(reason) => Err(Missing::Unsupported(reason.clone())),
-                        };
-                        children.push(
-                            self.node(
-                                Lvalue {
-                                    name: member.name,
-                                    ty: member.ty,
-                                    place,
-                                    location: Value::Null,
-                                    via_pointer: value.via_pointer,
-                                    bits: member.bits,
-                                },
-                                depth - 1,
-                            )
-                            .await,
-                        );
-                    }
-                    out["children"] = children.into();
-                }
-                Shape::Array { element, count } => {
-                    out["kind"] = "array".into();
-                    out["count"] = count.into();
-                    out["state"] = "ok".into();
-                    let element_size = self.debug.size_of(&element).ok().flatten();
-                    if self.is_char(&element) {
-                        let length = count.unwrap_or(0).min(MAX_STRING as u64);
-                        if let Ok(bytes) = self.load(&place, length, value.via_pointer).await {
-                            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-                            out["string"] =
-                                String::from_utf8_lossy(&bytes[..end]).into_owned().into();
-                        }
-                    }
-                    if depth == 0 {
-                        out["truncated"] = true.into();
-                        return out;
-                    }
-                    let Some(element_size) = element_size else {
-                        Missing::Unsupported("array element without a size".into()).write(&mut out);
-                        return out;
-                    };
-                    let shown = count.unwrap_or(0).min(MAX_ELEMENTS);
-                    if count.is_some_and(|count| count > shown) {
-                        out["truncated"] = true.into();
-                    }
-                    let mut children = Vec::new();
-                    for index in 0..shown {
-                        children.push(
-                            self.node(
-                                Lvalue {
-                                    name: format!("[{index}]"),
-                                    ty: element.clone(),
-                                    place: Ok(place.offset(index * element_size)),
-                                    location: Value::Null,
-                                    via_pointer: value.via_pointer,
-                                    bits: None,
-                                },
-                                depth - 1,
-                            )
-                            .await,
-                        );
-                    }
-                    out["children"] = children.into();
-                }
-            }
-            if !value.location.is_null() {
-                out["location"] = value.location;
-            }
-            out
-        })
     }
 }
