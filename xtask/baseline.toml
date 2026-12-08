@@ -127,8 +127,6 @@
 "S02 crates/session/src/supervisor.rs check_debug_target" = 8
 "S02 crates/session/src/supervisor.rs check_lease" = 11
 "S02 crates/session/src/supervisor.rs command_name" = 8
-"S02 crates/session/src/supervisor.rs default_max_sessions" = 1
-"S02 crates/session/src/supervisor.rs default_prefer_vulkan" = 1
 "S02 crates/session/src/supervisor.rs failure_value" = 7
 "S02 crates/session/src/supervisor.rs immediate_child" = 12
 "S02 crates/session/src/supervisor.rs is_content_name" = 4
@@ -235,7 +233,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2432
+"S05 crates/session/src/supervisor.rs production-lines" = 2353
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
@@ -582,7 +580,7 @@
 "clippy::struct_excessive_bools crates/desktop/src/preferences.rs" = 2
 "clippy::struct_excessive_bools crates/protocol/src/capabilities.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/native_session.rs" = 2
-"clippy::struct_excessive_bools crates/session/src/supervisor.rs" = 2
+"clippy::struct_excessive_bools crates/session/src/supervisor/host_config.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
 "clippy::struct_excessive_bools crates/settings/src/lib.rs" = 2
 "clippy::too_many_lines crates/cli/src/main.rs" = 2
