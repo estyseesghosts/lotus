@@ -5,6 +5,7 @@ use std::io;
 use std::sync::mpsc;
 
 use super::audio_focus_follower::AudioFocusFollower;
+use super::preview_scheduler::PreviewScheduler;
 use super::windowed_mcp;
 use super::Arc;
 use super::AtomicBool;
@@ -58,12 +59,7 @@ impl DesktopController {
         // replaces these defaults with the saved ones.
         host.enable_workspace(lotus_session::workspace::SplitDefaults::default());
         let (sender, receiver) = mpsc::sync_channel::<Command>(32);
-        let latest = Arc::new(Mutex::new(Update {
-            max_sessions: host.max_sessions(),
-            control: host.allows_control(),
-            workspace: host.workspace().snapshot,
-            ..Update::default()
-        }));
+        let latest = initial_update(&host);
         let inspector = Arc::new(AtomicBool::new(false));
         let (inspection_tx, inspection_rx) =
             tokio::sync::watch::channel(InspectionSelection::first_page(Panel::Cpu));
@@ -72,15 +68,12 @@ impl DesktopController {
         let ui = Arc::new(UiMetrics::default());
         let preview_visible = Arc::new(AtomicBool::new(true));
         let visible = Arc::new(Mutex::new(VisibleSet::default()));
-        let routing = InputRouting::new(host.clone());
-        let controllers = Controllers::start(routing.clone(), shutdown.clone());
-        let gdb = Arc::new(lotus_gdb::Manager::with_runtime(
-            host.clone(),
-            runtime.handle().clone(),
-        ));
+        let (routing, controllers, gdb) = start_input_stack(&host, &runtime, shutdown.clone());
         let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
+        let window_updates_scheduler = window_updates_tx.clone();
         let (selected_tx, selected_rx) = tokio::sync::watch::channel(String::new());
         let slots = super::operation::OperationSlots::default();
+        let preview_sequence: Arc<AtomicU64> = Arc::default();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         let shutdown_complete = Arc::new(AtomicBool::new(false));
         let serve_shutdown = crate::shared_host::serve::ShutdownSignal::new();
@@ -110,17 +103,22 @@ impl DesktopController {
             inspected: Arc::new(tokio::sync::watch::channel(String::new()).0),
             generation: Arc::new(AtomicU64::new(0)),
             slots: slots.clone(),
-            preview_sequence: Arc::default(),
+            preview_sequence: preview_sequence.clone(),
             preview_visible: preview_visible.clone(),
-            visible: visible.clone(),
         };
-        let follower = AudioFocusFollower {
-            host: host.clone(),
-            selected: selected_rx,
-            slots,
-        };
+        let follower = build_follower(&host, selected_rx, slots.clone());
+        let scheduler = build_scheduler(
+            &host,
+            &latest,
+            &visible,
+            &preview_visible,
+            preview_sequence,
+            slots.clone(),
+            window_updates_scheduler,
+        );
         let root = host.config().storage_root.clone();
-        let thread = spawn_supervisor_thread(runtime, context, receiver, mcp, local, follower)?;
+        let thread =
+            spawn_supervisor_thread(runtime, context, receiver, mcp, local, follower, scheduler)?;
         Ok(Self {
             routing,
             commands: sender,
@@ -263,11 +261,12 @@ fn spawn_supervisor_thread(
     mcp: McpMode,
     local: Option<LocalHost>,
     follower: AudioFocusFollower,
+    scheduler: PreviewScheduler,
 ) -> io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
         .name("lotus-supervisor".into())
         .spawn(move || {
-            runtime.block_on(context.run(receiver, mcp, local, follower));
+            runtime.block_on(context.run(receiver, mcp, local, follower, scheduler));
         })
 }
 
@@ -290,4 +289,80 @@ fn listen_endpoint(
     #[cfg(unix)]
     let listener = endpoint.listen()?;
     Ok(Some((endpoint, listener)))
+}
+
+/// The audio-focus follower loop, sharing the operation slots.
+fn build_follower(
+    host: &Arc<Supervisor>,
+    selected: tokio::sync::watch::Receiver<String>,
+    slots: super::operation::OperationSlots,
+) -> AudioFocusFollower {
+    AudioFocusFollower {
+        host: host.clone(),
+        selected,
+        slots,
+    }
+}
+
+/// The preview scheduler loop, sharing the operation slots.
+fn build_scheduler(
+    host: &Arc<Supervisor>,
+    published: &Arc<Mutex<Update>>,
+    visible: &Arc<Mutex<VisibleSet>>,
+    preview_visible: &Arc<AtomicBool>,
+    preview_sequence: Arc<AtomicU64>,
+    slots: super::operation::OperationSlots,
+    window_updates: tokio::sync::watch::Sender<()>,
+) -> PreviewScheduler {
+    PreviewScheduler {
+        host: host.clone(),
+        preview_visible: preview_visible.clone(),
+        published: published.clone(),
+        visible: visible.clone(),
+        preview_sequence,
+        slots,
+        window_updates,
+    }
+}
+
+/// The first published snapshot: host limits and the committed workspace.
+fn initial_update(host: &Supervisor) -> Arc<Mutex<Update>> {
+    Arc::new(Mutex::new(Update {
+        max_sessions: host.max_sessions(),
+        control: host.allows_control(),
+        workspace: host.workspace().snapshot,
+        ..Update::default()
+    }))
+}
+
+/// Device routing and the GDB manager for one host.
+fn start_input_stack(
+    host: &Arc<Supervisor>,
+    runtime: &tokio::runtime::Runtime,
+    shutdown: Arc<AtomicBool>,
+) -> (
+    Arc<InputRouting>,
+    Option<Arc<Controllers>>,
+    Arc<lotus_gdb::Manager>,
+) {
+    let routing = InputRouting::new(host.clone());
+    let controllers = Controllers::start(routing.clone(), shutdown);
+    let gdb = Arc::new(lotus_gdb::Manager::with_runtime(
+        host.clone(),
+        runtime.handle().clone(),
+    ));
+    (routing, controllers, gdb)
+}
+
+/// The published policy is authoritative for the handshake; recompute
+/// only when no Starting document is visible yet.
+pub(super) fn served_policy(host: &Supervisor) -> crate::shared_host::RequestPolicy {
+    crate::shared_host::read_state(&host.config().storage_root)
+        .map(|document| document.policy)
+        .unwrap_or_else(|| {
+            crate::shared_host::RequestPolicy::of(
+                host.config(),
+                crate::shared_host::BackendKind::Custom,
+            )
+        })
 }

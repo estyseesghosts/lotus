@@ -501,8 +501,6 @@ struct Loops {
     /// Sequence of published previews.
     preview_sequence: Arc<AtomicU64>,
     preview_visible: Arc<AtomicBool>,
-    /// Views the mounted workspace measured as actually drawn.
-    visible: Arc<Mutex<VisibleSet>>,
     ui: Arc<UiMetrics>,
 }
 
@@ -515,6 +513,7 @@ impl Loops {
         mcp: McpMode,
         local: Option<LocalHost>,
         follower: audio_focus_follower::AudioFocusFollower,
+        scheduler: preview_scheduler::PreviewScheduler,
     ) {
         let mut background = Vec::new();
         // Serve tasks are aborted first in the shutdown sequence (E2
@@ -529,14 +528,7 @@ impl Loops {
             let published = self.published.clone();
             // The published policy is authoritative for the handshake;
             // recompute only when no Starting document is visible yet.
-            let served_policy = crate::shared_host::read_state(&self.host.config().storage_root)
-                .map(|document| document.policy)
-                .unwrap_or_else(|| {
-                    crate::shared_host::RequestPolicy::of(
-                        self.host.config(),
-                        crate::shared_host::BackendKind::Custom,
-                    )
-                });
+            let served_policy = lifecycle::served_policy(&self.host);
             let activation = self.activation.clone();
             let serve_shutdown = self.serve_shutdown.clone();
             serve_tasks.push(tokio::spawn(async move {
@@ -557,7 +549,7 @@ impl Loops {
                 }
             }));
         }
-        background.push(tokio::spawn(self.clone().preview_loop()));
+        background.push(tokio::spawn(scheduler.run(self.shutdown.clone())));
         background.push(tokio::spawn(self.clone().inspector_loop()));
         background.push(tokio::spawn(follower.run(self.shutdown.clone())));
         let mut catalog_at: Option<Instant> = None;
@@ -919,7 +911,7 @@ mod debug;
 mod lifecycle;
 mod operation;
 mod polling;
-mod preview;
+mod preview_scheduler;
 mod update;
 
 #[cfg(test)]
@@ -1038,14 +1030,24 @@ mod tests {
     #[test]
     fn late_previews_are_rejected_by_generation_session_and_epoch() {
         let visible = (vec!["a".to_string(), "b".to_string()], 7);
-        assert!(Loops::preview_is_current(7, "a", &visible, false));
-        assert!(Loops::preview_is_current(7, "b", &visible, false));
+        assert!(preview_scheduler::preview_is_current(
+            7, "a", &visible, false
+        ));
+        assert!(preview_scheduler::preview_is_current(
+            7, "b", &visible, false
+        ));
         // A newer layout moved the half-open.
-        assert!(!Loops::preview_is_current(6, "a", &visible, false));
+        assert!(!preview_scheduler::preview_is_current(
+            6, "a", &visible, false
+        ));
         // The pane stopped being drawn.
-        assert!(!Loops::preview_is_current(7, "c", &visible, false));
+        assert!(!preview_scheduler::preview_is_current(
+            7, "c", &visible, false
+        ));
         // Replacement content advanced the epoch.
-        assert!(!Loops::preview_is_current(7, "a", &visible, true));
+        assert!(!preview_scheduler::preview_is_current(
+            7, "a", &visible, true
+        ));
     }
 
     #[test]

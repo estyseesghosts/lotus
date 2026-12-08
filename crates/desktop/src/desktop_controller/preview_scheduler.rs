@@ -1,34 +1,48 @@
 //! Bounded preview scheduling: at most one in-flight request per visible
 //! session, results dropped when their generation, session or epoch moved.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use lotus_session::supervisor::Supervisor;
+
 use super::lock;
-use super::operation::begin;
-use super::operation::timed;
+use super::operation::{begin, timed, OperationSlots};
 use super::tick;
 use super::update::wake_window;
-use super::Loops;
-use super::Ordering;
-use super::Preview;
+use super::{Mutex, Preview, Update, VisibleSet};
 
-impl Loops {
-    /// Whether a finished preview still matches the request that asked for it.
-    /// The visible generation catches a layout change, the session check catches
-    /// a pane that stopped being drawn and the epoch check catches replacement
-    /// content. Any mismatch is late and must not reach the window.
-    pub(super) fn preview_is_current(
-        requested_generation: u64,
-        session: &str,
-        current: &(Vec<String>, u64),
-        newer_epoch: bool,
-    ) -> bool {
-        !newer_epoch
-            && requested_generation == current.1
-            && current.0.iter().any(|current| current == session)
-    }
+/// Whether a finished preview still matches the request that asked for it.
+/// The visible generation catches a layout change, the session check catches
+/// a pane that stopped being drawn and the epoch check catches replacement
+/// content. Any mismatch is late and must not reach the window.
+pub(super) fn preview_is_current(
+    requested_generation: u64,
+    session: &str,
+    current: &(Vec<String>, u64),
+    newer_epoch: bool,
+) -> bool {
+    !newer_epoch
+        && requested_generation == current.1
+        && current.0.iter().any(|current| current == session)
+}
 
+/// Live-screen preview requests for the drawn sessions.
+#[derive(Clone)]
+pub(super) struct PreviewScheduler {
+    pub(super) host: Arc<Supervisor>,
+    pub(super) preview_visible: Arc<AtomicBool>,
+    pub(super) published: Arc<Mutex<Update>>,
+    pub(super) visible: Arc<Mutex<VisibleSet>>,
+    pub(super) preview_sequence: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) slots: OperationSlots,
+    pub(super) window_updates: tokio::sync::watch::Sender<()>,
+}
+
+impl PreviewScheduler {
     /// The measured visible set, or the logical workspace before the first
     /// layout reported one, with the generation of that set.
-    pub(super) fn visible_state(&self) -> (Vec<String>, u64) {
+    fn visible_state(&self) -> (Vec<String>, u64) {
         let measured = lock(&self.visible);
         if measured.measured {
             return (measured.sessions.clone(), measured.generation);
@@ -51,7 +65,8 @@ impl Loops {
     /// leave its reply on the pipe), and never delays another tile's. A result is
     /// published only if its workspace generation, session and epoch still match
     /// the request. No new requests are issued while the window is hidden.
-    pub(super) async fn preview_loop(self) {
+    /// Stopped by abort from the shutdown sequence, as before.
+    pub(super) async fn run(self, _shutdown: Arc<AtomicBool>) {
         let mut previewed: Vec<String> = Vec::new();
         let mut ticker = tick();
         loop {
@@ -76,30 +91,30 @@ impl Loops {
                 if !begin(&self.slots, "preview", &session) {
                     continue;
                 }
-                let loops = self.clone();
+                let scheduler = self.clone();
                 tokio::spawn(async move {
                     let Some(frames) = timed(
-                        &loops.slots,
+                        &scheduler.slots,
                         "preview",
                         &session,
-                        loops.host.preview(&session),
+                        scheduler.host.preview(&session),
                     )
                     .await
                     else {
                         return;
                     };
                     let epoch = frames.first().map_or(0, |frame| frame.lease.epoch);
-                    let newer_epoch = loops
+                    let newer_epoch = scheduler
                         .host
                         .summary(&session)
                         .is_ok_and(|summary| summary.telemetry.epoch > epoch);
-                    let current = loops.visible_state();
-                    if !Loops::preview_is_current(generation, &session, &current, newer_epoch) {
-                        lock(&loops.slots.metrics).stale_dropped += 1;
+                    let current = scheduler.visible_state();
+                    if !preview_is_current(generation, &session, &current, newer_epoch) {
+                        lock(&scheduler.slots.metrics).stale_dropped += 1;
                         return;
                     }
-                    let sequence = loops.preview_sequence.fetch_add(1, Ordering::AcqRel) + 1;
-                    lock(&loops.published).previews.insert(
+                    let sequence = scheduler.preview_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+                    lock(&scheduler.published).previews.insert(
                         session.clone(),
                         Preview {
                             session,
@@ -107,7 +122,7 @@ impl Loops {
                             frames,
                         },
                     );
-                    wake_window(&loops.window_updates, &loops.preview_visible);
+                    wake_window(&scheduler.window_updates, &scheduler.preview_visible);
                 });
             }
         }
