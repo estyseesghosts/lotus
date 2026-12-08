@@ -225,7 +225,7 @@ impl DetachedController {
         out
     }
 
-    /// Publish an update and wake the window the way `Loops::wake_window`
+    /// Publish an update and wake the window the way `update::wake_window`
     /// does (respecting preview visibility is the caller's concern in tests;
     /// detached wake always fires so `poll` is exercised).
     pub(crate) fn publish(&self, update: Update) {

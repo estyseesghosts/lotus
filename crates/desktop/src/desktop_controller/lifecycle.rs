@@ -9,7 +9,6 @@ use super::audio_focus_follower::AudioFocusFollower;
 use super::command_executor::CommandExecutor;
 use super::inspector_poller::InspectorPoller;
 use super::preview_scheduler::PreviewScheduler;
-use super::status_ticker::windowed_mcp;
 use super::status_ticker::ShutdownState;
 use super::status_ticker::StatusTicker;
 use super::Arc;
@@ -17,198 +16,19 @@ use super::AtomicBool;
 use super::AtomicU64;
 use super::AtomicUsize;
 use super::Command;
-use super::ControllerHandle;
 use super::Controllers;
-use super::DesktopController;
 use super::HostConfig;
 use super::InputRouting;
 use super::InspectionSelection;
 use super::LocalHost;
-use super::LotusServer;
 use super::McpMode;
 use super::Mutex;
-use super::Ordering;
 use super::Panel;
 use super::Presence;
 use super::Supervisor;
 use super::UiMetrics;
 use super::Update;
 use super::VisibleSet;
-
-impl DesktopController {
-    pub fn start(config: HostConfig, mcp: McpMode) -> io::Result<Self> {
-        Self::start_owned(config, mcp, None)
-    }
-
-    /// Start a controller that already owns its storage root. The launcher claims the root
-    /// before any store is opened, so a losing second launch never mutates the live host's
-    /// capture catalog.
-    pub fn start_owned(
-        config: HostConfig,
-        mcp: McpMode,
-        ownership: Option<lotus_session::root_lock::HostLock>,
-    ) -> io::Result<Self> {
-        let (runtime, host, local) = start_host(config, mcp, ownership)?;
-        host.start_asset_refresh();
-        // A desktop host has a window; previews follow what its workspace shows. The window
-        // replaces these defaults with the saved ones.
-        host.enable_workspace(lotus_session::workspace::SplitDefaults::default());
-        let assembled = assemble_controller(&host, runtime, mcp, local)?;
-        let (
-            routing,
-            sender,
-            latest,
-            window_updates,
-            inspector,
-            inspection_tx,
-            presence,
-            ui,
-            preview_visible,
-            visible,
-            shutdown,
-            shutdown_complete,
-            gdb,
-            thread,
-        ) = (
-            assembled.routing,
-            assembled.sender,
-            assembled.latest,
-            assembled.window_updates,
-            assembled.inspector,
-            assembled.inspection_tx,
-            assembled.presence,
-            assembled.ui,
-            assembled.preview_visible,
-            assembled.visible,
-            assembled.shutdown,
-            assembled.shutdown_complete,
-            assembled.gdb,
-            assembled.thread,
-        );
-        let handle = assembled.handle;
-        let root = assembled.root;
-        let shutdown_rx = assembled.shutdown_rx;
-        Ok(Self {
-            routing,
-            commands: sender,
-            latest,
-            window_updates,
-            inspector,
-            inspection_tx,
-            presence,
-            ui,
-            preview_visible,
-            visible,
-            host,
-            gdb,
-            runtime: handle,
-            shutdown,
-            thread: Some(thread),
-            root,
-            shutdown_report_rx: Arc::new(Mutex::new(Some(shutdown_rx))),
-            shutdown_complete,
-        })
-    }
-
-    /// Cloned ends for the window; the controller keeps owning the thread.
-    #[must_use]
-    pub(crate) fn handle(&self) -> ControllerHandle {
-        ControllerHandle::from_controller(self)
-    }
-
-    /// Replace the inspector loop's selection (F4). The full value
-    /// (panel, per-target offset and CPU query) is replaced atomically;
-    /// the loop picks up the newest selection and drops stale replies.
-    pub fn select_inspection(&self, selection: InspectionSelection) {
-        self.inspection_tx.send_replace(selection);
-    }
-
-    /// The current inspector selection (the loop's newest value).
-    #[must_use]
-    pub fn inspection_selection(&self) -> InspectionSelection {
-        self.inspection_tx.borrow().clone()
-    }
-
-    pub(crate) fn preview_visible_arc(&self) -> Arc<AtomicBool> {
-        self.preview_visible.clone()
-    }
-
-    pub(crate) fn visible_arc(&self) -> Arc<Mutex<VisibleSet>> {
-        self.visible.clone()
-    }
-
-    /// Keyboard, pointer and controller routing to sessions (lotus#61).
-    #[must_use]
-    pub fn input(&self) -> &Arc<InputRouting> {
-        &self.routing
-    }
-
-    /// The supervisor shared with MCP, for tests and embedding.
-    #[must_use]
-    pub fn host(&self) -> &Arc<Supervisor> {
-        &self.host
-    }
-
-    /// Canonical storage root this host owns.
-    #[must_use]
-    pub fn root(&self) -> &std::path::Path {
-        &self.root
-    }
-
-    pub(crate) fn shutdown_flag_arc(&self) -> Arc<AtomicBool> {
-        self.shutdown.clone()
-    }
-
-    pub(crate) fn shutdown_rx_arc(&self) -> Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>> {
-        self.shutdown_report_rx.clone()
-    }
-
-    /// Run the controller shutdown sequence on the supervisor thread
-    /// (Quitting state, stop accepting, close GDB and host, clear state,
-    /// release the root last — E2) and return its report receiver.
-    pub fn shutdown(&self) -> crate::shutdown::ShutdownReceiver {
-        self.handle().shutdown()
-    }
-
-    /// The supervisor's runtime, for windows that await supervisor operations.
-    #[must_use]
-    pub fn runtime(&self) -> &tokio::runtime::Handle {
-        &self.runtime
-    }
-
-    /// An embedded MCP server shares the window's GDB listeners and sessions.
-    #[must_use]
-    pub fn mcp_server(&self) -> LotusServer {
-        windowed_mcp(self.gdb.clone())
-    }
-}
-
-/// The controller thread exits through its shutdown sequence, which
-/// clears `host-state.json` before releasing the storage root — so by
-/// the time the join returns, no successor can publish state under this
-/// path and the root is free. Dropping without that sequence having run
-/// (thread panic, or an exit path that skipped the tail) is a bug.
-#[cfg(debug_assertions)]
-fn report_unordered_shutdown() {
-    debug_assert!(false, "controller dropped without an orderly shutdown");
-}
-
-#[cfg(not(debug_assertions))]
-fn report_unordered_shutdown() {
-    tracing::error!("controller dropped without an orderly shutdown");
-}
-
-impl Drop for DesktopController {
-    fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.take() {
-            drop(thread.join());
-        }
-        if !self.shutdown_complete.load(Ordering::Acquire) {
-            report_unordered_shutdown();
-        }
-    }
-}
 
 /// Start the supervisor, claiming the storage root when the launcher
 /// already owns it.
@@ -408,7 +228,7 @@ fn build_executor(ch: &StartChannels, shared: &LoopShared) -> CommandExecutor {
 }
 
 /// Runtime, supervisor (root claimed) and the shared-host endpoint.
-fn start_host(
+pub(super) fn start_host(
     config: HostConfig,
     mcp: McpMode,
     ownership: Option<lotus_session::root_lock::HostLock>,
@@ -453,28 +273,28 @@ pub(super) struct BackgroundLoops {
 }
 
 /// Everything `start_owned` needs from the assembled controller loops.
-struct Assembled {
-    thread: std::thread::JoinHandle<()>,
-    sender: mpsc::SyncSender<Command>,
-    latest: Arc<Mutex<Update>>,
-    window_updates: tokio::sync::watch::Receiver<()>,
-    inspector: Arc<AtomicBool>,
-    inspection_tx: tokio::sync::watch::Sender<InspectionSelection>,
-    presence: Arc<Presence>,
-    ui: Arc<UiMetrics>,
-    preview_visible: Arc<AtomicBool>,
-    visible: Arc<Mutex<VisibleSet>>,
-    shutdown: Arc<AtomicBool>,
-    shutdown_complete: Arc<AtomicBool>,
-    handle: tokio::runtime::Handle,
-    root: PathBuf,
-    shutdown_rx: tokio::sync::oneshot::Receiver<crate::shutdown::ControllerShutdown>,
-    routing: Arc<InputRouting>,
-    gdb: Arc<lotus_gdb::Manager>,
+pub(super) struct Assembled {
+    pub(super) thread: std::thread::JoinHandle<()>,
+    pub(super) sender: mpsc::SyncSender<Command>,
+    pub(super) latest: Arc<Mutex<Update>>,
+    pub(super) window_updates: tokio::sync::watch::Receiver<()>,
+    pub(super) inspector: Arc<AtomicBool>,
+    pub(super) inspection_tx: tokio::sync::watch::Sender<InspectionSelection>,
+    pub(super) presence: Arc<Presence>,
+    pub(super) ui: Arc<UiMetrics>,
+    pub(super) preview_visible: Arc<AtomicBool>,
+    pub(super) visible: Arc<Mutex<VisibleSet>>,
+    pub(super) shutdown: Arc<AtomicBool>,
+    pub(super) shutdown_complete: Arc<AtomicBool>,
+    pub(super) handle: tokio::runtime::Handle,
+    pub(super) root: PathBuf,
+    pub(super) shutdown_rx: tokio::sync::oneshot::Receiver<crate::shutdown::ControllerShutdown>,
+    pub(super) routing: Arc<InputRouting>,
+    pub(super) gdb: Arc<lotus_gdb::Manager>,
 }
 
 /// Build the loop context and background loops, spawn the thread.
-fn assemble_controller(
+pub(super) fn assemble_controller(
     host: &Arc<Supervisor>,
     runtime: tokio::runtime::Runtime,
     mcp: McpMode,

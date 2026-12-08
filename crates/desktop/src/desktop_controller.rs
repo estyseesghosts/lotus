@@ -12,16 +12,11 @@
 //! MCP tools over stdio against the same supervisor, so an agent and the person
 //! at the window drive one set of sessions.
 //!
-//! Lock order at this owner: `published` may be taken before `visible`,
-//! `in_flight` or `active_debug`, never after them, and no lock is held
-//! across an await or an IPC call. A loop copies the state it needs
-//! under the lock, releases it, then awaits. Inspection selection is a
-//! watch channel (F4), not a lock: the newest value wins by replacement.
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{SyncSender, TryRecvError};
+use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -310,82 +305,11 @@ pub enum DebugStatus {
 }
 
 /// Latest published state. The window takes `previews` when they change.
-#[derive(Default)]
-pub struct Update {
-    pub sessions: Arc<Vec<SessionSummary>>,
-    pub cards: Arc<Vec<String>>,
-    pub assets: Arc<Vec<String>>,
-    pub max_sessions: usize,
-    pub control: bool,
-    /// Inspector target: preview of a single view, inspector panels, audio focus. Distinct
-    /// from `workspace`, which says what the window shows (lotus#67).
-    pub selected: String,
-    /// Session the inspector panels, registers and debug commands target: the tile asked
-    /// for with [`Command::Inspect`] while it stays in a split, otherwise `selected`.
-    /// Opening it never changes `selected`, audio focus or controller assignment.
-    pub inspected: String,
-    /// The tile session the inspector overlay was opened for; cleared by the controller
-    /// once that session leaves the split, stops or the split ends (lotus#71).
-    pub inspect_tile: Option<String>,
-    pub workspace: lotus_session::workspace::Snapshot,
-    /// The most recent refused workspace transaction, if the window has not
-    /// restored its projection yet.
-    pub workspace_rejection: Option<WorkspaceRejection>,
-    /// Newest preview of each session the workspace shows, replaced whole per session.
-    /// Sessions no longer shown are removed. Independent per session (lotus#65).
-    pub previews: BTreeMap<String, Preview>,
-    /// Registers of the inspected session at its last paused frame, with provenance.
-    pub registers: Option<(SessionTarget, Arc<Value>)>,
-    pub inspection: Option<InspectionSnapshot>,
-    pub debug_requests: Arc<VecDeque<DebugRequest>>,
-    pub gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
-    pub gdb_feedback: BTreeMap<SessionTarget, GdbFeedback>,
-    pub error: String,
-    /// Activation requests received over the transport (E3); the window
-    /// reopens when this advances past what it last consumed.
-    pub activation: u64,
-    /// Worker operations of this window pending longer than one second.
-    pub waiting: Vec<String>,
-    /// Artifact catalogue usage against the host quota; refreshed with the catalog.
-    pub artifacts: Option<lotus_session::artifacts::Usage>,
-    pub mcp: McpLink,
-    /// Commands still in flight.
-    pub pending: usize,
-}
-
 pub use controller_handle::ControllerHandle;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use controller_handle::DetachedController;
-
-pub struct DesktopController {
-    pub commands: SyncSender<Command>,
-    pub latest: Arc<Mutex<Update>>,
-    pub window_updates: tokio::sync::watch::Receiver<()>,
-    /// Fetch registers while paused only when the inspector is open.
-    pub inspector: Arc<AtomicBool>,
-    /// Inspection-selection sender (F4): `select_inspection` replaces
-    /// the value for the inspector loop's receiver.
-    inspection_tx: tokio::sync::watch::Sender<InspectionSelection>,
-    /// Discord Rich Presence; configured from the window's preferences.
-    pub presence: Arc<Presence>,
-    /// Window-side counters, published as `frontend_metrics.ui` (lotus#74).
-    pub ui: Arc<UiMetrics>,
-    preview_visible: Arc<AtomicBool>,
-    visible: Arc<Mutex<VisibleSet>>,
-    routing: Arc<InputRouting>,
-    host: Arc<Supervisor>,
-    gdb: Arc<lotus_gdb::Manager>,
-    runtime: tokio::runtime::Handle,
-    shutdown: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-    /// Canonical storage root this host owns; lifecycle state and activation live here.
-    root: PathBuf,
-    /// Report receiver for the shutdown sequence, taken by the first
-    /// `shutdown()` call (shared with the window's handle).
-    shutdown_report_rx: Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>>,
-    /// Set by the controller thread when its shutdown sequence completes.
-    shutdown_complete: Arc<AtomicBool>,
-}
+pub use desktop_controller::DesktopController;
+pub use update::Update;
 
 /// Host latency of one kind of desktop worker operation.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -477,6 +401,7 @@ mod audio_focus_follower;
 mod command_executor;
 mod controller_handle;
 mod debug;
+mod desktop_controller;
 mod inspector_poller;
 mod lifecycle;
 mod operation;
