@@ -71,8 +71,6 @@ mod file_panel_acceptance;
 mod gpu_capture;
 mod input;
 mod inspector;
-mod memory_panel;
-mod memory_search;
 mod modal;
 mod preview;
 mod selection;
@@ -260,6 +258,8 @@ pub struct LotusWindow {
     snapshots_panel: gpui::Entity<crate::inspector::SnapshotsPanel>,
     kernel_panel: gpui::Entity<crate::inspector::KernelPanel>,
     timeline_panel: gpui::Entity<crate::inspector::EventTimelinePanel>,
+    memory_panel: gpui::Entity<crate::inspector::MemoryPanel>,
+    _memory_panel_events: Option<gpui::Subscription>,
     _timeline_panel_events: Option<gpui::Subscription>,
     _kernel_panel_events: Option<gpui::Subscription>,
     _snapshots_panel_events: Option<gpui::Subscription>,
@@ -320,7 +320,6 @@ pub struct LotusWindow {
     toggled_debug_details: BTreeSet<u64>,
     inspection_panel: Panel,
     inspector_state: InspectorState,
-    memory_panels: BTreeMap<SessionTarget, memory_panel::MemoryPanel>,
     cpu_forms: BTreeMap<SessionTarget, cpu_panel::CpuForm>,
     breakpoint_panels: BTreeMap<SessionTarget, breakpoints::BreakpointPanel>,
     surface_image: Option<Arc<RenderImage>>,
@@ -484,6 +483,11 @@ impl LotusWindow {
         let snapshots_panel_entity = cx.new(|_| crate::inspector::SnapshotsPanel::default());
         let kernel_panel_entity = cx.new(|_| crate::inspector::KernelPanel::default());
         let timeline_panel_entity = cx.new(|_| crate::inspector::EventTimelinePanel::default());
+        let memory_panel_entity = cx.new(|_| crate::inspector::MemoryPanel::default());
+        let memory_panel_events =
+            Some(cx.subscribe(&memory_panel_entity, |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            }));
         let timeline_panel_events =
             Some(cx.subscribe(&timeline_panel_entity, |view, _, intent, cx| {
                 view.apply_inspector_intent(intent, cx);
@@ -519,6 +523,8 @@ impl LotusWindow {
             _kernel_panel_events: kernel_panel_events,
             timeline_panel: timeline_panel_entity,
             _timeline_panel_events: timeline_panel_events,
+            memory_panel: memory_panel_entity,
+            _memory_panel_events: memory_panel_events,
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
@@ -553,7 +559,6 @@ impl LotusWindow {
             registers: None,
             inspection: None,
             inspector_state: InspectorState::default(),
-            memory_panels: BTreeMap::new(),
             cpu_forms: BTreeMap::new(),
             breakpoint_panels: BTreeMap::new(),
             debug_request: None,
@@ -1796,8 +1801,6 @@ impl LotusWindow {
         self.retain_current_inspection(cx);
         if targets_changed {
             self.inspector_state.retain(&self.sessions);
-            self.memory_panels
-                .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.cpu_forms
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.breakpoint_panels
@@ -1901,6 +1904,20 @@ impl LotusWindow {
             self.gdb_panel_entity.update(cx, |panel, cx| {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
+            });
+        }
+        if self.inspection_panel == Panel::Memory {
+            let input = self.panel_input();
+            let snapshot = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::Memory)
+                .cloned();
+            let offset = input.target.as_ref().map_or(0, |target| {
+                self.inspection_offset(Some(target), Panel::Memory)
+            });
+            self.memory_panel.update(cx, |panel, cx| {
+                panel.set_snapshot(input, snapshot, offset, cx);
             });
         }
         if matches!(self.inspection_panel, Panel::Timeline | Panel::Ipc) {
@@ -2783,6 +2800,9 @@ impl LotusWindow {
             InspectorIntent::ReportError(message) => {
                 self.error.clone_from(message);
                 cx.notify();
+            }
+            InspectorIntent::SetWatchpoint { target, address } => {
+                self.jump_to_watchpoint(target, *address, cx);
             }
             InspectorIntent::Confirm { .. } => {
                 self.error = "Confirmation is not wired for this panel yet".into();

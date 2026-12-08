@@ -434,7 +434,8 @@ impl LotusWindow {
             actions = actions.child(
                 small_button_helper("cpu-open-memory", "Open in Memory", Tone::Plain, true)
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.jump_to_memory(&owner, Some(address), cx);
+                        let panel = view.memory_panel.clone();
+                        panel.update(cx, |panel, cx| panel.jump_to(Some(address), cx));
                         cx.notify();
                     })),
             );

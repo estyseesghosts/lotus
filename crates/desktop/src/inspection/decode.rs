@@ -522,7 +522,12 @@ impl Inspection {
             rows: Arc::new(rows),
             data: matches!(
                 panel,
-                Panel::States | Panel::Timeline | Panel::Ipc | Panel::Threads | Panel::Builds
+                Panel::States
+                    | Panel::Timeline
+                    | Panel::Ipc
+                    | Panel::Threads
+                    | Panel::Builds
+                    | Panel::Memory
             )
             .then(|| Arc::new(value.clone())),
             source: format!(

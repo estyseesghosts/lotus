@@ -51,6 +51,10 @@ impl Input {
         }
     }
 
+    pub(crate) fn field_entity(&self) -> Entity<TextField> {
+        self.field.clone()
+    }
+
     pub(crate) fn text<'a>(&self, cx: &'a App) -> &'a str {
         self.field.read(cx).text()
     }
@@ -422,7 +426,8 @@ impl LotusWindow {
                     true,
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.jump_to_memory(&owner, Some(address), cx);
+                    let panel = view.memory_panel.clone();
+                    panel.update(cx, |panel, cx| panel.jump_to(Some(address), cx));
                     cx.notify();
                 })),
             );
@@ -1037,7 +1042,8 @@ mod tests {
         let address = fx.address;
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                view.jump_to_memory(&target, Some(address), cx)
+                let panel = view.memory_panel.clone();
+                panel.update(cx, |panel, cx| panel.jump_to(Some(address), cx))
             })
         });
         bp_wait(
@@ -1049,7 +1055,7 @@ mod tests {
         bp_click(cx, "memory-edit");
         cx.update(|_, cx| {
             assert!(
-                fx.entity.read(cx).memory_panels[&target].edit.is_some(),
+                fx.entity.read(cx).memory_panel.read(cx).edit_is_open(),
                 "memory edit draft is open before reset"
             );
             fx.entity
@@ -1060,7 +1066,6 @@ mod tests {
             view.inspection_target()
                 .is_some_and(|current| current != old_target)
                 && !view.breakpoint_panels.contains_key(&old_target)
-                && !view.memory_panels.contains_key(&old_target)
         });
         cx.update(|_, cx| fx.entity.read(cx).inspection_target().unwrap())
     }
@@ -1156,13 +1161,13 @@ mod tests {
         for desired in [!original, original] {
             bp_click(cx, "memory-edit");
             cx.update(|_, cx| {
-                let input = fx.entity.read(cx).memory_panels[&fx.target]
-                    .edit
-                    .as_ref()
-                    .unwrap()
-                    .input
-                    .field
-                    .clone();
+                let input = fx
+                    .entity
+                    .read(cx)
+                    .memory_panel
+                    .read(cx)
+                    .edit_field()
+                    .expect("edit form open");
                 input.update(cx, |input, cx| input.set_text(format!("{desired:02x}"), cx));
             });
             bp_click(cx, "memory-write");
@@ -1186,14 +1191,17 @@ mod tests {
             cx.update(|_, cx| memory_page(fx.entity.read(cx)).unwrap());
         bp_click(cx, "memory-search-toggle");
         cx.update(|_, cx| {
-            let search = fx.entity.read(cx).memory_panels[&fx.target]
-                .search
-                .as_ref()
-                .unwrap();
+            let (width_f, length_f, value_f) = fx
+                .entity
+                .read(cx)
+                .memory_panel
+                .read(cx)
+                .search_fields()
+                .expect("search form open");
             let fields = [
-                (search.width.field.clone(), "1".to_owned()),
-                (search.length.field.clone(), "1".to_owned()),
-                (search.value.field.clone(), original.to_string()),
+                (width_f, "1".to_owned()),
+                (length_f, "1".to_owned()),
+                (value_f, original.to_string()),
             ];
             for (field, text) in fields {
                 field.update(cx, |field, cx| field.set_text(text, cx));
@@ -1213,8 +1221,8 @@ mod tests {
             &fx.entity,
             cx,
             "jump from scan into the hex viewer",
-            &|view, _| {
-                !view.memory_panels[&fx.target].searching
+            &|view, cx| {
+                !view.memory_panel.read(cx).searching()
                     && memory_page(view) == Some((memory_address, original))
             },
         );
@@ -1226,8 +1234,10 @@ mod tests {
         let (fx, cx) = open_breakpoint_fixture();
         let target = fx.target.clone();
         cx.update(|_, cx| {
-            fx.entity
-                .update(cx, |view, cx| view.jump_to_memory(&target, Some(0), cx))
+            fx.entity.update(cx, |view, cx| {
+                let panel = view.memory_panel.clone();
+                panel.update(cx, |panel, cx| panel.jump_to(Some(0), cx))
+            })
         });
         bp_wait(&fx.entity, cx, "unmapped address", &|view, _| {
             view.inspection
@@ -1312,7 +1322,8 @@ mod tests {
         });
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                view.jump_to_memory(target, Some(address), cx)
+                let panel = view.memory_panel.clone();
+                panel.update(cx, |panel, cx| panel.jump_to(Some(address), cx))
             })
         });
         bp_wait(&fx.entity, cx, "watchpoint target memory", &|view, _| {

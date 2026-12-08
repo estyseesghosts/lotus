@@ -33,4 +33,6 @@ pub(crate) enum InspectorIntent {
     /// A destructive debugger command. The window presents it through the
     /// modal confirmation sheet (D5) and only then runs it.
     Confirm { command: D },
+    /// Jump to a hardware watchpoint address in the breakpoints view.
+    SetWatchpoint { target: SessionTarget, address: u32 },
 }

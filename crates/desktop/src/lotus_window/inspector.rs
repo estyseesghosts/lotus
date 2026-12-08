@@ -230,8 +230,8 @@ impl LotusWindow {
         if let Some(target) = target.as_ref().filter(|_| current == Panel::Cpu) {
             panel = panel.child(self.render_cpu_controls(target, snapshot, cx));
         }
-        if let Some(target) = target.as_ref().filter(|_| current == Panel::Memory) {
-            return panel.child(self.render_memory_panel(target, snapshot, cx));
+        if current == Panel::Memory {
+            return panel.child(self.memory_panel.clone());
         }
         if let Some(target) = target.as_ref().filter(|target| {
             self.debug_request.as_ref().is_none_or(|request| {

@@ -12,6 +12,8 @@ mod event_timeline;
 mod gdb_panel;
 mod inspector_intent;
 mod kernel_panel;
+mod memory_panel;
+mod memory_search;
 mod panel_input;
 mod snapshots_panel;
 
@@ -20,5 +22,6 @@ pub(crate) use event_timeline::EventTimelinePanel;
 pub(crate) use gdb_panel::GdbPanel;
 pub(crate) use inspector_intent::InspectorIntent;
 pub(crate) use kernel_panel::KernelPanel;
+pub(crate) use memory_panel::MemoryPanel;
 pub(crate) use panel_input::{ControlState, PanelInput};
 pub(crate) use snapshots_panel::SnapshotsPanel;
