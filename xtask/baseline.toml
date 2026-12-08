@@ -68,10 +68,6 @@
 "S02 crates/mcp/src/server.rs json" = 1
 "S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
-"S02 crates/protocol/src/capabilities.rs a struct" = 1
-"S02 crates/protocol/src/capabilities.rs an enum" = 1
-"S02 crates/protocol/src/capabilities.rs an impl" = 1
-"S02 crates/protocol/src/lib.rs is_compatible" = 2
 "S02 crates/runner/src/lib.rs a struct" = 1
 "S02 crates/runner/src/lib.rs an enum" = 1
 "S02 crates/runner/src/lib.rs an impl" = 1
@@ -497,7 +493,7 @@
 "clippy::struct_excessive_bools crates/debugger/src/lines.rs" = 2
 "clippy::struct_excessive_bools crates/debugger/src/symbols.rs" = 2
 "clippy::struct_excessive_bools crates/desktop/src/preferences.rs" = 2
-"clippy::struct_excessive_bools crates/protocol/src/capabilities.rs" = 2
+"clippy::struct_excessive_bools crates/protocol/src/capabilities/capabilities.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/native_session.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/supervisor/host_config.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
