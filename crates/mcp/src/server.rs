@@ -156,7 +156,7 @@ impl LotusServer {
     }
 
     pub async fn resource_bytes(&self, uri: &str) -> io::Result<Vec<u8>> {
-        self.require_host()?.read_artifact(uri)
+        self.require_host()?.asset_service().read_artifact(uri)
     }
 
     fn require_host(&self) -> io::Result<&Supervisor> {

@@ -7519,6 +7519,7 @@ fn matrix_reports_match_and_artifacts_carry_both_sessions() {
     );
     let host = fx.controller.host();
     let reports = host
+        .asset_service()
         .artifacts()
         .into_iter()
         .filter(|artifact| artifact.screen == "report")
@@ -7530,6 +7531,7 @@ fn matrix_reports_match_and_artifacts_carry_both_sessions() {
             .find(|entry| &entry.session == id)
             .expect("report artifact for session");
         let bytes = host
+            .asset_service()
             .read_artifact(&artifact.uri)
             .expect("read report artifact");
         let report: Value = serde_json::from_slice(&bytes).expect("report json");

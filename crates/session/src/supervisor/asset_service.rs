@@ -3,43 +3,123 @@
 //! catalog on every resolve; the cached listing only feeds display.
 
 use std::collections::BTreeMap;
-use std::io;
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::MutexGuard;
+use std::time::Instant;
 
+use crate::artifacts::ArtifactStore;
 use crate::asset_catalog::AssetCatalog;
 use crate::build::Builds;
+use sha2::{Digest, Sha256};
 
 use super::asset_index::immediate_child;
 use super::asset_index::scan_assets;
 use super::asset_index::AssetIndex;
 use super::lock;
+use super::Artifact;
+use super::DebugCancellation;
 use super::HostConfig;
+use super::SessionRegistry;
 
 /// Approved-content catalog, its cached listing, and the scan inputs
 /// (builds and host config) the refresh worker scans from.
 pub struct AssetService {
     pub(super) catalog: AssetCatalog,
     pub(super) asset_index: AssetIndex,
+    pub(super) artifacts: std::sync::Mutex<ArtifactStore>,
     pub(super) builds: Arc<Builds>,
     pub(super) config: HostConfig,
 }
 
 impl AssetService {
+    pub(super) fn open(
+        config: &HostConfig,
+        catalog: AssetCatalog,
+        artifacts: ArtifactStore,
+        builds: Arc<Builds>,
+    ) -> Self {
+        let asset_index = AssetIndex::new(scan_assets(config, &catalog, &builds));
+        Self::new(catalog, asset_index, artifacts, builds, config.clone())
+    }
+
+    fn require_control(&self) -> io::Result<()> {
+        if self.config.allow_control {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "host has not enabled control for this client",
+            ))
+        }
+    }
+
     pub(super) fn new(
         catalog: AssetCatalog,
         asset_index: AssetIndex,
+        artifacts: ArtifactStore,
         builds: Arc<Builds>,
         config: HostConfig,
     ) -> Self {
         Self {
             catalog,
             asset_index,
+            artifacts: std::sync::Mutex::new(artifacts),
             builds,
             config,
         }
+    }
+
+    /// Publish a batch of artifacts for `session`, enforcing the byte
+    /// quota and evicting older artifacts to fit it.
+    pub(crate) fn publish(
+        &self,
+        sessions: &SessionRegistry,
+        session: &str,
+        batch: Vec<crate::artifacts::NewArtifact>,
+    ) -> io::Result<Vec<Artifact>> {
+        if batch
+            .iter()
+            .any(|item| item.bytes.len() as u64 > crate::artifacts::MAX_ARTIFACT_BYTES)
+        {
+            return Err(io::Error::other("artifact byte quota reached"));
+        }
+        let live = sessions.sessions();
+        let total = batch.iter().map(|item| item.bytes.len() as u64).sum();
+        let (reservation, directory, retry) = {
+            let mut store = lock(&self.artifacts);
+            let reservation = store.reserve(session, batch.len(), total, &live, Instant::now())?;
+            let retry = store.take_undeleted();
+            (reservation, store.directory().to_path_buf(), retry)
+        };
+        // Evictions are committed; a file that cannot be deleted now is retried next publish.
+        let undeleted: Vec<PathBuf> = retry
+            .into_iter()
+            .chain(reservation.evicted.iter().cloned())
+            .filter(|path| {
+                fs::remove_file(path).is_err_and(|error| error.kind() != io::ErrorKind::NotFound)
+            })
+            .collect();
+        if !undeleted.is_empty() {
+            lock(&self.artifacts).defer_delete(undeleted);
+        }
+        match crate::artifacts::write_batch(&directory, session, batch) {
+            Ok(written) => Ok(lock(&self.artifacts).commit(&reservation, written, Instant::now())),
+            Err(error) => {
+                lock(&self.artifacts).abandon(&reservation);
+                Err(error)
+            }
+        }
+    }
+
+    /// Artifact count/byte usage against the quota, for `live` sessions.
+    #[must_use]
+    pub fn artifact_usage(&self, sessions: &SessionRegistry) -> crate::artifacts::Usage {
+        let live = sessions.sessions();
+        lock(&self.artifacts).usage(&live)
     }
 
     pub fn assets(&self) -> Vec<String> {
@@ -156,6 +236,88 @@ impl AssetService {
             },
             "unknown asset handle",
         ))
+    }
+
+    #[must_use]
+    pub fn artifacts(&self) -> Vec<Artifact> {
+        lock(&self.artifacts).list()
+    }
+    /// Resolve only catalogued immutable captures, never interpret a URI as a path. An
+    /// evicted or released URI fails with `NotFound` and says so.
+    pub fn read_artifact(&self, uri: &str) -> io::Result<Vec<u8>> {
+        let (artifact, path) = lock(&self.artifacts).open_artifact(uri)?;
+        let file = fs::File::open(path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                io::Error::new(io::ErrorKind::NotFound, "artifact expired while being read")
+            } else {
+                error
+            }
+        })?;
+        let mut data = Vec::new();
+        file.take(artifact.bytes as u64 + 1)
+            .read_to_end(&mut data)?;
+        if data.len() != artifact.bytes || format!("{:x}", Sha256::digest(&data)) != artifact.sha256
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "artifact identity mismatch",
+            ));
+        }
+        Ok(data)
+    }
+    /// Read bounded desktop captures with cancellation points between disk reads.
+    pub fn read_debug_artifact(
+        &self,
+        session: &str,
+        uri: &str,
+        limit: usize,
+        cancellation: &DebugCancellation,
+    ) -> io::Result<Vec<u8>> {
+        cancellation.check()?;
+        let (artifact, path) = lock(&self.artifacts).open_artifact(uri)?;
+        if artifact.session != session {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "capture artifact belongs to another session",
+            ));
+        }
+        if artifact.bytes > limit {
+            return Err(io::Error::other("desktop artifact exceeds size limit"));
+        }
+        let mut file = fs::File::open(path)?;
+        let mut data = Vec::with_capacity(artifact.bytes);
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            cancellation.check()?;
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            if read > artifact.bytes - data.len() {
+                return Err(io::Error::other("artifact identity mismatch"));
+            }
+            hash.update(&buffer[..read]);
+            data.extend_from_slice(&buffer[..read]);
+        }
+        if data.len() != artifact.bytes || format!("{:x}", hash.finalize()) != artifact.sha256 {
+            return Err(io::Error::other("artifact identity mismatch"));
+        }
+        Ok(data)
+    }
+    /// Delete artifacts now. All URIs must be catalogued, or nothing is released.
+    pub fn release_artifacts(&self, uris: &[String]) -> io::Result<usize> {
+        self.require_control()?;
+        let files = lock(&self.artifacts).release(uris)?;
+        for path in &files {
+            drop(fs::remove_file(path));
+        }
+        Ok(files.len())
+    }
+    /// Keep an artifact until released (or unpin it). Limited to the session's floor.
+    pub fn pin_artifact(&self, uri: &str, pinned: bool) -> io::Result<Artifact> {
+        self.require_control()?;
+        lock(&self.artifacts).pin(uri, pinned)
     }
 }
 

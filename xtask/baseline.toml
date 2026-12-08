@@ -146,7 +146,6 @@
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 149
-"S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::format_debug" = 81
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::run_debug" = 106
 "S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::inspect" = 128
 "S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::run" = 181
@@ -198,7 +197,7 @@
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::session_settings" = 87
 "S03 crates/session/src/supervisor/supervision.rs poll" = 82
 "S03 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded" = 156
-"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 83
+"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 81
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
 "S03 crates/settings/src/azahar.rs group" = 124
@@ -217,7 +216,7 @@
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 974
-"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1500
+"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1365
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
 "S06 crates/debugger/src/variables.rs location::*" = 1
@@ -381,7 +380,6 @@
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded@let-underscore#4" = 1
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded@let-underscore#5" = 1
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded@let-underscore#6" = 1
-"S11 crates/session/src/supervisor/supervisor.rs Supervisor::release_artifacts@let-underscore" = 1
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::stop_claimed@let-underscore" = 1
 "S11 crates/session/src/worker.rs WorkerProcess::terminate@let-underscore" = 1
 "S11 crates/session/src/worker.rs WorkerProcess::terminate@let-underscore#2" = 1
@@ -480,7 +478,7 @@
 "clippy::let_underscore_must_use crates/session/src/storage.rs" = 4
 "clippy::let_underscore_must_use crates/session/src/supervisor.rs" = 16
 "clippy::let_underscore_must_use crates/session/src/supervisor/debug_dispatch.rs" = 2
-"clippy::let_underscore_must_use crates/session/src/supervisor/supervisor.rs" = 16
+"clippy::let_underscore_must_use crates/session/src/supervisor/supervisor.rs" = 14
 "clippy::let_underscore_must_use crates/session/src/worker.rs" = 4
 "clippy::let_underscore_must_use crates/session/tests/card_clone.rs" = 1
 "clippy::let_underscore_must_use crates/session/tests/supervision.rs" = 1
@@ -530,7 +528,7 @@
 "clippy::let_underscore_untyped crates/session/src/storage.rs" = 4
 "clippy::let_underscore_untyped crates/session/src/supervisor.rs" = 16
 "clippy::let_underscore_untyped crates/session/src/supervisor/debug_dispatch.rs" = 2
-"clippy::let_underscore_untyped crates/session/src/supervisor/supervisor.rs" = 16
+"clippy::let_underscore_untyped crates/session/src/supervisor/supervisor.rs" = 14
 "clippy::let_underscore_untyped crates/session/src/worker.rs" = 4
 "clippy::let_underscore_untyped crates/session/tests/card_clone.rs" = 1
 "clippy::let_underscore_untyped crates/session/tests/supervision.rs" = 1
@@ -574,7 +572,7 @@
 "clippy::too_many_lines crates/debugger/src/variables/location.rs" = 8
 "clippy::too_many_lines crates/debugger/src/variables/materialize.rs" = 4
 "clippy::too_many_lines crates/desktop/src/debugger_coverage.rs" = 2
-"clippy::too_many_lines crates/desktop/src/desktop_controller/command_executor.rs" = 8
+"clippy::too_many_lines crates/desktop/src/desktop_controller/command_executor.rs" = 6
 "clippy::too_many_lines crates/desktop/src/desktop_controller/inspector_poller.rs" = 4
 "clippy::too_many_lines crates/desktop/src/desktop_controller/status_ticker.rs" = 2
 "clippy::too_many_lines crates/desktop/src/gauges.rs" = 2
@@ -704,7 +702,7 @@
 "let_underscore_drop crates/session/src/storage.rs" = 4
 "let_underscore_drop crates/session/src/supervisor.rs" = 14
 "let_underscore_drop crates/session/src/supervisor/debug_dispatch.rs" = 2
-"let_underscore_drop crates/session/src/supervisor/supervisor.rs" = 16
+"let_underscore_drop crates/session/src/supervisor/supervisor.rs" = 14
 "let_underscore_drop crates/session/src/worker.rs" = 4
 "let_underscore_drop crates/session/tests/card_clone.rs" = 1
 "let_underscore_drop crates/session/tests/supervision.rs" = 1

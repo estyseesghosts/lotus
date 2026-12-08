@@ -43,7 +43,7 @@ pub(super) async fn lotus_status(server: &LotusServer) -> String {
             "max_sessions": host.map(Supervisor::max_sessions).unwrap_or(0),
             "guest_refresh_hz": GUEST_REFRESH_HZ,
             "frontend_metrics": host.map(Supervisor::frontend_metrics).unwrap_or_default(),
-            "artifacts": host.map(Supervisor::artifact_usage),
+            "artifacts": host.map(|host| host.asset_service().artifact_usage(host.session_registry())),
             "policy": host.map(Supervisor::policy_status),
             "workspace": host.map(|host| host.workspace_authority().workspace()),
         })

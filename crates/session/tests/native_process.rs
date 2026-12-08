@@ -319,10 +319,14 @@ async fn supervisor_bounds_concurrent_sessions_and_retains_scoped_artifacts() {
             "secondary discarded"
         );
     }
-    assert!(host.read_artifact("file:///C:/Windows/win.ini").is_err());
+    assert!(host
+        .asset_service()
+        .read_artifact("file:///C:/Windows/win.ini")
+        .is_err());
     for artifact in capture {
         assert_eq!(
-            host.read_artifact(&artifact.uri)
+            host.asset_service()
+                .read_artifact(&artifact.uri)
                 .expect("artifact survives worker stop")
                 .len(),
             artifact.bytes

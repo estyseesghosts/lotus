@@ -150,7 +150,7 @@ impl InvestigationView {
                 }
             })
             .collect();
-        let artifacts = host.artifacts();
+        let artifacts = host.asset_service().artifacts();
         let states = |references: &[ArtifactReference]| {
             references
                 .iter()

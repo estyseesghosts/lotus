@@ -76,7 +76,7 @@ pub fn export(
     }
     let replay = replay_scenario.map(portable_replay).transpose()?;
     let details = view.record.details;
-    let catalog = host.artifacts();
+    let catalog = host.asset_service().artifacts();
     let mut images = Vec::new();
     let mut observations = Vec::new();
     for uri in screenshots {
@@ -100,7 +100,7 @@ pub fn export(
                 .push(json!({"uri": uri, "confidence": "unknown", "status": "hash_mismatch"}));
             continue;
         }
-        let mut native = match host.read_artifact(uri) {
+        let mut native = match host.asset_service().read_artifact(uri) {
             Ok(bytes) => bytes,
             Err(error) => {
                 let status = match error.kind() {
@@ -149,7 +149,7 @@ pub fn export(
             slices.push(observation("hash_mismatch"));
             continue;
         }
-        let bytes = match host.read_artifact(&slice.uri) {
+        let bytes = match host.asset_service().read_artifact(&slice.uri) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 slices.push(observation("missing"));

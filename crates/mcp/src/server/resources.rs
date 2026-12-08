@@ -21,7 +21,6 @@ use super::ReadResourceResult;
 use super::ReleaseArtifactsArgs;
 use super::ResourceContents;
 use super::SessionArgs;
-use super::Supervisor;
 
 pub(super) async fn lotus_capture(server: &LotusServer, args: SessionArgs) -> CallToolResult {
     let result = async { server.require_host()?.capture(&args.session).await }.await;
@@ -72,8 +71,8 @@ pub(super) async fn lotus_release_artifacts(
     args: ReleaseArtifactsArgs,
 ) -> CallToolResult {
     tool_result(server.require_host().and_then(|host| {
-        let released = host.release_artifacts(&args.uris)?;
-        Ok(serde_json::json!({"released": released, "usage": host.artifact_usage()}))
+        let released = host.asset_service().release_artifacts(&args.uris)?;
+        Ok(serde_json::json!({"released": released, "usage": host.asset_service().artifact_usage(host.session_registry())}))
     }))
 }
 
@@ -84,7 +83,7 @@ pub(super) async fn lotus_pin_artifact(
     tool_result(
         server
             .require_host()
-            .and_then(|host| json(&host.pin_artifact(&args.uri, args.pinned)?)),
+            .and_then(|host| json(&host.asset_service().pin_artifact(&args.uri, args.pinned)?)),
     )
 }
 
@@ -92,7 +91,7 @@ pub(super) async fn list_resources(server: &LotusServer) -> Result<ListResources
     let resources = server
         .host
         .as_deref()
-        .map(Supervisor::artifacts)
+        .map(|host| host.asset_service().artifacts())
         .unwrap_or_default()
         .iter()
         .map(resource)
@@ -111,6 +110,7 @@ pub(super) async fn read_resource(
     let mime = server
         .require_host()
         .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?
+        .asset_service()
         .artifacts()
         .into_iter()
         .find(|a| a.uri == request.uri)

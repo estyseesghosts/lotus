@@ -809,7 +809,10 @@ mod tests {
         assert!(host.run("x", Actor::Mcp).await.is_err());
         assert!(host.stop("x", Actor::Mcp).await.is_err());
         assert!(host.status("x").await.is_err());
-        assert!(host.read_artifact("lotus://artifact/../x").is_err());
+        assert!(host
+            .asset_service()
+            .read_artifact("lotus://artifact/../x")
+            .is_err());
         let _ = fs::remove_dir_all(base);
     }
 
@@ -840,7 +843,9 @@ mod tests {
                                 extension: "bgra",
                             })
                             .collect();
-                        host.publish(&format!("s{worker}"), batch).expect("publish");
+                        host.asset_service()
+                            .publish(host.session_registry(), &format!("s{worker}"), batch)
+                            .expect("publish");
                     }
                 })
             })
@@ -848,10 +853,11 @@ mod tests {
         for thread in threads {
             thread.join().expect("publisher");
         }
-        let listed = host.artifacts();
+        let listed = host.asset_service().artifacts();
         assert!(listed.len() <= 16);
         for artifact in &listed {
             let bytes = host
+                .asset_service()
                 .read_artifact(&artifact.uri)
                 .expect("catalogued file readable");
             assert_eq!(bytes.len(), artifact.bytes);

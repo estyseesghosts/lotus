@@ -315,7 +315,7 @@ impl CommandExecutor {
                             "Guest changed before export",
                         ));
                     }
-                    let data = host.read_debug_artifact(
+                    let data = host.asset_service().read_debug_artifact(
                         &target.id,
                         &uri,
                         lotus_session::artifacts::MAX_ARTIFACT_BYTES as usize,
@@ -687,7 +687,7 @@ impl CommandExecutor {
         artifact: &DrawArtifact,
         cancellation: &DebugCancellation,
     ) -> io::Result<Value> {
-        let bytes = self.host.read_debug_artifact(
+        let bytes = self.host.asset_service().read_debug_artifact(
             &artifact.target.id,
             &artifact.uri,
             16 << 20,
@@ -739,23 +739,7 @@ impl CommandExecutor {
         }
         let mut image = None;
         if matches!(command, DebugCommand::Surface { .. }) {
-            if let (Some(uri), Some(width), Some(height)) = (
-                value["artifacts"][0]["uri"].as_str(),
-                value["width"].as_u64(),
-                value["height"].as_u64(),
-            ) {
-                if width == 0 || height == 0 || width > 1024 || height > 1024 {
-                    return Err(io::Error::other("invalid surface image bounds"));
-                }
-                let size = (width * height * 4) as usize;
-                let bytes = self
-                    .host
-                    .read_debug_artifact(&target.id, uri, size, cancellation)?;
-                let pixels = image::RgbaImage::from_raw(width as u32, height as u32, bytes)
-                    .filter(|pixels| pixels.as_raw().len() == size)
-                    .ok_or_else(|| io::Error::other("invalid surface image bounds"))?;
-                image = Some(DebugImage::new(target, pixels));
-            }
+            image = surface_image(self.host.asset_service(), target, &value, cancellation)?;
         }
         cancellation.check()?;
         let mut view = Inspection::from_value(&value, Panel::Result);
@@ -793,4 +777,29 @@ impl CommandExecutor {
         }
         Ok((view, image))
     }
+}
+
+/// Decode the surface image a `Surface` reply carries, if it has usable bounds.
+fn surface_image(
+    service: &lotus_session::supervisor::AssetService,
+    target: &SessionTarget,
+    value: &Value,
+    cancellation: &DebugCancellation,
+) -> io::Result<Option<DebugImage>> {
+    if let (Some(uri), Some(width), Some(height)) = (
+        value["artifacts"][0]["uri"].as_str(),
+        value["width"].as_u64(),
+        value["height"].as_u64(),
+    ) {
+        if width == 0 || height == 0 || width > 1024 || height > 1024 {
+            return Err(io::Error::other("invalid surface image bounds"));
+        }
+        let size = (width * height * 4) as usize;
+        let bytes = service.read_debug_artifact(&target.id, uri, size, cancellation)?;
+        let pixels = image::RgbaImage::from_raw(width as u32, height as u32, bytes)
+            .filter(|pixels| pixels.as_raw().len() == size)
+            .ok_or_else(|| io::Error::other("invalid surface image bounds"))?;
+        return Ok(Some(DebugImage::new(target, pixels)));
+    }
+    Ok(None)
 }

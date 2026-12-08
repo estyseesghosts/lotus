@@ -173,7 +173,8 @@ impl Supervisor {
         if bytes.len() > 8 << 20 {
             return Err(io::Error::other("report artifact exceeds 8 MiB"));
         }
-        let mut published = self.publish(
+        let mut published = self.asset_service.publish(
+            &self.session_registry,
             session,
             vec![NewArtifact {
                 bytes,

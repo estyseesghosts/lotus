@@ -79,7 +79,11 @@ impl StatusTicker {
         if catalog_at.is_none_or(|at| at.elapsed() >= CATALOG_PERIOD) {
             let cards = self.shared.host.cards().unwrap_or_default();
             let assets = self.shared.host.asset_service().assets();
-            let artifacts = self.shared.host.artifact_usage();
+            let artifacts = self
+                .shared
+                .host
+                .asset_service()
+                .artifact_usage(self.shared.host.session_registry());
             let mut update = lock(&self.shared.published);
             if *update.cards != cards {
                 update.cards = Arc::new(cards);
