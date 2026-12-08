@@ -65,9 +65,6 @@
 "S02 crates/mcp/src/server.rs json" = 1
 "S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
-"S02 crates/runner/src/lib.rs a struct" = 1
-"S02 crates/runner/src/lib.rs an enum" = 1
-"S02 crates/runner/src/lib.rs an impl" = 1
 "S02 crates/session/src/native_session.rs a struct" = 1
 "S02 crates/session/src/native_session.rs an impl" = 1
 "S02 crates/session/src/native_session.rs file_hash" = 24
@@ -124,9 +121,9 @@
 "S03 crates/runner/src/bisect.rs run" = 128
 "S03 crates/runner/src/execution.rs run_report" = 244
 "S03 crates/runner/src/execution.rs validate_execution" = 106
-"S03 crates/runner/src/lib.rs Scenario::validate" = 95
 "S03 crates/runner/src/recording.rs export" = 290
 "S03 crates/runner/src/repro.rs export" = 86
+"S03 crates/runner/src/scenario.rs Scenario::validate" = 95
 "S03 crates/runner/src/suite.rs run_prepared" = 85
 "S03 crates/session/src/artifacts.rs ArtifactStore::reserve" = 83
 "S03 crates/session/src/build.rs Builds::run" = 148
@@ -525,9 +522,9 @@
 "clippy::too_many_lines crates/protocol/src/debug.rs" = 2
 "clippy::too_many_lines crates/runner/src/assertions.rs" = 4
 "clippy::too_many_lines crates/runner/src/execution.rs" = 4
-"clippy::too_many_lines crates/runner/src/lib.rs" = 2
 "clippy::too_many_lines crates/runner/src/recording.rs" = 2
 "clippy::too_many_lines crates/runner/src/repro.rs" = 2
+"clippy::too_many_lines crates/runner/src/scenario.rs" = 2
 "clippy::too_many_lines crates/runner/src/suite.rs" = 2
 "clippy::too_many_lines crates/session/src/build.rs" = 9
 "clippy::too_many_lines crates/session/src/controlled_worker.rs" = 2
@@ -642,7 +639,7 @@
 "unused_qualifications crates/desktop/tests/native_inspector.rs" = 1
 "unused_qualifications crates/input/src/router.rs" = 3
 "unused_qualifications crates/protocol/src/ffi.rs" = 8
-"unused_qualifications crates/runner/src/lib.rs" = 1
+"unused_qualifications crates/runner/src/scenario.rs" = 1
 "unused_qualifications crates/session/src/native_session.rs" = 4
 "unused_qualifications crates/session/src/native_session/profile.rs" = 6
 "unused_qualifications crates/session/src/policy.rs" = 2
