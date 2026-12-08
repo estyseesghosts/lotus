@@ -11,8 +11,10 @@ mod builds_panel;
 mod gdb_panel;
 mod inspector_intent;
 mod panel_input;
+mod snapshots_panel;
 
 pub(crate) use builds_panel::BuildsPanel;
 pub(crate) use gdb_panel::GdbPanel;
 pub(crate) use inspector_intent::InspectorIntent;
 pub(crate) use panel_input::{ControlState, PanelInput};
+pub(crate) use snapshots_panel::SnapshotsPanel;

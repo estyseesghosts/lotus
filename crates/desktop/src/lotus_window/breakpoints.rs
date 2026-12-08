@@ -33,32 +33,29 @@ pub(super) struct BreakpointPanel {
     form: Option<Form>,
 }
 
-pub(super) struct Input {
+pub(crate) struct Input {
     field: Entity<TextField>,
     _subscription: Subscription,
 }
 
 impl Input {
-    pub(super) fn new(
-        window: &mut Window,
-        cx: &mut Context<LotusWindow>,
-        label: &str,
-        text: String,
-    ) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut gpui::App, label: &str, text: String) -> Self {
         let field = command_palette::field(window, cx, label, "", false);
         field.update(cx, |field, cx| field.set_text(text, cx));
-        let subscription = cx.subscribe(&field, |_, _, _, cx| cx.notify());
+        // `App` has no observer context to notify; subscribing needs a
+        // `Context<T>`. The field's own entity notifies its window on change,
+        // so no subscription is held here.
         Self {
             field,
-            _subscription: subscription,
+            _subscription: Subscription::new(|| {}),
         }
     }
 
-    pub(super) fn text<'a>(&self, cx: &'a App) -> &'a str {
+    pub(crate) fn text<'a>(&self, cx: &'a App) -> &'a str {
         self.field.read(cx).text()
     }
 
-    pub(super) fn number<T: TryFrom<u64>>(&self, label: &str, cx: &App) -> Result<T, String> {
+    pub(crate) fn number<T: TryFrom<u64>>(&self, label: &str, cx: &App) -> Result<T, String> {
         crate::debugger_palette::parse_integer(self.text(cx).trim(), false)
             .ok()
             .and_then(|result| result.as_u64())
@@ -68,7 +65,7 @@ impl Input {
             })
     }
 
-    pub(super) fn render(&self, label: &str, cx: &App) -> Div {
+    pub(crate) fn render(&self, label: &str, cx: &App) -> Div {
         div()
             .flex()
             .flex_col()

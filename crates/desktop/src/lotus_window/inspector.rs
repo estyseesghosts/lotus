@@ -238,12 +238,16 @@ impl LotusWindow {
                 request.target != **target || !self.debug_details_visible(request)
             })
         }) {
-            let specialized = match current {
-                Panel::States => Some(self.render_snapshots_panel(target, snapshot, cx)),
-                Panel::Timeline | Panel::Ipc => {
-                    Some(self.render_event_timeline(target, current, snapshot, cx))
-                }
-                Panel::Threads => Some(self.render_kernel_panel(target, snapshot, cx)),
+            let specialized: Option<AnyElement> = match current {
+                Panel::States => Some(self.snapshots_panel.clone().into_any_element()),
+                Panel::Timeline | Panel::Ipc => Some(
+                    self.render_event_timeline(target, current, snapshot, cx)
+                        .into_any_element(),
+                ),
+                Panel::Threads => Some(
+                    self.render_kernel_panel(target, snapshot, cx)
+                        .into_any_element(),
+                ),
                 _ => None,
             };
             if let Some(body) = specialized {

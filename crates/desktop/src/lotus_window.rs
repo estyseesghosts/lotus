@@ -61,7 +61,7 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
     }
 }
 
-mod breakpoints;
+pub(crate) mod breakpoints;
 pub(crate) mod command_palette;
 mod console;
 mod console_policy;
@@ -90,7 +90,6 @@ mod shared_navigation;
 mod shared_shell;
 mod shared_status;
 mod shared_toolbar;
-mod snapshots_panel;
 mod targeting;
 
 /// Height of the window toolbar row, matched by the inspector header. Silvestris
@@ -260,6 +259,8 @@ pub struct LotusWindow {
     builds_panel: gpui::Entity<crate::inspector::BuildsPanel>,
     _builds_panel_events: Option<gpui::Subscription>,
     gdb_panel_entity: gpui::Entity<crate::inspector::GdbPanel>,
+    snapshots_panel: gpui::Entity<crate::inspector::SnapshotsPanel>,
+    _snapshots_panel_events: Option<gpui::Subscription>,
     _gdb_panel_events: Option<gpui::Subscription>,
     navigation: crate::navigation::Navigation,
     source_branches: std::collections::BTreeSet<String>,
@@ -314,7 +315,6 @@ pub struct LotusWindow {
     inspection: Option<InspectionSnapshot>,
     debug_request: Option<DebugRequest>,
     debug_history: Arc<std::collections::VecDeque<DebugRequest>>,
-    snapshot_forms: std::collections::BTreeMap<SessionTarget, snapshots_panel::SnapshotForm>,
     timeline_forms:
         std::collections::BTreeMap<(SessionTarget, Panel), event_timeline::TimelineForm>,
     kernel_panels: std::collections::BTreeMap<SessionTarget, kernel_panel::KernelPanel>,
@@ -482,6 +482,13 @@ impl LotusWindow {
                 view.apply_inspector_intent(intent, cx);
             }));
         let gdb_panel_entity = cx.new(|_| crate::inspector::GdbPanel::default());
+        let snapshots_panel_entity = cx.new(|_| crate::inspector::SnapshotsPanel::default());
+        let snapshots_panel_events = Some(cx.subscribe(
+            &snapshots_panel_entity,
+            |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            },
+        ));
         let gdb_panel_events = Some(cx.subscribe(&gdb_panel_entity, |view, _, intent, cx| {
             view.apply_inspector_intent(intent, cx);
         }));
@@ -497,6 +504,8 @@ impl LotusWindow {
             _builds_panel_events: builds_panel_events,
             gdb_panel_entity,
             _gdb_panel_events: gdb_panel_events,
+            snapshots_panel: snapshots_panel_entity,
+            _snapshots_panel_events: snapshots_panel_events,
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
@@ -536,7 +545,6 @@ impl LotusWindow {
             breakpoint_panels: BTreeMap::new(),
             debug_request: None,
             debug_history: Arc::default(),
-            snapshot_forms: Default::default(),
             timeline_forms: Default::default(),
             kernel_panels: Default::default(),
             toggled_debug_details: BTreeSet::new(),
@@ -1779,8 +1787,6 @@ impl LotusWindow {
             self.inspector_state.retain(&self.sessions);
             self.memory_panels
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
-            self.snapshot_forms
-                .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.timeline_forms
                 .retain(|(target, _), _| target.resolve(&self.sessions).is_some());
             self.kernel_panels
@@ -1888,6 +1894,38 @@ impl LotusWindow {
             self.gdb_panel_entity.update(cx, |panel, cx| {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
+            });
+        }
+        if self.inspection_panel == Panel::States {
+            let input = self.panel_input();
+            let summary = input
+                .target
+                .as_ref()
+                .and_then(|target| target.resolve(&self.sessions).cloned());
+            let data = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::States)
+                .and_then(|snapshot| snapshot.view.data.as_deref().cloned());
+            let snapshot_error = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::States)
+                .and_then(|snapshot| snapshot.view.error.as_ref())
+                .map(|(_, message)| message.clone());
+            let defaults = self
+                .controller
+                .as_ref()
+                .and_then(|c| {
+                    input
+                        .target
+                        .as_ref()
+                        .and_then(|target| c.host().debug_defaults(&target.id).ok())
+                })
+                .unwrap_or_default();
+            self.snapshots_panel.update(cx, |panel, cx| {
+                panel.set_defaults(defaults);
+                panel.set_snapshot(input, summary.as_ref(), data.as_ref(), snapshot_error, cx);
             });
         }
         if self.inspection_panel == Panel::Builds {
