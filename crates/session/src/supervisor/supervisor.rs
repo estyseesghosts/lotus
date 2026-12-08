@@ -23,21 +23,17 @@ use super::host_config::HostConfig;
 use super::session_handle::SessionHandle;
 use super::session_handle::SessionSettings;
 use super::settings_service::validate_profile;
-use super::Actor;
-use super::AssetService;
-use super::InputState;
-use super::NewArtifact;
+#[cfg(windows)]
+use super::BuildTool;
 use super::OptionTarget;
 use super::PresentationFocus;
 use super::ProfileComparison;
 use super::RecordingService;
+#[cfg(windows)]
+use super::RegressionFixture;
 use super::Reservation;
 use super::RootOwnership;
 use super::ScratchEnd;
-use super::SessionInfo;
-use super::SessionKind;
-use super::SessionRegistry;
-use super::SessionState;
 use super::SettingsService;
 use super::SourceRoot;
 use super::WorkspaceAuthority;
@@ -46,6 +42,10 @@ use super::MAX_SESSIONS_LIMIT;
 use super::MOUNT_WAIT;
 use super::QUIESCE_FRAMES;
 use super::RELEASE_DEADLINE;
+use super::{Actor, AssetService};
+use super::{InputState, NewArtifact};
+use super::{SessionInfo, SessionKind};
+use super::{SessionRegistry, SessionState};
 
 /// No shell execution, arbitrary caller paths or remote listener.
 pub struct Supervisor {
