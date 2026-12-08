@@ -578,7 +578,9 @@ pub(crate) fn presented_summary<'a>(view: &'a LotusWindow, cx: &App) -> Option<&
 }
 
 pub(crate) fn inspection_target(view: &LotusWindow, cx: &App) -> Option<SessionTarget> {
-    if view.shared_inspector_target(cx).as_deref() != Some(view.selection.inspected()) {
+    if super::super::shared_shell::shared_inspector_target(view, cx).as_deref()
+        != Some(view.selection.inspected())
+    {
         return None;
     }
     view.host

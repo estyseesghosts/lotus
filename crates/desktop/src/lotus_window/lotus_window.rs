@@ -141,7 +141,7 @@ fn install_window_hooks(
         if !window.is_window_active() {
             view.workspace
                 .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-            view.end_shell_drag(cx);
+            shared_shell::end_shell_drag(view, cx);
         }
     })
     .detach();
@@ -263,7 +263,7 @@ fn subscribe_children(
     // record it. The handle is kept so two windows do not observe each
     // other's adoptions without bound.
     let scale_observation = Some(cx.observe(&shared_commands.registry, |view, _, cx| {
-        view.adopt_runtime_scale(cx)
+        shared_shell::adopt_runtime_scale(view, cx)
     }));
     let (inspector_entity, inspector_events, inspector_reveal) =
         shared_navigation::make_inspector(preferences, inspector_panel, window, cx);
@@ -582,7 +582,7 @@ impl Render for LotusWindow {
         let theme = theme::palette(cx);
         shared_shell::stage_workspace(self, window, cx);
         self.sync_shared_commands(window, cx);
-        let content = self.render_shared_window(window, cx);
+        let content = shared_shell::render_shared_window(self, window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
         let root = div()
             .id("lotus")
@@ -602,18 +602,18 @@ impl Render for LotusWindow {
                 cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)),
             )
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
-                view.shell_drag_move(event.position.x.into(), window, cx);
+                shared_shell::shell_drag_move(view, event.position.x.into(), window, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.end_shell_drag(cx);
+                    shared_shell::end_shell_drag(view, cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.end_shell_drag(cx);
+                    shared_shell::end_shell_drag(view, cx);
                 }),
             )
             .child(content)

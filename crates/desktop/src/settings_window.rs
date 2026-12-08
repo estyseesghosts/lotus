@@ -383,9 +383,9 @@ impl SettingsWindow {
         side: silvestris::core::presentation::WindowControlSide,
         cx: &mut Context<Self>,
     ) {
-        let _ = self
-            .lotus
-            .update(cx, |view, cx| view.set_window_control_side(side, cx));
+        let _ = self.lotus.update(cx, |view, cx| {
+            crate::lotus_window::set_window_control_side(view, side, cx)
+        });
     }
 
     fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
@@ -1218,7 +1218,7 @@ mod tests {
             draw(&mut main_cx);
             cx.update(|window, cx| {
                 assert_eq!(cx.theme().id, expected);
-                assert_eq!(main.read(cx).ui_theme(cx), expected);
+                assert_eq!(crate::lotus_window::ui_theme(main.read(cx), cx), expected);
                 assert_eq!(theme::palette(cx), theme::from_theme(cx.theme()));
                 assert_eq!(
                     window.focused(cx),

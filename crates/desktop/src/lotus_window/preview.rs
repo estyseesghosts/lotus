@@ -538,7 +538,7 @@ pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui:
         let pane = view.inspector.read(cx);
         let input = crate::inspector::InspectorInput {
             target: super::shared_commands::inspection_target(view, cx),
-            effective: view.shared_inspector_target(cx),
+            effective: super::shared_shell::shared_inspector_target(view, cx),
             inspected: view.selection.inspected().to_owned(),
             sessions: view.host.sessions.clone(),
             control: view.host.control,

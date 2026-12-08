@@ -502,282 +502,296 @@ pub(crate) fn small_button_helper(
         .disabled(!enabled)
 }
 
-impl LotusWindow {
-    // Handbook 05/13 and #127/#133: the frame owns one window-wide unified
-    // toolbar; shell measurement receives only the remaining content bounds.
-    pub(super) fn render_shared_window(
-        &self,
-        _window: &Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let title = presented_summary(self, cx)
-            .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
-            .unwrap_or_else(|| "LOTUS".into());
-        let toolbar = shared_toolbar::toolbar(self, cx);
-        let focused = focused_summary(self, cx).filter(|summary| summary.info.asset.is_some());
-        let toggle_details = details_toggle(cx);
-        let status = self
-            .status
-            .render(&self.host, focused.as_ref(), toggle_details, cx);
-        let content = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(self.render_shared_shell(cx));
-        let content = match preferences_error(self, cx) {
-            Some(message) => content.child(render_preferences_error(message, cx)),
-            None => content,
-        };
-        silvestris::chrome::WindowFrame::new(title)
-            .role(silvestris::window_role::WindowRole::Document)
-            .toolbar_component(toolbar, cx)
-            .bottom_bar_component(status, cx)
-            .child(content)
-            .into_any_element()
-    }
+// Handbook 05/13 and #127/#133: the frame owns one window-wide unified
+// toolbar; shell measurement receives only the remaining content bounds.
+pub(super) fn render_shared_window(
+    view: &LotusWindow,
+    _window: &Window,
+    cx: &mut Context<'_, LotusWindow>,
+) -> AnyElement {
+    let title = presented_summary(view, cx)
+        .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
+        .unwrap_or_else(|| "LOTUS".into());
+    let toolbar = shared_toolbar::toolbar(view, cx);
+    let focused = focused_summary(view, cx).filter(|summary| summary.info.asset.is_some());
+    let toggle_details = details_toggle(cx);
+    let status = view
+        .status
+        .render(&view.host, focused.as_ref(), toggle_details, cx);
+    let content = div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(render_shared_shell(view, cx));
+    let content = match preferences_error(view, cx) {
+        Some(message) => content.child(render_preferences_error(message, cx)),
+        None => content,
+    };
+    silvestris::chrome::WindowFrame::new(title)
+        .role(silvestris::window_role::WindowRole::Document)
+        .toolbar_component(toolbar, cx)
+        .bottom_bar_component(status, cx)
+        .child(content)
+        .into_any_element()
+}
 
-    pub(crate) fn ui_theme(&self, cx: &App) -> silvestris::ThemeId {
-        self.preferences.read(cx).ui().theme_id()
-    }
+pub(crate) fn ui_theme(view: &LotusWindow, cx: &App) -> silvestris::ThemeId {
+    view.preferences.read(cx).ui().theme_id()
+}
 
-    pub(crate) fn set_ui_theme(&mut self, id: silvestris::ThemeId, cx: &mut Context<'_, Self>) {
-        self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate(cx, |store| {
-                store.ui.theme_family = id.family;
-                store.ui.appearance = id.appearance;
-            });
+pub(crate) fn set_ui_theme(
+    view: &mut LotusWindow,
+    id: silvestris::ThemeId,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    view.preferences.update(cx, |prefs, cx| {
+        prefs.mutate(cx, |store| {
+            store.ui.theme_family = id.family;
+            store.ui.appearance = id.appearance;
         });
-        silvestris::set_theme_preference(silvestris::ThemePreference::explicit(id), cx);
-        cx.notify();
-    }
+    });
+    silvestris::set_theme_preference(silvestris::ThemePreference::explicit(id), cx);
+    cx.notify();
+}
 
-    /// Persist a scale the framework applied outside the Settings section
-    /// (View menu, keyboard chord). The pending document is replaced, so an
-    /// earlier value cannot be written after this one.
-    pub(super) fn adopt_runtime_scale(&mut self, cx: &mut Context<'_, Self>) {
-        let current = silvestris::scaling::preferences(cx);
-        if self.preferences.read(cx).ui().scale == current {
-            return;
-        }
-        self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate(cx, |store| store.ui.scale = current);
-        });
+/// Persist a scale the framework applied outside the Settings section
+/// (View menu, keyboard chord). The pending document is replaced, so an
+/// earlier value cannot be written after this one.
+pub(super) fn adopt_runtime_scale(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
+    let current = silvestris::scaling::preferences(cx);
+    if view.preferences.read(cx).ui().scale == current {
+        return;
     }
+    view.preferences.update(cx, |prefs, cx| {
+        prefs.mutate(cx, |store| store.ui.scale = current);
+    });
+}
 
-    pub(crate) fn window_control_side(
-        &self,
-        cx: &App,
-    ) -> silvestris::core::presentation::WindowControlSide {
-        self.preferences.read(cx).ui().window_control_side
-    }
+pub(crate) fn window_control_side(
+    view: &LotusWindow,
+    cx: &App,
+) -> silvestris::core::presentation::WindowControlSide {
+    view.preferences.read(cx).ui().window_control_side
+}
 
-    pub(crate) fn set_window_control_side(
-        &mut self,
-        side: silvestris::core::presentation::WindowControlSide,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let changed = self.preferences.update(cx, |prefs, cx| {
-            prefs.mutate(cx, |store| {
-                store.ui.window_control_side = side;
-            })
-        });
-        if !changed {
-            return;
-        }
-        silvestris::theme::set_window_control_side(side, cx);
-        cx.notify();
-    }
-    pub(super) fn shared_inspector_target(&self, cx: &App) -> Option<String> {
-        let explicit = self.shell.inspect_tile().filter(|id| {
-            super::shared_commands::split(self, cx)
-                && self
-                    .workspace
-                    .read(cx)
-                    .acknowledged()
-                    .layout
-                    .visible()
-                    .contains(id)
-                && self.host.sessions.iter().any(|s| s.info.id == *id)
-        });
-        explicit.map(str::to_string).or_else(|| {
-            let selected = self.navigation.read(cx).selected().to_string();
-            self.host
-                .sessions
-                .iter()
-                .any(|s| s.info.id == selected)
-                .then_some(selected)
+pub(crate) fn set_window_control_side(
+    view: &mut LotusWindow,
+    side: silvestris::core::presentation::WindowControlSide,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    let changed = view.preferences.update(cx, |prefs, cx| {
+        prefs.mutate(cx, |store| {
+            store.ui.window_control_side = side;
         })
+    });
+    if !changed {
+        return;
     }
+    silvestris::theme::set_window_control_side(side, cx);
+    cx.notify();
+}
+pub(super) fn shared_inspector_target(view: &LotusWindow, cx: &App) -> Option<String> {
+    let explicit = view.shell.inspect_tile().filter(|id| {
+        super::shared_commands::split(view, cx)
+            && view
+                .workspace
+                .read(cx)
+                .acknowledged()
+                .layout
+                .visible()
+                .contains(id)
+            && view.host.sessions.iter().any(|s| s.info.id == *id)
+    });
+    explicit.map(str::to_string).or_else(|| {
+        let selected = view.navigation.read(cx).selected().to_string();
+        view.host
+            .sessions
+            .iter()
+            .any(|s| s.info.id == selected)
+            .then_some(selected)
+    })
+}
 
-    fn shared_sidebar_preference(&self, cx: &App) -> SidebarPreference {
-        let values = self.preferences.read(cx).values();
-        SidebarPreference {
-            expanded: values.sessions_open,
-            width: values.sessions_width,
-        }
+pub(super) fn shared_sidebar_preference(view: &LotusWindow, cx: &App) -> SidebarPreference {
+    let values = view.preferences.read(cx).values();
+    SidebarPreference {
+        expanded: values.sessions_open,
+        width: values.sessions_width,
     }
+}
 
-    fn shared_inspector_preference(&self, cx: &App) -> InspectorPreference {
-        let prefs = self.preferences.read(cx);
-        let values = prefs.values();
-        InspectorPreference {
-            visible: values.inspector_open,
-            pinned: prefs.ui().inspector_pinned,
-            width: values.inspector_width,
-        }
+pub(super) fn shared_inspector_preference(view: &LotusWindow, cx: &App) -> InspectorPreference {
+    let prefs = view.preferences.read(cx);
+    let values = prefs.values();
+    InspectorPreference {
+        visible: values.inspector_open,
+        pinned: prefs.ui().inspector_pinned,
+        width: values.inspector_width,
     }
+}
 
-    /// Advance the active shell drag (divider or inspector overlay) to
-    /// pointer `x`. Ends on button release or deactivation, not on a
-    /// move without the button: under mouse capture such moves can come
-    /// from another input source.
-    pub(super) fn shell_drag_move(&mut self, x: f32, window: &Window, cx: &mut Context<'_, Self>) {
-        if self.shell.overlay_drag {
-            let inputs = self.shell_inputs(window, cx);
-            let plan = self.shell.plan(&inputs);
-            let left = self.overlay_left(cx);
-            self.shell
-                .drag_overlay(x, f32::from(window.viewport_size().width), left, &plan);
-            cx.notify();
-            return;
-        }
-        if !self.shell.dragging() {
-            return;
-        }
-        let inputs = self.shell_inputs(window, cx);
-        let plan = self.shell.plan(&inputs);
-        if let ShellChange::Live(pane, state) =
-            self.shell
-                .drag_to(x, f32::from(window.viewport_size().width), &plan, |value| {
-                    crate::ui_scale::baseline_length(value, cx)
-                })
-        {
-            set_pane(self, pane, state, cx);
-        }
+/// Advance the active shell drag (divider or inspector overlay) to
+/// pointer `x`. Ends on button release or deactivation, not on a
+/// move without the button: under mouse capture such moves can come
+/// from another input source.
+pub(super) fn shell_drag_move(
+    view: &mut LotusWindow,
+    x: f32,
+    window: &Window,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    if view.shell.overlay_drag {
+        let inputs = shell_inputs(view, window, cx);
+        let plan = view.shell.plan(&inputs);
+        let left = view.overlay_left(cx);
+        view.shell
+            .drag_overlay(x, f32::from(window.viewport_size().width), left, &plan);
         cx.notify();
+        return;
     }
-
-    /// End the active shell drag, persisting a divider's final baseline width.
-    pub(super) fn end_shell_drag(&mut self, cx: &mut Context<'_, Self>) {
-        if let ShellChange::Persist(pane, state) = self.shell.end_drag() {
-            set_pane(self, pane, state, cx);
-        }
-        cx.notify();
+    if !view.shell.dragging() {
+        return;
     }
-
-    /// Measurement inputs for `ShellLayout::plan`: event handlers get
-    /// exactly the spans the last draw measured, invalidated by a scale
-    /// revision or width change.
-    pub(super) fn shell_inputs(&self, window: &Window, cx: &App) -> ShellInputs {
-        ShellInputs {
-            scale_revision: silvestris::scaling::effective(cx).revision(),
-            viewport_width: f32::from(window.viewport_size().width),
-            sidebar: self.shared_sidebar_preference(cx),
-            inspector: self.shared_inspector_preference(cx),
-        }
+    let inputs = shell_inputs(view, window, cx);
+    let plan = view.shell.plan(&inputs);
+    if let ShellChange::Live(pane, state) =
+        view.shell
+            .drag_to(x, f32::from(window.viewport_size().width), &plan, |value| {
+                crate::ui_scale::baseline_length(value, cx)
+            })
+    {
+        set_pane(view, pane, state, cx);
     }
+    cx.notify();
+}
 
-    /// The sidebar column (or nothing when collapsed), wrapped as the
-    /// navigation pane's drop target.
-    fn sidebar_element(&mut self, spans: &Plan, cx: &mut Context<'_, Self>) -> AnyElement {
-        if spans.sessions.is_none() {
-            return gpui::Empty.into_any_element();
-        }
-        let sidebar = render_sidebar(self, spans, cx);
-        self.navigation
-            .update(cx, |pane, cx| pane.render_drop_sidebar(sidebar, cx))
+/// End the active shell drag, persisting a divider's final baseline width.
+pub(super) fn end_shell_drag(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
+    if let ShellChange::Persist(pane, state) = view.shell.end_drag() {
+        set_pane(view, pane, state, cx);
     }
+    cx.notify();
+}
 
-    pub(super) fn render_shared_shell(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = theme::palette(cx);
-        let owner = cx.entity();
-        Shell::measured(
-            "lotus-shell",
-            self.shared_sidebar_preference(cx),
-            self.shared_inspector_preference(cx),
-            false,
-            move |plan, size, window, cx| {
-                owner.update(cx, |view, cx| {
-                    let spans = view.shell.record(
-                        *plan,
-                        silvestris::scaling::effective(cx).revision(),
-                        f32::from(window.viewport_size().width),
+/// Measurement inputs for `ShellLayout::plan`: event handlers get
+/// exactly the spans the last draw measured, invalidated by a scale
+/// revision or width change.
+pub(super) fn shell_inputs(view: &LotusWindow, window: &Window, cx: &App) -> ShellInputs {
+    ShellInputs {
+        scale_revision: silvestris::scaling::effective(cx).revision(),
+        viewport_width: f32::from(window.viewport_size().width),
+        sidebar: shared_sidebar_preference(view, cx),
+        inspector: shared_inspector_preference(view, cx),
+    }
+}
+
+/// The sidebar column (or nothing when collapsed), wrapped as the
+/// navigation pane's drop target.
+pub(super) fn sidebar_element(
+    view: &mut LotusWindow,
+    spans: &Plan,
+    cx: &mut Context<'_, LotusWindow>,
+) -> AnyElement {
+    if spans.sessions.is_none() {
+        return gpui::Empty.into_any_element();
+    }
+    let sidebar = render_sidebar(view, spans, cx);
+    view.navigation
+        .update(cx, |pane, cx| pane.render_drop_sidebar(sidebar, cx))
+}
+
+pub(super) fn render_shared_shell(
+    view: &LotusWindow,
+    cx: &mut Context<'_, LotusWindow>,
+) -> AnyElement {
+    let theme = theme::palette(cx);
+    let owner = cx.entity();
+    Shell::measured(
+        "lotus-shell",
+        shared_sidebar_preference(view, cx),
+        shared_inspector_preference(view, cx),
+        false,
+        move |plan, size, window, cx| {
+            owner.update(cx, |view, cx| {
+                let spans = view.shell.record(
+                    *plan,
+                    silvestris::scaling::effective(cx).revision(),
+                    f32::from(window.viewport_size().width),
+                );
+                let sidebar = sidebar_element(view, &spans, cx);
+                let workspace = render_workspace(view, &spans, size.height.into(), window, cx);
+                let target = shared_inspector_target(view, cx).unwrap_or_default();
+                // The panel names what it inspects; the view pop-up names the view.
+                let title = if target.is_empty() {
+                    "Inspector".to_string()
+                } else {
+                    format!(
+                        "{} {}",
+                        session_tree::session_name(&view.host.sessions, &target),
+                        session_tree::short_id(&target)
+                    )
+                };
+                let inspector = plan.dock.or(plan.overlay).map(|span| {
+                    let ready = !target.is_empty() && target == view.selection.inspected();
+                    let selector = format!(
+                        "lotus-inspector-{}-{target}",
+                        if ready { "ready" } else { "waiting" }
                     );
-                    let sidebar = view.sidebar_element(&spans, cx);
-                    let workspace = render_workspace(view, &spans, size.height.into(), window, cx);
-                    let target = view.shared_inspector_target(cx).unwrap_or_default();
-                    // The panel names what it inspects; the view pop-up names the view.
-                    let title = if target.is_empty() {
-                        "Inspector".to_string()
+                    let content = if ready {
+                        render_inspector(view, span.width, false, cx).into_any_element()
                     } else {
-                        format!(
-                            "{} {}",
-                            session_tree::session_name(&view.host.sessions, &target),
-                            session_tree::short_id(&target)
+                        tile_message(
+                            theme,
+                            if target.is_empty() {
+                                "No session to inspect"
+                            } else {
+                                "Switching inspector…"
+                            },
                         )
                     };
-                    let inspector = plan.dock.or(plan.overlay).map(|span| {
-                        let ready = !target.is_empty() && target == view.selection.inspected();
-                        let selector = format!(
-                            "lotus-inspector-{}-{target}",
-                            if ready { "ready" } else { "waiting" }
-                        );
-                        let content = if ready {
-                            render_inspector(view, span.width, false, cx).into_any_element()
-                        } else {
-                            tile_message(
-                                theme,
-                                if target.is_empty() {
-                                    "No session to inspect"
-                                } else {
-                                    "Switching inspector…"
-                                },
-                            )
-                        };
-                        div()
-                            .id("shared-inspector-content")
-                            .debug_selector(move || selector.clone())
-                            .size_full()
-                            .child(content)
-                            .into_any_element()
-                    });
-                    ShellContent {
-                        sidebar,
-                        sidebar_rail: gpui::Empty.into_any_element(),
-                        workspace,
-                        inspector,
-                        inspector_title: title.into(),
-                        inspector_rail: None,
-                    }
-                })
-            },
-        )
-        .geometry(SHELL_GEOMETRY)
-        .on_sidebar_change(cx.listener(|view, preference: &SidebarPreference, _, cx| {
+                    div()
+                        .id("shared-inspector-content")
+                        .debug_selector(move || selector.clone())
+                        .size_full()
+                        .child(content)
+                        .into_any_element()
+                });
+                ShellContent {
+                    sidebar,
+                    sidebar_rail: gpui::Empty.into_any_element(),
+                    workspace,
+                    inspector,
+                    inspector_title: title.into(),
+                    inspector_rail: None,
+                }
+            })
+        },
+    )
+    .geometry(SHELL_GEOMETRY)
+    .on_sidebar_change(cx.listener(|view, preference: &SidebarPreference, _, cx| {
+        let state = PaneState {
+            open: preference.expanded,
+            width: preference.width,
+        };
+        set_pane(view, Pane::Sessions, state, cx);
+        cx.notify();
+    }))
+    .on_inspector_change(
+        cx.listener(|view, preference: &InspectorPreference, _, cx| {
+            view.preferences.update(cx, |prefs, cx| {
+                prefs.mutate(cx, |store| {
+                    store.ui.inspector_pinned = preference.pinned;
+                });
+            });
             let state = PaneState {
-                open: preference.expanded,
+                open: preference.visible,
                 width: preference.width,
             };
-            set_pane(view, Pane::Sessions, state, cx);
+            set_pane(view, Pane::Inspector, state, cx);
             cx.notify();
-        }))
-        .on_inspector_change(
-            cx.listener(|view, preference: &InspectorPreference, _, cx| {
-                view.preferences.update(cx, |prefs, cx| {
-                    prefs.mutate(cx, |store| {
-                        store.ui.inspector_pinned = preference.pinned;
-                    });
-                });
-                let state = PaneState {
-                    open: preference.visible,
-                    width: preference.width,
-                };
-                set_pane(view, Pane::Inspector, state, cx);
-                cx.notify();
-            }),
-        )
-        .into_any_element()
-    }
+        }),
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -1307,7 +1321,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 let start_width = pane_state(view, Pane::Sessions, cx).width;
                 view.shell.begin_drag(Pane::Sessions, start_width);
-                let inputs = view.shell_inputs(window, cx);
+                let inputs = shell_inputs(view, window, cx);
                 let plan = view.shell.plan(&inputs);
                 if let ShellChange::Live(pane, state) =
                     view.shell
@@ -1375,7 +1389,7 @@ mod tests {
         );
         let handlers = cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                let inputs = view.shell_inputs(window, cx);
+                let inputs = shell_inputs(view, window, cx);
                 view.shell.plan(&inputs).sessions_width()
             })
         });
@@ -2172,7 +2186,7 @@ mod tests {
             )
         });
         for id in silvestris::ThemeId::ALL {
-            cx.update(|_, cx| view.update(cx, |view, cx| view.set_ui_theme(id, cx)));
+            cx.update(|_, cx| view.update(cx, |view, cx| set_ui_theme(view, id, cx)));
             draw(cx);
             let bounds = cx.debug_bounds("shell-workspace").unwrap();
             let toolbar = cx.debug_bounds("silvestris-toolbar-band").unwrap();

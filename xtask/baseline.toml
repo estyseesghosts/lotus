@@ -32,7 +32,6 @@
 "S01 crates/desktop/src/lotus_window/shared_commands/scope.rs LotusWindow" = 1
 "S01 crates/desktop/src/lotus_window/shared_commands/scope.rs SessionCommand" = 1
 "S01 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow" = 1
-"S01 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow" = 1
 "S01 crates/desktop/src/settings_window/appearance.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/assets.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/bindings.rs SettingsWindow" = 1
@@ -193,7 +192,7 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 88
+"S03 crates/desktop/src/lotus_window/shared_shell.rs render_shared_shell" = 88
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 112
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
@@ -245,7 +244,7 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 27
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
-"S04 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow.methods" = 53
+"S04 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow.methods" = 39
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23

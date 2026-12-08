@@ -72,6 +72,9 @@ pub(crate) use shared_helpers::{
 };
 pub(super) use shared_helpers::{section_label, tile_message};
 pub(crate) use shared_shell::small_button_helper;
+pub(crate) use shared_shell::{
+    set_ui_theme, set_window_control_side, ui_theme, window_control_side,
+};
 pub(crate) use status_model::status_value;
 
 /// Small text tooltip; GPUI tooltips are views.
