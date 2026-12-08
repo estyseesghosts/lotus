@@ -191,123 +191,29 @@ impl SettingsWindow {
         let mut labelled = true;
         match &descriptor.kind {
             _ if key == "lotus.input.preset" => {
-                let current = value.as_str().unwrap_or(lotus_input::layout::BUILTIN);
-                let mut presets: Vec<String> = lotus_input::layout::builtins()
-                    .into_iter()
-                    .map(|preset| preset.name)
-                    .chain(self.report_state.presets.iter().cloned())
-                    .collect();
-                let missing = !presets.iter().any(|name| name == current);
-                if missing {
-                    presets.push(current.to_string());
-                }
-                let selected = presets.iter().position(|name| name == current);
-                let items = presets
-                    .iter()
-                    .map(|name| {
-                        if missing && name == current {
-                            SharedString::from(format!("{name} (missing)"))
-                        } else {
-                            SharedString::from(name.clone())
-                        }
-                    })
-                    .collect();
-                control = control.child(
-                    PopUpButton::new("input-preset", descriptor.label.clone(), items)
-                        .selected(selected)
-                        .disabled(!enabled)
-                        .min_width(140.0)
-                        .on_choose(cx.listener(move |view, index: &usize, _, cx| {
-                            if let Some(name) = presets.get(*index) {
-                                view.write(descriptor, Some(Value::String(name.clone())), cx);
-                            }
-                        })),
-                );
+                control = control.child(preset_row(
+                    descriptor,
+                    &value,
+                    &self.report_state.presets,
+                    enabled,
+                    cx,
+                ));
             }
             Kind::Boolean => {
                 labelled = false;
-                control = control.child(
-                    Checkbox::new(
-                        SharedString::from(format!("toggle-{key}")),
-                        descriptor.label.clone(),
-                    )
-                    .checked(value.as_bool().unwrap_or(false))
-                    .disabled(!enabled)
-                    .on_change(cx.listener(
-                        move |view, state: &CheckState, _, cx| {
-                            view.write(descriptor, Some(Value::Bool(*state == CheckState::On)), cx);
-                        },
-                    )),
-                );
+                control = control.child(bool_row(descriptor, &value, enabled, cx));
             }
             kind if choices(kind).is_some() => {
-                let options = choices(kind).unwrap_or_default();
-                let items = options
-                    .iter()
-                    .map(|o| SharedString::from(choice_text(descriptor, o)))
-                    .collect();
-                let selected = options.iter().position(|o| *o == value);
-                control = control.child(
-                    PopUpButton::new(
-                        SharedString::from(format!("choice-{key}")),
-                        descriptor.label.clone(),
-                        items,
-                    )
-                    .selected(selected)
-                    .disabled(!enabled)
-                    .min_width(140.0)
-                    .on_choose(cx.listener(
-                        move |view, index: &usize, _, cx| {
-                            if let Some(choice) = options.get(*index) {
-                                view.write(descriptor, Some(choice.clone()), cx);
-                            }
-                        },
-                    )),
-                );
+                control = control.child(enum_row(descriptor, &value, enabled, cx));
             }
             kind if stepper(kind).is_some() => {
-                let (step, min, max, integer) = stepper(kind).unwrap_or((1.0, None, None, true));
-                let current = value.as_f64().unwrap_or(0.0);
-                let field = self.value_field(descriptor, &value, enabled, window, cx);
-                let clamp = move |next: f64| {
-                    let mut next = next;
-                    if let Some(min) = min {
-                        next = next.max(min);
-                    }
-                    if let Some(max) = max {
-                        next = next.min(max);
-                    }
-                    if integer {
-                        Value::from(next.round() as i64)
-                    } else {
-                        Value::from((next * 1e4).round() / 1e4)
-                    }
-                };
-                control = control
-                    .child(div().w(crate::ui_scale::ui_px(80.0, cx)).child(field))
-                    .child(
-                        Stepper::new(
-                            SharedString::from(format!("stepper-{key}")),
-                            descriptor.label.clone(),
-                        )
-                        .limits(
-                            enabled && min.is_none_or(|m| current > m),
-                            enabled && max.is_none_or(|m| current < m),
-                        )
-                        .on_step(cx.listener(
-                            move |view, dir: &i32, _, cx| {
-                                let next = ((current + *dir as f64 * step) / step).round() * step;
-                                view.write(descriptor, Some(clamp(next)), cx);
-                            },
-                        )),
-                    );
+                control = control.child(number_row(self, descriptor, &value, enabled, window, cx));
             }
             Kind::Bindings { .. } => {
-                control = control.child(self.render_binding(descriptor, enabled, cx));
+                control = control.child(self.binding_row(descriptor, enabled, cx));
             }
             Kind::String { .. } | Kind::Json { .. } => {
-                let field = self.value_field(descriptor, &value, enabled, window, cx);
-                control = control.child(div().w(crate::ui_scale::ui_px(260.0, cx)).child(field));
+                control = control.child(text_row(self, descriptor, &value, enabled, window, cx));
             }
             _ => {
                 control = control.child(div().child(display(&value)));
@@ -540,4 +446,169 @@ impl SettingsWindow {
         }
         cx.notify();
     }
+}
+
+/// The `lotus.input.preset` picker: builtins plus the presets from the
+/// loaded report, with a `(missing)` entry when the saved preset name is
+/// unknown. Returns the control element. Never panics.
+fn preset_row(
+    descriptor: &'static Descriptor,
+    value: &Value,
+    presets: &[String],
+    enabled: bool,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let current = value.as_str().unwrap_or(lotus_input::layout::BUILTIN);
+    let mut presets: Vec<String> = lotus_input::layout::builtins()
+        .into_iter()
+        .map(|preset| preset.name)
+        .chain(presets.iter().cloned())
+        .collect();
+    let missing = !presets.iter().any(|name| name == current);
+    if missing {
+        presets.push(current.to_string());
+    }
+    let selected = presets.iter().position(|name| name == current);
+    let items = presets
+        .iter()
+        .map(|name| {
+            if missing && name == current {
+                SharedString::from(format!("{name} (missing)"))
+            } else {
+                SharedString::from(name.clone())
+            }
+        })
+        .collect();
+    PopUpButton::new("input-preset", descriptor.label.clone(), items)
+        .selected(selected)
+        .disabled(!enabled)
+        .min_width(140.0)
+        .on_choose(cx.listener(move |view, index: &usize, _, cx| {
+            if let Some(name) = presets.get(*index) {
+                view.write(descriptor, Some(Value::String(name.clone())), cx);
+            }
+        }))
+        .into_any_element()
+}
+
+/// Boolean editor: labelled checkbox carrying its own label, so the row
+/// itself is unlabelled. Returns the control element. Never panics.
+fn bool_row(
+    descriptor: &'static Descriptor,
+    value: &Value,
+    enabled: bool,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let key = descriptor.key.clone();
+    Checkbox::new(
+        SharedString::from(format!("toggle-{key}")),
+        descriptor.label.clone(),
+    )
+    .checked(value.as_bool().unwrap_or(false))
+    .disabled(!enabled)
+    .on_change(cx.listener(move |view, state: &CheckState, _, cx| {
+        view.write(descriptor, Some(Value::Bool(*state == CheckState::On)), cx);
+    }))
+    .into_any_element()
+}
+
+/// Choice editor for kinds with a fixed value list. Returns the control
+/// element. Never panics.
+fn enum_row(
+    descriptor: &'static Descriptor,
+    value: &Value,
+    enabled: bool,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let key = descriptor.key.clone();
+    let options = choices(&descriptor.kind).unwrap_or_default();
+    let items = options
+        .iter()
+        .map(|o| SharedString::from(choice_text(descriptor, o)))
+        .collect();
+    let selected = options.iter().position(|o| *o == *value);
+    PopUpButton::new(
+        SharedString::from(format!("choice-{key}")),
+        descriptor.label.clone(),
+        items,
+    )
+    .selected(selected)
+    .disabled(!enabled)
+    .min_width(140.0)
+    .on_choose(cx.listener(move |view, index: &usize, _, cx| {
+        if let Some(choice) = options.get(*index) {
+            view.write(descriptor, Some(choice.clone()), cx);
+        }
+    }))
+    .into_any_element()
+}
+
+/// Numeric editor: the shared text field beside a stepper clamped to the
+/// kind's limits. Returns the control element. `value_field` keeps one
+/// field entity per key, so focus survives re-renders. Never panics.
+fn number_row(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    value: &Value,
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let key = descriptor.key.clone();
+    let (step, min, max, integer) = stepper(&descriptor.kind).unwrap_or((1.0, None, None, true));
+    let current = value.as_f64().unwrap_or(0.0);
+    let field = view.value_field(descriptor, value, enabled, window, cx);
+    let clamp = move |next: f64| {
+        let mut next = next;
+        if let Some(min) = min {
+            next = next.max(min);
+        }
+        if let Some(max) = max {
+            next = next.min(max);
+        }
+        if integer {
+            Value::from(next.round() as i64)
+        } else {
+            Value::from((next * 1e4).round() / 1e4)
+        }
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
+        .child(div().w(crate::ui_scale::ui_px(80.0, cx)).child(field))
+        .child(
+            Stepper::new(
+                SharedString::from(format!("stepper-{key}")),
+                descriptor.label.clone(),
+            )
+            .limits(
+                enabled && min.is_none_or(|m| current > m),
+                enabled && max.is_none_or(|m| current < m),
+            )
+            .on_step(cx.listener(move |view, dir: &i32, _, cx| {
+                let next = ((current + *dir as f64 * step) / step).round() * step;
+                view.write(descriptor, Some(clamp(next)), cx);
+            })),
+        )
+        .into_any_element()
+}
+
+/// Free-text and structured-value editor: the shared text field at the
+/// wide width. Returns the control element. `value_field` keeps one
+/// field entity per key, so focus survives re-renders. Never panics.
+fn text_row(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    value: &Value,
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let field = view.value_field(descriptor, value, enabled, window, cx);
+    div()
+        .w(crate::ui_scale::ui_px(260.0, cx))
+        .child(field)
+        .into_any_element()
 }

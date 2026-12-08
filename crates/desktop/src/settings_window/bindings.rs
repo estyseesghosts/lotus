@@ -158,7 +158,7 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn render_binding(
+    pub(super) fn binding_row(
         &self,
         descriptor: &'static Descriptor,
         enabled: bool,

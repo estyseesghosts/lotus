@@ -147,7 +147,7 @@
 "S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 123
 "S03 crates/desktop/src/settings_window/bindings.rs SettingsWindow::render_binding_preview" = 174
 "S03 crates/desktop/src/settings_window/controllers.rs SettingsWindow::render_controllers" = 104
-"S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 267
+"S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 173
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
