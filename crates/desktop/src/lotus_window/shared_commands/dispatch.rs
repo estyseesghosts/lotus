@@ -10,7 +10,7 @@ use silvestris::core::command::MenuModel;
 use silvestris::ActiveTheme;
 
 use super::command_inputs::{CommandFacts, CommandInputs};
-use super::scope::ConfirmationAction;
+use super::intents::ConfirmationAction;
 use super::{GlobalCommand, SessionCommand};
 use crate::desktop_controller::{Command, OpenTarget};
 use crate::inspection::Panel;
@@ -187,7 +187,7 @@ pub(crate) fn confirm_session_action(
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) {
-    super::scope::open_confirmation(
+    super::intents::open_confirmation(
         view,
         &ConfirmationAction::Session(command),
         target,
@@ -208,7 +208,7 @@ pub(crate) fn dispatch_inspector_command(
         super::debug_command(view, &Some(target.clone()), panel, command, cx);
         return;
     };
-    super::scope::open_confirmation(
+    super::intents::open_confirmation(
         view,
         &ConfirmationAction::Debug {
             panel,

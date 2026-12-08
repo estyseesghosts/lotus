@@ -759,6 +759,7 @@ mod tests {
     use super::*;
     use crate::inspection;
     use crate::inspection::Panel;
+    use crate::inspection::SessionTarget;
     use crate::lotus_window::shared_commands::pane_state;
     use crate::lotus_window::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};

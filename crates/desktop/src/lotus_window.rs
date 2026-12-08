@@ -25,7 +25,6 @@ use crate::gauges;
 use crate::icons::Icon;
 #[cfg(test)]
 use crate::inspection::InspectionSnapshot;
-use crate::inspection::SessionTarget;
 use crate::layout::{Pane, PaneState, Plan};
 use crate::session_tree;
 use crate::theme;

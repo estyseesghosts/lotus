@@ -1,14 +1,13 @@
-//! Scope and target resolution. A command ID names the session, card, panel or
-//! global scope it applies to; resolving an id back to a live session checks
-//! creation time and epoch so a stale projection cannot act on a replacement.
+//! Applying workspace and inspector intents to the window: pane and panel
+//! state, the summaries and targets intents act on, and settings and
+//! confirmation opening. Session-command IDs live in `descriptors`, with the
+//! `SessionCommand` definition they are built from.
 
 use gpui::{
     div, AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, Window,
 };
-use silvestris::core::command::CommandId;
 
-use super::command_inputs::CommandInputs;
 use super::SessionCommand;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::small_button_helper;
@@ -31,54 +30,6 @@ use crate::inspection::Panel;
 use crate::layout::{Pane, PaneState};
 use crate::lotus_window::ScreenLayout;
 use lotus_session::supervisor::SessionKind;
-
-impl SessionCommand {
-    /// Stable keyboard-bound identity for the focused-session command (R1):
-    /// resolves its target at invoke time, unlike the per-target IDs.
-    pub(in crate::lotus_window) fn focused_id(self) -> CommandId {
-        CommandId::new(format!("session.focused.{}", self.key()))
-    }
-
-    /// Descriptor for the focused command: same label/enabled resolution as
-    /// the per-target descriptor for the currently focused session.
-    pub(in crate::lotus_window) fn focused_descriptor(
-        self,
-        inputs: &CommandInputs,
-        target: Option<&SessionTarget>,
-    ) -> silvestris::core::command::CommandDescriptor {
-        let mut descriptor = self.descriptor(inputs, target);
-        descriptor.id = self.focused_id();
-        if matches!(self, Self::Run | Self::Step) {
-            descriptor.shortcut = Some(match self {
-                Self::Run => "space".into(),
-                _ => ".".into(),
-            });
-        }
-        descriptor
-    }
-
-    pub(crate) fn id(self, target: Option<&SessionTarget>) -> CommandId {
-        CommandId::new(match target {
-            Some(t) => format!(
-                "session.{}.{}:{}:{}:{}",
-                self.key(),
-                t.id.len(),
-                t.id,
-                t.created_unix_ms,
-                t.epoch
-            ),
-            None => format!("session.{}.none", self.key()),
-        })
-    }
-}
-
-pub(crate) fn session_command_id(
-    view: &LotusWindow,
-    command: SessionCommand,
-    cx: &App,
-) -> CommandId {
-    command.id(view.workspace.read(cx).focused_target().as_ref())
-}
 
 pub(crate) fn card_is_mounted(view: &LotusWindow, name: &str) -> bool {
     view.host

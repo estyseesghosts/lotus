@@ -3,6 +3,7 @@
 
 use gpui::App;
 use silvestris::core::command::CommandDescriptor;
+use silvestris::core::command::CommandId;
 use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
 
@@ -353,7 +354,7 @@ impl SessionCommand {
 }
 
 pub(crate) fn command_menus(view: &LotusWindow, cx: &App) -> Vec<MenuModel> {
-    let session = |command| MenuEntry::Command(super::session_command_id(view, command, cx));
+    let session = |command| MenuEntry::Command(session_command_id(view, command, cx));
     let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
     let mut view_entries = vec![
         global(GlobalCommand::Sidebar),
@@ -424,4 +425,53 @@ pub(crate) fn command_menus(view: &LotusWindow, cx: &App) -> Vec<MenuModel> {
             entries: vec![global(GlobalCommand::Keyboard)],
         },
     ]
+}
+
+impl SessionCommand {
+    /// Stable keyboard-bound identity for the focused-session command (R1):
+    /// resolves its target at invoke time, unlike the per-target IDs.
+    pub(in crate::lotus_window) fn focused_id(self) -> CommandId {
+        CommandId::new(format!("session.focused.{}", self.key()))
+    }
+
+    /// Descriptor for the focused command: same label/enabled resolution as
+    /// the per-target descriptor for the currently focused session.
+    pub(in crate::lotus_window) fn focused_descriptor(
+        self,
+        inputs: &CommandInputs,
+        target: Option<&SessionTarget>,
+    ) -> CommandDescriptor {
+        let mut descriptor = self.descriptor(inputs, target);
+        descriptor.id = self.focused_id();
+        if matches!(self, Self::Run | Self::Step) {
+            descriptor.shortcut = Some(match self {
+                Self::Run => "space".into(),
+                _ => ".".into(),
+            });
+        }
+        descriptor
+    }
+
+    pub(crate) fn id(self, target: Option<&SessionTarget>) -> CommandId {
+        CommandId::new(match target {
+            Some(t) => format!(
+                "session.{}.{}:{}:{}:{}",
+                self.key(),
+                t.id.len(),
+                t.id,
+                t.created_unix_ms,
+                t.epoch
+            ),
+            None => format!("session.{}.none", self.key()),
+        })
+    }
+}
+
+/// The focused session command's ID against the view's current target.
+pub(crate) fn session_command_id(
+    view: &LotusWindow,
+    command: SessionCommand,
+    cx: &App,
+) -> CommandId {
+    command.id(view.workspace.read(cx).focused_target().as_ref())
 }
