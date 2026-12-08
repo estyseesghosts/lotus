@@ -21,6 +21,7 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
     config.allow_control = true;
     config.assets.insert("fixture".into(), content);
     let host = Arc::new(Supervisor::new(config.clone()).unwrap());
+    let registry = host.session_registry();
     let session = host
         .create(
             SessionKind::Secondary { parent: None },
@@ -37,7 +38,7 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
         )
         .await
         .unwrap();
-    let initial = host.summary(&session.id).unwrap().telemetry;
+    let initial = registry.summary(&session.id).unwrap().telemetry;
     let target = SessionReference {
         session: session.id.clone(),
         created_unix_ms: session.created_unix_ms,
@@ -64,7 +65,7 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
         assert_eq!(view.session_states, [ReferenceState::Live]);
         assert_eq!(view.artifact_states, [ArtifactState::Missing]);
     }
-    let after_reads = host.summary(&session.id).unwrap().telemetry;
+    let after_reads = registry.summary(&session.id).unwrap().telemetry;
     assert_eq!(after_reads.input_owner, initial.input_owner);
     assert_eq!(
         after_reads.desktop_debug_lease_blocked,
@@ -103,12 +104,8 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
         host.investigation(&saved.id).unwrap().session_states,
         [ReferenceState::EpochChanged]
     );
-    assert!(host
-        .summary(&sibling.id)
-        .unwrap()
-        .telemetry
-        .state
-        .is_active());
+    let sibling_summary = registry.summary(&sibling.id).unwrap();
+    assert!(sibling_summary.telemetry.state.is_active());
     assert!(host
         .close()
         .await
@@ -118,7 +115,7 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
 
     config.allow_control = false;
     let reopened = Supervisor::new(config).unwrap();
-    assert!(reopened.sessions().is_empty());
+    assert!(reopened.session_registry().sessions().is_empty());
     let view = reopened.investigation(&saved.id).unwrap();
     assert_eq!(view.record, saved);
     assert_eq!(view.session_states, [ReferenceState::Expired]);

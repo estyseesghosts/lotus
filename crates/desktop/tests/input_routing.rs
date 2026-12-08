@@ -798,12 +798,14 @@ impl SoakState {
         let metrics = fx.routing.device_metrics();
         let input_a = fx
             .host
+            .session_registry()
             .summary(&fx.ids[0])
             .expect("summary A")
             .telemetry
             .input;
         let input_b = fx
             .host
+            .session_registry()
             .summary(&fx.ids[1])
             .expect("summary B")
             .telemetry

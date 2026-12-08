@@ -73,6 +73,7 @@ impl RecordFixture {
 
     fn summary(&self, id: &str) -> lotus_session::supervisor::SessionSummary {
         self.host
+            .session_registry()
             .summaries()
             .into_iter()
             .find(|s| s.info.id == id)

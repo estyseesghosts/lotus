@@ -158,7 +158,7 @@ impl StatusTicker {
                 background.executor.select(id);
             }
             self.refresh_catalog(&mut catalog_at);
-            let sessions = self.shared.host.summaries();
+            let sessions = self.shared.host.session_registry().summaries();
             let gdb_status = sessions
                 .iter()
                 .filter_map(|summary| {

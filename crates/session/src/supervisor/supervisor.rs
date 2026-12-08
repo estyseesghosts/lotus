@@ -30,7 +30,6 @@ use super::labeled;
 use super::lock;
 use super::observe;
 use super::pause_if_running;
-use super::registry::Registry;
 use super::session_handle::SessionHandle;
 use super::session_handle::SessionSettings;
 use super::unix_ms;
@@ -46,8 +45,8 @@ use super::Reservation;
 use super::ScratchEnd;
 use super::SessionInfo;
 use super::SessionKind;
+use super::SessionRegistry;
 use super::SessionState;
-use super::SessionSummary;
 use super::SourceRoot;
 use super::CLOSE_DEADLINE;
 use super::MAX_SESSIONS_LIMIT;
@@ -59,7 +58,7 @@ use super::RELEASE_DEADLINE;
 pub struct Supervisor {
     pub(super) config: HostConfig,
     pub(super) cards: CardStore,
-    pub(super) registry: Mutex<Registry>,
+    pub(super) session_registry: SessionRegistry,
     pub(super) artifacts: Mutex<ArtifactStore>,
     /// Content approved interactively by the desktop user, durable per storage root.
     pub(super) catalog: crate::asset_catalog::AssetCatalog,
@@ -212,7 +211,7 @@ impl Supervisor {
             investigations: crate::investigation::InvestigationStore::new(&config.storage_root),
             config,
             cards,
-            registry: Mutex::default(),
+            session_registry: SessionRegistry::default(),
             artifacts: Mutex::new(artifacts),
             asset_index,
             catalog,
@@ -259,33 +258,6 @@ impl Supervisor {
                 "host has not enabled control for this client",
             ))
         }
-    }
-
-    /// Session IDs in creation-independent sorted order.
-    #[must_use]
-    pub fn sessions(&self) -> Vec<String> {
-        lock(&self.registry).sessions.keys().cloned().collect()
-    }
-
-    /// Every session with its latest gauges; never waits on a worker.
-    #[must_use]
-    pub fn summaries(&self) -> Vec<SessionSummary> {
-        self.handles()
-            .iter()
-            .map(|handle| SessionSummary {
-                info: handle.info(),
-                telemetry: handle.telemetry().clone(),
-            })
-            .collect()
-    }
-
-    pub fn summary(&self, id: &str) -> io::Result<SessionSummary> {
-        let handle = self.handle(id)?;
-        let telemetry = handle.telemetry().clone();
-        Ok(SessionSummary {
-            info: handle.info(),
-            telemetry,
-        })
     }
 
     pub fn investigations(&self) -> io::Result<Vec<crate::investigation::Investigation>> {
@@ -337,7 +309,7 @@ impl Supervisor {
                 "unknown investigation breakpoint index",
             )
         })?;
-        let handle = self.handle(&target.session)?;
+        let handle = self.session_registry.handle(&target.session)?;
         let mut native = handle.native.lock().await;
         check_debug_target(
             Some((target.created_unix_ms, target.epoch)),
@@ -374,7 +346,7 @@ impl Supervisor {
     /// waiting for its IPC lock. Scoped dispatch also checks the live epoch.
     pub fn debug_target_current(&self, id: &str, expected: (u64, u64)) -> bool {
         !self.is_closing()
-            && self.handle(id).is_ok_and(|handle| {
+            && self.session_registry.handle(id).is_ok_and(|handle| {
                 !handle.is_closed() && handle.info().created_unix_ms == expected.0 && {
                     let telemetry = handle.telemetry();
                     telemetry.state.is_active() && telemetry.epoch == expected.1
@@ -388,7 +360,7 @@ impl Supervisor {
         &self,
         target: &crate::investigation::SessionReference,
     ) -> Option<serde_json::Value> {
-        let handle = self.handle(&target.session).ok()?;
+        let handle = self.session_registry.handle(&target.session).ok()?;
         let native = handle.native.try_lock().ok()?;
         if handle.info().created_unix_ms != target.created_unix_ms || native.epoch() != target.epoch
         {
@@ -410,6 +382,12 @@ impl Supervisor {
                 "graphics_api": settings.get("graphics_api").and_then(serde_json::Value::as_u64),
             },
         }))
+    }
+
+    /// The session registry: live handles, pending creations, card mounts.
+    #[must_use]
+    pub fn session_registry(&self) -> &SessionRegistry {
+        &self.session_registry
     }
 
     /// The host configuration this supervisor runs with (paths canonicalized).
@@ -475,12 +453,6 @@ impl Supervisor {
 
     pub fn cards(&self) -> io::Result<Vec<String>> {
         self.cards.list()
-    }
-
-    /// Cards currently mounted by a primary session of this host.
-    #[must_use]
-    pub fn mounted_cards(&self) -> BTreeMap<String, String> {
-        lock(&self.registry).mounted.clone()
     }
 
     /// Approved content handles: configured, directory-listed, locally approved, in the
@@ -560,7 +532,7 @@ impl Supervisor {
     /// Full local failure report of a session's worker, including log tails. For the local
     /// desktop user only; never exposed through MCP. Waits for the session lock.
     pub async fn failure_report(&self, id: &str) -> io::Result<Option<String>> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let native = handle.native.lock().await;
         native
             .failure()
@@ -776,7 +748,7 @@ impl Supervisor {
     ) -> io::Result<(SessionInfo, u64)> {
         self.require_control()?;
         let content = self.resolve_asset(asset)?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         check_debug_target(expected, handle.info().created_unix_ms, native.epoch())?;
@@ -841,7 +813,7 @@ impl Supervisor {
         actor: Actor,
     ) -> io::Result<()> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         if handle.info().asset.is_none() {
             return Err(io::Error::other("load content before running"));
         }
@@ -858,7 +830,7 @@ impl Supervisor {
 
     pub async fn pause(&self, id: &str, actor: Actor) -> io::Result<serde_json::Value> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         handle.set_playing(false);
@@ -874,7 +846,7 @@ impl Supervisor {
         actor: Actor,
     ) -> io::Result<serde_json::Value> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         handle.set_playing(false);
@@ -885,7 +857,7 @@ impl Supervisor {
 
     pub async fn reset(&self, id: &str, actor: Actor) -> io::Result<serde_json::Value> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         handle.set_playing(false);
@@ -907,7 +879,7 @@ impl Supervisor {
         actor: Actor,
     ) -> io::Result<serde_json::Value> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         if actor != Actor::Desktop {
@@ -932,7 +904,7 @@ impl Supervisor {
     ) -> io::Result<()> {
         self.require_control()?;
         state.validate()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         if handle.is_closed() {
             return Err(io::Error::other("session is stopping"));
         }
@@ -971,7 +943,7 @@ impl Supervisor {
     }
 
     pub(super) async fn stop_session(&self, id: &str, actor: Actor) -> io::Result<()> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         if !handle.close() {
             return Err(io::Error::other("session is already stopping"));
         }
@@ -1061,7 +1033,7 @@ impl Supervisor {
     }
 
     pub(super) fn unregister(&self, id: &str) {
-        let mut registry = lock(&self.registry);
+        let mut registry = lock(&self.session_registry.registry);
         registry.sessions.remove(id);
         registry.mounted.retain(|_, owner| owner != id);
         self.settings_revision.fetch_add(1, Ordering::AcqRel);
@@ -1079,6 +1051,7 @@ impl Supervisor {
     #[must_use]
     pub fn host_memory(&self) -> crate::policy::Memory {
         let largest = self
+            .session_registry()
             .summaries()
             .iter()
             .filter_map(|summary| summary.telemetry.memory_bytes)
@@ -1089,7 +1062,7 @@ impl Supervisor {
     /// Device-local GPU memory over running Vulkan sessions (lotus#46).
     #[must_use]
     pub fn gpu_memory(&self) -> crate::policy::GpuMemory {
-        let summaries = self.summaries();
+        let summaries = self.session_registry.summaries();
         let policy = &self.config.policy;
         let now = Instant::now();
         crate::policy::GpuMemory::measure(
@@ -1123,7 +1096,12 @@ impl Supervisor {
             .map(|p| (p.as_str(), false))
             .chain([(id, true)])
         {
-            let Some(pid) = self.summary(session).ok().and_then(|s| s.telemetry.pid) else {
+            let Some(pid) = self
+                .session_registry()
+                .summary(session)
+                .ok()
+                .and_then(|s| s.telemetry.pid)
+            else {
                 continue;
             };
             // The supervisor holds the child's process handle, so this PID is not reused.
@@ -1136,7 +1114,7 @@ impl Supervisor {
     /// Failure injection and emergency termination, limited to this session's job.
     pub async fn abort(&self, id: &str, actor: Actor) -> io::Result<()> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         handle.set_playing(false);
         handle.record(actor, "abort");
         handle.native.lock().await.abort().await;
@@ -1145,7 +1123,7 @@ impl Supervisor {
 
     /// Query the worker at a safe point and refresh gauges.
     pub async fn status(&self, id: &str) -> io::Result<serde_json::Value> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         let status = native.status().await?;
         observe(&handle, &native, &status);
@@ -1163,7 +1141,7 @@ impl Supervisor {
         {
             return Err(io::Error::other("artifact byte quota reached"));
         }
-        let live = self.sessions();
+        let live = self.session_registry.sessions();
         let total = batch.iter().map(|item| item.bytes.len() as u64).sum();
         let (reservation, directory, retry) = {
             let mut store = lock(&self.artifacts);
@@ -1195,7 +1173,7 @@ impl Supervisor {
     pub async fn focus_audio(&self, id: &str, enabled: bool) -> io::Result<serde_json::Value> {
         use lotus_protocol::debug::DebugCommand;
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         // The latest request owns focus at once (#45). Exchanges on one worker are FIFO on
         // its session lock, so a later hand-off away from `id` is applied after this one.
         // The previous holder is muted concurrently: a stalled worker delays only its own
@@ -1212,7 +1190,9 @@ impl Supervisor {
             }
         };
         let mute = async {
-            let Some(old) = previous.and_then(|previous| self.handle(&previous).ok()) else {
+            let Some(old) =
+                previous.and_then(|previous| self.session_registry.handle(&previous).ok())
+            else {
                 return Ok(serde_json::Value::Null);
             };
             let mut native = old.native.lock().await;
@@ -1241,7 +1221,7 @@ impl Supervisor {
     }
 
     pub async fn registers(&self, id: &str, core: u32) -> io::Result<serde_json::Value> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         native.registers(core).await
     }
@@ -1252,7 +1232,7 @@ impl Supervisor {
         address: u32,
         length: u16,
     ) -> io::Result<serde_json::Value> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         native.memory(address, length).await
     }
@@ -1260,7 +1240,7 @@ impl Supervisor {
     /// Make the next [`Self::preview`] capture even if the paused session is unchanged
     /// (a frontend that dropped its images, e.g. after switching sessions).
     pub fn forget_preview(&self, id: &str) {
-        if let Ok(handle) = self.handle(id) {
+        if let Ok(handle) = self.session_registry.handle(id) {
             *lock(&handle.previewed) = None;
         }
     }
@@ -1268,7 +1248,7 @@ impl Supervisor {
     /// Latest screens for display, or `None` when the session is busy, blank, or paused
     /// with nothing new since the last preview.
     pub async fn preview(&self, id: &str) -> Option<Vec<Frame>> {
-        let handle = self.handle(id).ok()?;
+        let handle = self.session_registry.handle(id).ok()?;
         let mut native = handle.native.try_lock().ok()?;
         let (frames, epoch) = {
             let telemetry = handle.telemetry();
@@ -1317,7 +1297,7 @@ impl Supervisor {
 
     /// Capture owned, exact pixels using the same size and lease checks as artifact capture.
     pub async fn capture_frames(&self, id: &str, scale: u32) -> io::Result<Vec<Frame>> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let frames = handle.native.lock().await.capture_scaled(scale).await?;
         Ok(frames)
     }
@@ -1402,6 +1382,66 @@ impl Supervisor {
         Ok(files.len())
     }
 
+    /// Publish files a debug command wrote below the session root (`gpu/`, `audio/`,
+    /// `movies/`, `content/`) as host artifacts, replacing `result.artifacts`.
+    pub(super) fn import_debug_artifacts(
+        &self,
+        id: &str,
+        root: &Path,
+        result: &mut serde_json::Value,
+    ) -> io::Result<()> {
+        let Some(files) = result["artifacts"].as_array() else {
+            return Ok(());
+        };
+        if files.len() > crate::artifacts::MAX_BATCH {
+            return Err(io::Error::other("artifact batch exceeds budget"));
+        }
+        let root = root.canonicalize()?;
+        let mut batch = Vec::new();
+        for file in files {
+            let relative = Path::new(
+                file["path"]
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("invalid artifact path"))?,
+            );
+            if relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                || !relative.components().next().is_some_and(|part| {
+                    ["gpu", "audio", "movies", "content"]
+                        .iter()
+                        .any(|allowed| part.as_os_str() == std::ffi::OsStr::new(allowed))
+                })
+            {
+                return Err(io::Error::other("artifact path outside capture folders"));
+            }
+            let path = root.join(relative).canonicalize()?;
+            if !path.starts_with(&root) {
+                return Err(io::Error::other("artifact escaped session root"));
+            }
+            if fs::metadata(&path)?.len() > crate::artifacts::MAX_ARTIFACT_BYTES {
+                return Err(io::Error::other("artifact byte quota reached"));
+            }
+            batch.push(NewArtifact {
+                bytes: fs::read(&path)?,
+                screen: file["format"].as_str().unwrap_or("capture").to_string(),
+                width: file["width"].as_u64().unwrap_or(0) as u32,
+                height: file["height"].as_u64().unwrap_or(0) as u32,
+                mime_type: match file["format"].as_str() {
+                    Some("json") => "application/json",
+                    Some("wav") => "audio/wav",
+                    Some("citrace") => "application/x-citrace",
+                    _ => "application/octet-stream",
+                }
+                .into(),
+                extension: "",
+            });
+        }
+        let published = self.publish(id, batch)?;
+        result["artifacts"] = serde_json::to_value(published).map_err(io::Error::other)?;
+        Ok(())
+    }
+
     /// Keep an artifact until released (or unpin it). Limited to the session's floor.
     pub fn pin_artifact(&self, uri: &str, pinned: bool) -> io::Result<Artifact> {
         self.require_control()?;
@@ -1411,13 +1451,13 @@ impl Supervisor {
     /// Catalogue usage against the quota, per session.
     #[must_use]
     pub fn artifact_usage(&self) -> crate::artifacts::Usage {
-        let live = self.sessions();
+        let live = self.session_registry.sessions();
         lock(&self.artifacts).usage(&live)
     }
 
     /// Ask a windowed frontend to show `id`. Headless hosts ignore it.
     pub fn request_focus(&self, id: &str) -> io::Result<()> {
-        self.handle(id)?;
+        self.session_registry.handle(id)?;
         self.set_focus(id);
         *lock(&self.focus_request) = Some(id.to_string());
         Ok(())
@@ -1468,7 +1508,7 @@ impl Supervisor {
         if actor == Actor::Mcp {
             self.require_control()?;
         }
-        let registry = lock(&self.registry);
+        let registry = lock(&self.session_registry.registry);
         let result = lock(&self.workspace).apply(operation, expected_revision, |id| {
             registry.sessions.contains_key(id)
         });
@@ -1504,7 +1544,8 @@ impl Supervisor {
         self.closing.store(true, Ordering::Release);
         self.builds.cancel_all();
         let mut stops = tokio::task::JoinSet::new();
-        let mut waiting: std::collections::BTreeSet<String> = self.sessions().into_iter().collect();
+        let mut waiting: std::collections::BTreeSet<String> =
+            self.session_registry.sessions().into_iter().collect();
         for id in &waiting {
             let host = self.clone();
             let id = id.clone();
@@ -1582,67 +1623,43 @@ impl Supervisor {
         self.closing.load(Ordering::Acquire)
     }
 
-    pub(super) fn handles(&self) -> Vec<Arc<SessionHandle>> {
-        lock(&self.registry).sessions.values().cloned().collect()
-    }
-
-    pub(super) fn handle(&self, id: &str) -> io::Result<Arc<SessionHandle>> {
-        lock(&self.registry)
-            .sessions
-            .get(id)
-            .cloned()
-            .ok_or_else(|| {
-                crate::error::categorized(
-                    io::ErrorKind::PermissionDenied,
-                    crate::error::FailureCategory::MissingSession,
-                    "unknown session for this host; session handles expire when the server exits. Create a new session; use a primary card to keep guest storage",
-                )
-            })
-    }
-
     pub(super) fn reserve(&self, id: &str, kind: &SessionKind) -> io::Result<Reservation<'_>> {
-        let mut registry = lock(&self.registry);
-        if self.is_closing() {
-            return Err(io::Error::other("host is shutting down"));
-        }
-        if registry.sessions.len() + registry.pending >= self.config.max_sessions {
-            return Err(io::Error::new(
-                io::ErrorKind::QuotaExceeded,
-                format!("{}-session limit reached", self.config.max_sessions),
-            ));
-        }
-        let card = match kind {
-            SessionKind::Primary { card } => {
-                crate::card_store::validate_name(card)?;
-                if registry.mounted.contains_key(card) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::ResourceBusy,
-                        format!("card '{card}' already has a primary session"),
-                    ));
+        self.session_registry
+            .reserve(id, kind, self.config.max_sessions, &self.closing)
+    }
+
+    pub(super) fn busy_error(card: &str) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            format!("card '{card}' is still being mounted by its primary; retry"),
+        )
+    }
+
+    /// Wait for the mounting primary of `card` to commit (then copy through it) or
+    /// fail (then copy the card itself), bounded by the worker's 30 s spawn
+    /// exchange deadline.
+    pub(super) async fn await_primary(&self, card: &str) -> io::Result<Option<String>> {
+        let waiting = Instant::now();
+        loop {
+            let outcome = {
+                let mut registry = lock(&self.session_registry.registry);
+                match registry.mounted.get(card).cloned() {
+                    None => {
+                        *registry.cloning.entry(card.to_string()).or_default() += 1;
+                        Some(None)
+                    }
+                    Some(p) if registry.sessions.contains_key(&p) => Some(Some(p)),
+                    Some(_) => None,
                 }
-                if registry.cloning.contains_key(card) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::ResourceBusy,
-                        format!("card '{card}' is being copied for a secondary; retry"),
-                    ));
-                }
-                registry.mounted.insert(card.clone(), id.to_string());
-                Some(card.clone())
+            };
+            if let Some(primary) = outcome {
+                return Ok(primary);
             }
-            SessionKind::Secondary { parent } => {
-                if let Some(parent) = parent {
-                    crate::card_store::validate_name(parent)?;
-                }
-                None
+            if waiting.elapsed() > MOUNT_WAIT {
+                return Err(Self::busy_error(card));
             }
-        };
-        registry.pending += 1;
-        Ok(Reservation {
-            supervisor: self,
-            id: id.to_string(),
-            card,
-            committed: false,
-        })
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Copy `card` into a new scratch root at one guest timeline point (#28).
@@ -1654,39 +1671,9 @@ impl Supervisor {
     /// and the copy is refused instead. The primary resumes afterwards if it was playing.
     /// Without a primary the card is copied while primaries are refused; a card held by
     /// another LOTUS process is refused, since its writes cannot be coordinated.
-    pub(super) fn busy_error(card: &str) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::ResourceBusy,
-            format!("card '{card}' is still being mounted by its primary; retry"),
-        )
-    }
-
     pub(super) async fn clone_card(&self, id: &str, card: &str) -> io::Result<PathBuf> {
         crate::card_store::validate_name(card)?;
-        // A primary that reserved the card but has not committed its creation has no session
-        // yet: wait for it to commit (then copy through it) or fail (then copy the card),
-        // bounded by the worker's 30 s spawn exchange deadline.
-        let waiting = Instant::now();
-        let primary = loop {
-            let outcome = {
-                let mut registry = lock(&self.registry);
-                match registry.mounted.get(card).cloned() {
-                    None => {
-                        *registry.cloning.entry(card.to_string()).or_default() += 1;
-                        Some(None)
-                    }
-                    Some(p) if registry.sessions.contains_key(&p) => Some(Some(p)),
-                    Some(_) => None,
-                }
-            };
-            if let Some(primary) = outcome {
-                break primary;
-            }
-            if waiting.elapsed() > MOUNT_WAIT {
-                return Err(Self::busy_error(card));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        };
+        let primary = self.await_primary(card).await?;
         let Some(primary) = primary else {
             let result = if self.cards.card_in_use(card)? {
                 Err(io::Error::new(
@@ -1700,7 +1687,7 @@ impl Supervisor {
                     .await
                     .map_err(io::Error::other)?
             };
-            let mut registry = lock(&self.registry);
+            let mut registry = lock(&self.session_registry.registry);
             if let Some(count) = registry.cloning.get_mut(card) {
                 *count -= 1;
                 if *count == 0 {
@@ -1709,7 +1696,10 @@ impl Supervisor {
             }
             return result;
         };
-        let handle = self.handle(&primary).map_err(|_| Self::busy_error(card))?;
+        let handle = self
+            .session_registry
+            .handle(&primary)
+            .map_err(|_| Self::busy_error(card))?;
         let mut native = handle.native.lock().await;
         let resume = handle.is_playing();
         let result = async {

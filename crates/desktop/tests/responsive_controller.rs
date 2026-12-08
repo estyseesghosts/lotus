@@ -83,7 +83,11 @@ fn session_target(
     controller: &DesktopController,
     id: &str,
 ) -> lotus_desktop::inspection::SessionTarget {
-    let summary = controller.host().summary(id).expect("summary");
+    let summary = controller
+        .host()
+        .session_registry()
+        .summary(id)
+        .expect("summary");
     lotus_desktop::inspection::SessionTarget {
         id: summary.info.id,
         created_unix_ms: summary.info.created_unix_ms,

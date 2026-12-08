@@ -535,6 +535,7 @@ impl CommandExecutor {
 
     pub(super) fn target_exists(&self, target: &SessionTarget) -> bool {
         self.host
+            .session_registry()
             .summary(&target.id)
             .is_ok_and(|summary| target.resolve(std::slice::from_ref(&summary)).is_some())
     }

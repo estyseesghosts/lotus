@@ -36,7 +36,7 @@ impl SettingsWindow {
         let sessions = self
             .host
             .iter()
-            .flat_map(|host| host.summaries())
+            .flat_map(|host| host.session_registry().summaries())
             .filter(|row| row.info.asset.is_some() && row.telemetry.state.is_active())
             .map(|row| {
                 if matches!(

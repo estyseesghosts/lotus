@@ -91,7 +91,10 @@ impl Host {
 }
 
 fn telemetry(host: &Supervisor, id: &str) -> lotus_session::telemetry::Telemetry {
-    host.summary(id).expect("summary").telemetry
+    host.session_registry()
+        .summary(id)
+        .expect("summary")
+        .telemetry
 }
 
 fn inputs(root: &Path) -> Vec<u64> {
@@ -277,7 +280,7 @@ async fn reset_cancels_pending_input_and_stop_ends_tasks() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(inputs(&fixture.root(&id)).len() <= 1);
     fixture.host.stop(&id, Actor::Host).await.expect("stop");
-    assert!(fixture.host.summary(&id).is_err());
+    assert!(fixture.host.session_registry().summary(&id).is_err());
     assert!(fixture
         .host
         .submit_input(&id, InputState::default(), "live", Actor::Desktop)
@@ -336,7 +339,7 @@ async fn close_is_bounded_by_one_deadline_with_hung_workers() {
     for pid in pids {
         assert!(!process_alive(pid), "worker {pid} survived close");
     }
-    assert!(fixture.host.sessions().is_empty());
+    assert!(fixture.host.session_registry().sessions().is_empty());
     let refused = fixture
         .host
         .create(SessionKind::Secondary { parent: None }, None, Actor::Host)
@@ -356,7 +359,7 @@ async fn a_second_stop_of_one_session_is_refused_not_doubled() {
         fixture.host.stop(&id, Actor::Host)
     );
     assert!(first.is_ok() != second.is_ok(), "{first:?} {second:?}");
-    assert!(fixture.host.sessions().is_empty());
+    assert!(fixture.host.session_registry().sessions().is_empty());
 }
 
 /// lotus#44: concurrent enables on different sessions may not exceed the rewind budget.
@@ -1399,13 +1402,21 @@ async fn a_stale_load_after_an_mcp_replacement_cannot_pause_or_replace_its_conso
     let fixture = host("stale-load", 1);
     let id = fixture.running(1).await.remove(0);
     // The panel captured this target, then an MCP replacement landed before dispatch.
-    let before = fixture.host.summary(&id).expect("summary");
+    let before = fixture
+        .host
+        .session_registry()
+        .summary(&id)
+        .expect("summary");
     fixture
         .host
         .load(&id, "demo", Actor::Mcp)
         .await
         .expect("mcp replacement");
-    let replaced = fixture.host.summary(&id).expect("summary");
+    let replaced = fixture
+        .host
+        .session_registry()
+        .summary(&id)
+        .expect("summary");
     assert_ne!(replaced.telemetry.epoch, before.telemetry.epoch);
 
     let stale = fixture
@@ -1421,14 +1432,22 @@ async fn a_stale_load_after_an_mcp_replacement_cannot_pause_or_replace_its_conso
         .expect_err("replaced epoch must be refused");
     assert!(stale.to_string().contains("expired"), "{stale}");
 
-    let after = fixture.host.summary(&id).expect("summary");
+    let after = fixture
+        .host
+        .session_registry()
+        .summary(&id)
+        .expect("summary");
     assert_eq!(
         after.telemetry.epoch, replaced.telemetry.epoch,
         "stale load did not replace content a second time"
     );
     assert_eq!(after.info.asset, replaced.info.asset);
     assert!(!after.telemetry.playing, "replacement remains paused");
-    assert_eq!(fixture.host.sessions().len(), 1, "no fallback worker");
+    assert_eq!(
+        fixture.host.session_registry().sessions().len(),
+        1,
+        "no fallback worker"
+    );
 
     let stale_run = fixture
         .host
@@ -1444,6 +1463,7 @@ async fn a_stale_load_after_an_mcp_replacement_cannot_pause_or_replace_its_conso
     assert!(
         !fixture
             .host
+            .session_registry()
             .summary(&id)
             .expect("summary")
             .telemetry
@@ -1456,7 +1476,11 @@ async fn a_stale_load_after_an_mcp_replacement_cannot_pause_or_replace_its_conso
 async fn an_existing_target_loads_and_runs_only_its_captured_epoch() {
     let fixture = host("checked-load", 1);
     let id = fixture.running(1).await.remove(0);
-    let before = fixture.host.summary(&id).expect("summary");
+    let before = fixture
+        .host
+        .session_registry()
+        .summary(&id)
+        .expect("summary");
 
     let (info, epoch) = fixture
         .host
@@ -1471,7 +1495,11 @@ async fn an_existing_target_loads_and_runs_only_its_captured_epoch() {
         .expect("current target loads");
     assert_eq!(info.id, id);
     assert_eq!(info.asset.as_deref(), Some("demo"));
-    let paused = fixture.host.summary(&id).expect("summary");
+    let paused = fixture
+        .host
+        .session_registry()
+        .summary(&id)
+        .expect("summary");
     assert!(!paused.telemetry.playing, "load leaves the console paused");
     assert_eq!(paused.telemetry.epoch, epoch);
 
@@ -1483,6 +1511,7 @@ async fn an_existing_target_loads_and_runs_only_its_captured_epoch() {
     assert!(
         fixture
             .host
+            .session_registry()
             .summary(&id)
             .expect("summary")
             .telemetry
@@ -1501,6 +1530,10 @@ async fn a_removed_target_never_creates_a_fallback_worker() {
         .await
         .expect_err("removed target cannot load");
     assert_eq!(stale.kind(), std::io::ErrorKind::PermissionDenied);
-    assert_eq!(fixture.host.sessions().len(), 1, "no fallback worker");
+    assert_eq!(
+        fixture.host.session_registry().sessions().len(),
+        1,
+        "no fallback worker"
+    );
     fixture.host.close().await;
 }

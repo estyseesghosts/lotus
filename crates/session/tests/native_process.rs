@@ -255,7 +255,7 @@ async fn supervisor_traffic_stays_inside_the_worker_request_window() {
         completed >= before["completed"].as_u64().unwrap() + CALLS / 2,
         "{requests}"
     );
-    let summary = host.summary(&id).expect("summary");
+    let summary = host.session_registry().summary(&id).expect("summary");
     assert!(summary.telemetry.failure.is_none());
     assert!(summary.telemetry.transport.expect("transport")["requests"]["limit"] == 16);
     host.stop(&id, Actor::Host).await.expect("clean stop");

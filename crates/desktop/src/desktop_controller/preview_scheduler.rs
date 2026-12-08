@@ -106,6 +106,7 @@ impl PreviewScheduler {
                     let epoch = frames.first().map_or(0, |frame| frame.lease.epoch);
                     let newer_epoch = scheduler
                         .host
+                        .session_registry()
                         .summary(&session)
                         .is_ok_and(|summary| summary.telemetry.epoch > epoch);
                     let current = scheduler.visible_state();

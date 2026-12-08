@@ -143,7 +143,7 @@ pub struct Target {
 
 impl Target {
     pub fn resolve(host: &Supervisor, session: &str) -> io::Result<Self> {
-        let summary = host.summary(session)?;
+        let summary = host.session_registry().summary(session)?;
         Ok(Self {
             session: summary.info.id,
             created_unix_ms: summary.info.created_unix_ms,

@@ -288,7 +288,7 @@ fn parse_citrace_slice(
 }
 
 fn observe_session(host: &Supervisor, reference: &SessionReference) -> Value {
-    let Ok(summary) = host.summary(&reference.session) else {
+    let Ok(summary) = host.session_registry().summary(&reference.session) else {
         return json!({"confidence": "unknown"});
     };
     let telemetry = summary.telemetry;

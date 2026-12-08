@@ -42,8 +42,8 @@ impl Supervisor {
             SettingsTarget::Global => {
                 let desired = self.settings.resolve(None)?;
                 let mut pending: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-                for id in self.sessions() {
-                    let Ok(handle) = self.handle(&id) else {
+                for id in self.session_registry.sessions() {
+                    let Ok(handle) = self.session_registry.handle(&id) else {
                         continue;
                     };
                     let SessionKind::Primary { card } = handle.info().kind else {
@@ -69,7 +69,7 @@ impl Supervisor {
                 self.known_card(card)?;
                 let desired = self.settings.resolve(Some(card))?;
                 let handle = {
-                    let registry = lock(&self.registry);
+                    let registry = lock(&self.session_registry.registry);
                     registry
                         .mounted
                         .get(card)
@@ -88,7 +88,7 @@ impl Supervisor {
                 report(&desired, extra)
             }
             SettingsTarget::Session { session } => {
-                let handle = self.handle(session)?;
+                let handle = self.session_registry.handle(session)?;
                 let info = handle.info();
                 let saved = self.settings.resolve(info.card())?;
                 let primary = matches!(info.kind, SessionKind::Primary { .. });
@@ -263,7 +263,7 @@ impl Supervisor {
                     .await
             }
             SettingsTarget::Session { session } => {
-                let handle = self.handle(session)?;
+                let handle = self.session_registry.handle(session)?;
                 let keys: Vec<String> = lock(&handle.settings).runtime.keys().cloned().collect();
                 self.set_runtime(session, keys.iter().cloned().map(|key| (key, None)), actor)
                     .await
@@ -298,7 +298,7 @@ impl Supervisor {
             Store::Card(card) => Some(card.as_str()),
         };
         let previous = self.settings.resolve(card)?;
-        let mounted: Vec<_> = lock(&self.registry)
+        let mounted: Vec<_> = lock(&self.session_registry.registry)
             .sessions
             .values()
             .filter_map(|handle| {
@@ -470,7 +470,7 @@ impl Supervisor {
         &self,
         session: &str,
     ) -> io::Result<crate::settings_store::DebugDefaults> {
-        let handle = self.handle(session)?;
+        let handle = self.session_registry.handle(session)?;
         Ok(self
             .settings
             .resolve(handle.info().card())?
@@ -507,7 +507,7 @@ impl Supervisor {
                 self.settings.resolve(Some(card))?
             }
             SettingsTarget::Session { session } => {
-                let handle = self.handle(session)?;
+                let handle = self.session_registry.handle(session)?;
                 let mut resolution = self.settings.resolve(handle.info().card())?;
                 resolution.apply_runtime(&lock(&handle.settings).runtime);
                 resolution
@@ -551,7 +551,7 @@ impl Supervisor {
         changes: impl IntoIterator<Item = (String, Option<serde_json::Value>)>,
         actor: Actor,
     ) -> io::Result<()> {
-        let handle = self.handle(session)?;
+        let handle = self.session_registry.handle(session)?;
         if matches!(handle.info().kind, SessionKind::Primary { .. }) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

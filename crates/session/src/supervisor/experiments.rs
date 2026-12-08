@@ -58,7 +58,7 @@ impl Supervisor {
         repeats: u8,
         client: &str,
     ) -> io::Result<serde_json::Value> {
-        let parent = self.handle(id)?;
+        let parent = self.session_registry.handle(id)?;
         let asset = parent
             .info()
             .asset
@@ -106,7 +106,7 @@ impl Supervisor {
                     )
                     .await?;
                 let run=async {
-                    let handle=self.handle(&info.id)?;
+                    let handle=self.session_registry.handle(&info.id)?;
                     let mut native=handle.native.lock().await;
                     native.apply_profile(&profile.settings).await?;
                     native.load(&self.resolve_asset(&asset)?).await?;

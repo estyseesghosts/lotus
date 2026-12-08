@@ -69,6 +69,7 @@ impl InspectorPoller {
             && self.generation.load(Ordering::Acquire) == generation
             && self
                 .host
+                .session_registry()
                 .summary(&target.id)
                 .is_ok_and(|summary| target.resolve(std::slice::from_ref(&summary)).is_some());
         if !current {
@@ -167,7 +168,7 @@ impl InspectorPoller {
                 continue;
             }
             let generation = self.generation.load(Ordering::Acquire);
-            let Ok(summary) = self.host.summary(&selected) else {
+            let Ok(summary) = self.host.session_registry().summary(&selected) else {
                 continue;
             };
             let target = SessionTarget::from_summary(&summary);

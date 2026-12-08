@@ -41,6 +41,7 @@ pub use host_config::MAX_SESSIONS_LIMIT;
 #[cfg(test)]
 use lotus_protocol::envelope::SessionUuid;
 use registry::Reservation;
+pub use registry::SessionRegistry;
 #[cfg(windows)]
 pub use regression_fixture::regression_workspace_bytes;
 #[cfg(windows)]

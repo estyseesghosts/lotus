@@ -91,7 +91,12 @@ impl Manager {
             state: State::Stopped,
             address: None,
             leased: false,
-            backend: self.host.summary(&target.session)?.telemetry.backend_name,
+            backend: self
+                .host
+                .session_registry()
+                .summary(&target.session)?
+                .telemetry
+                .backend_name,
             error: None,
         };
         if let Some(slot) = self.slot(&target.session) {
@@ -126,9 +131,9 @@ impl Manager {
             if registry.closed {
                 return Err(crate::disconnected());
             }
-            registry
-                .slots
-                .retain(|id, slot| Arc::strong_count(slot) > 1 || self.host.summary(id).is_ok());
+            registry.slots.retain(|id, slot| {
+                Arc::strong_count(slot) > 1 || self.host.session_registry().summary(id).is_ok()
+            });
             registry
                 .slots
                 .entry(target.session.clone())

@@ -28,9 +28,7 @@ use super::DebugPhase;
 use super::DebugPrecondition;
 use super::DebugScope;
 use super::NativeSession;
-use super::NewArtifact;
 use super::Ordering;
-use super::Path;
 use super::SessionHandle;
 use super::SessionKind;
 use super::SessionState;
@@ -101,7 +99,9 @@ impl Supervisor {
         &self,
         id: &str,
     ) -> io::Result<tokio::sync::broadcast::Receiver<serde_json::Value>> {
-        Ok(self.handle(id)?.native.lock().await.subscribe())
+        let handle = self.session_registry.handle(id)?;
+        let subscribed = Ok(handle.native.lock().await.subscribe());
+        subscribed
     }
 
     /// Connection-specific identity is supplied by a trusted adapter, never by a tool argument.
@@ -144,7 +144,7 @@ impl Supervisor {
         created_unix_ms: u64,
         client: &str,
     ) -> io::Result<()> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let _native = handle.native.lock().await;
         if handle.info().created_unix_ms != created_unix_ms {
             return Err(io::Error::new(
@@ -168,7 +168,7 @@ impl Supervisor {
         if debug_requires_control(command) {
             self.require_control()?;
         }
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         // Saved debugger defaults fill fields the request omits (lotus#56), for every frontend.
         let filled = match command {
             DebugCommand::RewindConfigure { enabled: true, .. }
@@ -260,7 +260,7 @@ impl Supervisor {
         permit: Option<(crate::policy::ToolPermit<'_>, bool)>,
     ) -> io::Result<serde_json::Value> {
         use lotus_protocol::debug::DebugCommand;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         // Host presentation and orchestration operations own their own
         // lock lifetimes. Check their scoped target before routing them.
         if scope.target.is_some()
@@ -413,7 +413,7 @@ impl Supervisor {
                 .info()
                 .asset
                 .ok_or_else(|| io::Error::other("fork requires approved loaded content"))?;
-            if self.sessions().len() + usize::from(*count) > self.max_sessions() {
+            if self.session_registry.sessions().len() + usize::from(*count) > self.max_sessions() {
                 return Err(io::Error::other("fork exceeds host session limit"));
             }
             handle.set_playing(false);
@@ -438,7 +438,7 @@ impl Supervisor {
                     let sibling=self.create_seeded(SessionKind::Secondary { parent:None },Some(&asset),Actor::Host,
                         Some((&handle.root,&profile)),None).await?;
                     created.push(sibling.clone());
-                    let sibling_handle=self.handle(&sibling.id)?;
+                    let sibling_handle=self.session_registry.handle(&sibling.id)?;
                     let mut target=sibling_handle.native.lock().await;
                     target.debug(&DebugCommand::LoadState { name:checkpoint.into() }).await?;
                     for (name,value) in overrides {
@@ -982,65 +982,5 @@ impl Supervisor {
                 }
             },
         )
-    }
-
-    /// Publish files a debug command wrote below the session root (`gpu/`, `audio/`,
-    /// `movies/`, `content/`) as host artifacts, replacing `result.artifacts`.
-    pub(super) fn import_debug_artifacts(
-        &self,
-        id: &str,
-        root: &Path,
-        result: &mut serde_json::Value,
-    ) -> io::Result<()> {
-        let Some(files) = result["artifacts"].as_array() else {
-            return Ok(());
-        };
-        if files.len() > crate::artifacts::MAX_BATCH {
-            return Err(io::Error::other("artifact batch exceeds budget"));
-        }
-        let root = root.canonicalize()?;
-        let mut batch = Vec::new();
-        for file in files {
-            let relative = Path::new(
-                file["path"]
-                    .as_str()
-                    .ok_or_else(|| io::Error::other("invalid artifact path"))?,
-            );
-            if relative
-                .components()
-                .any(|part| !matches!(part, std::path::Component::Normal(_)))
-                || !relative.components().next().is_some_and(|part| {
-                    ["gpu", "audio", "movies", "content"]
-                        .iter()
-                        .any(|allowed| part.as_os_str() == std::ffi::OsStr::new(allowed))
-                })
-            {
-                return Err(io::Error::other("artifact path outside capture folders"));
-            }
-            let path = root.join(relative).canonicalize()?;
-            if !path.starts_with(&root) {
-                return Err(io::Error::other("artifact escaped session root"));
-            }
-            if fs::metadata(&path)?.len() > crate::artifacts::MAX_ARTIFACT_BYTES {
-                return Err(io::Error::other("artifact byte quota reached"));
-            }
-            batch.push(NewArtifact {
-                bytes: fs::read(&path)?,
-                screen: file["format"].as_str().unwrap_or("capture").to_string(),
-                width: file["width"].as_u64().unwrap_or(0) as u32,
-                height: file["height"].as_u64().unwrap_or(0) as u32,
-                mime_type: match file["format"].as_str() {
-                    Some("json") => "application/json",
-                    Some("wav") => "audio/wav",
-                    Some("citrace") => "application/x-citrace",
-                    _ => "application/octet-stream",
-                }
-                .into(),
-                extension: "",
-            });
-        }
-        let published = self.publish(id, batch)?;
-        result["artifacts"] = serde_json::to_value(published).map_err(io::Error::other)?;
-        Ok(())
     }
 }

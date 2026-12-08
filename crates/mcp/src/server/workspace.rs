@@ -35,9 +35,9 @@ pub(super) async fn lotus_status(server: &LotusServer) -> String {
             "frontend": server.frontend.name(),
             "frontend_pid": std::process::id(),
             "control": host.is_some_and(Supervisor::allows_control),
-            "sessions": host.map(Supervisor::summaries).unwrap_or_default(),
+            "sessions": host.map(|host| host.session_registry().summaries()).unwrap_or_default(),
             "cards": host.and_then(|host| host.cards().ok()).unwrap_or_default(),
-            "mounted_cards": host.map(Supervisor::mounted_cards).unwrap_or_default(),
+            "mounted_cards": host.map(|host| host.session_registry().mounted_cards()).unwrap_or_default(),
             "assets": host.map(Supervisor::assets).unwrap_or_default(),
             "unavailable_asset_directories": host.map(Supervisor::unavailable_asset_directories).unwrap_or_default(),
             "max_sessions": host.map(Supervisor::max_sessions).unwrap_or(0),
@@ -54,7 +54,7 @@ pub(super) async fn lotus_list_sessions(server: &LotusServer) -> CallToolResult 
     tool_result(
         server
             .require_host()
-            .and_then(|host| json(&host.summaries())),
+            .and_then(|host| json(&host.session_registry().summaries())),
     )
 }
 
@@ -62,7 +62,7 @@ pub(super) async fn lotus_list_cards(server: &LotusServer) -> CallToolResult {
     tool_result(server.require_host().and_then(|host| {
         Ok(serde_json::json!({
             "cards": host.cards()?,
-            "mounted": host.mounted_cards(),
+            "mounted": host.session_registry().mounted_cards(),
         }))
     }))
 }
@@ -230,7 +230,7 @@ pub(super) async fn lotus_session_status(
     let result = async {
         let host = server.require_host()?;
         let status = host.status(&args.session).await?;
-        let summary = host.summary(&args.session)?;
+        let summary = host.session_registry().summary(&args.session)?;
         Ok(serde_json::json!({"status": status, "session": summary}))
     }
     .await;

@@ -167,7 +167,7 @@ impl Supervisor {
     /// or invalid recording; refuses while one is active.
     pub async fn record_test_start(&self, id: &str, actor: Actor) -> io::Result<TestRecording> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let info = handle.info();
         let asset = info
             .asset
@@ -315,7 +315,7 @@ impl Supervisor {
                 ),
             ));
         }
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         // Scope the recording guard so it ends before take_mark awaits.
@@ -440,7 +440,7 @@ impl Supervisor {
     /// Pause and end the recording at the current frame. The session stays paused.
     pub async fn record_test_stop(&self, id: &str, actor: Actor) -> io::Result<TestRecording> {
         self.require_control()?;
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         if lock(&handle.recording).is_none() {
@@ -461,7 +461,7 @@ impl Supervisor {
 
     /// The session's current or last recording.
     pub fn record_test(&self, id: &str) -> io::Result<Option<TestRecording>> {
-        let handle = self.handle(id)?;
+        let handle = self.session_registry.handle(id)?;
         let epoch = handle.telemetry().epoch;
         let mut recording = lock(&handle.recording);
         if let Some(recording) = recording.as_mut() {
@@ -475,7 +475,7 @@ impl Supervisor {
     /// Discard the session's recording.
     pub fn record_test_discard(&self, id: &str) -> io::Result<()> {
         self.require_control()?;
-        *lock(&self.handle(id)?.recording) = None;
+        *lock(&self.session_registry.handle(id)?.recording) = None;
         Ok(())
     }
 }

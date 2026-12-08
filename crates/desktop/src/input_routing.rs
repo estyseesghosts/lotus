@@ -189,7 +189,7 @@ impl InputRouting {
     /// layout suppresses what that session's sources hold (`Router::set_mapping`).
     pub fn sync_layouts(&self, force: bool) {
         let revision = self.host.settings_revision();
-        let live = self.host.sessions();
+        let live = self.host.session_registry().sessions();
         let wanted: Vec<String> = {
             let layouts = lock(&self.layouts);
             let stale = force || layouts.revision != Some(revision);
@@ -276,7 +276,7 @@ impl InputRouting {
                 lock(&self.metrics).refused += 1;
                 // `Supervisor::handle` reports an unknown session as PermissionDenied, the
                 // same kind as disabled control, so ask the registry.
-                if self.host.sessions().contains(&session) {
+                if self.host.session_registry().sessions().contains(&session) {
                     router.invalidate(&session);
                 } else {
                     router.remove_session(&session);
@@ -324,6 +324,7 @@ impl InputRouting {
         if let Some(session) = session {
             if !self
                 .host
+                .session_registry()
                 .summary(session)
                 .is_ok_and(|summary| summary.telemetry.state.is_active())
             {
@@ -435,7 +436,12 @@ impl InputRouting {
     }
 
     fn forget_ended_sessions(&self) {
-        let live: BTreeSet<String> = self.host.sessions().into_iter().collect();
+        let live: BTreeSet<String> = self
+            .host
+            .session_registry()
+            .sessions()
+            .into_iter()
+            .collect();
         let mut router = lock(&self.router);
         let targeted: BTreeSet<String> = router
             .assignments()

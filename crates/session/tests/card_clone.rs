@@ -123,7 +123,11 @@ async fn copies_of_a_running_primary_are_instants_and_it_keeps_running() {
             .expect("stop clone");
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let summary = fixture.host.summary(&primary).expect("primary");
+    let summary = fixture
+        .host
+        .session_registry()
+        .summary(&primary)
+        .expect("primary");
     assert!(
         summary.telemetry.playing,
         "primary resumed after every copy"
@@ -187,7 +191,7 @@ async fn pending_guest_fs_work_advances_a_running_primary_but_never_a_paused_one
         paused
     );
     assert_eq!(
-        fixture.host.sessions().len(),
+        fixture.host.session_registry().sessions().len(),
         1,
         "no secondary was registered"
     );

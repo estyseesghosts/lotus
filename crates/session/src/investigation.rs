@@ -130,7 +130,7 @@ impl InvestigationView {
             .sessions
             .iter()
             .map(|target| {
-                let Ok(summary) = host.summary(&target.session) else {
+                let Ok(summary) = host.session_registry().summary(&target.session) else {
                     return ReferenceState::Expired;
                 };
                 if !summary.telemetry.state.is_active()

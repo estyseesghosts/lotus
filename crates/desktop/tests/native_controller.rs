@@ -242,6 +242,7 @@ fn capture_budget_refuses_second_recording_while_sibling_runs() {
     let frames = fx
         .controller
         .host()
+        .session_registry()
         .summary(&secondary)
         .expect("secondary summary")
         .telemetry
