@@ -121,16 +121,12 @@
 "S02 crates/session/src/supervisor.rs a struct" = 1
 "S02 crates/session/src/supervisor.rs actor_client" = 5
 "S02 crates/session/src/supervisor.rs an impl" = 1
-"S02 crates/session/src/supervisor.rs an item" = 1
 "S02 crates/session/src/supervisor.rs canonical" = 2
 "S02 crates/session/src/supervisor.rs check_debug_target" = 8
 "S02 crates/session/src/supervisor.rs check_lease" = 11
 "S02 crates/session/src/supervisor.rs command_name" = 8
 "S02 crates/session/src/supervisor.rs failure_value" = 7
-"S02 crates/session/src/supervisor.rs immediate_child" = 12
-"S02 crates/session/src/supervisor.rs is_content_name" = 4
 "S02 crates/session/src/supervisor.rs labeled" = 1
-"S02 crates/session/src/supervisor.rs list_content" = 17
 "S02 crates/session/src/supervisor.rs lock" = 1
 "S02 crates/session/src/supervisor.rs memory_reply_matches" = 7
 "S02 crates/session/src/supervisor.rs observe" = 8
@@ -139,7 +135,6 @@
 "S02 crates/session/src/supervisor.rs release_debug_lease" = 10
 "S02 crates/session/src/supervisor.rs resolved_live" = 2
 "S02 crates/session/src/supervisor.rs same_setting" = 12
-"S02 crates/session/src/supervisor.rs scan_assets" = 30
 "S02 crates/session/src/supervisor.rs unix_ms" = 4
 "S02 crates/settings/src/lib.rs a struct" = 1
 "S02 crates/settings/src/lib.rs an enum" = 1
@@ -230,7 +225,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2139
+"S05 crates/session/src/supervisor.rs production-lines" = 1982
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
@@ -388,8 +383,6 @@
 "S11 crates/session/src/shader_seed.rs seed@let-underscore" = 1
 "S11 crates/session/src/shader_seed.rs seed@let-underscore#2" = 1
 "S11 crates/session/src/source_debug.rs disarm@let-underscore" = 1
-"S11 crates/session/src/supervisor.rs AssetIndex::drop@let-underscore" = 1
-"S11 crates/session/src/supervisor.rs AssetIndex::request@let-underscore" = 1
 "S11 crates/session/src/supervisor.rs Supervisor::create_seeded@let-underscore" = 1
 "S11 crates/session/src/supervisor.rs Supervisor::create_seeded@let-underscore#2" = 1
 "S11 crates/session/src/supervisor.rs Supervisor::create_seeded@let-underscore#3" = 1
@@ -494,7 +487,7 @@
 "clippy::let_underscore_must_use crates/session/src/shader_seed.rs" = 7
 "clippy::let_underscore_must_use crates/session/src/source_debug.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/storage.rs" = 4
-"clippy::let_underscore_must_use crates/session/src/supervisor.rs" = 36
+"clippy::let_underscore_must_use crates/session/src/supervisor.rs" = 32
 "clippy::let_underscore_must_use crates/session/src/supervisor/debug_dispatch.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/worker.rs" = 4
 "clippy::let_underscore_must_use crates/session/tests/card_clone.rs" = 1
@@ -543,7 +536,7 @@
 "clippy::let_underscore_untyped crates/session/src/shader_seed.rs" = 7
 "clippy::let_underscore_untyped crates/session/src/source_debug.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/storage.rs" = 4
-"clippy::let_underscore_untyped crates/session/src/supervisor.rs" = 36
+"clippy::let_underscore_untyped crates/session/src/supervisor.rs" = 32
 "clippy::let_underscore_untyped crates/session/src/supervisor/debug_dispatch.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/worker.rs" = 4
 "clippy::let_underscore_untyped crates/session/tests/card_clone.rs" = 1
@@ -716,7 +709,7 @@
 "let_underscore_drop crates/session/src/shader_seed.rs" = 7
 "let_underscore_drop crates/session/src/source_debug.rs" = 2
 "let_underscore_drop crates/session/src/storage.rs" = 4
-"let_underscore_drop crates/session/src/supervisor.rs" = 32
+"let_underscore_drop crates/session/src/supervisor.rs" = 30
 "let_underscore_drop crates/session/src/supervisor/debug_dispatch.rs" = 2
 "let_underscore_drop crates/session/src/worker.rs" = 4
 "let_underscore_drop crates/session/tests/card_clone.rs" = 1
