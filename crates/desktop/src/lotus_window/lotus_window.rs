@@ -436,15 +436,7 @@ impl LotusWindow {
             .flags
             .contains(shared_navigation::HostFactFlags::SAVE_PREFERENCES)
         {
-            if let Layout::Split { axis, ratio, .. } = self.workspace.read(cx).acknowledged().layout
-            {
-                self.preferences.update(cx, |prefs, cx| {
-                    prefs.mutate(cx, |store| {
-                        store.values.split_axis = axis;
-                        store.values.split_ratio = ratio;
-                    });
-                });
-            }
+            shared_navigation::save_split_preferences(self, cx);
         }
         shared_navigation::sync_navigation_selection(
             self,

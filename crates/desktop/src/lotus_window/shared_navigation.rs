@@ -597,6 +597,18 @@ pub(crate) fn defer_on_window(
     });
 }
 
+/// Persist the acknowledged split axis/ratio after a poll that moved them.
+pub(crate) fn save_split_preferences(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
+    if let Layout::Split { axis, ratio, .. } = view.workspace.read(cx).acknowledged().layout {
+        view.preferences.update(cx, |prefs, cx| {
+            prefs.mutate(cx, |store| {
+                store.values.split_axis = axis;
+                store.values.split_ratio = ratio;
+            });
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
