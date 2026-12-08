@@ -32,6 +32,8 @@ use debug_scope::DebugScope;
 pub use host_config::HostConfig;
 pub use host_config::DEFAULT_MAX_SESSIONS;
 pub use host_config::MAX_SESSIONS_LIMIT;
+use registry::Registry;
+use registry::Reservation;
 #[cfg(windows)]
 pub use regression_fixture::regression_workspace_bytes;
 #[cfg(windows)]
@@ -57,6 +59,7 @@ mod debug_scope;
 mod experiments;
 mod host_config;
 mod recording;
+mod registry;
 mod regression_fixture;
 mod session_handle;
 mod session_info;
@@ -140,17 +143,6 @@ pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
         }
         _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
     }
-}
-
-#[derive(Default)]
-struct Registry {
-    sessions: BTreeMap<String, Arc<SessionHandle>>,
-    /// Creations in progress, counted against the session limit.
-    pending: usize,
-    /// Card name to mounting session (or pending creation) ID.
-    mounted: BTreeMap<String, String>,
-    /// Cards being copied while no primary holds them; a primary waits for the copy.
-    cloning: BTreeMap<String, usize>,
 }
 
 /// No shell execution, arbitrary caller paths or remote listener.
@@ -1937,36 +1929,6 @@ fn canonical(key: &str, path: &Path) -> io::Result<PathBuf> {
 
 fn labeled(key: &str, path: &Path, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{key}: {}: {error}", path.display()))
-}
-
-/// Holds a session slot and card mount during a slow spawn; released on failure.
-struct Reservation<'a> {
-    supervisor: &'a Supervisor,
-    id: String,
-    card: Option<String>,
-    committed: bool,
-}
-
-impl Reservation<'_> {
-    fn commit(mut self, handle: Arc<SessionHandle>) {
-        let mut registry = lock(&self.supervisor.registry);
-        registry.pending -= 1;
-        registry.sessions.insert(self.id.clone(), handle);
-        self.committed = true;
-    }
-}
-
-impl Drop for Reservation<'_> {
-    fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        let mut registry = lock(&self.supervisor.registry);
-        registry.pending -= 1;
-        if let Some(card) = &self.card {
-            registry.mounted.remove(card);
-        }
-    }
 }
 
 type OptionTarget = Option<(u64, u64)>;
