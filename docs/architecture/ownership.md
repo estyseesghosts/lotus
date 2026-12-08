@@ -398,14 +398,37 @@ error a client sees.
 
 ## H8: `SettingsWindow`
 
-`SettingsWindow` (`crates/desktop/src/settings_window/settings_window.rs`,
-planned) stops naming `LotusWindow`. It holds `preferences:
-Entity<DesktopPreferences>`, `mcp_status: McpStatusText`, the input-routing
-handle passed at open, and a `ReportState { report, report_error,
-generation }` owner with the stale-report guard. It emits
-`SettingsEvent::Closed`. `form_row` is split by descriptor kind. It ends at
-16 fields or fewer, and S17 shows it named only in its own file and
-`main_window`'s open call.
+`SettingsWindow` (`crates/desktop/src/settings_window/settings_window.rs`)
+stops naming `LotusWindow` in production code; the one remaining mention is
+a test-only downcast in `settings_window/shared.rs` (S17 exempts test code).
+It holds `preferences: Entity<DesktopPreferences>` and reads and writes
+desktop values through `DesktopPreferences` (`value`/`set_value`,
+`theme_id`/`set_theme`, `set_window_control_side`, the typed
+`settings_bounds` field). The root observes the preferences entity and
+diffs a `PreferenceSnapshot` to apply inspector-pane and Discord-presence
+effects exactly once, wherever the write came from; `mutate` notifies
+observers on change. MCP text and the presence snapshot are pushed in
+`RootStatus` (`set_mcp_status` / `update_open_status` from the root poll);
+the input-routing handle is passed at open in `RootInputs` and refreshed on
+reopen. It emits `SettingsEvent::Closed` on all three close paths. Report
+state (`report`, `report_error`, `generation`, `cards`, `presets`) sits in
+`ReportState` with the stale-report guard
+(`a_late_report_for_the_previous_target_is_dropped` passes); assets and the
+control-side channel are grouped likewise. `form_row` dispatches by
+descriptor kind to `preset_row`, `bool_row`, `enum_row`, `number_row`,
+`text_row` (free functions in `editors.rs` taking descriptor, value and
+enabled state) and `binding_row` (`bindings.rs`, formerly `render_binding`);
+there is no path kind in `lotus-settings`. The scale section stays unmounted
+for card targets (`the_scale_section_is_not_mounted_for_a_card_target`
+passes). 16 fields; the parent `settings_window.rs` holds only declarations
+and re-exports.
+
+Deviation from instruction 5: S17 and S01 still list `SettingsWindow` in
+the eight pane files, whose `impl SettingsWindow` blocks name the type.
+Zeroing them would require converting every pane into a separate
+intent-emitting entity, which the LotusWindow decomposition (H1–H5) also
+did not do: `LotusWindow` remains baselined in ten files. The entries stay
+explicit in `xtask/baseline.toml` rather than being hidden.
 
 
 ## H9: `lotus-debugger::variables`
