@@ -23,6 +23,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use crate::artifacts::{Artifact, ArtifactQuota};
 use crate::artifacts::{ArtifactStore, NewArtifact};
 pub use crate::build::{BuildProfile, BuildTool};
+use debug_scope::debug_cancelled;
+pub use debug_scope::debug_requires_control;
+pub use debug_scope::DebugCancellation;
+use debug_scope::DebugPhase;
+pub use debug_scope::DebugPrecondition;
+use debug_scope::DebugScope;
 pub use host_config::HostConfig;
 pub use host_config::DEFAULT_MAX_SESSIONS;
 pub use host_config::MAX_SESSIONS_LIMIT;
@@ -45,6 +51,7 @@ use crate::SessionState;
 use lotus_protocol::envelope::SessionUuid;
 use sha2::{Digest, Sha256};
 mod debug_dispatch;
+mod debug_scope;
 mod experiments;
 mod host_config;
 mod recording;
@@ -55,112 +62,6 @@ mod session_summary;
 mod settings_change;
 mod settings_dispatch;
 mod supervision;
-
-/// Cancellation is serialized with the transition from waiting for admission to
-/// dispatch. Once dispatch starts, the worker exchange must drain to its reply.
-#[derive(Clone, Debug)]
-pub struct DebugCancellation(tokio::sync::watch::Sender<DebugPhase>);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DebugPhase {
-    Waiting,
-    Dispatched,
-    Cancelled,
-    Discarded,
-}
-
-impl Default for DebugCancellation {
-    fn default() -> Self {
-        Self(tokio::sync::watch::Sender::new(DebugPhase::Waiting))
-    }
-}
-
-impl DebugCancellation {
-    /// Returns whether the operation crossed its dispatch boundary.
-    pub fn cancel(&self) -> bool {
-        let mut dispatched = false;
-        self.0.send_if_modified(|phase| match *phase {
-            DebugPhase::Waiting => {
-                *phase = DebugPhase::Cancelled;
-                true
-            }
-            DebugPhase::Dispatched => {
-                dispatched = true;
-                *phase = DebugPhase::Discarded;
-                true
-            }
-            DebugPhase::Cancelled => false,
-            DebugPhase::Discarded => {
-                dispatched = true;
-                false
-            }
-        });
-        dispatched
-    }
-
-    pub fn check(&self) -> io::Result<()> {
-        match *self.0.borrow() {
-            DebugPhase::Cancelled | DebugPhase::Discarded => Err(debug_cancelled()),
-            DebugPhase::Waiting | DebugPhase::Dispatched => Ok(()),
-        }
-    }
-
-    fn dispatch(&self) -> io::Result<()> {
-        let changed = self.0.send_if_modified(|phase| {
-            if *phase != DebugPhase::Waiting {
-                return false;
-            }
-            *phase = DebugPhase::Dispatched;
-            true
-        });
-        if changed {
-            Ok(())
-        } else {
-            Err(debug_cancelled())
-        }
-    }
-}
-
-fn debug_cancelled() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "debugger request cancelled")
-}
-
-#[derive(Clone, Copy, Default)]
-pub enum DebugPrecondition<'a> {
-    #[default]
-    None,
-    Paused,
-    MemoryBytes(&'a [u8]),
-    ScanGeneration(u64),
-    Thread {
-        process: u32,
-        thread: u32,
-    },
-}
-
-#[derive(Default)]
-struct DebugScope<'a> {
-    target: Option<(u64, u64)>,
-    cancellation: Option<&'a DebugCancellation>,
-    precondition: DebugPrecondition<'a>,
-}
-
-impl DebugScope<'_> {
-    fn dispatch(&self) -> io::Result<()> {
-        self.cancellation
-            .map_or(Ok(()), DebugCancellation::dispatch)
-    }
-}
-
-/// Host policy covers audio controls as well as guest writes.
-pub fn debug_requires_control(command: &lotus_protocol::debug::DebugCommand) -> bool {
-    use lotus_protocol::debug::DebugCommand;
-    command.mutates()
-        || matches!(
-            command,
-            DebugCommand::AudioFocus { .. } | DebugCommand::AudioCapture { .. }
-        )
-}
 
 /// Per-worker stop deadline, including the wait for a session held by a stalled exchange.
 const CLOSE_DEADLINE: Duration = Duration::from_secs(3);

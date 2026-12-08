@@ -120,7 +120,6 @@
 "S02 crates/session/src/preview_ring.rs validate" = 21
 "S02 crates/session/src/supervisor.rs a struct" = 1
 "S02 crates/session/src/supervisor.rs actor_client" = 5
-"S02 crates/session/src/supervisor.rs an enum" = 1
 "S02 crates/session/src/supervisor.rs an impl" = 1
 "S02 crates/session/src/supervisor.rs an item" = 1
 "S02 crates/session/src/supervisor.rs canonical" = 2
@@ -130,7 +129,6 @@
 "S02 crates/session/src/supervisor.rs failure_value" = 7
 "S02 crates/session/src/supervisor.rs immediate_child" = 12
 "S02 crates/session/src/supervisor.rs is_content_name" = 4
-"S02 crates/session/src/supervisor.rs is_lotus_layered" = 4
 "S02 crates/session/src/supervisor.rs labeled" = 1
 "S02 crates/session/src/supervisor.rs list_content" = 17
 "S02 crates/session/src/supervisor.rs lock" = 1
@@ -143,7 +141,6 @@
 "S02 crates/session/src/supervisor.rs same_setting" = 12
 "S02 crates/session/src/supervisor.rs scan_assets" = 30
 "S02 crates/session/src/supervisor.rs unix_ms" = 4
-"S02 crates/session/src/supervisor.rs validate_profile" = 18
 "S02 crates/settings/src/lib.rs a struct" = 1
 "S02 crates/settings/src/lib.rs an enum" = 1
 "S02 crates/settings/src/lib.rs an impl" = 1
@@ -233,7 +230,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2353
+"S05 crates/session/src/supervisor.rs production-lines" = 2262
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
