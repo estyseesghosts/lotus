@@ -6,7 +6,7 @@
 //! names the ELF binding, the process address space, and the stop it describes.
 use crate::debug_image::SymbolSlot;
 use crate::native_session::NativeSession;
-use lotus_debugger::variables::{Inspect, Memory, Query, Registers};
+use lotus_debugger::variables::{Inspect, Memory, Query, Registers, VariableInspector};
 use lotus_protocol::debug::DebugCommand as D;
 use serde_json::{json, Value};
 use std::io;
@@ -64,8 +64,7 @@ pub(crate) async fn inspect(
         .unwrap_or_default();
     let hidden = crate::source_debug::presented_hidden(slot, epoch, pc, &sequence);
     let mut memory = GuestMemory { native };
-    let mut reply = image
-        .index
+    let mut reply = VariableInspector::new(&image.index)
         .inspect(
             &mut memory,
             Registers {

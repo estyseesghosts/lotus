@@ -1,32 +1,16 @@
 //! Result materialization: frame variables, unwinding, named/expression
 //! lvalues and the JSON value built from the DWARF type.
 
-use serde_json::json;
-
 use std::io;
 
-use super::invalid;
-use super::le;
-use super::other;
-use super::register_name;
-use super::Boxed;
-use super::Concrete;
-use super::Cx;
-use super::Debug;
-use super::Expr;
-use super::Found;
-use super::Lvalue;
-use super::Memory;
-use super::Missing;
-use super::Place;
-use super::RegisterRule;
-use super::Registers;
-use super::Shape;
-use super::Ty;
-use super::UnitOffset;
-use super::Value;
-use super::Virtual;
-use super::MAX_FRAMES;
+use gimli::UnitOffset;
+use serde_json::{json, Value};
+
+use super::dwarf::{other, Concrete, Debug, Missing, Place, Shape, Ty, Virtual, MAX_FRAMES};
+use super::expression::{invalid, Expr};
+use super::location::{le, register_name, Boxed, Cx, Found, Lvalue};
+use super::variable_inspector::{Memory, Registers};
+use crate::symbols::RegisterRule;
 
 pub(crate) fn float(value: f64) -> Value {
     if value.is_finite() {

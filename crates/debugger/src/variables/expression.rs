@@ -157,3 +157,38 @@ pub fn parse_expression(text: &str) -> Result<Expr, String> {
 pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expressions_parse_only_the_restricted_grammar() {
+        assert_eq!(
+            parse_expression("r->path[2].y").unwrap(),
+            Expr::Member(
+                Box::new(Expr::Index(
+                    Box::new(Expr::Arrow(Box::new(Expr::Name("r".into())), "path".into())),
+                    2
+                )),
+                "y".into()
+            )
+        );
+        assert_eq!(
+            parse_expression("*&(ns::value)").unwrap(),
+            Expr::Deref(Box::new(Expr::AddressOf(Box::new(Expr::Name(
+                "ns::value".into()
+            )))))
+        );
+        assert_eq!(
+            parse_expression("a[0x10]").unwrap(),
+            Expr::Index(Box::new(Expr::Name("a".into())), 16)
+        );
+        for rejected in [
+            "a + 1", "f()", "a = 1", "(int)a", "a[-1]", "a[b]", "", "a.", "**",
+        ] {
+            assert!(parse_expression(rejected).is_err(), "{rejected}");
+        }
+        assert!(parse_expression(&"*".repeat(100).to_string().replace("**", "* *")).is_err());
+    }
+}

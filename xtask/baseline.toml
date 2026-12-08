@@ -15,8 +15,6 @@
 "D03 crates/desktop/Cargo.toml gpui_platform" = 1
 "H03 docs/41-silvestris-migration-record.md 7085bc9a" = 1
 "H03 docs/silvestris-0.2.1/evidence/decomposition.md 7085bc9a" = 1
-"S01 crates/debugger/src/variables.rs Symbols" = 1
-"S01 crates/debugger/src/variables/dwarf.rs Debug" = 1
 "S01 crates/debugger/src/variables/materialize.rs Cx" = 1
 "S01 crates/debugger/src/variables/materialize.rs Debug" = 1
 "S01 crates/desktop/src/inspection/trace.rs Inspection" = 1
@@ -40,10 +38,6 @@
 "S02 crates/debugger/src/lib.rs a struct" = 1
 "S02 crates/debugger/src/lib.rs an enum" = 1
 "S02 crates/debugger/src/lib.rs an impl" = 1
-"S02 crates/debugger/src/variables.rs a struct" = 1
-"S02 crates/debugger/src/variables.rs a trait" = 1
-"S02 crates/debugger/src/variables.rs an enum" = 1
-"S02 crates/debugger/src/variables.rs an impl" = 1
 "S02 crates/desktop/src/inspection.rs a struct" = 1
 "S02 crates/desktop/src/lotus_window/shared_commands.rs a struct" = 1
 "S02 crates/desktop/src/lotus_window/shared_commands.rs an impl" = 1
@@ -104,7 +98,6 @@
 "S02 crates/settings/src/lib.rs an impl" = 1
 "S03 crates/cli/src/main.rs main" = 217
 "S03 crates/debugger/src/symbols.rs Symbols::parse" = 157
-"S03 crates/debugger/src/variables.rs Symbols::inspect" = 110
 "S03 crates/debugger/src/variables/dwarf.rs Debug::chain" = 91
 "S03 crates/debugger/src/variables/dwarf.rs Debug::shape" = 112
 "S03 crates/debugger/src/variables/expression.rs parse_expression" = 84
@@ -114,6 +107,7 @@
 "S03 crates/debugger/src/variables/location.rs Cx::node" = 314
 "S03 crates/debugger/src/variables/materialize.rs Cx::expression" = 83
 "S03 crates/debugger/src/variables/materialize.rs Cx::unwind" = 111
+"S03 crates/debugger/src/variables/variable_inspector.rs VariableInspector::inspect" = 89
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 148
@@ -176,17 +170,13 @@
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
-"S05 crates/debugger/src/variables/location.rs production-lines" = 1019
+"S05 crates/debugger/src/variables/location.rs production-lines" = 1009
 "S05 crates/gdb/src/lib.rs production-lines" = 975
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
 "S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1180
-"S06 crates/debugger/src/variables.rs dwarf::*" = 1
-"S06 crates/debugger/src/variables.rs expression::*" = 1
-"S06 crates/debugger/src/variables.rs location::*" = 1
-"S06 crates/debugger/src/variables.rs materialize::*" = 1
 "S06 crates/desktop/src/investigation_window.rs gpui::div, gpui::prelude::*, gpui::px, gpui::size, gpui::App, gpui::Bounds, gpui::Context, gpui::Entity, gpui::Window, gpui::WindowHandle" = 1
 "S06 crates/desktop/src/lotus_window/file_panel_acceptance.rs gpui::div, gpui::prelude::*, gpui::px, gpui::size, gpui::Context, gpui::Entity, gpui::Modifiers, gpui::Render, gpui::TestAppContext, gpui::VisualContext, gpui::VisualTestContext, gpui::Window" = 1
 "S06 crates/desktop/src/lotus_window/shared_navigation.rs crate::lotus_window::*" = 1
@@ -209,7 +199,6 @@
 "S07 crates/cli/src/main.rs std::path::Path, std::sync::Arc" = 1
 "S07 crates/debugger/src/lines.rs std::collections::BTreeMap, std::collections::HashMap, std::io" = 1
 "S07 crates/debugger/src/symbols.rs std::collections::BTreeMap, std::io, std::sync::Arc" = 1
-"S07 crates/debugger/src/variables.rs std::collections::BTreeMap, std::collections::HashSet, std::future::Future, std::io, std::pin::Pin" = 1
 "S07 crates/desktop/src/debugger_coverage.rs lotus_protocol::capabilities::feature, lotus_protocol::debug_schema" = 1
 "S07 crates/desktop/src/debugger_palette.rs lotus_protocol::debug::DebugCommand, lotus_protocol::debug_schema" = 1
 "S07 crates/desktop/src/desktop_controller.rs lotus_session::supervisor::SessionInfo, lotus_session::telemetry::Telemetry" = 1
@@ -522,11 +511,11 @@
 "clippy::struct_excessive_bools crates/settings/src/lib.rs" = 2
 "clippy::too_many_lines crates/cli/src/main.rs" = 2
 "clippy::too_many_lines crates/debugger/src/symbols.rs" = 2
-"clippy::too_many_lines crates/debugger/src/variables.rs" = 2
 "clippy::too_many_lines crates/debugger/src/variables/dwarf.rs" = 4
 "clippy::too_many_lines crates/debugger/src/variables/expression.rs" = 2
 "clippy::too_many_lines crates/debugger/src/variables/location.rs" = 8
 "clippy::too_many_lines crates/debugger/src/variables/materialize.rs" = 4
+"clippy::too_many_lines crates/debugger/src/variables/variable_inspector.rs" = 2
 "clippy::too_many_lines crates/desktop/src/debugger_coverage.rs" = 2
 "clippy::too_many_lines crates/desktop/src/desktop_controller/command_executor.rs" = 6
 "clippy::too_many_lines crates/desktop/src/desktop_controller/inspector_poller.rs" = 4
@@ -578,10 +567,10 @@
 "clippy::too_many_lines crates/settings/src/lib.rs" = 2
 "clippy::too_many_lines crates/settings/src/lotus.rs" = 4
 "clippy::unwrap_used crates/cli/tests/native_source_identity.rs" = 11
-"clippy::unwrap_used crates/debugger/src/variables.rs" = 2
 "clippy::unwrap_used crates/debugger/src/variables/dwarf.rs" = 2
 "clippy::unwrap_used crates/debugger/src/variables/location.rs" = 2
 "clippy::unwrap_used crates/debugger/src/variables/materialize.rs" = 4
+"clippy::unwrap_used crates/debugger/src/variables/variable_inspector.rs" = 2
 "clippy::unwrap_used crates/desktop/src/pica_texture.rs" = 4
 "clippy::unwrap_used crates/desktop/tests/native_inspector.rs" = 55
 "clippy::unwrap_used crates/mcp/src/evidence.rs" = 2

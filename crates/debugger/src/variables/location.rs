@@ -1,31 +1,23 @@
 //! Register and memory location evaluation: frame bases, DWARF
 //! expressions, and bounded reads that turn an lvalue into bytes.
 
-use serde_json::json;
+use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 
-use super::float;
-use super::AttributeValue;
-use super::BTreeMap;
-use super::Boxed;
-use super::Concrete;
-use super::Debug;
-use super::HashSet;
-use super::Memory;
-use super::Missing;
-use super::Place;
-use super::Reader;
-use super::Shape;
-use super::Symbols;
-use super::Ty;
-use super::UnitOffset;
-use super::Value;
-use super::MAX_ELEMENTS;
-use super::MAX_ENTRY_DEPTH;
-use super::MAX_MEMBERS;
-use super::MAX_NODES;
-use super::MAX_READ_BYTES;
-use super::MAX_STRING;
-use super::PAGE;
+use gimli::{AttributeValue, UnitOffset};
+use serde_json::{json, Value};
+
+use super::dwarf::{
+    Concrete, Debug, Missing, Place, Shape, Ty, MAX_ELEMENTS, MAX_ENTRY_DEPTH, MAX_MEMBERS,
+    MAX_NODES, MAX_READ_BYTES, MAX_STRING, PAGE,
+};
+use super::materialize::float;
+use super::variable_inspector::Memory;
+use crate::symbols::{Reader, Symbols};
+
+/// A boxed future returned by the recursive `Cx` traversals.
+pub(super) type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(crate) fn register_name(register: u16) -> String {
     match register {

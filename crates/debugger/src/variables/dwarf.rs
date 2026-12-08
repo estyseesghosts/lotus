@@ -2,15 +2,36 @@
 
 use std::io;
 
-use super::other;
-use super::AttributeValue;
-use super::Debug;
-use super::Reader;
-use super::Registers;
-use super::UnitOffset;
-use super::Value;
-use super::MAX_CHAIN;
-use super::MAX_MEMBERS;
+use gimli::{AttributeValue, UnitOffset};
+use serde_json::Value;
+
+use super::variable_inspector::Registers;
+use crate::symbols::Reader;
+
+/// Budgets shared by the variable leaves. Checked at the traversal points in
+/// `dwarf.rs` and `location.rs`; moving a check changes the error a corrupt
+/// type produces.
+pub(super) const MAX_NODES: usize = 2048;
+pub(super) const MAX_READ_BYTES: usize = 128 << 10;
+pub(super) const MAX_ELEMENTS: u64 = 64;
+pub(super) const MAX_MEMBERS: usize = 256;
+pub(super) const MAX_FRAMES: usize = 32;
+pub(super) const MAX_STRING: usize = 256;
+/// Typedef, qualifier and abstract-origin chains longer than this are corrupt.
+pub(super) const MAX_CHAIN: usize = 32;
+pub(super) const MAX_ENTRY_DEPTH: u32 = 8;
+pub(super) const PAGE: u32 = 4096;
+
+/// Parsed units for variable lookup.
+pub(crate) struct Debug {
+    pub(super) dwarf: gimli::Dwarf<Reader>,
+    pub(super) units: Vec<gimli::Unit<Reader>>,
+    pub(super) ranges: Vec<Vec<(u64, u64)>>,
+}
+
+pub(super) fn other(error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
+}
 
 impl Debug {
     pub(crate) fn parse(dwarf: gimli::Dwarf<Reader>) -> io::Result<Self> {
@@ -788,5 +809,62 @@ impl Debug {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hand-assembled DWARF 4: a typedef naming itself, a typedef/pointer loop, and an
+    /// array whose element type is the array. Each lookup ends with a bounded error.
+    #[test]
+    fn corrupt_type_chains_are_bounded() {
+        let abbrev: Vec<u8> = vec![
+            1, 0x11, 1, 0, 0, // compile_unit, children
+            2, 0x16, 0, 0x03, 0x08, 0x49, 0x13, 0, 0, // typedef: name string, type ref4
+            3, 0x0f, 0, 0x49, 0x13, 0, 0, // pointer_type: type ref4
+            4, 0x01, 1, 0x49, 0x13, 0, 0, // array_type, children: type ref4
+            5, 0x21, 0, 0x37, 0x0b, 0, 0, // subrange_type: count data1
+            0,
+        ];
+        let mut info: Vec<u8> = vec![0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4];
+        info.push(1); // 11: compile_unit
+        info.extend([2, b't', 0, 12, 0, 0, 0]); // 12: typedef t -> 12
+        info.extend([2, b'p', 0, 26, 0, 0, 0]); // 19: typedef p -> 26
+        info.extend([3, 19, 0, 0, 0]); // 26: pointer -> 19
+        info.extend([4, 31, 0, 0, 0, 5, 1, 0]); // 31: array of 31, count 1
+        info.push(0);
+        let length = (info.len() - 4) as u32;
+        info[..4].copy_from_slice(&length.to_le_bytes());
+        let dwarf = gimli::Dwarf::load(|id| -> Result<Reader, gimli::Error> {
+            let data: &[u8] = match id {
+                gimli::SectionId::DebugInfo => &info,
+                gimli::SectionId::DebugAbbrev => &abbrev,
+                _ => &[],
+            };
+            Ok(Reader::new(
+                std::sync::Arc::from(data),
+                gimli::RunTimeEndian::Little,
+            ))
+        })
+        .unwrap();
+        let debug = Debug::parse(dwarf).unwrap();
+        let die = |offset| Ty::Die(0, UnitOffset(offset));
+        assert!(matches!(
+            debug.shape(&die(12)).unwrap(),
+            Shape::Unknown(reason) if reason.contains("exceeds")
+        ));
+        assert_eq!(debug.size_of(&die(12)).unwrap(), None);
+        assert_eq!(debug.type_name(&die(26)), "p *");
+        assert!(
+            matches!(debug.shape(&die(26)).unwrap(), Shape::Pointer { target, .. } if target == die(19))
+        );
+        assert_eq!(debug.size_of(&die(31)).unwrap(), None);
+        assert!(
+            debug.type_name(&die(31)).contains("exceeds"),
+            "{}",
+            debug.type_name(&die(31))
+        );
     }
 }
