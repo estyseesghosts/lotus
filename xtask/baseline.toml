@@ -236,7 +236,7 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor.rs production-lines" = 2461
+"S05 crates/session/src/supervisor.rs production-lines" = 2439
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 1039
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1

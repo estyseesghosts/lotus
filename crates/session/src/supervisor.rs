@@ -26,6 +26,9 @@ pub use crate::build::{BuildProfile, BuildTool};
 pub use session_info::SessionInfo;
 pub use session_kind::SessionKind;
 pub use session_summary::SessionSummary;
+pub use settings_change::SettingChange;
+pub use settings_change::SettingStatus;
+pub use settings_change::SettingsTarget;
 
 /// Hashed .3dsx in the host's temporary build store, valid until the host closes.
 #[cfg(windows)]
@@ -53,6 +56,7 @@ mod recording;
 mod session_info;
 mod session_kind;
 mod session_summary;
+mod settings_change;
 mod settings_dispatch;
 mod supervision;
 
@@ -321,34 +325,6 @@ pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
         }
         _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
     }
-}
-
-/// What a settings read or change addresses (lotus#51).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "target", rename_all = "snake_case")]
-pub enum SettingsTarget {
-    /// Saved global defaults.
-    Global,
-    /// A primary card's saved overrides.
-    Card { card: String },
-    /// A running session: read for any, change for a secondary only.
-    Session { session: String },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettingStatus {
-    Applied,
-    Pending,
-    Rejected,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SettingChange {
-    pub key: String,
-    pub session: Option<String>,
-    pub status: SettingStatus,
-    pub reason: Option<String>,
 }
 
 /// A session's lock domain. Lock order: `native`, then `info`, `mailbox`, `telemetry`.
