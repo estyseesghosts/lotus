@@ -72,7 +72,6 @@ mod file_panel_acceptance;
 mod gpu_capture;
 mod input;
 mod inspector;
-mod kernel_panel;
 mod memory_panel;
 mod memory_search;
 mod modal;
@@ -260,6 +259,8 @@ pub struct LotusWindow {
     _builds_panel_events: Option<gpui::Subscription>,
     gdb_panel_entity: gpui::Entity<crate::inspector::GdbPanel>,
     snapshots_panel: gpui::Entity<crate::inspector::SnapshotsPanel>,
+    kernel_panel: gpui::Entity<crate::inspector::KernelPanel>,
+    _kernel_panel_events: Option<gpui::Subscription>,
     _snapshots_panel_events: Option<gpui::Subscription>,
     _gdb_panel_events: Option<gpui::Subscription>,
     navigation: crate::navigation::Navigation,
@@ -317,7 +318,6 @@ pub struct LotusWindow {
     debug_history: Arc<std::collections::VecDeque<DebugRequest>>,
     timeline_forms:
         std::collections::BTreeMap<(SessionTarget, Panel), event_timeline::TimelineForm>,
-    kernel_panels: std::collections::BTreeMap<SessionTarget, kernel_panel::KernelPanel>,
     toggled_debug_details: BTreeSet<u64>,
     inspection_panel: Panel,
     inspector_state: InspectorState,
@@ -483,6 +483,11 @@ impl LotusWindow {
             }));
         let gdb_panel_entity = cx.new(|_| crate::inspector::GdbPanel::default());
         let snapshots_panel_entity = cx.new(|_| crate::inspector::SnapshotsPanel::default());
+        let kernel_panel_entity = cx.new(|_| crate::inspector::KernelPanel::default());
+        let kernel_panel_events =
+            Some(cx.subscribe(&kernel_panel_entity, |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            }));
         let snapshots_panel_events = Some(cx.subscribe(
             &snapshots_panel_entity,
             |view, _, intent, cx| {
@@ -506,6 +511,8 @@ impl LotusWindow {
             _gdb_panel_events: gdb_panel_events,
             snapshots_panel: snapshots_panel_entity,
             _snapshots_panel_events: snapshots_panel_events,
+            kernel_panel: kernel_panel_entity,
+            _kernel_panel_events: kernel_panel_events,
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
@@ -546,7 +553,6 @@ impl LotusWindow {
             debug_request: None,
             debug_history: Arc::default(),
             timeline_forms: Default::default(),
-            kernel_panels: Default::default(),
             toggled_debug_details: BTreeSet::new(),
             inspection_panel: Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
             surface_image: None,
@@ -1789,8 +1795,6 @@ impl LotusWindow {
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.timeline_forms
                 .retain(|(target, _), _| target.resolve(&self.sessions).is_some());
-            self.kernel_panels
-                .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.cpu_forms
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.breakpoint_panels
@@ -1894,6 +1898,21 @@ impl LotusWindow {
             self.gdb_panel_entity.update(cx, |panel, cx| {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
+            });
+        }
+        if self.inspection_panel == Panel::Threads {
+            let input = self.panel_input();
+            let summary = input
+                .target
+                .as_ref()
+                .and_then(|target| target.resolve(&self.sessions).cloned());
+            let snapshot = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::Threads)
+                .cloned();
+            self.kernel_panel.update(cx, |panel, cx| {
+                panel.set_snapshot(input, summary.as_ref(), snapshot, cx);
             });
         }
         if self.inspection_panel == Panel::States {
