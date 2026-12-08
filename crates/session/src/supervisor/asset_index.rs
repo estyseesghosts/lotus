@@ -76,12 +76,18 @@ impl AssetIndex {
                     receiver.recv_timeout(Duration::from_secs(2))
                 {
                     let Some(host) = host.upgrade() else { break };
-                    let generation = host.asset_index.dirty.load(Ordering::Acquire);
-                    if let Some(hook) = lock(&host.asset_index.hook).take() {
+                    let generation = host.asset_service.asset_index.dirty.load(Ordering::Acquire);
+                    if let Some(hook) = lock(&host.asset_service.asset_index.hook).take() {
                         hook();
                     }
-                    let snapshot = scan_assets(&host.config, &host.catalog, &host.builds);
-                    host.asset_index.publish_if_current(snapshot, generation);
+                    let snapshot = scan_assets(
+                        &host.asset_service.config,
+                        &host.asset_service.catalog,
+                        &host.asset_service.builds,
+                    );
+                    host.asset_service
+                        .asset_index
+                        .publish_if_current(snapshot, generation);
                 }
             });
         *worker = spawned.ok();

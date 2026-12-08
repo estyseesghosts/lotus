@@ -29,6 +29,8 @@ use asset_index::AssetIndex;
 use asset_index::AssetSnapshot;
 #[cfg(test)]
 use asset_index::SCAN_TEST_LOCK;
+pub use asset_service::AssetService;
+pub use asset_service::LocalApprovals;
 use debug_scope::debug_cancelled;
 pub use debug_scope::debug_requires_control;
 pub use debug_scope::DebugCancellation;
@@ -57,7 +59,6 @@ pub use settings_change::SettingStatus;
 pub use settings_change::SettingsTarget;
 pub use settings_service::SettingsService;
 use supervisor::failure_value;
-pub use supervisor::LocalApprovals;
 pub use supervisor::Supervisor;
 pub use workspace_authority::WorkspaceAuthority;
 
@@ -68,6 +69,7 @@ use crate::telemetry::Actor;
 use crate::SessionState;
 use sha2::{Digest, Sha256};
 mod asset_index;
+mod asset_service;
 mod debug_dispatch;
 mod debug_scope;
 mod experiments;
@@ -265,8 +267,14 @@ mod tests {
     #[test]
     fn asset_directories_list_only_direct_3dsx_handles() {
         let (base, host) = host("assets", true);
-        assert_eq!(host.assets(), vec!["builds/demo.3dsx".to_string()]);
-        assert!(host.resolve_asset("builds/demo.3dsx").is_ok());
+        assert_eq!(
+            host.asset_service().assets(),
+            vec!["builds/demo.3dsx".to_string()]
+        );
+        assert!(host
+            .asset_service()
+            .resolve_asset("builds/demo.3dsx")
+            .is_ok());
         for bad in [
             "builds/notes.txt",
             "builds/../content/demo.3dsx",
@@ -274,7 +282,7 @@ mod tests {
             "other/demo.3dsx",
             "C:/Windows/notepad.exe",
         ] {
-            let error = host.resolve_asset(bad).expect_err(bad);
+            let error = host.asset_service().resolve_asset(bad).expect_err(bad);
             assert_eq!(error.to_string(), "unknown asset handle", "{bad}");
             assert_eq!(
                 crate::error::category(&error),
@@ -293,10 +301,11 @@ mod tests {
         let mut config = HostConfig::new(std::env::current_exe().expect("exe"), base.join("store"));
         config.asset_directories.insert("late".into(), late.clone());
         let host = Supervisor::new(config).expect("missing directory is not fatal");
-        assert!(host.assets().is_empty());
-        let unavailable = host.unavailable_asset_directories();
+        assert!(host.asset_service().assets().is_empty());
+        let unavailable = host.asset_service().unavailable_asset_directories();
         assert!(unavailable["late"].contains("late"), "{unavailable:?}");
         let error = host
+            .asset_service()
             .resolve_asset("late/demo.3dsx")
             .expect_err("missing directory");
         assert_eq!(
@@ -305,10 +314,16 @@ mod tests {
         );
         fs::create_dir_all(&late).expect("late dir");
         fs::write(late.join("demo.3dsx"), b"3DSX").expect("content");
-        host.rescan_assets_now(); // the refresh worker also does this periodically
-        assert_eq!(host.assets(), vec!["late/demo.3dsx".to_string()]);
-        assert!(host.resolve_asset("late/demo.3dsx").is_ok());
-        assert!(host.unavailable_asset_directories().is_empty());
+        host.asset_service().rescan_assets_now(); // the refresh worker also does this periodically
+        assert_eq!(
+            host.asset_service().assets(),
+            vec!["late/demo.3dsx".to_string()]
+        );
+        assert!(host.asset_service().resolve_asset("late/demo.3dsx").is_ok());
+        assert!(host
+            .asset_service()
+            .unavailable_asset_directories()
+            .is_empty());
         let _ = fs::remove_dir_all(base);
     }
 
@@ -328,13 +343,22 @@ mod tests {
     fn local_approval_is_stable_and_rejects_other_files() {
         let (base, host) = host("local", true);
         let path = base.join("content/demo.3dsx");
-        let first = host.approve_local_asset(&path).expect("approve");
+        let first = host
+            .asset_service()
+            .approve_local_asset(&path)
+            .expect("approve");
         assert_eq!(first, "local/demo.3dsx");
-        assert_eq!(host.approve_local_asset(&path).expect("again"), first);
+        assert_eq!(
+            host.asset_service()
+                .approve_local_asset(&path)
+                .expect("again"),
+            first
+        );
         assert!(host
+            .asset_service()
             .approve_local_asset(&base.join("content/notes.txt"))
             .is_err());
-        assert!(host.resolve_asset(&first).is_ok());
+        assert!(host.asset_service().resolve_asset(&first).is_ok());
         let _ = fs::remove_dir_all(base);
     }
 
@@ -346,54 +370,79 @@ mod tests {
         fs::create_dir_all(&builds).expect("builds");
         fs::write(builds.join("artifact.3dsx"), b"3DSX").expect("output");
         let file = host
+            .asset_service()
             .approve_local_asset(&base.join("content/demo.3dsx"))
             .expect("file");
-        let handle = host.approve_asset_directory(&builds).expect("directory");
+        let handle = host
+            .asset_service()
+            .approve_asset_directory(&builds)
+            .expect("directory");
         assert_eq!(handle, "dir/builds");
         // No refresh worker runs in this fixture: rescan explicitly to
         // publish the listing (approvals themselves only request one).
-        host.rescan_assets_now();
+        host.asset_service().rescan_assets_now();
         assert!(host
+            .asset_service()
             .assets()
             .contains(&"dir/builds/artifact.3dsx".to_string()));
-        assert!(host.resolve_asset("dir/builds/artifact.3dsx").is_ok());
-        assert!(host.local_approvals().files().contains_key(&file));
+        assert!(host
+            .asset_service()
+            .resolve_asset("dir/builds/artifact.3dsx")
+            .is_ok());
+        assert!(host
+            .asset_service()
+            .local_approvals()
+            .files()
+            .contains_key(&file));
         drop(host);
 
         let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
         let host = Supervisor::new(config).expect("restart");
-        assert!(host.assets().contains(&file));
+        assert!(host.asset_service().assets().contains(&file));
         assert!(host
+            .asset_service()
             .assets()
             .contains(&"dir/builds/artifact.3dsx".to_string()));
         // Revocation excludes future resolves before the next scan sees it.
-        assert!(host.revoke_asset("dir/builds").unwrap());
-        assert!(host.resolve_asset("dir/builds/artifact.3dsx").is_err());
-        host.rescan_assets_now();
+        assert!(host.asset_service().revoke_asset("dir/builds").unwrap());
+        assert!(host
+            .asset_service()
+            .resolve_asset("dir/builds/artifact.3dsx")
+            .is_err());
+        host.asset_service().rescan_assets_now();
         assert!(!host
+            .asset_service()
             .assets()
             .contains(&"dir/builds/artifact.3dsx".to_string()));
-        assert!(host.revoke_asset(&file).unwrap());
-        assert!(host.resolve_asset(&file).is_err());
+        assert!(host.asset_service().revoke_asset(&file).unwrap());
+        assert!(host.asset_service().resolve_asset(&file).is_err());
         let _ = fs::remove_dir_all(base);
     }
 
     #[test]
     fn content_directory_and_failed_approval_are_reported() {
         let (base, host) = host("content", true);
-        let content = host.content_directory().to_path_buf();
+        let content = host.asset_service().content_directory().to_path_buf();
         fs::write(content.join("dropped.3dsx"), b"3DSX").expect("content file");
-        host.rescan_assets_now();
-        assert!(host.assets().contains(&"content/dropped.3dsx".to_string()));
-        assert!(host.resolve_asset("content/dropped.3dsx").is_ok());
+        host.asset_service().rescan_assets_now();
+        assert!(host
+            .asset_service()
+            .assets()
+            .contains(&"content/dropped.3dsx".to_string()));
+        assert!(host
+            .asset_service()
+            .resolve_asset("content/dropped.3dsx")
+            .is_ok());
         // A file that cannot be recorded in the catalog is not made usable either.
         let catalog = base.join("store/assets.json");
         fs::create_dir_all(&catalog).expect("block the catalog");
         let error = host
+            .asset_service()
             .approve_local_asset(&base.join("content/demo.3dsx"))
             .expect_err("durability failure");
         assert_ne!(error.kind(), io::ErrorKind::NotFound);
         assert!(!host
+            .asset_service()
             .assets()
             .iter()
             .any(|handle| handle == "local/demo.3dsx"));
@@ -406,11 +455,17 @@ mod tests {
         let directory = base.join("content");
         fs::write(directory.join("late.3dsx"), b"3DSX").expect("late output");
         // No filesystem scan happens on read: the earlier snapshot is served.
-        assert_eq!(host.assets(), vec!["builds/demo.3dsx".to_string()]);
-        host.refresh_assets();
+        assert_eq!(
+            host.asset_service().assets(),
+            vec!["builds/demo.3dsx".to_string()]
+        );
+        host.asset_service().refresh_assets();
         // The refresh worker is not running in this test; a rescan publishes directly.
-        host.rescan_assets_now();
-        assert!(host.assets().contains(&"builds/late.3dsx".to_string()));
+        host.asset_service().rescan_assets_now();
+        assert!(host
+            .asset_service()
+            .assets()
+            .contains(&"builds/late.3dsx".to_string()));
         let _ = fs::remove_dir_all(base);
     }
 
@@ -444,22 +499,27 @@ mod tests {
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        host.asset_index.set_scan_hook(Box::new(move || {
-            let _ = started_tx.send(());
-            let _ = release_rx.recv_timeout(Duration::from_secs(5));
-        }));
+        host.asset_service()
+            .asset_index
+            .set_scan_hook(Box::new(move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            }));
         host.start_asset_refresh();
         // Wake the worker explicitly: racing its 2s idle recv against the
         // 2s wait below was flaky.
-        host.refresh_assets();
+        host.asset_service().refresh_assets();
         started_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("scan started");
         // Cached reads and refresh requests return while the scan is blocked.
         let started = Instant::now();
-        assert!(host.assets().contains(&"builds/demo.3dsx".to_string()));
-        host.refresh_assets();
-        host.refresh_assets();
+        assert!(host
+            .asset_service()
+            .assets()
+            .contains(&"builds/demo.3dsx".to_string()));
+        host.asset_service().refresh_assets();
+        host.asset_service().refresh_assets();
         assert!(
             started.elapsed() < Duration::from_millis(500),
             "a read waited on the stalled scan: {:?}",
@@ -470,7 +530,11 @@ mod tests {
         fs::write(base.join("content/late.3dsx"), b"3DSX").expect("late output");
         release_tx.send(()).expect("release the scan");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !host.assets().contains(&"builds/late.3dsx".to_string()) {
+        while !host
+            .asset_service()
+            .assets()
+            .contains(&"builds/late.3dsx".to_string())
+        {
             assert!(Instant::now() < deadline, "refresh never published");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -488,28 +552,33 @@ mod tests {
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        host.asset_index.set_scan_hook(Box::new(move || {
-            let _sent = started_tx.send(());
-            match release_rx.recv_timeout(Duration::from_secs(5)) {
-                Ok(()) | Err(_) => {}
-            }
-        }));
+        host.asset_service()
+            .asset_index
+            .set_scan_hook(Box::new(move || {
+                let _sent = started_tx.send(());
+                match release_rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(()) | Err(_) => {}
+                }
+            }));
         host.start_asset_refresh();
-        host.refresh_assets();
+        host.asset_service().refresh_assets();
         started_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("scan started");
         let file = base.join("content/new-game.3dsx");
         fs::write(&file, b"3DSX").expect("asset file");
         let started = Instant::now();
-        let handle = host.approve_local_asset(&file).expect("approve");
+        let handle = host
+            .asset_service()
+            .approve_local_asset(&file)
+            .expect("approve");
         assert!(
             started.elapsed() < Duration::from_millis(500),
             "approve waited on the stalled scan: {:?}",
             started.elapsed()
         );
         assert!(
-            host.resolve_asset(&handle).is_ok(),
+            host.asset_service().resolve_asset(&handle).is_ok(),
             "just-approved resolves before the listing refreshes"
         );
         match release_tx.send(()) {
@@ -528,30 +597,41 @@ mod tests {
         let host = Arc::new(host);
         let file = base.join("content/doomed.3dsx");
         fs::write(&file, b"3DSX").expect("asset file");
-        let handle = host.approve_local_asset(&file).expect("approve");
-        assert!(host.resolve_asset(&handle).is_ok(), "approved resolves");
+        let handle = host
+            .asset_service()
+            .approve_local_asset(&file)
+            .expect("approve");
+        assert!(
+            host.asset_service().resolve_asset(&handle).is_ok(),
+            "approved resolves"
+        );
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        host.asset_index.set_scan_hook(Box::new(move || {
-            let _sent = started_tx.send(());
-            match release_rx.recv_timeout(Duration::from_secs(5)) {
-                Ok(()) | Err(_) => {}
-            }
-        }));
+        host.asset_service()
+            .asset_index
+            .set_scan_hook(Box::new(move || {
+                let _sent = started_tx.send(());
+                match release_rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(()) | Err(_) => {}
+                }
+            }));
         host.start_asset_refresh();
-        host.refresh_assets();
+        host.asset_service().refresh_assets();
         started_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("scan started");
         let started = Instant::now();
-        assert!(host.revoke_asset(&handle).expect("revoke"), "was revoked");
+        assert!(
+            host.asset_service().revoke_asset(&handle).expect("revoke"),
+            "was revoked"
+        );
         assert!(
             started.elapsed() < Duration::from_millis(500),
             "revoke waited on the stalled scan: {:?}",
             started.elapsed()
         );
         assert!(
-            host.resolve_asset(&handle).is_err(),
+            host.asset_service().resolve_asset(&handle).is_err(),
             "just-revoked refused even while a scan is in flight"
         );
         match release_tx.send(()) {

@@ -2,6 +2,7 @@
 //! dispatches, and the debug and GDB requests behind them.
 
 use std::io;
+use std::path::PathBuf;
 
 use std::sync::mpsc;
 
@@ -225,6 +226,15 @@ impl CommandExecutor {
         )
     }
 
+    /// Approve a picked file on a blocking thread; approval writes the
+    /// catalog durably, so it stays off the async executor (E5).
+    async fn approve_asset(&self, path: PathBuf) -> io::Result<String> {
+        let host = self.host.clone();
+        tokio::task::spawn_blocking(move || host.asset_service().approve_local_asset(&path))
+            .await
+            .map_err(io::Error::other)?
+    }
+
     pub(super) async fn execute(
         &self,
         command: Command,
@@ -256,12 +266,7 @@ impl CommandExecutor {
             Command::OpenFile { target, path } => {
                 // Approval writes the catalog durably; keep that off the
                 // async executor (E5). Errors propagate unchanged.
-                let asset = {
-                    let host = self.host.clone();
-                    tokio::task::spawn_blocking(move || host.approve_local_asset(&path))
-                        .await
-                        .map_err(io::Error::other)??
-                };
+                let asset = self.approve_asset(path).await?;
                 let session = match target {
                     OpenTarget::Existing(target) => {
                         let (info, epoch) = host

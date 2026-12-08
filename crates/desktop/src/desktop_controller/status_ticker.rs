@@ -78,7 +78,7 @@ impl StatusTicker {
     fn refresh_catalog(&self, catalog_at: &mut Option<Instant>) {
         if catalog_at.is_none_or(|at| at.elapsed() >= CATALOG_PERIOD) {
             let cards = self.shared.host.cards().unwrap_or_default();
-            let assets = self.shared.host.assets();
+            let assets = self.shared.host.asset_service().assets();
             let artifacts = self.shared.host.artifact_usage();
             let mut update = lock(&self.shared.published);
             if *update.cards != cards {
@@ -195,7 +195,7 @@ impl StatusTicker {
                     content_names
                         .entry(handle.to_string())
                         .or_insert_with(|| {
-                            let path = self.shared.host.asset_path(handle)?;
+                            let path = self.shared.host.asset_service().asset_path(handle)?;
                             let name = path.file_name()?.to_string_lossy().into_owned();
                             Some((path.to_string_lossy().into_owned(), name))
                         })

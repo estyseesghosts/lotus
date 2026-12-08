@@ -145,7 +145,7 @@
 "S03 crates/debugger/src/variables/materialize.rs Cx::unwind" = 111
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
-"S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 154
+"S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 149
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::format_debug" = 81
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::run_debug" = 106
 "S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::inspect" = 128
@@ -161,7 +161,7 @@
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
 "S03 crates/desktop/src/regression_window.rs RegressionWindow::render" = 161
-"S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 127
+"S03 crates/desktop/src/settings_window/assets.rs SettingsWindow::assets_section" = 123
 "S03 crates/desktop/src/settings_window/bindings.rs SettingsWindow::render_binding_preview" = 174
 "S03 crates/desktop/src/settings_window/controllers.rs SettingsWindow::render_controllers" = 104
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 267
@@ -198,7 +198,7 @@
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::session_settings" = 87
 "S03 crates/session/src/supervisor/supervision.rs poll" = 82
 "S03 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded" = 156
-"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 84
+"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 83
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
 "S03 crates/settings/src/azahar.rs group" = 124
@@ -217,7 +217,7 @@
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 974
-"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1632
+"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1500
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
 "S06 crates/debugger/src/variables.rs location::*" = 1

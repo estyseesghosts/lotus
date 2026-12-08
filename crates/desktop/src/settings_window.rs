@@ -264,7 +264,7 @@ impl SettingsWindow {
                     let now = host.settings_service().settings_revision();
                     let changed = now != seen;
                     seen = now;
-                    let assets = host.assets();
+                    let assets = host.asset_service().assets();
                     if this
                         .update(cx, |view, cx| {
                             if changed {

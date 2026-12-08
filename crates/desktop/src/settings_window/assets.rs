@@ -23,18 +23,12 @@ impl SettingsWindow {
         }
         let host = self.host.clone()?;
         let theme = theme::palette(cx);
-        let approvals = host.local_approvals();
+        let service = host.asset_service();
+        let (approvals, listed, unavailable) = asset_listing(&host);
         let files = approvals.files();
         let folders = approvals.directories();
         // Handles the refresh worker has not listed yet read as pending
-        // (E5): the listing is briefly stale after an approval.
-        let listed = host.assets();
-        let is_listed = |handle: &str| {
-            listed
-                .iter()
-                .any(|entry| entry == handle || entry.starts_with(&format!("{handle}/")))
-        };
-        let unavailable = host.unavailable_asset_directories();
+        // (E5): the listing is briefly after an approval.
         let mut rows: Vec<FormRow> = Vec::new();
         rows.push(FormRow::new(
             "Content folder",
@@ -47,13 +41,13 @@ impl SettingsWindow {
                         .flex_1()
                         .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
                         .text_color(theme.text_secondary)
-                        .child(host.content_directory().display().to_string()),
+                        .child(service.content_directory().display().to_string()),
                 )
                 .child(
                     Button::new("assets-refresh", "Refresh").on_click(cx.listener(
                         |view, _: &ClickEvent, _, cx| {
                             if let Some(host) = &view.host {
-                                host.refresh_assets();
+                                host.asset_service().refresh_assets();
                             }
                             cx.notify();
                         },
@@ -78,7 +72,7 @@ impl SettingsWindow {
                 ),
         ));
         for (handle, _) in files.iter().chain(folders.iter()) {
-            let label = if is_listed(handle) {
+            let label = if is_listed(&listed, handle) {
                 handle.clone()
             } else {
                 format!("{handle} — Approved; refreshing…")
@@ -106,7 +100,9 @@ impl SettingsWindow {
                             cx.spawn(async move |view, cx| {
                                 let result = cx
                                     .background_executor()
-                                    .spawn(async move { host.revoke_asset(&target) })
+                                    .spawn(
+                                        async move { host.asset_service().revoke_asset(&target) },
+                                    )
                                     .await;
                                 let _ = view.update(cx, |view, cx| {
                                     view.prefs.asset_error =
@@ -193,9 +189,9 @@ impl SettingsWindow {
                         .background_executor()
                         .spawn(async move {
                             if directory {
-                                host.approve_asset_directory(&path)
+                                host.asset_service().approve_asset_directory(&path)
                             } else {
-                                host.approve_local_asset(&path)
+                                host.asset_service().approve_local_asset(&path)
                             }
                         })
                         .await;
@@ -236,4 +232,27 @@ impl silvestris::file_panel::PanelStateStore for AssetPanelStore {
             cx.notify();
         }));
     }
+}
+
+/// Whether `handle` or a file under it is in the cached listing.
+fn is_listed(listed: &[String], handle: &str) -> bool {
+    listed
+        .iter()
+        .any(|entry| entry == handle || entry.starts_with(&format!("{handle}/")))
+}
+
+/// Approvals, cached listing, and unavailable directories for the assets pane.
+fn asset_listing(
+    host: &lotus_session::supervisor::Supervisor,
+) -> (
+    lotus_session::supervisor::LocalApprovals<'_>,
+    Vec<String>,
+    std::collections::BTreeMap<String, String>,
+) {
+    let service = host.asset_service();
+    (
+        service.local_approvals(),
+        service.assets(),
+        service.unavailable_asset_directories(),
+    )
 }
