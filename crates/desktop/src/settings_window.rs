@@ -193,20 +193,7 @@ fn closing(lotus: &WeakEntity<LotusWindow>, window: &Window, cx: &mut App) {
     cx.remove_global::<Opened>();
 }
 
-fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
-    let list = value.as_array()?;
-    let [x, y, w, h] = [0, 1, 2, 3].map(|i| list.get(i).and_then(Value::as_f64));
-    let (x, y, w, h) = (x? as f32, y? as f32, w? as f32, h? as f32);
-    if ![x, y, w, h].into_iter().all(f32::is_finite) || w <= 0.0 || h <= 0.0 {
-        return None;
-    }
-    // The fixed Settings window restores only its origin; pane sizing can
-    // legitimately produce bounds smaller than the legacy window minimum.
-    Some(Bounds::new(
-        gpui::point(px(x), px(y)),
-        gpui::size(px(w), px(h)),
-    ))
-}
+use shared::bounds_from;
 
 pub(crate) struct SettingsWindow {
     lotus: WeakEntity<LotusWindow>,
@@ -269,12 +256,12 @@ impl SettingsWindow {
         // activation, which picks up edits another process (`ctr-cli`) saved meanwhile.
         if let Some(host) = host.clone() {
             cx.spawn(async move |this, cx| {
-                let mut seen = host.settings_revision();
+                let mut seen = host.settings_service().settings_revision();
                 loop {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(250))
                         .await;
-                    let now = host.settings_revision();
+                    let now = host.settings_service().settings_revision();
                     let changed = now != seen;
                     seen = now;
                     let assets = host.assets();
@@ -424,18 +411,20 @@ impl SettingsWindow {
         };
         let target = self.target.settings_target();
         let loading = cx.background_spawn(async move {
-            let report = host.settings(&target).await;
+            let service = host.settings_service();
+            let registry = host.session_registry();
+            let report = service.settings(&target, registry).await;
             let cards = host.cards();
-            let presets = host
+            let presets = service
                 .input_presets()
                 .0
                 .into_iter()
-                .map(|preset| preset.name)
+                .map(|p| p.name)
                 .collect();
-            let layout = host
-                .input_layout_for(&target)
+            let layout = service
+                .input_layout_for(&target, registry)
                 .ok()
-                .map(|(layout, _)| layout);
+                .map(|(l, _)| l);
             (report, cards, presets, layout)
         });
         cx.spawn(async move |this, cx| {
@@ -519,7 +508,15 @@ impl SettingsWindow {
         let target = ui_target.settings_target();
         let key = descriptor.key.clone();
         let saving = cx.background_spawn(async move {
-            host.set_setting(&target, &key, value, Actor::Desktop).await
+            host.settings_service()
+                .set_setting(
+                    &target,
+                    &key,
+                    value,
+                    Actor::Desktop,
+                    host.session_registry(),
+                )
+                .await
         });
         let binding = matches!(descriptor.kind, Kind::Bindings { .. });
         if binding {
@@ -538,8 +535,11 @@ impl SettingsWindow {
         };
         self.prefs.field_errors.clear();
         let saved = target.settings_target();
-        let saving =
-            cx.background_spawn(async move { host.reset_settings(&saved, Actor::Desktop).await });
+        let saving = cx.background_spawn(async move {
+            host.settings_service()
+                .reset_settings(&saved, Actor::Desktop, host.session_registry())
+                .await
+        });
         self.track_write(target, false, saving, cx);
     }
 

@@ -53,6 +53,7 @@ pub use session_summary::SessionSummary;
 pub use settings_change::SettingChange;
 pub use settings_change::SettingStatus;
 pub use settings_change::SettingsTarget;
+pub use settings_service::SettingsService;
 use supervisor::failure_value;
 pub use supervisor::LocalApprovals;
 pub use supervisor::Supervisor;
@@ -77,7 +78,7 @@ mod session_info;
 mod session_kind;
 mod session_summary;
 mod settings_change;
-mod settings_dispatch;
+mod settings_service;
 mod supervision;
 mod supervisor;
 mod workspace_authority;
@@ -116,36 +117,6 @@ pub fn validate_profile(
         }
     }
     Ok(())
-}
-
-/// An input-layout key (lotus#63) or debugger default (lotus#56): layered like worker
-/// settings, resolved by Lotus from the saved layers on every use, never sent to a worker.
-fn is_lotus_layered(key: &str) -> bool {
-    use lotus_settings::Owner;
-    lotus_settings::Registry::builtin()
-        .get(key)
-        .is_some_and(|d| matches!(d.owner, Owner::Input | Owner::Debugger))
-}
-
-/// Apply classes Lotus reads from the saved layers at use, so a saved change is in effect.
-fn resolved_live(apply: lotus_settings::Apply) -> bool {
-    use lotus_settings::Apply;
-    matches!(apply, Apply::Routing | Apply::DebugRequest)
-}
-
-fn same_setting(key: &str, left: &serde_json::Value, right: &serde_json::Value) -> bool {
-    if left == right {
-        return true;
-    }
-    // Native float settings are backed by single-precision settings bindings.
-    if lotus_settings::Registry::builtin()
-        .get(key)
-        .is_some_and(|descriptor| matches!(descriptor.kind, lotus_settings::Kind::Float { .. }))
-    {
-        return matches!((left.as_f64(), right.as_f64()),
-            (Some(left), Some(right)) if left as f32 == right as f32);
-    }
-    false
 }
 
 /// Parse a `--asset-dir handle=path` command-line override.

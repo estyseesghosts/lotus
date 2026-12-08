@@ -5,6 +5,7 @@
 
 #[cfg(windows)]
 mod investigation;
+mod settings_cmd;
 
 use anyhow::{bail, Context, Result};
 use lotus_protocol::protocol_id;
@@ -94,46 +95,35 @@ fn main() -> Result<()> {
         ),
         "settings" if args.get(1).is_some_and(|a| a != "schema") => {
             use lotus_session::supervisor::{HostConfig, SettingsTarget, Supervisor};
-            use lotus_session::telemetry::Actor;
-            const USAGE: &str = "usage: ctr-cli settings show|set|unset|reset <host-config> \
-                                 global|card:<name> [key] [json-value]";
             let operation = args[1].as_str();
-            let config: HostConfig =
-                serde_json::from_str(&std::fs::read_to_string(args.get(2).context(USAGE)?)?)?;
-            let target = match args.get(3).map(String::as_str).context(USAGE)? {
+            let config: HostConfig = serde_json::from_str(&std::fs::read_to_string(
+                args.get(2).context(settings_cmd::SETTINGS_USAGE)?,
+            )?)?;
+            let target = match args
+                .get(3)
+                .map(String::as_str)
+                .context(settings_cmd::SETTINGS_USAGE)?
+            {
                 "global" => SettingsTarget::Global,
                 other => match other.strip_prefix("card:") {
                     Some(card) => SettingsTarget::Card { card: card.into() },
-                    None => bail!("{USAGE}"),
+                    None => bail!("{}", settings_cmd::SETTINGS_USAGE),
                 },
             };
             let key = args.get(4);
             tokio::runtime::Runtime::new()?.block_on(async {
                 let host = Supervisor::new(config)?;
-                let changes = match operation {
-                    "show" => None,
-                    "set" => {
-                        let value: serde_json::Value =
-                            serde_json::from_str(args.get(5).context(USAGE)?)
-                                .context("the value must be JSON, e.g. 100, true or \"text\"")?;
-                        Some(
-                            host.set_setting(
-                                &target,
-                                key.context(USAGE)?,
-                                Some(value),
-                                Actor::Host,
-                            )
-                            .await?,
-                        )
-                    }
-                    "unset" => Some(
-                        host.set_setting(&target, key.context(USAGE)?, None, Actor::Host)
-                            .await?,
-                    ),
-                    "reset" => Some(host.reset_settings(&target, Actor::Host).await?),
-                    _ => bail!("{USAGE}"),
-                };
-                let mut report = host.settings(&target).await?;
+                let service = host.settings_service();
+                let changes = settings_cmd::apply_settings_change(
+                    service,
+                    host.session_registry(),
+                    operation,
+                    &target,
+                    key,
+                    args.get(5),
+                )
+                .await?;
+                let mut report = service.settings(&target, host.session_registry()).await?;
                 if let Some(changes) = changes {
                     report["changes"] = serde_json::to_value(changes)?;
                 }

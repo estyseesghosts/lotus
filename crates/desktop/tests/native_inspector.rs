@@ -6730,10 +6730,13 @@ fn desktop_set(
     value: Option<Value>,
 ) {
     fx.runtime
-        .block_on(
-            fx.host
-                .set_setting(target, key, value, lotus_session::telemetry::Actor::Desktop),
-        )
+        .block_on(fx.host.settings_service().set_setting(
+            target,
+            key,
+            value,
+            lotus_session::telemetry::Actor::Desktop,
+            fx.host.session_registry(),
+        ))
         .expect("desktop set");
 }
 

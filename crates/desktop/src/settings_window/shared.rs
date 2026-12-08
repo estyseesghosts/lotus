@@ -9,8 +9,8 @@ use super::{closing, display, Descriptor, Group, Kind, Owner, SettingsWindow, Ta
 use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, AnyElement, Context, Entity, ImageFormat, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Window,
+    div, px, AnyElement, Bounds, Context, Entity, ImageFormat, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Styled, Window,
 };
 use silvestris::controls::{Segment, TextField};
 use silvestris::preferences::{
@@ -511,6 +511,21 @@ pub(super) fn subgroup_label(subgroup: &str) -> String {
         .join(" ")
 }
 
+pub(super) fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
+    let list = value.as_array()?;
+    let [x, y, w, h] = [0, 1, 2, 3].map(|i| list.get(i).and_then(Value::as_f64));
+    let (x, y, w, h) = (x? as f32, y? as f32, w? as f32, h? as f32);
+    if ![x, y, w, h].into_iter().all(f32::is_finite) || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    // The fixed Settings window restores only its origin; pane sizing can
+    // legitimately produce bounds smaller than the legacy window minimum.
+    Some(Bounds::new(
+        gpui::point(px(x), px(y)),
+        gpui::size(px(w), px(h)),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::*;
@@ -876,11 +891,12 @@ mod tests {
         let key = "use_hw_shader";
         let set_global = |value| {
             runtime
-                .block_on(host.set_setting(
+                .block_on(host.settings_service().set_setting(
                     &SettingsTarget::Global,
                     key,
                     Some(Value::Bool(value)),
                     Actor::Mcp,
+                    host.session_registry(),
                 ))
                 .unwrap()
         };
@@ -976,11 +992,12 @@ mod tests {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let key = "lotus.debug.gpu.capture";
         runtime
-            .block_on(host.set_setting(
+            .block_on(host.settings_service().set_setting(
                 &SettingsTarget::Global,
                 key,
                 Some(Value::from("events")),
                 Actor::Mcp,
+                host.session_registry(),
             ))
             .unwrap();
         let mut app = TestAppContext::single();

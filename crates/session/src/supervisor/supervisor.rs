@@ -47,6 +47,7 @@ use super::SessionInfo;
 use super::SessionKind;
 use super::SessionRegistry;
 use super::SessionState;
+use super::SettingsService;
 use super::SourceRoot;
 use super::WorkspaceAuthority;
 use super::CLOSE_DEADLINE;
@@ -79,13 +80,7 @@ pub struct Supervisor {
     pub(super) budgets: Arc<crate::policy::Budgets>,
     /// Session whose worker runs at raised priority (`policy.focus_priority`).
     pub(super) focused: Mutex<Option<String>>,
-    /// Saved global and card settings (lotus#51).
-    pub(super) settings: crate::settings_store::SettingsStore,
-    /// Keep saves and subsequent live updates in the same order within this host.
-    pub(super) settings_edits: tokio::sync::Mutex<()>,
-    /// Bumped by every settings or input-preset change, so a frontend knows when to
-    /// re-resolve input layouts (lotus#63).
-    pub(super) settings_revision: AtomicU64,
+    pub(super) settings_service: SettingsService,
     /// Persistent notes and scoped references owned by this storage root.
     pub(super) investigations: crate::investigation::InvestigationStore,
     pub(super) workspace_authority: WorkspaceAuthority,
@@ -204,7 +199,7 @@ impl Supervisor {
             crate::settings_store::SettingsStore::new(&config.storage_root, &config.profile)?;
         let asset_index = AssetIndex::new(scan_assets(&config, &catalog, &builds));
         Ok(Self {
-            settings,
+            settings_service: SettingsService::new(settings, &config, cards.clone()),
             investigations: crate::investigation::InvestigationStore::new(&config.storage_root),
             config,
             cards,
@@ -221,8 +216,6 @@ impl Supervisor {
             budgets: Arc::new(crate::policy::Budgets::new(policy)),
             focused: Mutex::default(),
             workspace_authority: WorkspaceAuthority::default(),
-            settings_edits: tokio::sync::Mutex::new(()),
-            settings_revision: AtomicU64::new(0),
             ownership: Mutex::new(Some(ownership)),
             ownership_path,
         })
@@ -389,6 +382,12 @@ impl Supervisor {
     #[must_use]
     pub fn workspace_authority(&self) -> &WorkspaceAuthority {
         &self.workspace_authority
+    }
+
+    /// Saved settings, input layouts and presets for this host.
+    #[must_use]
+    pub fn settings_service(&self) -> &SettingsService {
+        &self.settings_service
     }
 
     /// The host configuration this supervisor runs with (paths canonicalized).
@@ -584,7 +583,7 @@ impl Supervisor {
                     SessionKind::Primary { card } => Some(card.as_str()),
                     SessionKind::Secondary { parent } => parent.as_deref(),
                 };
-                match self.settings.resolve(card) {
+                match self.settings_service.settings.resolve(card) {
                     Ok(resolution) => Some(resolution),
                     Err(error) => {
                         if matches!(kind, SessionKind::Secondary { .. }) {
@@ -716,7 +715,7 @@ impl Supervisor {
         });
         handle.start();
         reservation.commit(handle);
-        self.settings_revision.fetch_add(1, Ordering::AcqRel);
+        self.settings_service.bump_revision();
         Ok(info)
     }
 
@@ -761,7 +760,7 @@ impl Supervisor {
         self.rebind_source_breakpoints(&handle, &mut native).await;
         self.budgets.clear_recordings(id);
         lock(&handle.info).asset = Some(asset.to_string());
-        self.settings_revision.fetch_add(1, Ordering::AcqRel);
+        self.settings_service.bump_revision();
         handle.record(actor, "load");
         Ok((handle.info(), native.epoch()))
     }
@@ -777,17 +776,6 @@ impl Supervisor {
             }
         }
         native.load(content).await
-    }
-
-    pub(super) fn known_card(&self, card: &str) -> io::Result<()> {
-        crate::card_store::validate_name(card)?;
-        if self.cards.list()?.iter().any(|known| known == card) {
-            return Ok(());
-        }
-        Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("unknown card '{card}'"),
-        ))
     }
 
     pub async fn run(&self, id: &str, actor: Actor) -> io::Result<()> {
@@ -868,7 +856,7 @@ impl Supervisor {
         let result = native.reset().await?;
         observe(&handle, &native, &result);
         self.budgets.clear_recordings(id);
-        self.settings_revision.fetch_add(1, Ordering::AcqRel);
+        self.settings_service.bump_revision();
         Ok(result)
     }
 
@@ -1037,7 +1025,7 @@ impl Supervisor {
         let mut registry = lock(&self.session_registry.registry);
         registry.sessions.remove(id);
         registry.mounted.retain(|_, owner| owner != id);
-        self.settings_revision.fetch_add(1, Ordering::AcqRel);
+        self.settings_service.bump_revision();
         drop(registry);
         self.budgets.release(id);
         let mut focused = lock(&self.focused);

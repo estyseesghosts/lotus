@@ -53,10 +53,13 @@ fn push_builds_gdb_snapshots(pane: &mut InspectorPane, cx: &mut Context<'_, Insp
         .controller
         .as_ref()
         .and_then(|controller| {
-            pane.input
-                .target
-                .as_ref()
-                .and_then(|target| controller.host().debug_defaults(&target.id).ok())
+            pane.input.target.as_ref().and_then(|target| {
+                controller
+                    .host()
+                    .settings_service()
+                    .debug_defaults(&target.id, controller.host().session_registry())
+                    .ok()
+            })
         })
         .unwrap_or_default();
     pane.panels.snapshots.update(cx, |panel, cx| {

@@ -58,12 +58,24 @@ fn session(id: &str) -> SettingsTarget {
 impl Host {
     async fn set(&self, target: &SettingsTarget, key: &str, value: Option<Value>) {
         self.host
-            .set_setting(target, key, value, Actor::Host)
+            .settings_service()
+            .set_setting(
+                target,
+                key,
+                value,
+                Actor::Host,
+                self.host.session_registry(),
+            )
             .await
             .unwrap_or_else(|error| panic!("{target:?} {key}: {error}"));
     }
     async fn effective(&self, target: &SettingsTarget, key: &str) -> (Value, Value) {
-        let report = self.host.settings(target).await.unwrap();
+        let report = self
+            .host
+            .settings_service()
+            .settings(target, self.host.session_registry())
+            .await
+            .unwrap();
         let entry = &report["settings"][key];
         (entry["value"].clone(), entry["source"].clone())
     }
@@ -148,14 +160,24 @@ async fn global_live_change_reaches_only_inheriting_mounted_card() {
         json!(50),
         "overridden card a keeps its value"
     );
-    let report = fixture.host.settings(&session(&b)).await.unwrap();
+    let report = fixture
+        .host
+        .settings_service()
+        .settings(&session(&b), fixture.host.session_registry())
+        .await
+        .unwrap();
     assert_eq!(report["pending"], json!([]), "b has nothing pending");
     assert_eq!(
         report["settings"][CPU_KEY]["value"],
         json!(200),
         "b reports the new global value"
     );
-    let report = fixture.host.settings(&session(&a)).await.unwrap();
+    let report = fixture
+        .host
+        .settings_service()
+        .settings(&session(&a), fixture.host.session_registry())
+        .await
+        .unwrap();
     assert_eq!(report["pending"], json!([]), "a has nothing pending");
     assert_eq!(report["session"]["card"], json!("a"), "a reports its card");
 }
@@ -168,7 +190,14 @@ async fn pending_card_change_reports_saved_and_effective_values() {
         .await;
     let change = fixture
         .host
-        .set_setting(&card("b"), "graphics_api", Some(json!(0)), Actor::Host)
+        .settings_service()
+        .set_setting(
+            &card("b"),
+            "graphics_api",
+            Some(json!(0)),
+            Actor::Host,
+            fixture.host.session_registry(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -176,7 +205,12 @@ async fn pending_card_change_reports_saved_and_effective_values() {
         SettingStatus::Pending,
         "mounted card change is pending"
     );
-    let report = fixture.host.settings(&card("b")).await.unwrap();
+    let report = fixture
+        .host
+        .settings_service()
+        .settings(&card("b"), fixture.host.session_registry())
+        .await
+        .unwrap();
     assert_eq!(
         report["settings"]["graphics_api"]["value"],
         json!(0),
@@ -203,7 +237,14 @@ async fn primary_session_edits_are_refused_through_session_target() {
     // A primary session is edited through its card.
     let error = fixture
         .host
-        .set_setting(&session(&a), "volume", Some(json!(0.5)), Actor::Host)
+        .settings_service()
+        .set_setting(
+            &session(&a),
+            "volume",
+            Some(json!(0.5)),
+            Actor::Host,
+            fixture.host.session_registry(),
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -299,7 +340,12 @@ async fn removing_runtime_override_reapplies_creation_value() {
         .await;
     fixture
         .host
-        .reset_settings(&session(&clone), Actor::Host)
+        .settings_service()
+        .reset_settings(
+            &session(&clone),
+            Actor::Host,
+            fixture.host.session_registry(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -363,7 +409,11 @@ async fn removing_card_override_resumes_inheritance_after_restart() {
         config
     })
     .unwrap();
-    let report = restarted.settings(&card("a")).await.unwrap();
+    let report = restarted
+        .settings_service()
+        .settings(&card("a"), restarted.session_registry())
+        .await
+        .unwrap();
     assert_eq!(
         report["settings"][CPU_KEY]["value"],
         json!(200),
@@ -375,10 +425,19 @@ async fn removing_card_override_resumes_inheritance_after_restart() {
         "card a source is global after restart"
     );
     restarted
-        .reset_settings(&SettingsTarget::Global, Actor::Host)
+        .settings_service()
+        .reset_settings(
+            &SettingsTarget::Global,
+            Actor::Host,
+            restarted.session_registry(),
+        )
         .await
         .unwrap();
-    let report = restarted.settings(&card("b")).await.unwrap();
+    let report = restarted
+        .settings_service()
+        .settings(&card("b"), restarted.session_registry())
+        .await
+        .unwrap();
     assert_eq!(
         report["settings"][CPU_KEY]["source"],
         json!("default"),
@@ -397,12 +456,24 @@ async fn rejected_live_update_keeps_saved_value_and_old_effective_value() {
     std::fs::write(&refusal, "").unwrap();
     let changes = fixture
         .host
-        .set_setting(&target, "volume", Some(json!(0.75)), Actor::Host)
+        .settings_service()
+        .set_setting(
+            &target,
+            "volume",
+            Some(json!(0.75)),
+            Actor::Host,
+            fixture.host.session_registry(),
+        )
         .await
         .unwrap();
     assert_eq!(changes[0].status, SettingStatus::Rejected);
     assert!(changes[0].reason.as_ref().unwrap().contains("Unsupported"));
-    let report = fixture.host.settings(&target).await.unwrap();
+    let report = fixture
+        .host
+        .settings_service()
+        .settings(&target, fixture.host.session_registry())
+        .await
+        .unwrap();
     assert_eq!(report["settings"]["volume"]["value"], json!(0.75));
     assert_eq!(report["effective_settings"]["volume"]["value"], json!(0.25));
     assert_eq!(report["pending"], json!(["volume"]));
@@ -411,7 +482,12 @@ async fn rejected_live_update_keeps_saved_value_and_old_effective_value() {
     let replacement = fixture
         .create(SessionKind::Primary { card: "a".into() })
         .await;
-    let report = fixture.host.settings(&target).await.unwrap();
+    let report = fixture
+        .host
+        .settings_service()
+        .settings(&target, fixture.host.session_registry())
+        .await
+        .unwrap();
     assert_eq!(report["effective_settings"]["volume"]["value"], json!(0.75));
     assert_eq!(report["pending"], json!([]));
     fixture.host.stop(&replacement, Actor::Host).await.unwrap();
@@ -427,7 +503,8 @@ async fn host_profile_is_managed_and_unknown_cards_are_refused() {
     });
     let report = fixture
         .host
-        .settings(&SettingsTarget::Global)
+        .settings_service()
+        .settings(&SettingsTarget::Global, fixture.host.session_registry())
         .await
         .unwrap();
     assert_eq!(report["managed"], json!(["graphics_api"]));
@@ -438,7 +515,14 @@ async fn host_profile_is_managed_and_unknown_cards_are_refused() {
     for target in [SettingsTarget::Global, card("a")] {
         let error = fixture
             .host
-            .set_setting(&target, "graphics_api", Some(json!(2)), Actor::Host)
+            .settings_service()
+            .set_setting(
+                &target,
+                "graphics_api",
+                Some(json!(2)),
+                Actor::Host,
+                fixture.host.session_registry(),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
@@ -448,16 +532,23 @@ async fn host_profile_is_managed_and_unknown_cards_are_refused() {
         .await;
     let error = fixture
         .host
+        .settings_service()
         .set_setting(
             &session(&secondary),
             "graphics_api",
             Some(json!(2)),
             Actor::Host,
+            fixture.host.session_registry(),
         )
         .await
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    let error = fixture.host.settings(&card("nope")).await.unwrap_err();
+    let error = fixture
+        .host
+        .settings_service()
+        .settings(&card("nope"), fixture.host.session_registry())
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     fixture.host.close().await;
 }
@@ -467,16 +558,19 @@ async fn read_only_hosts_cannot_change_settings() {
     let fixture = host("readonly", |config| config.allow_control = false);
     fixture
         .host
-        .settings(&SettingsTarget::Global)
+        .settings_service()
+        .settings(&SettingsTarget::Global, fixture.host.session_registry())
         .await
         .expect("reads are allowed");
     let error = fixture
         .host
+        .settings_service()
         .set_setting(
             &SettingsTarget::Global,
             "volume",
             Some(json!(0.5)),
             Actor::Host,
+            fixture.host.session_registry(),
         )
         .await
         .unwrap_err();
@@ -489,8 +583,11 @@ async fn read_only_hosts_cannot_change_settings() {
 async fn input_layouts_layer_live_and_stay_out_of_workers() {
     use lotus_input::router::bits;
     let fixture = host("input", |_| {});
+    let service = fixture.host.settings_service();
+    let registry = fixture.host.session_registry();
+    let global = SettingsTarget::Global;
     let key = |k: &str| json!([{"device": "keyboard", "key": k}]);
-    let bits_of = |id: &str, k: &str| fixture.host.input_layout(id).unwrap().0.key_bits(k);
+    let bits_of = |id: &str, k: &str| service.input_layout(id, registry).unwrap().0.key_bits(k);
 
     let a = fixture
         .create(SessionKind::Primary { card: "a".into() })
@@ -501,15 +598,11 @@ async fn input_layouts_layer_live_and_stay_out_of_workers() {
     assert_eq!(bits_of(&a, "z"), bits::A, "builtin default");
 
     // A global edit reaches running, non-overriding primaries at once.
-    let revision = fixture.host.settings_revision();
+    let revision = service.settings_revision();
     fixture
-        .set(
-            &SettingsTarget::Global,
-            "lotus.input.bind.a",
-            Some(key("j")),
-        )
+        .set(&global, "lotus.input.bind.a", Some(key("j")))
         .await;
-    assert!(fixture.host.settings_revision() > revision);
+    assert!(service.settings_revision() > revision);
     fixture
         .set(&card("b"), "lotus.input.bind.a", Some(key("m")))
         .await;
@@ -518,15 +611,11 @@ async fn input_layouts_layer_live_and_stay_out_of_workers() {
     assert_eq!(bits_of(&b, "j"), 0);
     // A later global edit keeps b's explicit difference.
     fixture
-        .set(
-            &SettingsTarget::Global,
-            "lotus.input.bind.a",
-            Some(key("k")),
-        )
+        .set(&global, "lotus.input.bind.a", Some(key("k")))
         .await;
     assert_eq!((bits_of(&a, "k"), bits_of(&b, "m")), (bits::A, bits::A));
     // Input keys are never pending: they are already in effect.
-    let report = fixture.host.settings(&session(&b)).await.unwrap();
+    let report = service.settings(&session(&b), registry).await.unwrap();
     assert_eq!(report["pending"], json!([]));
 
     // A secondary's runtime override: its layout only, not its worker, not card a.
@@ -547,7 +636,7 @@ async fn input_layouts_layer_live_and_stay_out_of_workers() {
         )
         .await;
     assert_eq!(bits_of(&clone, "n"), bits::B);
-    assert!(fixture.host.input_layout(&clone).unwrap().1.sticks[1].invert_y);
+    assert!(service.input_layout(&clone, registry).unwrap().1.sticks[1].invert_y);
     assert_eq!(
         bits_of(&clone, "k"),
         bits::A,
@@ -581,8 +670,7 @@ async fn input_layouts_layer_live_and_stay_out_of_workers() {
     assert_eq!(bits_of(&again, "x"), bits::B);
 
     // Selecting a saved preset, then deleting it, falls back to default with a problem.
-    fixture
-        .host
+    service
         .change_input_preset(lotus_session::settings_store::PresetChange::Duplicate {
             from: "xbox-labels".into(),
             to: "mine".into(),
@@ -591,14 +679,13 @@ async fn input_layouts_layer_live_and_stay_out_of_workers() {
     fixture
         .set(&card("a"), "lotus.input.preset", Some(json!("mine")))
         .await;
-    assert_eq!(fixture.host.input_layout(&a).unwrap().0.preset, "mine");
-    fixture
-        .host
+    assert_eq!(service.input_layout(&a, registry).unwrap().0.preset, "mine");
+    service
         .change_input_preset(lotus_session::settings_store::PresetChange::Delete {
             name: "mine".into(),
         })
         .unwrap();
-    let (resolved, _) = fixture.host.input_layout(&a).unwrap();
+    let (resolved, _) = service.input_layout(&a, registry).unwrap();
     assert_eq!(resolved.preset, "default");
     assert_eq!(resolved.problems.len(), 1);
 
@@ -623,28 +710,20 @@ fn debug_requests(root: &Path) -> Vec<Value> {
 async fn debugger_defaults_fill_omitted_request_fields() {
     use lotus_protocol::debug::{DebugCommand, GpuCapture};
     let fixture = host("debug-defaults", |_| {});
+    let service = fixture.host.settings_service();
+    let registry = fixture.host.session_registry();
     let interval = "lotus.debug.rewind.interval_frames";
-    fixture
-        .set(&SettingsTarget::Global, interval, Some(json!(10)))
-        .await;
-    fixture
-        .set(
-            &SettingsTarget::Global,
-            "lotus.debug.rewind.compression_level",
-            Some(json!(-3)),
-        )
-        .await;
-    // The mock does not report rewind_compression_queue, so this is never sent.
-    fixture
-        .set(
-            &SettingsTarget::Global,
-            "lotus.debug.rewind.compression_queue",
-            Some(json!(2)),
-        )
-        .await;
-    let change = fixture
-        .host
-        .set_setting(&card("a"), interval, Some(json!(30)), Actor::Host)
+    let global = SettingsTarget::Global;
+    fixture.set(&global, interval, Some(json!(10))).await;
+    for (key, value) in [
+        ("lotus.debug.rewind.compression_level", json!(-3)),
+        // The mock does not report rewind_compression_queue, so this is never sent.
+        ("lotus.debug.rewind.compression_queue", json!(2)),
+    ] {
+        fixture.set(&global, key, Some(value)).await;
+    }
+    let change = service
+        .set_setting(&card("a"), interval, Some(json!(30)), Actor::Host, registry)
         .await
         .unwrap();
     assert_eq!(change[0].status, SettingStatus::Applied, "{change:?}");
@@ -667,9 +746,14 @@ async fn debugger_defaults_fill_omitted_request_fields() {
         .create(SessionKind::Secondary { parent: None })
         .await;
     // Secondaries inherit; they have no runtime debugger defaults.
-    let refused = fixture
-        .host
-        .set_setting(&session(&secondary), interval, Some(json!(5)), Actor::Host)
+    let refused = service
+        .set_setting(
+            &session(&secondary),
+            interval,
+            Some(json!(5)),
+            Actor::Host,
+            registry,
+        )
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("scope"), "{refused}");
@@ -705,9 +789,7 @@ async fn debugger_defaults_fill_omitted_request_fields() {
 
     // A saved edit reaches the running card's next request without a restart.
     fixture.set(&card("b"), interval, None).await;
-    fixture
-        .set(&SettingsTarget::Global, interval, Some(json!(60)))
-        .await;
+    fixture.set(&global, interval, Some(json!(60))).await;
     send(b.clone(), rewind(true, None)).await;
     assert_eq!(debug_requests(&b_root)[1]["interval_frames"], json!(60));
 
@@ -720,9 +802,7 @@ async fn debugger_defaults_fill_omitted_request_fields() {
         resources: None,
     };
     let capture = "lotus.debug.gpu.capture";
-    fixture
-        .set(&SettingsTarget::Global, capture, Some(json!("events")))
-        .await;
+    fixture.set(&global, capture, Some(json!("events"))).await;
     fixture
         .set(&card("a"), capture, Some(json!("counters")))
         .await;

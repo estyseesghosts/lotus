@@ -1021,11 +1021,12 @@ fn runtime_layout_override_reaches_routing() {
     // only comes with a fresh press.
     let set = |key: &str, value: serde_json::Value| {
         runtime
-            .block_on(host.set_setting(
+            .block_on(host.settings_service().set_setting(
                 &SettingsTarget::Session { session: a.into() },
                 key,
                 Some(value),
                 Actor::Host,
+                host.session_registry(),
             ))
             .expect(key);
     };

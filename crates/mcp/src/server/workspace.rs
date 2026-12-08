@@ -77,7 +77,13 @@ pub(super) async fn lotus_settings_schema(
 }
 
 pub(super) async fn lotus_settings(server: &LotusServer, args: SettingsArgs) -> CallToolResult {
-    let result = async { server.require_host()?.settings(&args.target.into()).await }.await;
+    let result = async {
+        let host = server.require_host()?;
+        host.settings_service()
+            .settings(&args.target.into(), host.session_registry())
+            .await
+    }
+    .await;
     tool_result(result)
 }
 
@@ -98,13 +104,31 @@ pub(super) async fn lotus_settings_change(
                 let value = args.value.clone().ok_or_else(|| {
                     io::Error::new(io::ErrorKind::InvalidInput, "value is required for set")
                 })?;
-                host.set_setting(&target, key()?, Some(value), Actor::Mcp)
+                host.settings_service()
+                    .set_setting(
+                        &target,
+                        key()?,
+                        Some(value),
+                        Actor::Mcp,
+                        host.session_registry(),
+                    )
                     .await?
             }
-            SettingsOperation::Unset => host.set_setting(&target, key()?, None, Actor::Mcp).await?,
-            SettingsOperation::Reset => host.reset_settings(&target, Actor::Mcp).await?,
+            SettingsOperation::Unset => {
+                host.settings_service()
+                    .set_setting(&target, key()?, None, Actor::Mcp, host.session_registry())
+                    .await?
+            }
+            SettingsOperation::Reset => {
+                host.settings_service()
+                    .reset_settings(&target, Actor::Mcp, host.session_registry())
+                    .await?
+            }
         };
-        let mut report = host.settings(&target).await?;
+        let mut report = host
+            .settings_service()
+            .settings(&target, host.session_registry())
+            .await?;
         report["changes"] = serde_json::to_value(changes).map_err(io::Error::other)?;
         Ok(report)
     }
@@ -126,7 +150,7 @@ pub(super) async fn lotus_input_presets(
         };
         let change = match args.operation {
             InputPresetOperation::List => {
-                let (saved, problems) = host.input_presets();
+                let (saved, problems) = host.settings_service().input_presets();
                 return Ok(serde_json::json!({
                     "builtin": lotus_input::layout::builtins()
                         .iter()
@@ -137,7 +161,9 @@ pub(super) async fn lotus_input_presets(
                 }));
             }
             InputPresetOperation::Export => {
-                let json = host.export_input_preset(&need(args.name, "name")?)?;
+                let json = host
+                    .settings_service()
+                    .export_input_preset(&need(args.name, "name")?)?;
                 return serde_json::from_str(&json).map_err(io::Error::other);
             }
             InputPresetOperation::Import => PresetChange::Import {
@@ -155,7 +181,7 @@ pub(super) async fn lotus_input_presets(
                 name: need(args.name, "name")?,
             },
         };
-        let (name, warnings) = host.change_input_preset(change)?;
+        let (name, warnings) = host.settings_service().change_input_preset(change)?;
         Ok(serde_json::json!({
             "name": name,
             "warnings": warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),

@@ -1,15 +1,13 @@
-//! Settings dispatch: report reads, typed changes, saved card layers, input
+//! Settings service: report reads, typed changes, saved card layers, input
 //! layout/presets and runtime application. Settings state is owned by
-//! `settings_store`; this leaf only routes and validates against it.
+//! `settings_store`; this leaf routes and validates against it and
+//! applies live changes to sessions through the session registry.
 
 use std::io;
 
 use super::actor_client;
 use super::check_lease;
-use super::is_lotus_layered;
 use super::lock;
-use super::resolved_live;
-use super::same_setting;
 use super::Actor;
 use super::Arc;
 use super::BTreeMap;
@@ -17,15 +15,102 @@ use super::NativeSession;
 use super::Ordering;
 use super::SessionHandle;
 use super::SessionKind;
+use super::SessionRegistry;
 use super::SettingChange;
 use super::SettingStatus;
 use super::SettingsTarget;
-use super::Supervisor;
 
-impl Supervisor {
+/// Saved global/card settings, per-session live application, and input
+/// layouts/presets for one host. Session-touching methods take the
+/// [`SessionRegistry`] they read or apply through.
+pub struct SettingsService {
+    pub(super) settings: crate::settings_store::SettingsStore,
+    pub(super) settings_edits: tokio::sync::Mutex<()>,
+    pub(super) settings_revision: std::sync::atomic::AtomicU64,
+    cards: crate::card_store::CardStore,
+    prefer_vulkan: bool,
+    allow_control: bool,
+}
+
+impl SettingsService {
+    pub(super) fn new(
+        settings: crate::settings_store::SettingsStore,
+        config: &super::HostConfig,
+        cards: crate::card_store::CardStore,
+    ) -> Self {
+        Self {
+            settings,
+            settings_edits: tokio::sync::Mutex::new(()),
+            settings_revision: std::sync::atomic::AtomicU64::new(0),
+            cards,
+            prefer_vulkan: config.prefer_vulkan,
+            allow_control: config.allow_control,
+        }
+    }
+
+    /// Bump the settings revision so frontends re-resolve from saved layers.
+    pub(super) fn bump_revision(&self) {
+        self.settings_revision.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Fill omitted fields of `command` from `id`'s saved debugger defaults.
+    pub(super) fn fill_command(
+        &self,
+        sessions: &SessionRegistry,
+        id: &str,
+        command: &lotus_protocol::debug::DebugCommand,
+        features: &std::collections::BTreeSet<String>,
+    ) -> io::Result<Option<lotus_protocol::debug::DebugCommand>> {
+        Ok(self.debug_defaults(id, sessions)?.fill(command, features))
+    }
+
+    /// Fill for the commands that carry optional debugger fields (lotus#56).
+    pub(super) fn fill_for_command(
+        &self,
+        sessions: &SessionRegistry,
+        handle: &SessionHandle,
+        id: &str,
+        command: &lotus_protocol::debug::DebugCommand,
+    ) -> io::Result<Option<lotus_protocol::debug::DebugCommand>> {
+        use lotus_protocol::debug::DebugCommand;
+        match command {
+            DebugCommand::RewindConfigure { enabled: true, .. }
+            | DebugCommand::GpuConfigure { enabled: true, .. } => {
+                let features = Arc::clone(&handle.telemetry().worker_features);
+                self.fill_command(sessions, id, command, &features)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn require_control(&self) -> io::Result<()> {
+        if self.allow_control {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "host has not enabled control for this client",
+            ))
+        }
+    }
+
+    pub(super) fn known_card(&self, card: &str) -> io::Result<()> {
+        crate::card_store::validate_name(card)?;
+        if self.cards.list()?.iter().any(|known| known == card) {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("unknown card '{card}'"),
+        ))
+    }
     /// Saved settings for a global/card target and observed settings for a session.
     /// A mounted card also reports its worker's effective values and pending changes.
-    pub async fn settings(&self, target: &SettingsTarget) -> io::Result<serde_json::Value> {
+    pub async fn settings(
+        &self,
+        target: &SettingsTarget,
+        sessions: &SessionRegistry,
+    ) -> io::Result<serde_json::Value> {
         use crate::settings_store::Resolution;
         let report = |resolution: &Resolution, extra: serde_json::Value| {
             let mut value = serde_json::to_value(resolution).map_err(io::Error::other)?;
@@ -42,8 +127,8 @@ impl Supervisor {
             SettingsTarget::Global => {
                 let desired = self.settings.resolve(None)?;
                 let mut pending: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-                for id in self.session_registry.sessions() {
-                    let Ok(handle) = self.session_registry.handle(&id) else {
+                for id in sessions.sessions() {
+                    let Ok(handle) = sessions.handle(&id) else {
                         continue;
                     };
                     let SessionKind::Primary { card } = handle.info().kind else {
@@ -69,7 +154,7 @@ impl Supervisor {
                 self.known_card(card)?;
                 let desired = self.settings.resolve(Some(card))?;
                 let handle = {
-                    let registry = lock(&self.session_registry.registry);
+                    let registry = lock(&sessions.registry);
                     registry
                         .mounted
                         .get(card)
@@ -88,7 +173,7 @@ impl Supervisor {
                 report(&desired, extra)
             }
             SettingsTarget::Session { session } => {
-                let handle = self.session_registry.handle(session)?;
+                let handle = sessions.handle(session)?;
                 let info = handle.info();
                 let saved = self.settings.resolve(info.card())?;
                 let primary = matches!(info.kind, SessionKind::Primary { .. });
@@ -202,7 +287,7 @@ impl Supervisor {
         entry: &'a crate::settings_store::Entry,
     ) -> &'a serde_json::Value {
         if entry.source == crate::settings_store::Layer::Default
-            && !(key == "graphics_api" && self.config.prefer_vulkan)
+            && !(key == "graphics_api" && self.prefer_vulkan)
         {
             return native.startup_defaults().get(key).unwrap_or(&entry.value);
         }
@@ -217,21 +302,27 @@ impl Supervisor {
         key: &str,
         value: Option<serde_json::Value>,
         actor: Actor,
+        sessions: &SessionRegistry,
     ) -> io::Result<Vec<SettingChange>> {
         use crate::settings_store::Store;
         self.require_control()?;
         let result = match target {
             SettingsTarget::Global => {
-                self.change_saved(&Store::Global, Some((key, value)), actor)
+                self.change_saved(&Store::Global, Some((key, value)), actor, sessions)
                     .await
             }
             SettingsTarget::Card { card } => {
                 self.known_card(card)?;
-                self.change_saved(&Store::Card(card.clone()), Some((key, value)), actor)
-                    .await
+                self.change_saved(
+                    &Store::Card(card.clone()),
+                    Some((key, value)),
+                    actor,
+                    sessions,
+                )
+                .await
             }
             SettingsTarget::Session { session } => self
-                .set_runtime(session, [(key.to_string(), value)], actor)
+                .set_runtime(session, [(key.to_string(), value)], actor, sessions)
                 .await
                 .map(|()| {
                     vec![SettingChange {
@@ -252,31 +343,40 @@ impl Supervisor {
         &self,
         target: &SettingsTarget,
         actor: Actor,
+        sessions: &SessionRegistry,
     ) -> io::Result<Vec<SettingChange>> {
         use crate::settings_store::Store;
         self.require_control()?;
         let result = match target {
-            SettingsTarget::Global => self.change_saved(&Store::Global, None, actor).await,
+            SettingsTarget::Global => {
+                self.change_saved(&Store::Global, None, actor, sessions)
+                    .await
+            }
             SettingsTarget::Card { card } => {
                 self.known_card(card)?;
-                self.change_saved(&Store::Card(card.clone()), None, actor)
+                self.change_saved(&Store::Card(card.clone()), None, actor, sessions)
                     .await
             }
             SettingsTarget::Session { session } => {
-                let handle = self.session_registry.handle(session)?;
+                let handle = sessions.handle(session)?;
                 let keys: Vec<String> = lock(&handle.settings).runtime.keys().cloned().collect();
-                self.set_runtime(session, keys.iter().cloned().map(|key| (key, None)), actor)
-                    .await
-                    .map(|()| {
-                        keys.into_iter()
-                            .map(|key| SettingChange {
-                                key,
-                                session: Some(session.clone()),
-                                status: SettingStatus::Applied,
-                                reason: None,
-                            })
-                            .collect()
-                    })
+                self.set_runtime(
+                    session,
+                    keys.iter().cloned().map(|key| (key, None)),
+                    actor,
+                    sessions,
+                )
+                .await
+                .map(|()| {
+                    keys.into_iter()
+                        .map(|key| SettingChange {
+                            key,
+                            session: Some(session.clone()),
+                            status: SettingStatus::Applied,
+                            reason: None,
+                        })
+                        .collect()
+                })
             }
         };
         self.settings_revision.fetch_add(1, Ordering::AcqRel);
@@ -288,6 +388,7 @@ impl Supervisor {
         store: &crate::settings_store::Store,
         edit: Option<(&str, Option<serde_json::Value>)>,
         actor: Actor,
+        sessions: &SessionRegistry,
     ) -> io::Result<Vec<SettingChange>> {
         use crate::settings_store::{check, Layer, Store};
         use lotus_settings::{Registry, Scope};
@@ -298,7 +399,7 @@ impl Supervisor {
             Store::Card(card) => Some(card.as_str()),
         };
         let previous = self.settings.resolve(card)?;
-        let mounted: Vec<_> = lock(&self.session_registry.registry)
+        let mounted: Vec<_> = lock(&sessions.registry)
             .sessions
             .values()
             .filter_map(|handle| {
@@ -469,8 +570,9 @@ impl Supervisor {
     pub fn debug_defaults(
         &self,
         session: &str,
+        sessions: &SessionRegistry,
     ) -> io::Result<crate::settings_store::DebugDefaults> {
-        let handle = self.session_registry.handle(session)?;
+        let handle = sessions.handle(session)?;
         Ok(self
             .settings
             .resolve(handle.info().card())?
@@ -489,16 +591,21 @@ impl Supervisor {
     pub fn input_layout(
         &self,
         session: &str,
+        sessions: &SessionRegistry,
     ) -> io::Result<(lotus_input::layout::Resolved, lotus_input::layout::Profile)> {
-        self.input_layout_for(&SettingsTarget::Session {
-            session: session.to_owned(),
-        })
+        self.input_layout_for(
+            &SettingsTarget::Session {
+                session: session.to_owned(),
+            },
+            sessions,
+        )
     }
 
     /// Resolve input bindings for a Settings scope without querying a worker.
     pub fn input_layout_for(
         &self,
         target: &SettingsTarget,
+        sessions: &SessionRegistry,
     ) -> io::Result<(lotus_input::layout::Resolved, lotus_input::layout::Profile)> {
         let resolution = match target {
             SettingsTarget::Global => self.settings.resolve(None)?,
@@ -507,7 +614,7 @@ impl Supervisor {
                 self.settings.resolve(Some(card))?
             }
             SettingsTarget::Session { session } => {
-                let handle = self.session_registry.handle(session)?;
+                let handle = sessions.handle(session)?;
                 let mut resolution = self.settings.resolve(handle.info().card())?;
                 resolution.apply_runtime(&lock(&handle.settings).runtime);
                 resolution
@@ -550,8 +657,9 @@ impl Supervisor {
         session: &str,
         changes: impl IntoIterator<Item = (String, Option<serde_json::Value>)>,
         actor: Actor,
+        sessions: &SessionRegistry,
     ) -> io::Result<()> {
-        let handle = self.session_registry.handle(session)?;
+        let handle = sessions.handle(session)?;
         if matches!(handle.info().kind, SessionKind::Primary { .. }) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -626,4 +734,32 @@ impl Supervisor {
         handle.record(actor, "settings");
         Ok(())
     }
+}
+
+fn is_lotus_layered(key: &str) -> bool {
+    use lotus_settings::Owner;
+    lotus_settings::Registry::builtin()
+        .get(key)
+        .is_some_and(|d| matches!(d.owner, Owner::Input | Owner::Debugger))
+}
+
+/// Apply classes Lotus reads from the saved layers at use, so a saved change is in effect.
+fn resolved_live(apply: lotus_settings::Apply) -> bool {
+    use lotus_settings::Apply;
+    matches!(apply, Apply::Routing | Apply::DebugRequest)
+}
+
+fn same_setting(key: &str, left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    if left == right {
+        return true;
+    }
+    // Native float settings are backed by single-precision settings bindings.
+    if lotus_settings::Registry::builtin()
+        .get(key)
+        .is_some_and(|descriptor| matches!(descriptor.kind, lotus_settings::Kind::Float { .. }))
+    {
+        return matches!((left.as_f64(), right.as_f64()),
+            (Some(left), Some(right)) if left as f32 == right as f32);
+    }
+    false
 }

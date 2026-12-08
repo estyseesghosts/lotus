@@ -195,8 +195,7 @@ impl Supervisor {
         observe(&handle, &native, &status);
         self.rebind_source_breakpoints(&handle, &mut native).await;
         self.budgets.clear_recordings(id);
-        self.settings_revision
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.settings_service.bump_revision();
         // Release everything at frame 0, as the runner does before its first frame. A
         // scenario owner keeps the worker's input until the next load, so try live first.
         let released = native.input(InputState::default(), "live").await;

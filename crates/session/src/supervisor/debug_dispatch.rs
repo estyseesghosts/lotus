@@ -170,14 +170,9 @@ impl Supervisor {
         }
         let handle = self.session_registry.handle(id)?;
         // Saved debugger defaults fill fields the request omits (lotus#56), for every frontend.
-        let filled = match command {
-            DebugCommand::RewindConfigure { enabled: true, .. }
-            | DebugCommand::GpuConfigure { enabled: true, .. } => {
-                let features = Arc::clone(&handle.telemetry().worker_features);
-                self.debug_defaults(id)?.fill(command, &features)
-            }
-            _ => None,
-        };
+        let filled =
+            self.settings_service
+                .fill_for_command(&self.session_registry, &handle, id, command)?;
         let command = match &filled {
             Some(filled) => {
                 filled.validate().map_err(io::Error::other)?;
@@ -738,7 +733,7 @@ impl Supervisor {
                 let result = native.reset().await?;
                 observe(&handle, &native, &result);
                 self.budgets.clear_recordings(id);
-                self.settings_revision.fetch_add(1, Ordering::AcqRel);
+                self.settings_service.bump_revision();
                 Ok(result)
             }
             DebugCommand::Load { asset } => {
@@ -748,7 +743,7 @@ impl Supervisor {
                 observe(&handle, &native, &result);
                 self.budgets.clear_recordings(id);
                 lock(&handle.info).asset = Some(asset.clone());
-                self.settings_revision.fetch_add(1, Ordering::AcqRel);
+                self.settings_service.bump_revision();
                 Ok(result)
             }
             DebugCommand::Continue => {
@@ -796,7 +791,7 @@ impl Supervisor {
                     command,
                     DebugCommand::SettingsSet { .. } | DebugCommand::SystemRegenerate { .. }
                 ) {
-                    self.settings_revision.fetch_add(1, Ordering::AcqRel);
+                    self.settings_service.bump_revision();
                 }
                 self.import_debug_artifacts(id, &handle.root, &mut result)?;
                 if matches!(command, DebugCommand::CrashReport { .. }) {
@@ -931,7 +926,7 @@ impl Supervisor {
         let breakpoints = self.rebind_source_breakpoints(handle, &mut native).await;
         self.budgets.clear_recordings(id);
         lock(&handle.info).asset = Some(record.output.asset.clone());
-        self.settings_revision.fetch_add(1, Ordering::AcqRel);
+        self.settings_service.bump_revision();
         handle.record(Actor::Host, "relaunch_build");
         let epoch = native.epoch();
         let symbols = match (&record.elf, &breakpoints) {

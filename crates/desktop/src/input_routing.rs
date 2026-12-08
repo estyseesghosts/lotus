@@ -188,7 +188,7 @@ impl InputRouting {
     /// revision changed or for sessions not seen yet; `force` re-resolves all. A changed
     /// layout suppresses what that session's sources hold (`Router::set_mapping`).
     pub fn sync_layouts(&self, force: bool) {
-        let revision = self.host.settings_revision();
+        let revision = self.host.settings_service().settings_revision();
         let live = self.host.session_registry().sessions();
         let wanted: Vec<String> = {
             let layouts = lock(&self.layouts);
@@ -202,7 +202,11 @@ impl InputRouting {
         let resolved: Vec<(String, LayoutStatus, Arc<Mapping>)> = wanted
             .into_iter()
             .filter_map(|session| {
-                let (resolved, profile) = self.host.input_layout(&session).ok()?;
+                let (resolved, profile) = self
+                    .host
+                    .settings_service()
+                    .input_layout(&session, self.host.session_registry())
+                    .ok()?;
                 let status = LayoutStatus {
                     preset: resolved.preset.clone(),
                     problems: resolved.problems.iter().map(|p| format!("{p:?}")).collect(),
