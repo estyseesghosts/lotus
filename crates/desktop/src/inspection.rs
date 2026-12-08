@@ -4,19 +4,20 @@
 //! Leaves: [`target`] keeps session identity and the current selection,
 //! [`panel`] the view catalog, [`state`] the retained per-target pages,
 //! [`decode`] turns replies into bounded rows, [`gpu`] decodes draws and
-//! artifacts, and [`trace`] reads imported traces.
+//! artifacts, and [`trace`] reads imported traces;
+//! [`inspection_snapshot`] is the retained view [`snapshot_current`] checks.
 
 mod decode;
 mod gpu;
+mod inspection_snapshot;
 mod panel;
 mod state;
 mod target;
 mod trace;
 
-use std::sync::Arc;
-
 pub use decode::{Inspection, Row};
 pub use gpu::{DrawArtifact, DrawHeader, GpuActivity, GpuCounters};
+pub use inspection_snapshot::InspectionSnapshot;
 use lotus_session::supervisor::SessionSummary;
 pub use panel::Panel;
 pub use target::{InspectionSelection, SessionTarget};
@@ -27,17 +28,6 @@ pub(crate) use state::{
     MEMORY_PAGE_BYTES,
 };
 pub(crate) use target::CpuQuery;
-
-#[derive(Clone, Debug)]
-pub struct InspectionSnapshot {
-    /// Imported traces have no worker target.
-    pub target: Option<SessionTarget>,
-    pub panel: Panel,
-    /// Present only for background polls. Explicit results have their own request ID.
-    pub offset: Option<u64>,
-    pub view: Arc<Inspection>,
-    pub(crate) cpu: CpuQuery,
-}
 
 pub fn snapshot_current(
     snapshot: &InspectionSnapshot,
