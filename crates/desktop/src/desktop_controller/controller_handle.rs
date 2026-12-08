@@ -107,13 +107,13 @@ impl ControllerHandle {
     }
 
     pub(crate) fn set_visible_sessions(&self, sessions: Vec<String>) {
-        super::lock(&self.visible).update(sessions);
+        super::operation::lock(&self.visible).update(sessions);
     }
 
     /// Measured visible set (test diagnostic, mirrors the controller).
     #[cfg(test)]
     pub(crate) fn visible_sessions(&self) -> (Vec<String>, u64, bool) {
-        let measured = super::lock(&self.visible);
+        let measured = super::operation::lock(&self.visible);
         if measured.measured {
             return (measured.sessions.clone(), measured.generation, true);
         }

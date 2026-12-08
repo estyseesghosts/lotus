@@ -2,10 +2,17 @@
 //! by every controller loop.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
 use std::time::Instant;
 
-use super::{lock, LoopMetrics, Mutex};
+#[cfg(debug_assertions)]
+use std::cell::RefCell;
+
+use super::{LoopMetrics, Mutex};
 
 /// The shared operation slot table and latency metrics every loop
 /// claims through [`begin`] and records through [`timed`].
@@ -13,6 +20,88 @@ use super::{lock, LoopMetrics, Mutex};
 pub(super) struct OperationSlots {
     pub(super) in_flight: Arc<Mutex<BTreeMap<(&'static str, String), Instant>>>,
     pub(super) metrics: Arc<Mutex<LoopMetrics>>,
+}
+
+/// A [`lock`] guard. In debug builds it records the locks held per
+/// thread and panics on re-entry or inverted acquisition order; the
+/// order itself is documented in `desktop_controller.rs`.
+pub(super) struct HeldLock<'a, T> {
+    guard: MutexGuard<'a, T>,
+    #[cfg(debug_assertions)]
+    addr: usize,
+}
+
+impl<T> Deref for HeldLock<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.guard
+    }
+}
+
+impl<T> DerefMut for HeldLock<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.guard
+    }
+}
+
+#[cfg(debug_assertions)]
+impl<T> Drop for HeldLock<'_, T> {
+    fn drop(&mut self) {
+        HELD_LOCKS.with(|held| {
+            let mut held = held.borrow_mut();
+            if let Some(position) = held.iter().rposition(|&addr| addr == self.addr) {
+                held.remove(position);
+            }
+        });
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static HELD_LOCKS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(debug_assertions)]
+static LOCK_ORDER: Mutex<BTreeSet<(usize, usize)>> = Mutex::new(BTreeSet::new());
+
+/// Lock `mutex`, recovering from poison: published state is plain data
+/// replaced whole, so a poisoned lock holds no torn state worth
+/// cascading. Debug builds assert the held-lock acquisition order.
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> HeldLock<'_, T> {
+    #[cfg(debug_assertions)]
+    let addr = mutex as *const Mutex<T> as usize;
+    #[cfg(debug_assertions)]
+    note_acquisition(addr);
+    let guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(debug_assertions)]
+    HELD_LOCKS.with(|held| held.borrow_mut().push(addr));
+    HeldLock {
+        guard,
+        #[cfg(debug_assertions)]
+        addr,
+    }
+}
+
+#[cfg(debug_assertions)]
+fn note_acquisition(addr: usize) {
+    HELD_LOCKS.with(|held| {
+        let held = held.borrow();
+        assert!(
+            !held.contains(&addr),
+            "controller lock re-entered; that order deadlocks"
+        );
+        let Ok(mut order) = LOCK_ORDER.lock() else {
+            return;
+        };
+        for &outer in held.iter() {
+            assert!(
+                !order.contains(&(addr, outer)),
+                "controller lock order inverted: {addr:#x} acquired before {outer:#x} elsewhere"
+            );
+            order.insert((outer, addr));
+        }
+    });
 }
 
 /// Claim the one slot for `kind` on `session`. False while an earlier

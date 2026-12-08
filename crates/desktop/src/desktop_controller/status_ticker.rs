@@ -7,7 +7,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::lifecycle::LoopShared;
-use super::lock;
+use super::operation::lock;
 use super::update::tick;
 
 use super::Arc;

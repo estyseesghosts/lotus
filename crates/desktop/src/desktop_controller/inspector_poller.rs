@@ -6,8 +6,8 @@ use std::io;
 use crate::inspection;
 
 use super::debug::dispatch_debug;
-use super::lock;
 use super::operation::begin;
+use super::operation::lock;
 use super::operation::timed;
 use super::update::tick;
 use super::update::wake_window;

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use lotus_session::supervisor::Supervisor;
 
-use super::lock;
+use super::operation::lock;
 use super::operation::{begin, timed, OperationSlots};
 use super::update::tick;
 use super::update::wake_window;

@@ -7,7 +7,7 @@ use std::sync::mpsc;
 
 use super::debug::debug_precondition;
 use super::debug_requires_control;
-use super::lock;
+use super::operation::lock;
 use super::update::wake_window;
 use super::Actor;
 use super::Arc;

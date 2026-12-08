@@ -413,7 +413,7 @@
 "S11 crates/session/src/worker.rs WorkerProcess::terminate@let-underscore" = 1
 "S11 crates/session/src/worker.rs WorkerProcess::terminate@let-underscore#2" = 1
 "S12 crates/debugger/src/symbols.rs Symbols::context@poison" = 1
-"S12 crates/desktop/src/desktop_controller.rs lock@poison" = 1
+"S12 crates/desktop/src/desktop_controller/operation.rs lock@poison" = 1
 "S12 crates/desktop/src/input_routing.rs lock@poison" = 1
 "S12 crates/desktop/src/ui_metrics.rs UiMetrics::lock_update@poison" = 1
 "S12 crates/gdb/src/manager.rs Manager::close@poison" = 1

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lotus_session::supervisor::Supervisor;
 
-use super::lock;
+use super::operation::lock;
 use super::operation::{begin, timed};
 use super::Mutex;
 
