@@ -42,3 +42,9 @@ CMakeFiles/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local Claude session state and root transcripts; never committed.
+/.claude/
+/session-*.md
+/session-*.json
+/docs/silvestris-0.2.1.zip
