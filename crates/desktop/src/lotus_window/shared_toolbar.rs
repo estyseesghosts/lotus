@@ -358,7 +358,7 @@ mod tests {
                 view.navigation
                     .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
                 view.selection.publish_inspected(&summary.info.id);
-                view.sessions = Arc::new(vec![summary]);
+                view.set_host_sessions(vec![summary]);
                 let mut workspace = Workspace::default();
                 workspace
                     .apply(
@@ -508,7 +508,7 @@ mod tests {
         view.navigation
             .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
         view.selection.publish_inspected(&summary.info.id);
-        view.sessions = Arc::new(vec![summary]);
+        view.set_host_sessions(vec![summary]);
         let mut workspace = lotus_session::workspace::Workspace::default();
         workspace
             .apply(
@@ -547,7 +547,7 @@ mod tests {
                 Layout::Split { screens: tiles, .. } => flipped(&mut tiles[0]),
             }
             workspace.revision += 1;
-            (view.sessions.clone(), workspace)
+            (Arc::new(view.host.sessions.to_vec()), workspace)
         });
         slot.lock()
             .expect("detached slot")

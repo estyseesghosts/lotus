@@ -74,7 +74,7 @@ impl LotusWindow {
     pub(in crate::lotus_window) fn command_inputs(&self, cx: &App) -> CommandInputs {
         let values = self.preferences.read(cx).values();
         let mut facts = CommandFacts::default();
-        if self.host.connected {
+        if self.controller.is_some() {
             facts.insert(CommandFacts::STARTED);
         }
         if self.host.control {
@@ -191,7 +191,7 @@ impl LotusWindow {
     }
 
     pub(in crate::lotus_window) fn card_is_mounted(&self, name: &str) -> bool {
-        self.sessions.iter().any(
+        self.host.sessions.iter().any(
             |summary| matches!(&summary.info.kind, SessionKind::Primary { card } if card == name),
         )
     }
@@ -495,7 +495,7 @@ pub(crate) fn debug_command(
     cx: &mut Context<'_, LotusWindow>,
 ) {
     let Some(target) = target.as_ref().filter(|target| {
-        target.resolve(&view.sessions).is_some()
+        target.resolve(&view.host.sessions).is_some()
             && inspection_target(view, cx).as_ref() == Some(*target)
     }) else {
         return;
@@ -550,7 +550,8 @@ pub(crate) fn run_clipboard_command(
 
 pub(crate) fn selected_summary<'a>(view: &'a LotusWindow, cx: &App) -> Option<&'a SessionSummary> {
     let selected = view.navigation.read(cx).selected().to_string();
-    view.sessions
+    view.host
+        .sessions
         .iter()
         .find(|summary| summary.info.id == selected)
 }
@@ -560,7 +561,8 @@ pub(crate) fn selected_summary<'a>(view: &'a LotusWindow, cx: &App) -> Option<&'
 /// The focused console's summary, cloned from the root session list.
 pub(crate) fn focused_summary(view: &LotusWindow, cx: &App) -> Option<SessionSummary> {
     let target = view.workspace.read(cx).focused_target()?;
-    view.sessions
+    view.host
+        .sessions
         .iter()
         .find(|s| s.info.id == target.id)
         .cloned()
@@ -571,7 +573,7 @@ pub(crate) fn presented_summary<'a>(view: &'a LotusWindow, cx: &App) -> Option<&
         .read(cx)
         .focused_target()
         .as_ref()
-        .and_then(|target| view.sessions.iter().find(|s| s.info.id == target.id))
+        .and_then(|target| view.host.sessions.iter().find(|s| s.info.id == target.id))
         .or_else(|| selected_summary(view, cx))
 }
 
@@ -579,7 +581,8 @@ pub(crate) fn inspection_target(view: &LotusWindow, cx: &App) -> Option<SessionT
     if view.shared_inspector_target(cx).as_deref() != Some(view.selection.inspected()) {
         return None;
     }
-    view.sessions
+    view.host
+        .sessions
         .iter()
         .find(|s| s.info.id == view.selection.inspected())
         .map(SessionTarget::from_summary)
@@ -732,6 +735,6 @@ pub(crate) fn open_settings(
 ) {
     let host = view.controller.as_ref().map(|c| c.host().clone());
     let lotus = cx.weak_entity();
-    let control = view.control;
+    let control = view.host.control;
     cx.defer(move |cx| crate::settings_window::open(cx, lotus, host, control, target));
 }

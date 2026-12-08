@@ -144,7 +144,7 @@ pub(super) fn render_sidebar(
                 .pt_3()
                 .pb_1()
                 .child(section_label(theme, "SESSIONS", cx))
-                .when(view.control, |row| {
+                .when(view.host.control, |row| {
                     row.child(
                         icon_button("new-session", Icon::Plus, "New session").on_click(
                             cx.listener(|view, event: &ClickEvent, window, cx| {
@@ -171,9 +171,10 @@ pub(super) fn render_controllers(
     cx: &mut Context<'_, LotusWindow>,
 ) -> impl IntoElement {
     let theme = theme::palette(cx);
-    let listing = &view.controllers;
+    let listing = &view.host.controllers;
     let selected_id = view.navigation.read(cx).selected().to_string();
     let selected = view
+        .host
         .sessions
         .iter()
         .any(|s| s.info.id == selected_id)
@@ -234,7 +235,7 @@ pub(super) fn render_controllers(
         section = section.child(div().truncate().text_color(theme.text_muted).child(format!(
             "{} disconnected; was on {}",
             entry.name,
-            session_tree::session_name(&view.sessions, &entry.session)
+            session_tree::session_name(&view.host.sessions, &entry.session)
         )));
     }
     section
@@ -255,7 +256,7 @@ pub(super) fn controller_row(
     let device = pad.id;
     let identified = listing.identified == Some(device);
     let target = match &pad.session {
-        Some(session) => session_tree::session_name(&view.sessions, session),
+        Some(session) => session_tree::session_name(&view.host.sessions, session),
         None => "unassigned".to_string(),
     };
     let mut row = div()
@@ -285,7 +286,10 @@ pub(super) fn controller_row(
                 .child(div().truncate().text_color(theme.text_muted).child(target)),
         );
     let on_selected = pad.session.is_some() && pad.session == *selected;
-    if let Some(session) = selected.clone().filter(|_| view.control && !on_selected) {
+    if let Some(session) = selected
+        .clone()
+        .filter(|_| view.host.control && !on_selected)
+    {
         // The selected session has another controller: offer to replace it.
         let replace = occupant.is_some();
         let (label, tip) = if replace {
@@ -305,7 +309,7 @@ pub(super) fn controller_row(
                 .tooltip(tip),
         );
     }
-    if pad.session.is_some() && view.control {
+    if pad.session.is_some() && view.host.control {
         row = row.child(
             small_button_helper(format!("unassign-{device}"), "Unassign", Tone::Plain, true)
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
@@ -394,7 +398,6 @@ pub(super) fn stage_workspace(
 ) {
     let empty = matches!(view.workspace.read(cx).acknowledged().layout, Layout::Empty)
         .then(|| render_empty_workspace(view, cx));
-    super::shared_navigation::refresh_host(view, view.host.cards.clone());
     super::shared_navigation::push_workspace_input(view, cx);
     view.workspace.update(cx, |pane, cx| {
         pane.tiled_workspace(window, cx);
@@ -423,7 +426,7 @@ pub(super) fn render_empty_workspace(
     let mut state = silvestris::controls::Notice::new("No sessions",
         "A primary session keeps a persistent SD card. A secondary is a disposable copy, discarded when it stops.".to_string(),
     );
-    if view.control {
+    if view.host.control {
         let fresh = session_tree::next_card_name(&view.host.cards);
         let primary = view.host.cards.first().cloned().unwrap_or(fresh);
         state = state.child(
@@ -594,11 +597,12 @@ impl LotusWindow {
                     .layout
                     .visible()
                     .contains(id)
-                && self.sessions.iter().any(|s| s.info.id == *id)
+                && self.host.sessions.iter().any(|s| s.info.id == *id)
         });
         explicit.map(str::to_string).or_else(|| {
             let selected = self.navigation.read(cx).selected().to_string();
-            self.sessions
+            self.host
+                .sessions
                 .iter()
                 .any(|s| s.info.id == selected)
                 .then_some(selected)
@@ -708,7 +712,7 @@ impl LotusWindow {
                     } else {
                         format!(
                             "{} {}",
-                            session_tree::session_name(&view.sessions, &target),
+                            session_tree::session_name(&view.host.sessions, &target),
                             session_tree::short_id(&target)
                         )
                     };
@@ -1403,7 +1407,7 @@ mod tests {
             view.navigation
                 .update(cx, |pane, _| pane.set_selected(loaded.info.id.clone()));
             focus_single(&mut view, cx, "loaded");
-            view.sessions = Arc::new(vec![loaded]);
+            view.set_host_sessions(vec![loaded]);
             view
         });
         cx.simulate_resize(size(px(720.), px(560.)));
@@ -1438,11 +1442,11 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
-            view.sessions = Arc::new(vec![session("a"), session("b")]);
+            view.set_host_sessions(vec![session("a"), session("b")]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
             view.selection.publish_inspected("a");
-            view.control = true;
+            view.set_host_control(true);
             {
                 let seeded = Snapshot {
                     revision: 1,
@@ -1775,7 +1779,11 @@ mod tests {
                     cursor,
                     "B's cursor survives the tile switch back"
                 );
-                Arc::make_mut(&mut view.sessions)[1].telemetry.frames += 1;
+                {
+                    let mut sessions = view.host.sessions.to_vec();
+                    sessions[1].telemetry.frames += 1;
+                    view.set_host_sessions(sessions);
+                }
                 {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, _| {
@@ -1912,10 +1920,14 @@ mod tests {
                         )
                     });
                 }
-                Arc::make_mut(&mut view.sessions)[1].telemetry.epoch += 1;
+                {
+                    let mut sessions = view.host.sessions.to_vec();
+                    sessions[1].telemetry.epoch += 1;
+                    view.set_host_sessions(sessions);
+                }
                 {
                     let pane = view.inspector.clone();
-                    let sessions = view.sessions.clone();
+                    let sessions = view.host.sessions.clone();
                     pane.update(cx, |pane, cx| {
                         pane.inspector_state_mut().retain(&sessions);
                         pane.retain_current_inspection(cx);
@@ -1992,7 +2004,7 @@ mod tests {
                     Panel::Cpu,
                     "old epoch action rejected"
                 );
-                view.control = false;
+                view.set_host_control(false);
                 shared_commands::debug_command(
                     view,
                     &shared_commands::inspection_target(view, cx),
@@ -2005,7 +2017,7 @@ mod tests {
                     Panel::Cpu,
                     "contextual read keeps its panel"
                 );
-                view.control = true;
+                view.set_host_control(true);
                 shared_commands::debug_command(
                     view,
                     &shared_commands::inspection_target(view, cx),

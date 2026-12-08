@@ -32,9 +32,11 @@ use gpui::{
     div, px, AnyElement, App, AppContext, ClickEvent, Context, FocusHandle, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, Styled, Window,
 };
+use lotus_session::supervisor::HostConfig;
 #[cfg(test)]
 use lotus_session::supervisor::SessionKind;
-use lotus_session::supervisor::{HostConfig, SessionSummary};
+#[cfg(test)]
+use lotus_session::supervisor::SessionSummary;
 use lotus_session::workspace::{self, Layout};
 #[cfg(test)]
 use serde_json::Value;
@@ -72,37 +74,26 @@ use super::status_model;
 
 pub struct LotusWindow {
     pub(super) shared_commands: shared_commands::SharedCommands,
-    /// Held so dropping this window also drops the registry observation that
-    /// records a View-menu or keyboard scale change.
-    pub(super) _scale_observation: Option<gpui::Subscription>,
+    /// Every child subscription, held for the window's lifetime.
+    pub(super) _subscriptions: Vec<gpui::Subscription>,
     /// The inspector pane and its ten panels; the window answers its intents.
     pub(super) inspector: gpui::Entity<crate::inspector::InspectorPane>,
-    pub(super) _inspector_events: Option<gpui::Subscription>,
-    pub(super) _inspector_reveal: Option<gpui::Subscription>,
     /// The sidebar navigation pane: source list, rows and selection.
     pub(super) navigation: gpui::Entity<crate::navigation_pane::NavigationPane>,
-    pub(super) _navigation_events: Option<gpui::Subscription>,
     /// The tiled workspace pane: bridge, consoles, tiles and guest input.
     pub(super) workspace: gpui::Entity<crate::workspace_pane::WorkspacePane>,
-    pub(super) _workspace_events: Option<gpui::Subscription>,
     pub(super) controller: Option<ControllerHandle>,
     /// Last activation counter consumed from `Update` (E3).
     pub(super) activation_seen: u64,
     /// Latest poll's host snapshot, shared read-only with child inputs.
     pub(super) host: Arc<host_view::HostView>,
-    pub(super) sessions: Arc<Vec<SessionSummary>>,
-    pub(super) assets: Arc<Vec<String>>,
-    pub(super) max_sessions: usize,
-    pub(super) control: bool,
-    /// Sidebar selection, inspector target and floating inspector owner.
+    /// Inspector target as published by the controller.
     pub(super) selection: selection::Selection,
     /// Measured plan, divider/overlay drags and the floating tile
     /// inspector target.
     pub(super) shell: shell_layout::ShellLayout,
     /// Error banner, MCP link and bottom-bar state.
     pub(super) status: status_model::StatusModel,
-    /// Connected controllers and their assignments (lotus#62), refreshed with each update.
-    pub(super) controllers: crate::input_routing::Controllers,
     pub(super) focus: FocusHandle,
     /// Handle to this window, so a child intent that needs a `&mut Window`
     /// (the trace picker) reaches it without a `WeakEntity<LotusWindow>`.
@@ -247,29 +238,24 @@ impl LotusWindow {
         }));
         Self {
             shared_commands,
-            _scale_observation: scale_observation,
+            _subscriptions: scale_observation
+                .into_iter()
+                .chain([inspector_events, inspector_reveal, navigation_events])
+                .chain(workspace_events)
+                .collect(),
             inspector: inspector_entity,
-            _inspector_events: Some(inspector_events),
-            _inspector_reveal: Some(inspector_reveal),
             navigation: navigation_entity,
-            _navigation_events: Some(navigation_events),
             workspace: workspace_entity,
-            _workspace_events: workspace_events,
             controller,
             status: status_model::StatusModel::new(startup_error),
             activation_seen: 0,
             host: Arc::default(),
-            sessions: Arc::default(),
-            assets: Arc::default(),
-            max_sessions: 0,
-            control: false,
             selection: selection::Selection::default(),
             shell: shell_layout::ShellLayout::new(if values.inspector_open {
                 Pane::Inspector
             } else {
                 Pane::Sessions
             }),
-            controllers: crate::input_routing::Controllers::default(),
             focus,
             window_handle: window.window_handle(),
             preferences,
@@ -337,10 +323,15 @@ impl LotusWindow {
         preview_visible: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let mut changed = shared_navigation::refresh_controllers(self, cx);
+        let controllers = self.controller.as_ref().map(|c| c.input().controllers());
+        let mut changed = match &controllers {
+            Some(controllers) => shared_navigation::refresh_controllers(self, controllers, cx),
+            None => false,
+        };
         let (step_changed, navigation_changed) = shared_navigation::poll_changed(self, update, cx);
         changed |= step_changed;
-        let facts = shared_navigation::apply_host_facts(self, update, preview_visible, cx);
+        let facts =
+            shared_navigation::apply_host_facts(self, update, controllers, preview_visible, cx);
         changed |= facts
             .flags
             .contains(shared_navigation::HostFactFlags::TILE_CLEARED);
@@ -409,7 +400,7 @@ impl LotusWindow {
         target: OpenTarget,
         cx: &mut Context<'_, Self>,
     ) {
-        if !self.control || self.controller.is_none() {
+        if !self.host.control || self.controller.is_none() {
             return;
         }
         self.workspace
@@ -428,9 +419,9 @@ impl LotusWindow {
                 let owner = owner.clone();
                 let target = target.clone();
                 drop(owner.update(cx, move |view, cx| {
-                    if !view.control
+                    if !view.host.control
                         || view.controller.is_none()
-                        || !open_target_is_current(&target, &view.sessions)
+                        || !open_target_is_current(&target, &view.host.sessions)
                     {
                         return;
                     }
@@ -546,6 +537,35 @@ impl Render for LotusWindow {
         )
         .child(root)
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+impl LotusWindow {
+    /// Replace the host snapshot's session list (test seeding).
+    pub(super) fn set_host_sessions(&mut self, sessions: Vec<SessionSummary>) {
+        self.host = Arc::new(host_view::HostView {
+            sessions: Arc::from(sessions),
+            connected: self.controller.is_some(),
+            ..(*self.host).clone()
+        });
+    }
+
+    /// Replace the host snapshot's asset list (test seeding).
+    pub(super) fn set_host_assets(&mut self, assets: Vec<String>) {
+        self.host = Arc::new(host_view::HostView {
+            assets: Arc::from(assets),
+            ..(*self.host).clone()
+        });
+    }
+
+    /// Replace the host snapshot's control flag (test seeding).
+    pub(super) fn set_host_control(&mut self, control: bool) {
+        self.host = Arc::new(host_view::HostView {
+            control,
+            connected: self.controller.is_some(),
+            ..(*self.host).clone()
+        });
     }
 }
 
@@ -804,7 +824,7 @@ mod tests {
                 telemetry: Telemetry::new(),
             };
             let target = SessionTarget::from_summary(&session);
-            view.sessions = Arc::new(vec![session]);
+            view.set_host_sessions(vec![session]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected(target.id.clone()));
             view.selection.publish_inspected(&target.id);
@@ -867,7 +887,7 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            let mut sessions = (*view.sessions).clone();
+            let mut sessions = view.host.sessions.to_vec();
             for id in ["a", "b"] {
                 sessions.push(SessionSummary {
                     info: SessionInfo {
@@ -879,7 +899,7 @@ mod tests {
                     telemetry: Telemetry::new(),
                 });
             }
-            view.sessions = Arc::new(sessions);
+            view.set_host_sessions(sessions);
             let seeded = Snapshot {
                 revision: 1,
                 layout: Layout::Split {
@@ -1199,7 +1219,6 @@ mod tests {
         use lotus_session::workspace::{
             Operation, ScreenLayout as SessionScreens, Viewport, Workspace,
         };
-        use std::sync::Arc;
 
         let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
@@ -1210,14 +1229,14 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.sessions = Arc::new(vec![
+            view.set_host_sessions(vec![
                 summary("a", 5, SessionState::Running),
                 summary("b", 9, SessionState::Paused),
             ]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
             view.selection.publish_inspected("a");
-            view.control = true;
+            view.set_host_control(true);
             let mut workspace = Workspace::default();
             workspace
                 .apply(
@@ -1398,7 +1417,8 @@ mod tests {
             "A playing and B paused",
             &|view: &LotusWindow, _cx: &App| {
                 let state = |id: &str| {
-                    view.sessions
+                    view.host
+                        .sessions
                         .iter()
                         .find(|s| s.info.id == id)
                         .map(|s| (s.telemetry.state, s.telemetry.playing))
@@ -1416,7 +1436,7 @@ mod tests {
         cx: &mut gpui::VisualTestContext,
     ) -> (String, String, u64) {
         use gpui::{px, size};
-        use lotus_session::telemetry::Actor;
+
         use lotus_session::workspace::Operation;
 
         cx.simulate_resize(size(px(1280.), px(880.)));
@@ -1424,11 +1444,18 @@ mod tests {
             view,
             cx,
             "two sessions",
-            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.status.pending == 0,
+            &|view: &LotusWindow, _cx: &App| {
+                view.host.sessions.len() == 2 && view.status.pending == 0
+            },
         );
         let (a, b) = cx.update(|_, cx| {
             let view = view.read(cx);
-            let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
+            let ids: Vec<String> = view
+                .host
+                .sessions
+                .iter()
+                .map(|s| s.info.id.clone())
+                .collect();
             (ids[0].clone(), ids[1].clone())
         });
         // A playing, B paused: a stale Run label would be visible.
@@ -1465,39 +1492,7 @@ mod tests {
                     && view.workspace.read(cx).acknowledged().layout.visible() == [a.as_str()]
             },
         );
-        // MCP single(B) with A still selected.
-        cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                let controller = view.controller.as_ref().expect("controller");
-                let revision = controller.host().workspace().snapshot.revision;
-                controller
-                    .host()
-                    .update_workspace(
-                        &Operation::Single { session: b.clone() },
-                        Some(revision),
-                        Actor::Mcp,
-                    )
-                    .expect("single(B)");
-            })
-        });
-        tiled_wait(view, cx, "B presented", &|view: &LotusWindow, cx: &App| {
-            view.workspace.read(cx).acknowledged().layout.visible() == [b.as_str()]
-        });
-        let b_wait = b.clone();
-        tiled_wait(view, cx, "B preview", &|view: &LotusWindow, cx: &App| {
-            view.workspace
-                .read(cx)
-                .tile(&b_wait)
-                .is_some_and(|tile| tile.preview.is_some())
-        });
-        let b_epoch = cx.update(|_, cx| {
-            view.read(cx)
-                .sessions
-                .iter()
-                .find(|s| s.info.id == b)
-                .map(|s| s.telemetry.epoch)
-                .expect("B summary")
-        });
+        let b_epoch = present_b_mcp_single(view, cx, &b);
         (a, b, b_epoch)
     }
 
@@ -1716,42 +1711,28 @@ mod tests {
     }
 
     fn open_tiled_fixture() -> (TiledFixture, &'static mut gpui::VisualTestContext) {
-        use gpui::{px, size, TestAppContext};
+        use gpui::{px, size};
         use lotus_session::telemetry::Actor;
 
         let test_host = crate::test_host::TestHost::new();
-        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
-        app.update(|cx| {
-            silvestris::test_support::initialize(
-                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
-                cx,
-            )
-        });
-        let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = test_preview(window, cx);
-            view.controller = Some(test_host.handle());
-            view.controller
-                .as_ref()
-                .expect("controller")
-                .set_preview_visible(true);
-            for _ in 0..2 {
-                view.send(Command::Create {
-                    kind: SessionKind::Secondary { parent: None },
-                    asset: Some("demo".into()),
-                });
-            }
-            view
-        });
+        let (view, cx) = tiled_window(&test_host);
         cx.simulate_resize(size(px(1280.), px(880.)));
         tiled_wait(
             &view,
             cx,
             "two sessions",
-            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.status.pending == 0,
+            &|view: &LotusWindow, _cx: &App| {
+                view.host.sessions.len() == 2 && view.status.pending == 0
+            },
         );
         let (a, b) = cx.update(|_, cx| {
             let view = view.read(cx);
-            let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
+            let ids: Vec<String> = view
+                .host
+                .sessions
+                .iter()
+                .map(|s| s.info.id.clone())
+                .collect();
             (ids[0].clone(), ids[1].clone())
         });
         cx.update(|_, cx| {
@@ -1765,7 +1746,8 @@ mod tests {
             cx,
             "both playing",
             &|view: &LotusWindow, _cx: &App| {
-                view.sessions
+                view.host
+                    .sessions
                     .iter()
                     .all(|s| s.telemetry.state == SessionState::Running)
             },
@@ -1796,6 +1778,40 @@ mod tests {
             },
             cx,
         )
+    }
+
+    /// A preview window on a detached host with two demo sessions created.
+    fn tiled_window(
+        test_host: &crate::test_host::TestHost,
+    ) -> (
+        gpui::Entity<LotusWindow>,
+        &'static mut gpui::VisualTestContext,
+    ) {
+        use gpui::TestAppContext;
+
+        let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
+        app.update(|cx| {
+            silvestris::test_support::initialize(
+                silvestris::ThemePreference::explicit(silvestris::ThemeId::GEIST_DARK),
+                cx,
+            )
+        });
+        let (view, cx) = app.add_window_view(|window, cx| {
+            let mut view = test_preview(window, cx);
+            view.controller = Some(test_host.handle());
+            view.controller
+                .as_ref()
+                .expect("controller")
+                .set_preview_visible(true);
+            for _ in 0..2 {
+                view.send(Command::Create {
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("demo".into()),
+                });
+            }
+            view
+        });
+        (view, cx)
     }
 
     fn tile_horizontal(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) -> u64 {
@@ -1971,6 +1987,7 @@ mod tests {
         cx.update(|_, cx| {
             fx.view
                 .read(cx)
+                .host
                 .sessions
                 .iter()
                 .find(|row| row.info.id == session)
@@ -1985,6 +2002,7 @@ mod tests {
         let pids: Vec<u32> = cx.update(|_, cx| {
             fx.view
                 .read(cx)
+                .host
                 .sessions
                 .iter()
                 .filter_map(|s| s.telemetry.pid)
@@ -2288,7 +2306,7 @@ mod tests {
         let (fx, cx) = open_tiled_fixture();
         advance_to_auto(&fx, cx);
         let (focused_before, inspected_before) = hold_guest_input(&fx, cx);
-        let controllers_before = cx.update(|_, cx| fx.view.read(cx).controllers.clone());
+        let controllers_before = cx.update(|_, cx| fx.view.read(cx).host.controllers.clone());
         shrink_to_focused(&fx, cx);
         tiled_draw_and_poll(&fx.view, cx);
         let hidden_sequences = cx.update(|_, cx| {
@@ -2344,7 +2362,7 @@ mod tests {
                 "inspected session restored after grow"
             );
             assert_eq!(
-                view.controllers, controllers_before,
+                view.host.controllers, controllers_before,
                 "controller pairing restored after grow"
             );
             assert_eq!(
@@ -2382,11 +2400,14 @@ mod tests {
             &fx.view,
             cx,
             "replacement session",
-            &|view: &LotusWindow, _: &App| view.sessions.len() == 2 && view.status.pending == 0,
+            &|view: &LotusWindow, _: &App| {
+                view.host.sessions.len() == 2 && view.status.pending == 0
+            },
         );
         let c = cx.update(|_, cx| {
             fx.view
                 .read(cx)
+                .host
                 .sessions
                 .iter()
                 .map(|row| row.info.id.clone())
@@ -2496,7 +2517,7 @@ mod tests {
             "stopped session leaves the split",
             &|view: &LotusWindow, cx: &App| {
                 let visible = view.workspace.read(cx).acknowledged().layout.visible();
-                view.sessions.len() == 1 && visible.len() == 1 && visible[0] == fx.a
+                view.host.sessions.len() == 1 && visible.len() == 1 && visible[0] == fx.a
             },
         );
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2532,6 +2553,7 @@ mod tests {
         let frames_before: BTreeMap<String, u64> = cx.update(|_, cx| {
             fx.view
                 .read(cx)
+                .host
                 .sessions
                 .iter()
                 .map(|s| (s.info.id.clone(), s.telemetry.frames))
@@ -2556,8 +2578,8 @@ mod tests {
             cx,
             "both workers still run",
             &|view: &LotusWindow, _cx: &App| {
-                view.sessions.len() == 2
-                    && view.sessions.iter().all(|s| {
+                view.host.sessions.len() == 2
+                    && view.host.sessions.iter().all(|s| {
                         s.telemetry.state == SessionState::Running
                             && s.telemetry.frames > *frames_before.get(&s.info.id).unwrap_or(&0)
                     })
@@ -2591,7 +2613,7 @@ mod tests {
         });
         let (_view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.control = true;
+            view.set_host_control(true);
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));
@@ -2645,8 +2667,8 @@ mod tests {
                 // A resolvable, loaded session with control on: only the
                 // missing controller may disable session commands.
                 let entry = summary("a", 1, SessionState::Running);
-                view.sessions = Arc::new(vec![entry.clone()]);
-                view.control = true;
+                view.set_host_sessions(vec![entry.clone()]);
+                view.set_host_control(true);
                 let target = SessionTarget::from_summary(&entry);
                 let inputs = view.command_inputs(cx);
                 for command in GlobalCommand::ALL {
@@ -2920,5 +2942,52 @@ mod tests {
             )),
             "set_focused_screens must send Workspace(SetScreenLayout) to the controller: {commands:?}"
         );
+    }
+    /// MCP `single(B)` with A still selected; returns B's epoch.
+    fn present_b_mcp_single(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut gpui::VisualTestContext,
+        b: &str,
+    ) -> u64 {
+        use lotus_session::telemetry::Actor;
+        use lotus_session::workspace::Operation;
+
+        // MCP single(B) with A still selected.
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                let controller = view.controller.as_ref().expect("controller");
+                let revision = controller.host().workspace().snapshot.revision;
+                controller
+                    .host()
+                    .update_workspace(
+                        &Operation::Single {
+                            session: b.to_string(),
+                        },
+                        Some(revision),
+                        Actor::Mcp,
+                    )
+                    .expect("single(B)");
+            })
+        });
+        tiled_wait(view, cx, "B presented", &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().layout.visible() == [b]
+        });
+        let b_wait = b.to_string();
+        tiled_wait(view, cx, "B preview", &|view: &LotusWindow, cx: &App| {
+            view.workspace
+                .read(cx)
+                .tile(&b_wait)
+                .is_some_and(|tile| tile.preview.is_some())
+        });
+        let b_epoch = cx.update(|_, cx| {
+            view.read(cx)
+                .host
+                .sessions
+                .iter()
+                .find(|s| s.info.id == b)
+                .map(|s| s.telemetry.epoch)
+                .expect("B summary")
+        });
+        b_epoch
     }
 }

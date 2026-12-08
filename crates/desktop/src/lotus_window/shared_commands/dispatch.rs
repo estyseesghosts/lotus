@@ -134,7 +134,7 @@ fn temporary_session_entries(
     entries.push(view.popup_action(
         CommandDescriptor::action("new.empty", "Blank Card"),
         |view, _, _| {
-            if view.control {
+            if view.host.control {
                 view.send(Command::Create {
                     kind: SessionKind::Secondary { parent: None },
                     asset: None,
@@ -147,7 +147,7 @@ fn temporary_session_entries(
         entries.push(view.popup_action(
             CommandDescriptor::action(&format!("new.copy.{index}"), &format!("Copy of {card}")),
             move |view, _, _| {
-                if view.control && view.host.cards.contains(&card) {
+                if view.host.control && view.host.cards.contains(&card) {
                     view.send(Command::Create {
                         kind: SessionKind::Secondary {
                             parent: Some(card.clone()),
@@ -173,7 +173,7 @@ impl LotusWindow {
         if !command.descriptor(&self.command_inputs(cx), target).enabled {
             return;
         }
-        let action = super::routing::route_session(command, target, &self.sessions);
+        let action = super::routing::route_session(command, target, &self.host.sessions);
         if matches!(action, RootAction::None) {
             return;
         }
@@ -271,10 +271,10 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(summary) = target.resolve(&self.sessions) else {
+        let Some(summary) = target.resolve(&self.host.sessions) else {
             return;
         };
-        if !self.control {
+        if !self.host.control {
             return;
         }
         let name = session_tree::session_label(&summary.info);
@@ -397,7 +397,7 @@ impl LotusWindow {
             entries.push(self.popup_action(
                 CommandDescriptor::action(&format!("new.open.{index}"), card),
                 move |view, _, _| {
-                    if view.control
+                    if view.host.control
                         && view.host.cards.contains(&name)
                         && !view.card_is_mounted(&name)
                     {
@@ -414,7 +414,7 @@ impl LotusWindow {
         entries.push(self.popup_action(
             CommandDescriptor::action("new.card", &format!("New Card ({fresh})")),
             move |view, _, _| {
-                if view.control
+                if view.host.control
                     && !view.host.cards.contains(&fresh)
                     && !view.card_is_mounted(&fresh)
                 {
@@ -448,7 +448,7 @@ impl LotusWindow {
     ) {
         self.clear_popup_commands(cx);
         let target = super::inspection_target(self, cx);
-        let can_debug = self.control && target.is_some();
+        let can_debug = self.host.control && target.is_some();
         let mut entries = vec![
             MenuEntry::Command(GlobalCommand::DebuggerCommands.id().into()),
             MenuEntry::Command(GlobalCommand::Gdb.id().into()),
@@ -490,7 +490,7 @@ impl LotusWindow {
             target.created_unix_ms,
             target.epoch
         );
-        if self.assets.is_empty() {
+        if self.host.assets.is_empty() {
             let id = CommandId::new(format!("session.load-none.{scope}"));
             registry.update(cx, |r, cx| {
                 r.register(
@@ -504,7 +504,7 @@ impl LotusWindow {
             self.shared_commands.popup_ids.push(id.clone());
             entries.push(MenuEntry::Command(id));
         }
-        for (index, asset) in self.assets.iter().enumerate() {
+        for (index, asset) in self.host.assets.iter().enumerate() {
             let id = CommandId::new(format!("session.load-asset.{index}.{scope}"));
             let label = session_tree::asset_label(asset);
             let (owner, target, asset) = (cx.weak_entity(), target.clone(), asset.clone());
@@ -512,11 +512,11 @@ impl LotusWindow {
                 r.register(
                     CommandDescriptor::action(id.as_str(), &label)
                         .tooltip(&asset)
-                        .enabled(self.control),
+                        .enabled(self.host.control),
                     move |_, _, cx| {
                         let _ = owner.update(cx, |view, cx| {
                             // Revalidate: the session must still be this target.
-                            if view.control && target.resolve(&view.sessions).is_some() {
+                            if view.host.control && target.resolve(&view.host.sessions).is_some() {
                                 view.send(Command::Load {
                                     target: target.clone(),
                                     asset: asset.clone(),
@@ -723,10 +723,10 @@ fn dispatch_confirmed(
     cancelled: bool,
     cx: &mut Context<'_, LotusWindow>,
 ) {
-    if cancelled || !view.control {
+    if cancelled || !view.host.control {
         return;
     }
-    if target.resolve(&view.sessions).is_none() {
+    if target.resolve(&view.host.sessions).is_none() {
         return;
     }
     match command {

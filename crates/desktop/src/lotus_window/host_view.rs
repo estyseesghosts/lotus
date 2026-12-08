@@ -14,6 +14,7 @@ pub(crate) struct HostView {
     pub(crate) sessions: Arc<[SessionSummary]>,
     pub(crate) cards: Arc<[String]>,
     pub(crate) assets: Arc<[String]>,
+    pub(crate) max_sessions: usize,
     /// Whether a controller (and thus the supervisor) started.
     pub(crate) connected: bool,
     pub(crate) control: bool,

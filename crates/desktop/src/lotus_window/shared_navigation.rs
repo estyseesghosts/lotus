@@ -140,7 +140,7 @@ impl LotusWindow {
                 super::shared_commands::open_settings(self, target.clone(), cx)
             }
             NavigationIntent::StartCard(card) => {
-                if self.control {
+                if self.host.control {
                     send_create(self, SessionKind::Primary { card: card.clone() }, None);
                 }
             }
@@ -149,7 +149,7 @@ impl LotusWindow {
                 card,
                 asset,
             } => {
-                if self.control && expected.resolve(&self.sessions).is_some() {
+                if self.host.control && expected.resolve(&self.host.sessions).is_some() {
                     send_create(
                         self,
                         SessionKind::Secondary {
@@ -164,7 +164,7 @@ impl LotusWindow {
                 revision,
                 operation,
             } => {
-                if expected.resolve(&self.sessions).is_some()
+                if expected.resolve(&self.host.sessions).is_some()
                     && self.workspace.read(cx).acknowledged().revision == *revision
                 {
                     self.send(Command::WorkspaceAt(operation.clone(), *revision));
@@ -208,13 +208,13 @@ impl LotusWindow {
     }
     /// Push the current host facts into the navigation pane.
     pub(super) fn push_navigation_input(&mut self, cx: &mut Context<'_, Self>) {
-        refresh_host(self, self.host.cards.clone());
         let ws = self.workspace.clone();
         let (revision, sidebar_hover) = {
             let pane = ws.read(cx);
             (pane.acknowledged().revision, pane.tile_over_sidebar())
         };
         let drag_views = self
+            .host
             .sessions
             .iter()
             .filter_map(|s| {
@@ -223,6 +223,7 @@ impl LotusWindow {
             })
             .collect();
         let tile_ops = self
+            .host
             .sessions
             .iter()
             .filter_map(|s| ws.read(cx).tile_with(s).map(|op| (s.info.id.clone(), op)))
@@ -263,19 +264,16 @@ impl LotusWindow {
         self.navigation.update(cx, |pane, cx| pane.sync(cx));
     }
 }
-/// Refresh the controller assignment list; changed?
+/// Refresh the controller assignment list against the host snapshot;
+/// changed?
 pub(crate) fn refresh_controllers(
-    view: &mut LotusWindow,
+    view: &LotusWindow,
+    controllers: &crate::input_routing::Controllers,
     cx: &mut Context<'_, LotusWindow>,
 ) -> bool {
-    let Some(controller) = &view.controller else {
-        return false;
-    };
-    let controllers = controller.input().controllers();
-    if controllers == view.controllers {
+    if *controllers == view.host.controllers {
         return false;
     }
-    view.controllers = controllers;
     view.navigation
         .read(cx)
         .list_entity()
@@ -291,10 +289,19 @@ pub(crate) fn poll_changed(
 ) -> (bool, bool) {
     let cards_changed = view.host.cards[..] != update.cards[..];
     let workspace_changed = view.workspace.read(cx).acknowledged() != &update.workspace;
-    let sessions_changed = !Arc::ptr_eq(&view.sessions, &update.sessions);
+    let sessions_changed = view.host.sessions.len() != update.sessions.len()
+        || view
+            .host
+            .sessions
+            .iter()
+            .zip(update.sessions.iter())
+            .any(|(old, new)| {
+                old.info.id != new.info.id || old.telemetry.epoch != new.telemetry.epoch
+            });
     let structure_changed = sessions_changed
-        && (view.sessions.len() != update.sessions.len()
+        && (view.host.sessions.len() != update.sessions.len()
             || view
+                .host
                 .sessions
                 .iter()
                 .zip(update.sessions.iter())
@@ -302,10 +309,11 @@ pub(crate) fn poll_changed(
     let navigation_changed = structure_changed
         || cards_changed
         || workspace_changed
-        || view.control != update.control
+        || view.host.control != update.control
         || view.navigation.read(cx).selected() != update.selected
         || (sessions_changed
             && view
+                .host
                 .sessions
                 .iter()
                 .zip(update.sessions.iter())
@@ -319,8 +327,8 @@ pub(crate) fn poll_changed(
                             && (old.telemetry.fps > 0.0) != (new.telemetry.fps > 0.0))
                 }));
     let mut changed = navigation_changed
-        || !Arc::ptr_eq(&view.assets, &update.assets)
-        || view.max_sessions != update.max_sessions
+        || view.host.assets[..] != update.assets[..]
+        || view.host.max_sessions != update.max_sessions
         || view.status.mcp != update.mcp
         || (view.status.pending > 0) != (update.pending > 0)
         || view.status.waiting != update.waiting
@@ -331,6 +339,7 @@ pub(crate) fn poll_changed(
     if sessions_changed && !structure_changed {
         let shown = view.workspace.read(cx).acknowledged().layout.visible();
         changed |= view
+            .host
             .sessions
             .iter()
             .zip(update.sessions.iter())
@@ -380,6 +389,7 @@ pub(crate) struct HostFacts {
 pub(crate) fn apply_host_facts(
     view: &mut LotusWindow,
     update: &mut crate::desktop_controller::Update,
+    controllers: Option<crate::input_routing::Controllers>,
     preview_visible: bool,
     cx: &mut Context<'_, LotusWindow>,
 ) -> HostFacts {
@@ -389,11 +399,16 @@ pub(crate) fn apply_host_facts(
     if activate_requested {
         view.activation_seen = update.activation;
     }
-    view.sessions = update.sessions.clone();
-    view.assets = update.assets.clone();
-    view.max_sessions = update.max_sessions;
-    view.control = update.control;
-    refresh_host(view, Arc::from(update.cards.as_slice()));
+    let controllers = controllers.unwrap_or_else(|| view.host.controllers.clone());
+    view.host = Arc::new(super::host_view::HostView {
+        sessions: Arc::from(update.sessions.as_slice()),
+        cards: Arc::from(update.cards.as_slice()),
+        assets: Arc::from(update.assets.as_slice()),
+        max_sessions: update.max_sessions,
+        connected: view.controller.is_some(),
+        control: update.control,
+        controllers,
+    });
     view.status.apply(update);
     if update.inspected != view.selection.inspected() {
         view.selection.publish_inspected(&update.inspected);
@@ -452,7 +467,7 @@ fn extract_previews(
         .previews
         .extract_if(.., |session, preview| {
             !preview.frames.first().is_some_and(|frame| {
-                view.sessions.iter().any(|summary| {
+                view.host.sessions.iter().any(|summary| {
                     summary.info.id == *session && summary.telemetry.epoch < frame.lease.epoch
                 })
             })
@@ -463,18 +478,6 @@ fn extract_previews(
 /// Queue a session creation on the controller.
 fn send_create(view: &mut LotusWindow, kind: SessionKind, asset: Option<String>) {
     view.send(Command::Create { kind, asset });
-}
-
-/// Rebuild the shared host snapshot from the root facts.
-pub(crate) fn refresh_host(view: &mut LotusWindow, cards: Arc<[String]>) {
-    view.host = Arc::new(super::host_view::HostView {
-        sessions: Arc::from(view.sessions.as_slice()),
-        cards,
-        assets: Arc::from(view.assets.as_slice()),
-        connected: view.controller.is_some(),
-        control: view.control,
-        controllers: view.controllers.clone(),
-    });
 }
 
 /// Apply the published workspace snapshot; returns whether the
@@ -669,13 +672,13 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             set_cards(&mut view, Arc::from(vec!["dev".into()]));
-            view.sessions = Arc::new(vec![summary(
+            view.set_host_sessions(vec![summary(
                 "a",
                 SessionKind::Primary { card: "dev".into() },
             )]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
-            view.control = true;
+            view.set_host_control(true);
             view
         });
         draw(cx);
@@ -794,7 +797,7 @@ mod tests {
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
         source_wait(&view, cx, &|view: &LotusWindow, _cx: &App| {
-            view.sessions.len() == 1
+            view.host.sessions.len() == 1
         });
         cx.update(|_, cx| {
             view.read(cx)
@@ -811,7 +814,7 @@ mod tests {
                 .unwrap();
         });
         source_wait(&view, cx, &|view: &LotusWindow, cx: &App| {
-            view.sessions.len() == 2
+            view.host.sessions.len() == 2
                 && !view
                     .workspace
                     .read(cx)
@@ -823,7 +826,8 @@ mod tests {
         let (primary, copy) = cx.update(|_, cx| {
             let view = view.read(cx);
             let id = |primary| {
-                view.sessions
+                view.host
+                    .sessions
                     .iter()
                     .find(|row| matches!(row.info.kind, SessionKind::Primary { .. }) == primary)
                     .unwrap()
@@ -997,9 +1001,9 @@ mod tests {
                     store.values.sessions_width = 264.;
                 });
             });
-            view.control = true;
+            view.set_host_control(true);
             set_cards(&mut view, Arc::from(vec!["dev".into(), "saved".into()]));
-            view.sessions = Arc::new(vec![
+            view.set_host_sessions(vec![
                 summary("primary", SessionKind::Primary { card: "dev".into() }),
                 summary(
                     "copy",
@@ -1227,7 +1231,7 @@ mod tests {
                 });
             });
             set_cards(&mut view, Arc::from(vec!["dev".into()]));
-            view.sessions = Arc::new(vec![
+            view.set_host_sessions(vec![
                 summary("primary", SessionKind::Primary { card: "dev".into() }),
                 summary(
                     "copy",
@@ -1300,8 +1304,8 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
-            view.control = true;
-            view.sessions = Arc::new(vec![summary(
+            view.set_host_control(true);
+            view.set_host_sessions(vec![summary(
                 "copy",
                 SessionKind::Secondary { parent: None },
             )]);
@@ -1318,11 +1322,15 @@ mod tests {
                     .unwrap()
                     .clone();
                 assert!(view.navigation.read(cx).source_action_current(&expected));
-                view.control = false;
+                view.set_host_control(false);
                 view.push_navigation_input(cx);
                 assert!(!view.navigation.read(cx).source_action_current(&expected));
-                view.control = true;
-                Arc::make_mut(&mut view.sessions)[0].telemetry.epoch += 1;
+                view.set_host_control(true);
+                {
+                    let mut sessions = view.host.sessions.to_vec();
+                    sessions[0].telemetry.epoch += 1;
+                    view.set_host_sessions(sessions);
+                }
                 view.push_navigation_input(cx);
                 assert!(!view.navigation.read(cx).source_action_current(&expected));
                 view.sync_shared_sources(cx);
@@ -1357,10 +1365,10 @@ mod tests {
             running.telemetry.state = SessionState::Running;
             let mut view = test_preview(window, cx);
             set_cards(&mut view, Arc::from(vec!["dev".into()]));
-            view.sessions = Arc::new(vec![running]);
+            view.set_host_sessions(vec![running]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
-            view.control = true;
+            view.set_host_control(true);
             view
         });
         draw(cx);

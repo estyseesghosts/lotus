@@ -111,12 +111,12 @@ pub(crate) fn error_text(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> St
 
 #[cfg(test)]
 pub(crate) fn control_of(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> bool {
-    view.read(cx).control
+    view.read(cx).host.control
 }
 
 #[cfg(test)]
 pub(crate) fn set_control(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App, control: bool) {
-    view.update(cx, |view, _| view.control = control);
+    view.update(cx, |view, _| view.set_host_control(control));
 }
 
 #[cfg(test)]
@@ -146,7 +146,7 @@ pub(crate) fn sessions_of(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Vec<lotus_session::supervisor::SessionSummary> {
-    view.read(cx).sessions.as_ref().clone()
+    view.read(cx).host.sessions.to_vec()
 }
 
 /// Seed two paused sessions tiled A|B with B focused, A selected, control
@@ -173,7 +173,7 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
                 telemetry,
             }
         };
-        view.sessions = std::sync::Arc::new(vec![entry("a"), entry("b")]);
+        view.set_host_sessions(vec![entry("a"), entry("b")]);
         let mut workspace = lotus_session::workspace::Workspace::default();
         workspace
             .apply(
@@ -202,14 +202,14 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
-        view.control = true;
+        view.set_host_control(true);
         // Reconcile the tiled widget onto the seeded projection now. The
         // poll reads the detached snapshot (empty sessions, no control),
         // so restore the seeded facts it just overwrote.
-        let seeded_sessions = view.sessions.clone();
+        let seeded_sessions = view.host.sessions.to_vec();
         view.poll(cx);
-        view.sessions = seeded_sessions;
-        view.control = true;
+        view.set_host_sessions(seeded_sessions);
+        view.set_host_control(true);
     }
 }
 
@@ -260,8 +260,8 @@ pub(crate) fn seed_live_two(
     let mut ids = (String::new(), String::new());
     view.update(cx, |view, cx| {
         let (a, b) = (
-            view.sessions[0].info.id.clone(),
-            view.sessions[1].info.id.clone(),
+            view.host.sessions[0].info.id.clone(),
+            view.host.sessions[1].info.id.clone(),
         );
         let mut workspace = Workspace::default();
         workspace
@@ -314,7 +314,7 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
         let mut telemetry = Telemetry::new();
         telemetry.state = lotus_session::SessionState::Paused;
         telemetry.epoch = 1;
-        view.sessions = std::sync::Arc::new(vec![SessionSummary {
+        view.set_host_sessions(vec![SessionSummary {
             info: SessionInfo {
                 id: "a".into(),
                 kind: SessionKind::Secondary { parent: None },
@@ -338,13 +338,13 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
-        view.control = true;
+        view.set_host_control(true);
         // Poll reconciles the tiled widget; it reads the detached snapshot
         // (empty sessions, no control), so restore the seeded facts after.
-        let seeded_sessions = view.sessions.clone();
+        let seeded_sessions = view.host.sessions.to_vec();
         view.poll(cx);
-        view.sessions = seeded_sessions;
-        view.control = true;
+        view.set_host_sessions(seeded_sessions);
+        view.set_host_control(true);
     });
 }
 
@@ -496,7 +496,7 @@ pub(crate) fn cpu_register_form_of(
 #[cfg(test)]
 pub(crate) fn panel_input_of(view: &LotusWindow, cx: &gpui::App) -> crate::inspector::PanelInput {
     let pane = view.inspector.read(cx);
-    pane.panel_input_for(view.control, pane.tab())
+    pane.panel_input_for(view.host.control, pane.tab())
 }
 
 /// Push the window's live inspection state into the pane (tests that
@@ -504,7 +504,6 @@ pub(crate) fn panel_input_of(view: &LotusWindow, cx: &gpui::App) -> crate::inspe
 #[cfg(test)]
 pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {
     view.update(cx, |view, cx| {
-        super::shared_navigation::refresh_host(view, view.host.cards.clone());
         let pane = view.inspector.read(cx);
         let input = crate::inspector::InspectorInput {
             target: super::shared_commands::inspection_target(view, cx),

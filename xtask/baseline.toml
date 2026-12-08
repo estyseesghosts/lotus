@@ -193,7 +193,7 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow::build" = 134
+"S03 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow::build" = 129
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 88
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 112
 "S03 crates/desktop/src/presence.rs run" = 86
@@ -246,7 +246,6 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 27
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
-"S04 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow.fields" = 24
 "S04 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow.methods" = 53
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
@@ -606,7 +605,6 @@
 "clippy::print_stdout crates/input/src/bin/lotus-pads.rs" = 4
 "clippy::print_stdout crates/session/tests/native_process.rs" = 1
 "clippy::rc_buffer crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::rc_buffer crates/desktop/src/lotus_window/lotus_window.rs" = 4
 "clippy::string_add crates/desktop/src/settings_window/shared.rs" = 2
 "clippy::string_add crates/desktop/tests/responsive_controller.rs" = 1
 "clippy::string_add crates/gdb/src/lib.rs" = 6

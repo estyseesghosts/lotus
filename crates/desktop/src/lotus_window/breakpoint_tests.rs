@@ -124,7 +124,7 @@ mod tests {
         });
         bp_wait(&entity, cx, "paused disassembly", &|view, cx| {
             shared_commands::inspection_target(view, cx).is_some_and(|target| {
-                target.resolve(&view.sessions).is_some_and(|summary| {
+                target.resolve(&view.host.sessions).is_some_and(|summary| {
                     !summary.telemetry.playing
                         && inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                             snapshot.panel == Panel::Cpu
@@ -702,7 +702,7 @@ mod tests {
                 .update(cx, |view, _| view.send(Command::Stop(target.id.clone())));
         });
         bp_wait(&fx.entity, cx, "worker stop", &|view, _| {
-            target.resolve(&view.sessions).is_none()
+            target.resolve(&view.host.sessions).is_none()
         });
     }
 }

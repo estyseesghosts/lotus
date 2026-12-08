@@ -39,11 +39,11 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.sessions = Arc::new(vec![session("a", 1)]);
+            view.set_host_sessions(vec![session("a", 1)]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
             crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
-            view.control = true;
+            view.set_host_control(true);
             view
         });
         cx.simulate_resize(gpui::size(px(1280.), px(880.)));
@@ -76,7 +76,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
         // A guest reset (new epoch) replaces the target the menu was opened for.
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.sessions = Arc::new(vec![session("a", 2)]);
+                view.set_host_sessions(vec![session("a", 2)]);
                 cx.notify();
             })
         });
@@ -161,12 +161,12 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
     });
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
-        view.sessions = Arc::new(vec![session("a", 1)]);
+        view.set_host_sessions(vec![session("a", 1)]);
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
         view.selection.publish_inspected("a");
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
-        view.control = true;
+        view.set_host_control(true);
         view
     });
     cx.simulate_resize(gpui::size(px(1280.), px(880.)));
@@ -215,7 +215,7 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
         let mut playing = session("a", 1);
         playing.telemetry.playing = true;
         view.update(cx, |view, cx| {
-            view.sessions = Arc::new(vec![playing]);
+            view.set_host_sessions(vec![playing]);
             cx.notify();
         });
     });
@@ -241,12 +241,12 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
     });
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
-        view.sessions = Arc::new(vec![session("a", 1)]);
+        view.set_host_sessions(vec![session("a", 1)]);
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
-        view.control = true;
-        view.assets = Arc::new(vec!["one.3ds".into(), "two.3ds".into()]);
+        view.set_host_control(true);
+        view.set_host_assets(vec!["one.3ds".into(), "two.3ds".into()]);
         view
     });
     cx.simulate_resize(gpui::size(px(1280.), px(880.)));
@@ -283,7 +283,7 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
     // A reset replaces the target; its asset commands disappear with it.
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.sessions = Arc::new(vec![session("a", 2)]);
+            view.set_host_sessions(vec![session("a", 2)]);
             cx.notify();
         })
     });
@@ -553,11 +553,11 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     });
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
-        view.sessions = Arc::new(vec![session("a", 1), session("b", 1)]);
+        view.set_host_sessions(vec![session("a", 1), session("b", 1)]);
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
-        view.control = true;
+        view.set_host_control(true);
         view
     });
     draw(cx);
@@ -592,7 +592,7 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     // captured target no longer matches and accepting dispatches nothing.
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.sessions = Arc::new(vec![session("a", 2), session("b", 1)]);
+            view.set_host_sessions(vec![session("a", 2), session("b", 1)]);
             cx.notify();
         });
     });
@@ -617,11 +617,11 @@ fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
     });
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
-        view.sessions = Arc::new(vec![session("a", 1)]);
+        view.set_host_sessions(vec![session("a", 1)]);
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
-        view.control = true;
+        view.set_host_control(true);
         view
     });
     cx.simulate_resize(gpui::size(px(1280.), px(880.)));
@@ -663,11 +663,11 @@ fn detached_stop_window() -> (
     let (view, cx) = app.add_window_view(move |window, cx| {
         let (mut view, detached) = crate::lotus_window::test_preview_detached(window, cx);
         *stored.lock().expect("detached slot") = Some(detached);
-        view.sessions = Arc::new(vec![session("a", 1)]);
+        view.set_host_sessions(vec![session("a", 1)]);
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
-        view.control = true;
+        view.set_host_control(true);
         view
     });
     let detached = slot

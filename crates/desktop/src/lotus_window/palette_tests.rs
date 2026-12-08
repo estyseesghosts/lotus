@@ -121,7 +121,7 @@ pub(crate) mod tests {
             entity.update(cx, |view, cx| {
                 shared_commands::show_panel(view, Panel::Commands, cx);
                 let input = crate::lotus_window::panel_input_of(view, cx);
-                let assets = Arc::from(view.assets.as_slice());
+                let assets = view.host.assets.clone();
                 view.inspector
                     .read(cx)
                     .palette_panel()
@@ -478,7 +478,7 @@ pub(crate) mod tests {
             "blocked while control is disabled"
         );
         cx.update(|_, cx| {
-            view.update(cx, |view, _| view.control = true);
+            view.update(cx, |view, _| view.set_host_control(true));
             crate::lotus_window::push_inspector_of(view, cx);
         });
         assert!(
@@ -495,9 +495,10 @@ pub(crate) mod tests {
         );
         cx.update(|_, cx| {
             view.update(cx, |view, _| {
-                Arc::make_mut(&mut view.sessions)[0]
-                    .telemetry
-                    .worker_features = Arc::new(BTreeSet::from(["gpu_capture_levels".into()]));
+                let mut sessions = view.host.sessions.to_vec();
+                sessions[0].telemetry.worker_features =
+                    Arc::new(BTreeSet::from(["gpu_capture_levels".into()]));
+                view.set_host_sessions(sessions);
             });
             crate::lotus_window::push_inspector_of(view, cx);
         });
@@ -514,9 +515,9 @@ pub(crate) mod tests {
         );
         cx.update(|_, cx| {
             view.update(cx, |view, _| {
-                Arc::make_mut(&mut view.sessions)[0]
-                    .telemetry
-                    .desktop_debug_lease_blocked = true;
+                let mut sessions = view.host.sessions.to_vec();
+                sessions[0].telemetry.desktop_debug_lease_blocked = true;
+                view.set_host_sessions(sessions);
             });
             crate::lotus_window::push_inspector_of(view, cx);
         });
@@ -545,9 +546,13 @@ pub(crate) mod tests {
         prepare_gpu_configure(&view, cx, &old_target);
         cx.update(|_window, cx| {
             view.update(cx, |view, cx| {
-                Arc::make_mut(&mut view.sessions)[0].telemetry.epoch += 1;
+                {
+                    let mut sessions = view.host.sessions.to_vec();
+                    sessions[0].telemetry.epoch += 1;
+                    view.set_host_sessions(sessions);
+                }
                 let input = crate::lotus_window::panel_input_of(view, cx);
-                let assets = Arc::from(view.assets.as_slice());
+                let assets = view.host.assets.clone();
                 view.inspector
                     .read(cx)
                     .palette_panel()
