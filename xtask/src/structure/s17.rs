@@ -1,4 +1,5 @@
 //! S17: composition-root types are named only in their defining file, the
+//! inception parent that re-exports them (`foo.rs` for `foo/foo.rs`), the
 //! crate root, `main.rs` and test code.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,12 +26,17 @@ pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
         return Ok(Vec::new());
     }
     let defining = defining_files(context, &roots);
+    let parents: BTreeSet<String> = defining
+        .iter()
+        .filter_map(|path| inception_parent(path))
+        .collect();
     let mut out = Vec::new();
     for file in context.files {
         if context.is_test_file(&file.path) {
             continue;
         }
         let allowed = defining.contains(&file.rel)
+            || parents.contains(&file.rel)
             || file.rel.ends_with("/lib.rs")
             || file.rel.ends_with("/main.rs");
         if allowed {
@@ -115,6 +121,18 @@ impl<'ast> Visit<'ast> for RootNames<'_> {
     }
 }
 
+/// The inception parent of a defining file: `foo/foo.rs` -> `foo.rs`.
+fn inception_parent(defining: &str) -> Option<String> {
+    let (dir, file) = defining.rsplit_once('/')?;
+    let stem = file.strip_suffix(".rs")?;
+    let dir_name = dir.rsplit_once('/').map_or(dir, |(_, last)| last);
+    if stem != dir_name {
+        return None;
+    }
+    let parent = dir.strip_suffix(&format!("/{stem}")).unwrap_or(dir);
+    Some(format!("{parent}/{stem}.rs"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +174,23 @@ mod tests {
             check(&good.context()).unwrap().is_empty(),
             "the defining file and crate root pass"
         );
+    }
+    #[test]
+    fn inception_parent_reexport_passes() {
+        let mut ctx = TestContext::new(&[
+            ("crates/x/src/lib.rs", "pub mod foo;\n"),
+            ("crates/x/src/foo.rs", "mod foo;\npub use foo::Root;\n"),
+            ("crates/x/src/foo/foo.rs", "pub struct Root;\n"),
+        ]);
+        ctx.config.composition_roots.types.push("Root".to_string());
+        assert!(
+            check(&ctx.context()).unwrap().is_empty(),
+            "the inception parent re-export passes"
+        );
+        assert_eq!(
+            inception_parent("a/b/foo/foo.rs"),
+            Some("a/b/foo.rs".to_string())
+        );
+        assert_eq!(inception_parent("a/b/root.rs"), None);
     }
 }
