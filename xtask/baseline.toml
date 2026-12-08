@@ -207,9 +207,9 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 141
+"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 134
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 203
-"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 96
+"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 95
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
@@ -261,7 +261,7 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 27
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 29
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 24
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 95
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
@@ -269,7 +269,7 @@
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 900
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 1892
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 1819
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875

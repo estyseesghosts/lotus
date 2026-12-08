@@ -8,7 +8,6 @@
 //! gauge mode come from [`crate::layout`] for the space actually available.
 //! The window only renders snapshots and sends commands; see
 //! [`crate::desktop_controller`].
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -34,7 +33,7 @@ use crate::desktop_preferences::DesktopPreferences;
 use crate::gauges;
 use crate::icons::{icon, Icon};
 use crate::inspection::{InspectionSelection, InspectionSnapshot, Panel, SessionTarget};
-use crate::layout::{self, Drag, Pane, PaneState, Plan};
+use crate::layout::{self, Pane, PaneState, Plan};
 use crate::session_tree;
 use crate::theme;
 #[cfg(test)]
@@ -68,6 +67,7 @@ mod modal;
 mod palette_tests;
 pub(crate) mod preview;
 mod selection;
+mod shell_layout;
 mod status_model;
 
 #[cfg(test)]
@@ -207,10 +207,6 @@ pub(crate) enum Tone {
 }
 
 pub struct LotusWindow {
-    shared_plan: Cell<Option<silvestris::core::layout::ShellPlan>>,
-    /// Scale revision and viewport width that produced `shared_plan`. Event
-    /// handlers reuse the measured plan only while both still match.
-    shared_plan_key: Cell<Option<(u64, u32)>>,
     shared_commands: shared_commands::SharedCommands,
     /// Held so dropping this window also drops the registry observation that
     /// records a View-menu or keyboard scale change.
@@ -236,10 +232,9 @@ pub struct LotusWindow {
     control: bool,
     /// Sidebar selection, inspector target and floating inspector owner.
     selection: selection::Selection,
-    /// Width of that floating inspector. Not saved: the single-view inspector width in
-    /// preferences is never changed by a split.
-    overlay_width: f32,
-    overlay_drag: bool,
+    /// Measured plan, divider/overlay drags and the floating tile
+    /// inspector target.
+    shell: shell_layout::ShellLayout,
     /// Error banner, MCP link and bottom-bar state.
     status: status_model::StatusModel,
     /// Connected controllers and their assignments (lotus#62), refreshed with each update.
@@ -253,9 +248,6 @@ pub struct LotusWindow {
     preferences: gpui::Entity<DesktopPreferences>,
     /// Confirmation and Open Content panel lifetimes.
     modals: modal::Modals,
-    /// The pane opened most recently keeps its width when space runs out.
-    recent: Pane,
-    drag: Option<Drag>,
 }
 
 impl LotusWindow {
@@ -314,9 +306,7 @@ impl LotusWindow {
             if !window.is_window_active() {
                 view.workspace
                     .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-                view.overlay_drag = false;
-                view.drag.take();
-                cx.notify();
+                view.end_shell_drag(cx);
             }
         })
         .detach();
@@ -392,8 +382,6 @@ impl LotusWindow {
             view.apply_workspace_intent(intent, cx);
         }));
         Self {
-            shared_plan: Cell::new(None),
-            shared_plan_key: Cell::new(None),
             shared_commands,
             _scale_observation: scale_observation,
             inspector: inspector_entity,
@@ -412,19 +400,16 @@ impl LotusWindow {
             max_sessions: 0,
             control: false,
             selection: selection::Selection::default(),
-            overlay_width: layout::INSPECTOR_DEFAULT,
-            overlay_drag: false,
-            controllers: crate::input_routing::Controllers::default(),
-            focus,
-            window_handle: window.window_handle(),
-            recent: if values.inspector_open {
+            shell: shell_layout::ShellLayout::new(if values.inspector_open {
                 Pane::Inspector
             } else {
                 Pane::Sessions
-            },
+            }),
+            controllers: crate::input_routing::Controllers::default(),
+            focus,
+            window_handle: window.window_handle(),
             preferences,
             modals: modal::Modals::new(open_panel_state, trace_panel_state),
-            drag: None,
         }
     }
 
@@ -458,7 +443,7 @@ impl LotusWindow {
                 self.workspace
                     .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             }
-            if !state.open && self.selection.close_inspect_tile() {
+            if !state.open && self.shell.close_inspect_tile() {
                 self.send(Command::Inspect(None));
             }
         }
@@ -484,7 +469,7 @@ impl LotusWindow {
             }
         }
         if state.open && !was_open {
-            self.recent = pane;
+            self.shell.recent = pane;
         }
     }
 
@@ -497,16 +482,14 @@ impl LotusWindow {
 
     /// Open (or, if already open for it, close) the floating inspector of a tile's
     /// session. Never selects it, so audio focus and the gauges' selection stay put.
-    fn toggle_tile_inspector(&mut self, session: String, cx: &mut Context<'_, Self>) {
-        let same = self.selection.is_inspecting(&session)
-            && self.preferences.read(cx).values().inspector_open;
-        let next = (!same).then_some(session);
-        self.selection.set_inspect_tile(next.clone());
-        self.send(Command::Inspect(next));
+    fn toggle_tile_inspector(&mut self, session: &str, cx: &mut Context<'_, Self>) {
+        let inspector_open = self.preferences.read(cx).values().inspector_open;
+        let next = self.shell.toggle_tile_inspector(session, inspector_open);
+        self.send(Command::Inspect(next.clone()));
         self.set_pane(
             Pane::Inspector,
             PaneState {
-                open: self.selection.inspect_tile().is_some(),
+                open: next.is_some(),
                 ..self.pane(Pane::Inspector, cx)
             },
             cx,
@@ -521,7 +504,7 @@ impl LotusWindow {
             ..self.pane(pane, cx)
         };
         self.set_pane(pane, state, cx);
-        self.recent = pane;
+        self.shell.recent = pane;
     }
 
     fn close_pane(&mut self, pane: Pane, cx: &mut Context<'_, Self>) {
@@ -542,57 +525,16 @@ impl LotusWindow {
         }
     }
 
-    /// Resize the floating inspector from its inner edge; never saved.
-    fn drag_overlay(&mut self, x: f32, window: &Window, cx: &App) {
-        let plan = self.shared_layout(window, cx);
-        let viewport = f32::from(window.viewport_size().width);
-        let width = if self.overlay_left(cx) {
-            x - plan.sessions_width()
-        } else {
-            viewport - x
-        };
-        let room = (plan.main - layout::INSPECTOR_MIN).max(layout::INSPECTOR_MIN);
-        self.overlay_width = width.clamp(layout::INSPECTOR_MIN, layout::INSPECTOR_MAX.min(room));
-    }
-
     /// The floating inspector covers the side of its own tile: left for the first tile of
     /// a left/right split, right otherwise.
     fn overlay_left(&self, cx: &App) -> bool {
         match &self.workspace.read(cx).acknowledged().layout {
             Layout::Split { first, .. } => {
-                self.selection.is_inspecting(first)
+                self.shell.is_inspecting(first)
                     && self.workspace.read(cx).held_vertical() == Some(false)
             }
             _ => false,
         }
-    }
-
-    fn drag_to(&mut self, x: f32, window: &Window, cx: &mut Context<'_, Self>) {
-        let Some(drag) = self.drag else {
-            return;
-        };
-        let plan = self.shared_layout(window, cx);
-        let other = match drag.pane {
-            Pane::Sessions => plan.inspector_width(),
-            Pane::Inspector => plan.sessions_width(),
-        };
-        // The saved width is a baseline unit while the pointer is a measured
-        // logical coordinate: convert the pointer and the other pane down with
-        // `baseline_length` and solve in baseline units. The shell draws the
-        // stored width through the UI scale, so the value never grows on a
-        // later launch.
-        let baseline = |value: f32| crate::ui_scale::baseline_length(value, cx);
-        let drag = Drag {
-            start_width: baseline(drag.start_width),
-            ..drag
-        };
-        let state = layout::drag(
-            drag,
-            baseline(x),
-            baseline(f32::from(window.viewport_size().width)),
-            baseline(other),
-        );
-        self.set_pane(drag.pane, state, cx);
     }
 
     /// A pane edge that resizes on drag. Lives inside the pane so the centre
@@ -615,7 +557,7 @@ impl LotusWindow {
 
     fn divider(&self, pane: Pane, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
-        let active = self.drag.is_some_and(|drag| drag.pane == pane);
+        let active = self.shell.drag_pane() == Some(pane);
         let line = div()
             .absolute()
             .top_0()
@@ -644,12 +586,10 @@ impl LotusWindow {
                     cx.stop_propagation();
                     view.workspace
                         .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-                    view.drag = Some(Drag {
-                        pane,
-                        // The saved width, not the drawn span, so a drag that
-                        // snaps closed restores the same baseline value.
-                        start_width: view.pane(pane, cx).width,
-                    });
+                    // The saved width, not the drawn span, so a drag that
+                    // snaps closed restores the same baseline value.
+                    let start_width = view.pane(pane, cx).width;
+                    view.shell.begin_drag(pane, start_width);
                 }),
             )
     }
@@ -780,15 +720,15 @@ impl LotusWindow {
             }
             // The controller clears the tile once it leaves the split or stops; a request
             // still in the queue keeps the local value until it is applied.
-            if update.inspect_tile.is_none() && self.selection.inspect_tile().is_some() {
-                let requested = self.selection.inspect_tile().map(str::to_string);
+            if update.inspect_tile.is_none() && self.shell.inspect_tile().is_some() {
+                let requested = self.shell.inspect_tile().map(str::to_string);
                 let shown = self.workspace.read(cx).acknowledged().layout.visible();
                 if !matches!(
                     self.workspace.read(cx).acknowledged().layout,
                     Layout::Split { .. }
                 ) || !requested.is_some_and(|tile| shown.contains(&tile.as_str()))
                 {
-                    self.selection.set_inspect_tile(None);
+                    self.shell.close_inspect_tile();
                     changed = true;
                 }
             }
@@ -1351,7 +1291,7 @@ impl LotusWindow {
             controllers: self.host.controllers.clone(),
             selected: self.navigation.read(cx).selected().to_string(),
             inspected: self.selection.inspected().to_string(),
-            inspecting_tile: self.selection.inspect_tile().map(str::to_string),
+            inspecting_tile: self.shell.inspect_tile().map(str::to_string),
             inspector_open: self.preferences.read(cx).values().inspector_open,
         };
         self.workspace.update(cx, |pane, _| pane.set_input(input));
@@ -1427,7 +1367,7 @@ impl LotusWindow {
                 }
             }
             WorkspaceIntent::ToggleTileInspector(session) => {
-                self.toggle_tile_inspector(session.clone(), cx)
+                self.toggle_tile_inspector(session, cx)
             }
             WorkspaceIntent::ReportError(message) => {
                 self.status.report_error(message.clone());
@@ -1597,18 +1537,22 @@ impl LotusWindow {
     /// Open the inspector pane for a view the pane has chosen (H4 moves
     /// the split/overlay decision to ShellLayout).
     fn reveal_inspector(&mut self, _panel: Panel, cx: &mut Context<'_, Self>) {
-        if self.split(cx) {
-            // The focused tile's floating inspector; the docked pane state stays as saved.
-            if self.selection.inspect_tile().is_none() {
-                if let Some(session) = self.workspace.read(cx).keyboard_target() {
-                    self.toggle_tile_inspector(session, cx);
-                }
+        let focused = self.workspace.read(cx).keyboard_target();
+        let inspector_open = self.preferences.read(cx).values().inspector_open;
+        // In a split the focused tile's floating inspector; the docked
+        // pane state stays as saved.
+        let reveal = self.shell.reveal_inspector(&shell_layout::RevealInputs {
+            in_split: self.split(cx),
+            focused_tile: focused.as_deref(),
+            inspector_open,
+        });
+        match reveal {
+            shell_layout::Reveal::FloatingToggle(session) => {
+                self.toggle_tile_inspector(&session, cx);
+                self.open_pane(Pane::Inspector, cx);
             }
-            self.open_pane(Pane::Inspector, cx);
-            return;
-        }
-        if !self.preferences.read(cx).values().inspector_open || self.recent != Pane::Inspector {
-            self.open_pane(Pane::Inspector, cx);
+            shell_layout::Reveal::OpenPane => self.open_pane(Pane::Inspector, cx),
+            shell_layout::Reveal::Nothing => {}
         }
     }
 
@@ -1770,40 +1714,24 @@ impl Render for LotusWindow {
             .font_family(theme.font)
             .text_size(px(theme.ui_size))
             .track_focus(&self.focus)
-            .when(self.drag.is_some(), |root| root.cursor_col_resize())
+            .when(self.shell.dragging(), |root| root.cursor_col_resize())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)),
             )
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
-                if view.overlay_drag {
-                    view.drag_overlay(event.position.x.into(), window, cx);
-                    cx.notify();
-                    return;
-                }
-                if view.drag.is_none() {
-                    return;
-                }
-                // Ends on button release (inside or outside the window) or
-                // deactivation, not on a move without the button: under mouse
-                // capture such moves can come from another input source.
-                view.drag_to(event.position.x.into(), window, cx);
-                cx.notify();
+                view.shell_drag_move(event.position.x.into(), window, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.overlay_drag = false;
-                    view.drag.take();
-                    cx.notify();
+                    view.end_shell_drag(cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.overlay_drag = false;
-                    view.drag.take();
-                    cx.notify();
+                    view.end_shell_drag(cx);
                 }),
             )
             .child(content)
@@ -4220,7 +4148,7 @@ mod tests {
                 let pane = view.inspector.clone();
                 pane.update(cx, |pane, cx| pane.choose(Panel::Cpu, cx));
             }
-            view.recent = Pane::Sessions;
+            view.shell.recent = Pane::Sessions;
             spawn_wake_loop(&handle, cx);
             view
         });

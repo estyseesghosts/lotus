@@ -1,36 +1,31 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
+use super::shell_layout::{ShellChange, ShellInputs, SHELL_GEOMETRY};
 use super::{
-    div, gauges, layout, px, session_tree, shared_toolbar, status_value, theme, tile_message,
-    AnyElement, Context, LotusWindow, Metrics, Pane, PaneState, Plan, SessionSummary, SharedString,
-    Tone, Window,
+    div, gauges, px, session_tree, shared_toolbar, status_value, theme, tile_message, AnyElement,
+    Context, LotusWindow, Metrics, Pane, PaneState, Plan, SessionSummary, SharedString, Tone,
+    Window,
 };
 use std::sync::Arc;
 
 use gpui::App;
 use lotus_session::supervisor::SessionKind;
-use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
+use silvestris::core::layout::{InspectorPreference, SidebarPreference};
 use silvestris::shell::{Shell, ShellContent};
 
 use gpui::{ClickEvent, InteractiveElement, IntoElement, ParentElement, Styled};
 
 pub(super) const TELEMETRY_DETAILS_HEIGHT: f32 = 64.0;
 
-// The unified toolbar supplies the Sidebar toggle at every window width.
-const SHELL_GEOMETRY: shared::ShellGeometry = shared::ShellGeometry {
-    sidebar_rail: layout::SESSION_RAIL,
-    ..shared::ShellGeometry::LOTUS_LEGACY
-};
-
-/// Project the measured Silvestris plan onto the window's internal span type.
-fn plan_spans(plan: &shared::ShellPlan) -> Plan {
-    Plan {
-        sessions: plan.sidebar_expanded.then_some(plan.sidebar.width),
-        inspector: plan.dock.map(|span| span.width),
-        inspector_rail: plan.rail.is_some(),
-        squeezed: plan.sidebar_demoted.then_some(Pane::Sessions),
-        main: plan.workspace.width,
-    }
+/// The status bar's telemetry-details toggle for this window.
+fn details_toggle(cx: &mut Context<'_, LotusWindow>) -> Arc<dyn Fn(&mut App) + Send + Sync> {
+    let entity = cx.entity().downgrade();
+    Arc::new(move |app: &mut App| {
+        drop(entity.update(app, |view, cx| {
+            view.status.gauges_expanded = !view.status.gauges_expanded;
+            cx.notify();
+        }));
+    })
 }
 
 pub(super) fn workspace_button(
@@ -107,13 +102,7 @@ impl LotusWindow {
         let focused = self
             .focused_summary(cx)
             .filter(|summary| summary.info.asset.is_some());
-        let status_entity = cx.entity().downgrade();
-        let toggle_details = Arc::new(move |app: &mut App| {
-            drop(status_entity.update(app, |view, cx| {
-                view.status.gauges_expanded = !view.status.gauges_expanded;
-                cx.notify();
-            }));
-        });
+        let toggle_details = details_toggle(cx);
         let status = self
             .status
             .render(&self.host, focused.as_ref(), toggle_details, cx);
@@ -265,7 +254,7 @@ impl LotusWindow {
         cx.notify();
     }
     pub(super) fn shared_inspector_target(&self, cx: &App) -> Option<String> {
-        let explicit = self.selection.inspect_tile().filter(|id| {
+        let explicit = self.shell.inspect_tile().filter(|id| {
             self.split(cx)
                 && self
                     .workspace
@@ -303,31 +292,54 @@ impl LotusWindow {
         }
     }
 
-    // Event handlers can consult the planner; actual children are built only
-    // from Shell::measured's plan, including its retained hysteresis state.
-    pub(super) fn shared_layout(&self, window: &Window, cx: &App) -> Plan {
-        // Event handlers get exactly the spans the last draw measured. The
-        // cached plan is invalidated by a scale revision or width change.
-        let key = (
-            silvestris::scaling::effective(cx).revision(),
-            f32::from(window.viewport_size().width).to_bits(),
-        );
-        if self.shared_plan_key.get() == Some(key) {
-            if let Some(plan) = self.shared_plan.get() {
-                return plan_spans(&plan);
-            }
+    /// Advance the active shell drag (divider or inspector overlay) to
+    /// pointer `x`. Ends on button release or deactivation, not on a
+    /// move without the button: under mouse capture such moves can come
+    /// from another input source.
+    pub(super) fn shell_drag_move(&mut self, x: f32, window: &Window, cx: &mut Context<'_, Self>) {
+        if self.shell.overlay_drag {
+            let inputs = self.shell_inputs(window, cx);
+            let plan = self.shell.plan(&inputs);
+            let left = self.overlay_left(cx);
+            self.shell
+                .drag_overlay(x, f32::from(window.viewport_size().width), left, &plan);
+            cx.notify();
+            return;
         }
-        let previous = self.shared_plan.get();
-        plan_spans(&shared::plan(shared::PlanInput {
-            viewport: window.viewport_size().width.into(),
-            geometry: SHELL_GEOMETRY,
+        if !self.shell.dragging() {
+            return;
+        }
+        let inputs = self.shell_inputs(window, cx);
+        let plan = self.shell.plan(&inputs);
+        if let ShellChange::Live(pane, state) =
+            self.shell
+                .drag_to(x, f32::from(window.viewport_size().width), &plan, |value| {
+                    crate::ui_scale::baseline_length(value, cx)
+                })
+        {
+            self.set_pane(pane, state, cx);
+        }
+        cx.notify();
+    }
+
+    /// End the active shell drag, persisting a divider's final baseline width.
+    pub(super) fn end_shell_drag(&mut self, cx: &mut Context<'_, Self>) {
+        if let ShellChange::Persist(pane, state) = self.shell.end_drag() {
+            self.set_pane(pane, state, cx);
+        }
+        cx.notify();
+    }
+
+    /// Measurement inputs for `ShellLayout::plan`: event handlers get
+    /// exactly the spans the last draw measured, invalidated by a scale
+    /// revision or width change.
+    pub(super) fn shell_inputs(&self, window: &Window, cx: &App) -> ShellInputs {
+        ShellInputs {
+            scale_revision: silvestris::scaling::effective(cx).revision(),
+            viewport_width: f32::from(window.viewport_size().width),
             sidebar: self.shared_sidebar_preference(cx),
             inspector: self.shared_inspector_preference(cx),
-            // Option 1 (HIG p. 229 inspector): no rail; a closed inspector
-            // is hidden and the toolbar Inspector button reopens it.
-            rail_enabled: false,
-            previous: previous.as_ref(),
-        }))
+        }
     }
 
     /// The sidebar column (or nothing when collapsed), wrapped as the
@@ -351,12 +363,11 @@ impl LotusWindow {
             false,
             move |plan, size, window, cx| {
                 owner.update(cx, |view, cx| {
-                    view.shared_plan.set(Some(*plan));
-                    view.shared_plan_key.set(Some((
+                    let spans = view.shell.record(
+                        *plan,
                         silvestris::scaling::effective(cx).revision(),
-                        f32::from(window.viewport_size().width).to_bits(),
-                    )));
-                    let spans = plan_spans(plan);
+                        f32::from(window.viewport_size().width),
+                    );
                     let sidebar = view.sidebar_element(&spans, cx);
                     let workspace = view.render_workspace(&spans, size.height.into(), window, cx);
                     let target = view.shared_inspector_target(cx).unwrap_or_default();
@@ -949,14 +960,32 @@ mod tests {
         draw(cx);
         let (presentation, dock) = cx.update(|_, cx| {
             let view = view.read(cx);
-            (
-                view.shared_plan.get().unwrap().presentation,
-                view.shared_plan.get().unwrap().dock,
-            )
+            let measured = view.shell.measured_plan().expect("measured plan");
+            (measured.presentation, measured.dock)
         });
-        assert_eq!(presentation, shared::Presentation::Docked);
+        assert_eq!(presentation, silvestris::core::layout::Presentation::Docked);
         assert_eq!(dock.map(|span| span.width), Some(420.0));
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Begin a sessions divider drag and move it to logical `x`.
+    fn drag_sessions_divider(view: &gpui::Entity<LotusWindow>, cx: &mut VisualTestContext, x: f32) {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let start_width = view.pane(Pane::Sessions, cx).width;
+                view.shell.begin_drag(Pane::Sessions, start_width);
+                let inputs = view.shell_inputs(window, cx);
+                let plan = view.shell.plan(&inputs);
+                if let ShellChange::Live(pane, state) =
+                    view.shell
+                        .drag_to(x, f32::from(window.viewport_size().width), &plan, |value| {
+                            crate::ui_scale::baseline_length(value, cx)
+                        })
+                {
+                    view.set_pane(pane, state, cx);
+                }
+            });
+        });
     }
 
     /// A divider dragged at UI 150% draws at 1.5x the pointer's baseline
@@ -995,21 +1024,13 @@ mod tests {
         // 240 logical pixels of pointer travel is 160 baseline pixels, or 240
         // drawn at 150%; the stored width must stay 240 baseline pixels either
         // way and must not grow on a second pass.
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| {
-                view.drag = Some(Drag {
-                    pane: Pane::Sessions,
-                    start_width: view.pane(Pane::Sessions, cx).width,
-                });
-                view.drag_to(360.0, window, cx);
-            });
-        });
+        drag_sessions_divider(&view, cx, 360.0);
         draw(cx);
         let (stored, plan_width) = cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 (
                     view.pane(Pane::Sessions, cx).width,
-                    view.shared_plan.get().map(|plan| plan.sidebar.width),
+                    view.shell.measured_plan().map(|plan| plan.sidebar.width),
                 )
             })
         });
@@ -1021,7 +1042,8 @@ mod tests {
         );
         let handlers = cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.shared_layout(window, cx).sessions_width()
+                let inputs = view.shell_inputs(window, cx);
+                view.shell.plan(&inputs).sessions_width()
             })
         });
         assert_eq!(
@@ -1030,8 +1052,9 @@ mod tests {
         );
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.overlay_drag = false;
-                view.drag.take();
+                if let ShellChange::Persist(pane, state) = view.shell.end_drag() {
+                    view.set_pane(pane, state, cx);
+                }
                 view.preferences = crate::desktop_preferences::install(None, cx);
             })
         });
@@ -1127,7 +1150,7 @@ mod tests {
                 seeded.revision += 1;
                 view.workspace
                     .update(cx, |pane, _| pane.seed_snapshot(seeded));
-                view.toggle_tile_inspector("b".into(), cx);
+                view.toggle_tile_inspector("b", cx);
                 cx.notify();
             })
         });
@@ -1178,7 +1201,7 @@ mod tests {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
                 }
-                view.toggle_tile_inspector("a".into(), cx);
+                view.toggle_tile_inspector("a", cx);
                 view.selection.publish_inspected("a");
                 let a = view.inspection_target(cx).expect("target a");
                 (a, b, cursor)
@@ -1361,7 +1384,7 @@ mod tests {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
                 }
-                view.toggle_tile_inspector("a".into(), cx);
+                view.toggle_tile_inspector("a", cx);
                 view.selection.publish_inspected("a");
                 let a = view.inspection_target(cx).unwrap();
                 assert!(
@@ -1402,7 +1425,7 @@ mod tests {
                         pane.change_inspection_page(&b, Panel::Timeline, cursor, None, cx)
                     });
                 }
-                view.toggle_tile_inspector("b".into(), cx);
+                view.toggle_tile_inspector("b", cx);
                 view.selection.publish_inspected("b");
                 assert_eq!(
                     view.inspector
@@ -1463,7 +1486,7 @@ mod tests {
                         pane.change_inspection_page(b, Panel::Timeline, cursor, None, cx)
                     });
                 }
-                view.toggle_tile_inspector("b".into(), cx);
+                view.toggle_tile_inspector("b", cx);
                 view.selection.publish_inspected("b");
                 {
                     let pane = view.inspector.clone();
@@ -1686,8 +1709,12 @@ mod tests {
                 "pin survives the narrow resize"
             );
             assert_eq!(
-                view.read(cx).shared_plan.get().unwrap().presentation,
-                shared::Presentation::Overlay,
+                view.read(cx)
+                    .shell
+                    .measured_plan()
+                    .expect("measured plan")
+                    .presentation,
+                silvestris::core::layout::Presentation::Overlay,
                 "narrow width presents the inspector as overlay"
             );
         });
@@ -1746,7 +1773,7 @@ mod tests {
                 "inspector closed by the workspace click"
             );
             assert!(
-                view.selection.inspect_tile().is_none(),
+                view.shell.inspect_tile().is_none(),
                 "tile inspector cleared"
             );
             assert_eq!(

@@ -206,14 +206,27 @@ element and the drop-target wrapper. `session_name` moved to
 
 ## H4: `ShellLayout`, `StatusModel`, `HostView`, `OpenContent`, `CommandInputs`
 
-`ShellLayout` (`crates/desktop/src/lotus_window/shell_layout.rs`, planned) is
-a plain struct. State: `measured: Option<MeasuredPlan>` where `MeasuredPlan
+`ShellLayout` (`crates/desktop/src/lotus_window/shell_layout.rs`) is a
+plain struct. State: `measured: Option<MeasuredPlan>` where `MeasuredPlan
 { key: PlanKey, plan: ShellPlan }` and `PlanKey { scale_revision: u64,
-viewport_width: u32 }`; `overlay_width`; `overlay_drag`; `recent`; `drag`;
-`inspect_tile`. Invariants: the measured plan is reused only while its key
-matches; a divider drag persists the baseline width computed by
-`baseline_length` (`9618fe3`). Inputs: `&ShellInputs` (scale revision,
-viewport, preferences). Outputs: `Plan` on measure; `ShellChange` on drag end.
+viewport_width_bits: u32 }`; `overlay_width`; `overlay_drag`; `recent`;
+`drag`; `inspect_tile` (moved from `Selection`, which now holds only the
+published inspector target). Invariants: the measured plan is reused only
+while its key matches; a divider drag persists the baseline width computed
+by `baseline_length` (`9618fe3`) — `drag_to` returns `ShellChange::Live`
+(applied via `set_pane` as before) and `end_drag` returns
+`ShellChange::Persist` with the last computed baseline state, which the
+root applies on release (extra private field `last_drag_state` carries it).
+Inputs: `&ShellInputs` (scale revision, viewport width, sidebar/inspector
+preferences). Outputs: `Plan` from `plan`/`record`; `ShellChange` from
+drags. Deviations from the plan, recorded: Silvestris still measures
+during its layout pass, so `record` stores the drawn plan from the
+`Shell::measured` callback (through `owner.update`, no `Cell`) and
+`plan` consults it; `toggle_tile_inspector`/`reveal_inspector` return the
+next target / a `Reveal` decision and the root applies `send`/`set_pane`,
+since S17 forbids naming `LotusWindow` here. `overlay_width`/`overlay_drag`
+have no writer that sets `overlay_drag` true today (pre-existing); the
+fields and `drag_overlay` are preserved as specified.
 
 `StatusModel` (`crates/desktop/src/lotus_window/status_model.rs`) is a
 plain struct. State: `error`, `dismissed_error`, `mcp`, `pending`,

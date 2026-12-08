@@ -61,7 +61,7 @@ fn preview_detached(
     view.controller = Some(handle);
     view.inspector
         .update(cx, |pane, cx| pane.choose(Panel::Cpu, cx));
-    view.recent = Pane::Sessions;
+    view.shell.recent = Pane::Sessions;
     if wake {
         spawn_wake_loop(view.controller.as_ref().expect("detached handle"), cx);
     }
