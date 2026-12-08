@@ -156,7 +156,7 @@ impl SettingsWindow {
         let start_directory = provider.home().unwrap_or_else(|| provider.root());
         let store = std::rc::Rc::new(AssetPanelStore {
             owner: cx.weak_entity(),
-            state: self.assets_panel_state.clone(),
+            state: self.assets.panel.clone(),
         });
         let mut panel = OpenPanel::new(provider)
             .directory(start_directory)

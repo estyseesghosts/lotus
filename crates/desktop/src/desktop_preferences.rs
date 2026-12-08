@@ -108,11 +108,80 @@ impl DesktopPreferences {
             return false;
         }
         self.schedule(cx);
+        cx.notify();
         true
     }
 
+    /// One `lotus.desktop.*` value from the document; `None` when unset.
+    pub(crate) fn value(&self, key: &str) -> Option<serde_json::Value> {
+        let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
+        serde_json::to_value(self.values())
+            .ok()?
+            .get(field)
+            .cloned()
+    }
+
+    /// Change one `lotus.desktop.*` value after registry validation. Returns
+    /// whether the registry accepted it; the document may still be unchanged.
+    pub(crate) fn set_value(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+        key: &str,
+        value: serde_json::Value,
+    ) -> bool {
+        let Some(descriptor) = lotus_settings::Registry::builtin().get(key) else {
+            return false;
+        };
+        if descriptor.validate(&value).is_err() {
+            return false;
+        }
+        if key == "lotus.desktop.discord_presence"
+            && value == serde_json::Value::Bool(true)
+            && crate::presence::application_id(self.values()).is_none()
+        {
+            return false;
+        }
+        let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
+        let Ok(serde_json::Value::Object(mut values)) = serde_json::to_value(self.values()) else {
+            return false;
+        };
+        values.insert(field.to_string(), value);
+        let Ok(updated) = serde_json::from_value(serde_json::Value::Object(values)) else {
+            return false;
+        };
+        self.mutate(cx, |store| store.values = updated);
+        true
+    }
+
+    /// The saved theme identity.
+    pub(crate) fn theme_id(&self) -> silvestris::ThemeId {
+        self.ui().theme_id()
+    }
+
+    /// Save a theme identity and apply it.
+    pub(crate) fn set_theme(&mut self, cx: &mut Context<'_, Self>, id: silvestris::ThemeId) {
+        self.mutate(cx, |store| {
+            store.ui.theme_family = id.family;
+            store.ui.appearance = id.appearance;
+        });
+        silvestris::set_theme_preference(silvestris::ThemePreference::explicit(id), cx);
+    }
+
+    /// Save the window-control side; returns whether it changed.
+    pub(crate) fn set_window_control_side(
+        &mut self,
+        cx: &mut Context<'_, Self>,
+        side: silvestris::core::presentation::WindowControlSide,
+    ) -> bool {
+        let changed = self.mutate(cx, |store| store.ui.window_control_side = side);
+        if changed {
+            silvestris::theme::set_window_control_side(side, cx);
+        }
+        changed
+    }
+
     /// Publish the current document as the newest snapshot.
-    fn schedule(&mut self, cx: &mut Context<Self>) {
+    fn schedule(&mut self, cx: &mut Context<'_, Self>) {
         self.install_notify(cx);
         let Some(queue) = self.queue.as_mut() else {
             return;
@@ -124,7 +193,7 @@ impl DesktopPreferences {
         }
     }
 
-    fn install_notify(&mut self, cx: &mut Context<Self>) {
+    fn install_notify(&mut self, cx: &mut Context<'_, Self>) {
         if self.notified {
             return;
         }
@@ -140,7 +209,7 @@ impl DesktopPreferences {
         self.notified = true;
     }
 
-    fn write_finished(&mut self, result: &std::io::Result<()>, cx: &mut Context<Self>) {
+    fn write_finished(&mut self, result: &std::io::Result<()>, cx: &mut Context<'_, Self>) {
         match result {
             Ok(()) => {
                 if self.last_error.take().is_some() {
@@ -152,7 +221,7 @@ impl DesktopPreferences {
         }
     }
 
-    fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
+    fn report_error(&mut self, message: String, cx: &mut Context<'_, Self>) {
         if self.last_error.as_deref() != Some(message.as_str()) {
             self.last_error = Some(message);
             self.dismissed = false;
@@ -163,7 +232,7 @@ impl DesktopPreferences {
     /// Write the newest document synchronously. Application termination calls
     /// this after the UI has stopped changing preferences; the queue's lock
     /// serialises it with a background write already in flight.
-    pub(crate) fn flush_now(&mut self, cx: &mut Context<Self>) -> std::io::Result<()> {
+    pub(crate) fn flush_now(&mut self, cx: &mut Context<'_, Self>) -> std::io::Result<()> {
         if let Some(queue) = self.queue.as_mut() {
             if let Some(snapshot) = self.store.snapshot().map_err(std::io::Error::other)? {
                 queue.schedule(snapshot, cx);

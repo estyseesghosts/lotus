@@ -417,6 +417,16 @@ pub(crate) fn apply_host_facts(
         controllers,
     });
     view.status.apply(update);
+    crate::settings_window::update_open_status(
+        crate::settings_window::RootStatus::new(
+            crate::settings_window::McpStatusText::new(view.mcp_line()),
+            view.controller
+                .as_ref()
+                .map(|c| c.presence.status())
+                .unwrap_or_default(),
+        ),
+        cx,
+    );
     if update.inspected != view.selection.inspected() {
         view.selection.publish_inspected(&update.inspected);
     }

@@ -53,7 +53,7 @@ use crate::inspection::InspectionSnapshot;
 #[cfg(test)]
 use crate::inspection::SessionTarget;
 use crate::inspection::{InspectionSelection, Panel};
-use crate::layout::Pane;
+use crate::layout::{Pane, PaneState};
 use crate::theme;
 
 use super::host_view;
@@ -103,6 +103,8 @@ pub struct LotusWindow {
     pub(super) preferences: gpui::Entity<DesktopPreferences>,
     /// Open Content and trace-open panel provider and state.
     pub(super) open_content: open_content::OpenContent,
+    /// Inspector and Discord values last reacted to.
+    pub(super) preferences_snapshot: shared_commands::PreferenceSnapshot,
 }
 
 /// Focus, close and visibility/activation hooks for a new main window.
@@ -198,9 +200,6 @@ fn create_children(
         spawn_wake_loop(controller, cx);
     }
     let preferences = crate::desktop_preferences::ensure(cx);
-    // A background write failure or a later successful retry repaints the
-    // window that owns this surface. Every window observes the one entity.
-    cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
     use silvestris::ActiveTheme;
     let active = cx.theme().id;
     preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
@@ -284,6 +283,49 @@ fn subscribe_children(
     }
 }
 
+/// Preferences written from any window (Settings edits included) apply their
+/// pane and presence effects here exactly once.
+fn observe_preferences(
+    cx: &mut Context<'_, LotusWindow>,
+    preferences: &gpui::Entity<DesktopPreferences>,
+) {
+    cx.observe(preferences, |view, _, cx| {
+        let current =
+            shared_commands::PreferenceSnapshot::from_values(view.preferences.read(cx).values());
+        let previous = view.preferences_snapshot.clone();
+        if current.inspector_open != previous.inspector_open
+            || current.inspector_width != previous.inspector_width
+        {
+            let state = PaneState {
+                open: current.inspector_open,
+                width: current.inspector_width,
+            };
+            if state.open {
+                view.workspace
+                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            }
+            if !state.open && view.shell.close_inspect_tile() {
+                view.send(Command::Inspect(None));
+            }
+            if let Some(controller) = &view.controller {
+                controller.inspector.store(state.open, Ordering::Release);
+            }
+            if state.open && !previous.inspector_open {
+                view.shell.recent = Pane::Inspector;
+            }
+        }
+        if current.discord != previous.discord {
+            if let Some(controller) = &view.controller {
+                let values = view.preferences.read(cx).values().clone();
+                controller.presence.configure(&values);
+            }
+        }
+        view.preferences_snapshot = current;
+        cx.notify();
+    })
+    .detach();
+}
+
 impl LotusWindow {
     pub fn new(
         config: Option<HostConfig>,
@@ -320,7 +362,7 @@ impl LotusWindow {
             window,
             cx,
         );
-        Self {
+        let view = Self {
             _subscriptions: subscriptions
                 .scale_observation
                 .into_iter()
@@ -352,7 +394,12 @@ impl LotusWindow {
                 children.open_panel_state,
                 children.trace_panel_state,
             ),
-        }
+            preferences_snapshot: shared_commands::PreferenceSnapshot::from_values(
+                &children.values,
+            ),
+        };
+        observe_preferences(cx, &view.preferences);
+        view
     }
 
     // ---- panes ----------------------------------------------------------------
@@ -529,11 +576,6 @@ impl LotusWindow {
     /// MCP state for Settings → MCP & Automation: transport and how to enable it.
     pub(crate) fn mcp_line(&self) -> &'static str {
         self.status.mcp_line()
-    }
-
-    /// Whether `desktop.json` is saved (a location exists and the file was readable).
-    pub(crate) fn preferences_saved(&self, cx: &App) -> bool {
-        self.preferences.read(cx).writable()
     }
 
     // ---- main ----------------------------------------------------------------

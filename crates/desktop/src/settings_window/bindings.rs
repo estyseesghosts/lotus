@@ -1,11 +1,16 @@
-use gpui::{InteractiveElement, Keystroke, Subscription};
+use gpui::{
+    div, ClickEvent, Context, InteractiveElement, IntoElement, Keystroke, ParentElement,
+    SharedString, Styled, Subscription, Window,
+};
 use lotus_input::layout::{reserved_key, Action, Binding, Direction, Layer, Resolved};
 use lotus_input::router::GuestState;
 use lotus_input::{Axis, Button as PadButton};
+use lotus_settings::{Descriptor, Kind, Registry};
+use serde_json::Value;
 use silvestris::controls::{Button, ControlSize, PopUpButton};
 use silvestris::ActiveTheme;
 
-use super::*;
+use super::{SettingsWindow, Target};
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -515,12 +520,14 @@ fn action_pressed(action: Action, state: GuestState) -> bool {
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
-    use gpui::{KeyBinding, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{px, KeyBinding, Modifiers, TestAppContext, VisualTestContext};
     use lotus_input::{DeviceId, DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
-    use lotus_session::supervisor::{HostConfig, SessionKind};
+    use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
+    use lotus_session::telemetry::Actor;
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     gpui::actions!(settings_binding_test, [TestShortcut]);
@@ -632,12 +639,16 @@ mod tests {
             let count = shortcut_count.clone();
             cx.on_action(move |_: &TestShortcut, _| count.set(count.get() + 1));
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             let mut view = SettingsWindow::new(
-                main.downgrade(),
+                crate::desktop_preferences::ensure(cx),
                 Some(host.clone()),
                 true,
+                crate::settings_window::RootInputs::new(
+                    None,
+                    crate::settings_window::RootStatus::default(),
+                ),
                 Target::Global,
                 window,
                 cx,

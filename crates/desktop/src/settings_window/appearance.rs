@@ -5,22 +5,15 @@ use silvestris::controls::{Segment, SegmentedControl};
 use silvestris::preferences::{FormRow, FormRowLayout};
 
 use super::SettingsWindow;
-use crate::lotus_window::{set_ui_theme, ui_theme, window_control_side};
 
 impl SettingsWindow {
     pub(super) fn appearance_rows(&self, cx: &mut Context<Self>) -> Vec<FormRow> {
         use silvestris::{Appearance, ThemeFamily, ThemeId};
-        let id = self
-            .lotus
-            .read_with(cx, ui_theme)
-            .unwrap_or(ThemeId::GEIST_DARK);
-        let family_owner = self.lotus.clone();
-        let appearance_owner = self.lotus.clone();
-        let side = self
-            .lotus
-            .read_with(cx, window_control_side)
-            .unwrap_or_default();
-        let side_sender = self.control_side_tx.clone();
+        let id = self.preferences.read(cx).theme_id();
+        let family_owner = self.preferences.clone();
+        let appearance_owner = self.preferences.clone();
+        let side = self.preferences.read(cx).ui().window_control_side;
+        let side_sender = self.control_side.tx.clone();
         vec![
             FormRow::new(
                 "Style",
@@ -40,12 +33,9 @@ impl SettingsWindow {
                         "geist" => ThemeFamily::Geist,
                         _ => return,
                     };
-                    let _ = family_owner.update(cx, |view, cx| {
-                        set_ui_theme(
-                            view,
-                            ThemeId::new(family, ui_theme(view, cx).appearance),
-                            cx,
-                        )
+                    family_owner.update(cx, |prefs, cx| {
+                        let appearance = prefs.theme_id().appearance;
+                        prefs.set_theme(cx, ThemeId::new(family, appearance));
                     });
                 }),
             )
@@ -68,12 +58,9 @@ impl SettingsWindow {
                         "dark" => Appearance::Dark,
                         _ => return,
                     };
-                    let _ = appearance_owner.update(cx, |view, cx| {
-                        set_ui_theme(
-                            view,
-                            ThemeId::new(ui_theme(view, cx).family, appearance),
-                            cx,
-                        )
+                    appearance_owner.update(cx, |prefs, cx| {
+                        let family = prefs.theme_id().family;
+                        prefs.set_theme(cx, ThemeId::new(family, appearance));
                     });
                 }),
             )

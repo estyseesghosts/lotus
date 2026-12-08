@@ -16,18 +16,17 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, px, App, AppContext, Bounds, ClickEvent, Context, FocusHandle, IntoElement, ParentElement,
-    Render, SharedString, Styled, WeakEntity, Window, WindowHandle,
+    App, AppContext, ClickEvent, Context, FocusHandle, IntoElement, Render, SharedString, Window,
+    WindowHandle,
 };
 use lotus_session::supervisor::{SettingChange, SettingStatus, SettingsTarget, Supervisor};
 use lotus_session::telemetry::Actor;
-pub(crate) use lotus_settings::SETTINGS_BOUNDS_KEY as BOUNDS_KEY;
 use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Scope};
 use serde_json::Value;
 use silvestris::ActiveTheme;
 
-use crate::lotus_window::shared_commands::{preference, set_preference};
-use crate::lotus_window::LotusWindow;
+use crate::desktop_preferences::DesktopPreferences;
+use crate::input_routing::InputRouting;
 
 /// Apply and persist one scale edit from the Settings section. The section
 /// owns no copy: this is the consumer half of its change callback.
@@ -52,7 +51,7 @@ mod editors;
 mod scope;
 mod shared;
 
-pub(crate) use shared::register_close_command;
+pub(crate) use shared::{close, register_close_command, update_open_status};
 
 /// What the window edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +91,79 @@ impl Target {
     }
 }
 
+/// MCP link text for Settings, pushed by the root when it changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct McpStatusText(&'static str);
+
+impl McpStatusText {
+    pub(crate) fn new(text: &'static str) -> Self {
+        Self(text)
+    }
+
+    pub(crate) fn as_str(&self) -> &'static str {
+        self.0
+    }
+}
+
+/// Status snapshots the root pushes into Settings.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct RootStatus {
+    mcp_status: McpStatusText,
+    presence_status: crate::presence::Status,
+}
+
+impl RootStatus {
+    pub(crate) fn new(mcp_status: McpStatusText, presence_status: crate::presence::Status) -> Self {
+        Self {
+            mcp_status,
+            presence_status,
+        }
+    }
+}
+
+/// Root-supplied inputs captured when Settings opens.
+#[derive(Clone)]
+pub(crate) struct RootInputs {
+    routing: Option<Arc<InputRouting>>,
+    status: RootStatus,
+}
+
+impl RootInputs {
+    pub(crate) fn new(routing: Option<Arc<InputRouting>>, status: RootStatus) -> Self {
+        Self { routing, status }
+    }
+}
+
+/// The loaded settings report and the lists that arrive with it. `generation`
+/// is the stale-report guard: a load for a previous target is dropped.
+#[derive(Default)]
+struct ReportState {
+    report: Option<Value>,
+    report_error: Option<String>,
+    generation: u64,
+    cards: Vec<String>,
+    presets: Vec<String>,
+}
+
+/// Asset-list state: the last listing shown and the approval panel state.
+struct AssetsState {
+    seen: Vec<String>,
+    panel: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
+}
+
+/// Bridge from the window-controls setting callback to the preferences entity.
+struct ControlSideBridge {
+    tx: tokio::sync::mpsc::UnboundedSender<silvestris::core::presentation::WindowControlSide>,
+    rx: tokio::sync::mpsc::UnboundedReceiver<silvestris::core::presentation::WindowControlSide>,
+}
+
+/// Emitted when the Settings window closes.
+pub(crate) enum SettingsEvent {
+    Closed,
+}
+
+impl gpui::EventEmitter<SettingsEvent> for SettingsWindow {}
+
 /// The open Settings window, if any.
 struct Opened(WindowHandle<SettingsWindow>);
 
@@ -100,15 +172,20 @@ impl gpui::Global for Opened {}
 /// Open the Settings window on `target`, or focus the open one and switch it there.
 pub(crate) fn open(
     cx: &mut App,
-    lotus: WeakEntity<LotusWindow>,
     host: Option<Arc<Supervisor>>,
     control: bool,
+    inputs: RootInputs,
     target: Target,
 ) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
+        let routing = inputs.routing.clone();
+        let status = inputs.status.clone();
         let switched = handle.update(cx, |view, window, cx| {
             view.control = control;
+            view.controllers.routing = routing;
+            view.set_mcp_status(status.mcp_status, cx);
+            view.root_status = status;
             view.set_target(target.clone(), cx);
             window.activate_window();
         });
@@ -116,33 +193,17 @@ pub(crate) fn open(
             return;
         }
     }
-    let saved = lotus
-        .upgrade()
-        .and_then(|view| bounds_from(&preference(view.read(cx), BOUNDS_KEY, cx)));
+    let preferences = crate::desktop_preferences::ensure(cx);
+    let saved = preferences
+        .read(cx)
+        .values()
+        .settings_bounds
+        .and_then(|b| bounds_from(&serde_json::json!([b[0], b[1], b[2], b[3]])));
     // HIG p. 244: preferences windows are not resizable; only the saved
     // origin is reused, and the pane sets the size (settings_window/shared.rs).
-    let options = {
-        let size = gpui::size(px(silvestris::preferences::WINDOW_WIDTH), px(480.0));
-        let bounds = saved
-            .map(|b| Bounds::new(b.origin, size))
-            .unwrap_or_else(|| Bounds::centered(None, size, cx));
-        silvestris::window_role::role_options(
-            silvestris::window_role::WindowRole::Preferences,
-            shared::OVERVIEW_TITLE,
-            bounds,
-            cx,
-        )
-    };
+    let options = shared::settings_options(saved, cx);
     let build = |window: &mut Window, cx: &mut App| {
-        cx.new(|cx| {
-            let view = SettingsWindow::new(lotus.clone(), host, control, target, window, cx);
-            let remember = lotus.clone();
-            window.on_window_should_close(cx, move |window, cx| {
-                closing(&remember, window, cx);
-                true
-            });
-            view
-        })
+        shared::build_settings_window(window, cx, &preferences, host, control, inputs, target)
     };
     let opened = silvestris::chrome::open_window(options, cx, build);
     match opened {
@@ -165,163 +226,90 @@ pub(crate) fn flush_pending(cx: &mut App) {
     }
 }
 
-/// Close the Settings window; the main window calls this when it closes.
-pub(crate) fn close(cx: &mut App) {
-    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
-        let handle = *handle;
-        let _ = handle.update(cx, |view, window, cx| {
-            closing(&view.lotus, window, cx);
-            window.remove_window();
-        });
-    }
-}
-
 /// Every way the window closes (title bar, Esc, the main window closing) saves its bounds
 /// and forgets the handle. `remove_window` skips `on_window_should_close`, so the Esc and
 /// main-window paths call this themselves.
-fn closing(lotus: &WeakEntity<LotusWindow>, window: &Window, cx: &mut App) {
-    // "how a window should be opened after it has been closed" (gpui window.rs
-    // `window_bounds`); `bounds()` drifts by the title bar on Windows.
-    let bounds = window.window_bounds().get_bounds();
-    let value = serde_json::json!([
-        f32::from(bounds.origin.x),
-        f32::from(bounds.origin.y),
-        f32::from(bounds.size.width),
-        f32::from(bounds.size.height),
-    ]);
-    let _ = lotus.update(cx, |view, cx| set_preference(view, BOUNDS_KEY, value, cx));
-    cx.remove_global::<Opened>();
-}
-
 use shared::bounds_from;
 
 pub(crate) struct SettingsWindow {
-    lotus: WeakEntity<LotusWindow>,
+    preferences: gpui::Entity<DesktopPreferences>,
+    root_status: RootStatus,
     host: Option<Arc<Supervisor>>,
     control: bool,
     target: Target,
     group: Group,
-    /// `Supervisor::settings` for `target`; `None` until loaded or without a host.
-    report: Option<Value>,
-    report_error: Option<String>,
+    /// Loaded report state for `target`, with the stale-report guard.
+    report_state: ReportState,
     /// Last asset listing shown, so a refresh from the host's scan worker redraws once.
-    assets_seen: Vec<String>,
-    cards: Vec<String>,
+    assets: AssetsState,
     error: Option<String>,
-    /// Bumped per target switch, so a late report for the previous target is dropped.
-    generation: u64,
     focus: FocusHandle,
     prefs: shared::PreferencesState,
     /// One host owns Settings navigation, measurement and scroll state. It is
     /// recreated only when the target's category set changes.
     preferences_host: gpui::Entity<silvestris::preferences::PreferencesHost>,
     controllers: controllers::Panel,
-    presets: Vec<String>,
     binding_editor: bindings::Editor,
     /// One retained entity: rebuilding it per render would lose field focus
     /// and drag state. It reads the runtime scale every frame.
     scale_section: gpui::Entity<silvestris::preferences::ScaleSection>,
-    /// Asset-approval panel state, seeded from desktop preferences and
-    /// written back on change (E5; see assets.rs AssetPanelStore).
-    assets_panel_state: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
     /// Bridge from `WindowControlsSetting`'s callback, which has no `App`, to
-    /// the Lotus setter. The callback never touches storage itself.
-    control_side_tx:
-        tokio::sync::mpsc::UnboundedSender<silvestris::core::presentation::WindowControlSide>,
-    control_side_rx:
-        tokio::sync::mpsc::UnboundedReceiver<silvestris::core::presentation::WindowControlSide>,
+    /// the preferences entity. The callback never touches storage itself.
+    control_side: ControlSideBridge,
 }
 
 impl SettingsWindow {
     fn initial_assets_panel(
+        preferences: &gpui::Entity<DesktopPreferences>,
         cx: &App,
     ) -> std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>> {
         std::rc::Rc::new(std::cell::RefCell::new(
-            crate::desktop_preferences::get(cx).map_or_else(Default::default, |prefs| {
-                prefs.read(cx).values().assets_panel.clone()
-            }),
+            preferences.read(cx).values().assets_panel.clone(),
         ))
     }
 
     fn new(
-        lotus: WeakEntity<LotusWindow>,
+        preferences: gpui::Entity<DesktopPreferences>,
         host: Option<Arc<Supervisor>>,
         control: bool,
+        inputs: RootInputs,
         target: Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // Reload on any settings change in this process (the window's own edits, MCP,
-        // presets: `Supervisor::settings_revision`, checked at the router's 250 ms) and on
-        // activation, which picks up edits another process (`ctr-cli`) saved meanwhile.
-        if let Some(host) = host.clone() {
-            cx.spawn(async move |this, cx| {
-                let mut seen = host.settings_service().settings_revision();
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(250))
-                        .await;
-                    let now = host.settings_service().settings_revision();
-                    let changed = now != seen;
-                    seen = now;
-                    let assets = host.asset_service().assets();
-                    if this
-                        .update(cx, |view, cx| {
-                            if changed {
-                                view.refresh(cx);
-                            }
-                            if view.assets_seen != assets {
-                                view.assets_seen = assets;
-                                cx.notify();
-                            }
-                            view.refresh_controllers(cx);
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-        cx.observe_window_activation(window, |view, window, cx| {
-            if window.is_window_active() {
-                view.refresh(cx);
-            } else {
-                view.binding_window_deactivated(cx);
-            }
-        })
-        .detach();
+        shared::spawn_host_watcher(host.clone(), window, cx);
         let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
         let scale_section = cx.new(|cx| {
             silvestris::preferences::ScaleSection::new(window, cx).on_change(persist_scale)
         });
         let host_owner = cx.entity().downgrade();
+        let assets_panel = Self::initial_assets_panel(&preferences, cx);
         let mut view = Self {
-            lotus,
+            preferences,
+            root_status: inputs.status,
             host,
             control,
             target,
             group: Group::General,
-            report: None,
-            report_error: None,
-            assets_seen: Vec::new(),
-            cards: Vec::new(),
+            report_state: ReportState::default(),
+            assets: AssetsState {
+                seen: Vec::new(),
+                panel: assets_panel,
+            },
             error: None,
-            generation: 0,
             focus: cx.focus_handle(),
             prefs: shared::PreferencesState::default(),
             preferences_host: cx
                 .new(|_| shared::make_preferences_host(host_owner, Vec::new(), 0.0)),
             controllers: controllers::Panel::default(),
-            presets: Vec::new(),
             binding_editor: bindings::Editor::default(),
             scale_section,
-            assets_panel_state: Self::initial_assets_panel(cx),
-            control_side_tx,
-            control_side_rx,
+            control_side: ControlSideBridge {
+                tx: control_side_tx,
+                rx: control_side_rx,
+            },
         };
-        view.init_controllers(cx);
+        view.controllers.routing = inputs.routing;
         view.refresh_controllers(cx);
         view.init_binding_editor(window, cx);
         let this = cx.entity().downgrade();
@@ -337,12 +325,16 @@ impl SettingsWindow {
 #[cfg(test)]
 impl SettingsWindow {
     /// Test construction matching `shared.rs` tests (global target, no host).
-    pub(crate) fn new_for_test(
-        lotus: WeakEntity<LotusWindow>,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Self {
-        Self::new(lotus, None, true, Target::Global, window, cx)
+    pub(crate) fn new_for_test(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        Self::new(
+            crate::desktop_preferences::ensure(cx),
+            None,
+            true,
+            RootInputs::new(None, RootStatus::default()),
+            Target::Global,
+            window,
+            cx,
+        )
     }
 
     /// Focus the settings search field (created during first render).
@@ -359,8 +351,15 @@ impl SettingsWindow {
 }
 
 impl SettingsWindow {
+    pub(crate) fn set_mcp_status(&mut self, text: McpStatusText, cx: &mut Context<'_, Self>) {
+        if self.root_status.mcp_status != text {
+            self.root_status.mcp_status = text;
+            cx.notify();
+        }
+    }
+
     fn drain_control_side(&mut self, cx: &mut Context<Self>) {
-        while let Ok(side) = self.control_side_rx.try_recv() {
+        while let Ok(side) = self.control_side.rx.try_recv() {
             self.apply_window_control_side(side, cx);
         }
     }
@@ -370,9 +369,9 @@ impl SettingsWindow {
         side: silvestris::core::presentation::WindowControlSide,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.lotus.update(cx, |view, cx| {
-            crate::lotus_window::set_window_control_side(view, side, cx)
-        });
+        let _ = self
+            .preferences
+            .update(cx, |prefs, cx| prefs.set_window_control_side(cx, side));
     }
 
     fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
@@ -394,8 +393,8 @@ impl SettingsWindow {
                     .set_current(Some(shared::group_id(group).into()));
                 cx.notify();
             });
-            self.report = None;
-            self.report_error = None;
+            self.report_state.report = None;
+            self.report_state.report_error = None;
             self.error = None;
         }
         self.refresh(cx);
@@ -403,8 +402,8 @@ impl SettingsWindow {
 
     /// Reload the target's report and the card list.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.generation += 1;
-        let generation = self.generation;
+        self.report_state.generation += 1;
+        let generation = self.report_state.generation;
         let Some(host) = self.host.clone() else {
             cx.notify();
             return;
@@ -447,23 +446,23 @@ impl SettingsWindow {
         layout: Option<lotus_input::layout::Resolved>,
         cx: &mut Context<Self>,
     ) {
-        if self.generation != generation {
+        if self.report_state.generation != generation {
             return;
         }
         match report {
             Ok(report) => {
-                self.report = Some(report);
-                self.report_error = None;
+                self.report_state.report = Some(report);
+                self.report_state.report_error = None;
             }
             Err(error) => {
-                self.report = None;
-                self.report_error = Some(error.to_string());
+                self.report_state.report = None;
+                self.report_state.report_error = Some(error.to_string());
             }
         }
         if let Ok(cards) = cards {
-            self.cards = cards;
+            self.report_state.cards = cards;
         }
-        self.presets = presets;
+        self.report_state.presets = presets;
         self.binding_editor.layout = layout;
         cx.notify();
     }
@@ -495,8 +494,8 @@ impl SettingsWindow {
             if let Some(value) = value.or_else(|| Some(descriptor.default.clone())) {
                 let key = descriptor.key.clone();
                 let _ = self
-                    .lotus
-                    .update(cx, |view, cx| set_preference(view, &key, value, cx));
+                    .preferences
+                    .update(cx, |prefs, cx| prefs.set_value(cx, &key, value));
             }
             cx.notify();
             return;
@@ -594,11 +593,8 @@ impl SettingsWindow {
     fn value(&self, descriptor: &Descriptor, cx: &App) -> (Value, String) {
         match descriptor.owner {
             Owner::Desktop => {
-                let value = self
-                    .lotus
-                    .upgrade()
-                    .map(|view| preference(view.read(cx), &descriptor.key, cx))
-                    .unwrap_or_else(|| descriptor.default.clone());
+                let stored = self.preferences.read(cx).value(&descriptor.key);
+                let value = stored.clone().unwrap_or_else(|| descriptor.default.clone());
                 let source = if value == descriptor.default {
                     "default"
                 } else {
@@ -615,6 +611,7 @@ impl SettingsWindow {
             ),
             Owner::Azahar | Owner::Input | Owner::Debugger => {
                 let entry = self
+                    .report_state
                     .report
                     .as_ref()
                     .map(|report| &report["settings"][&descriptor.key]);
@@ -640,7 +637,7 @@ impl SettingsWindow {
                     Err("No host configuration: start LOTUS with a host.json to change this.")
                 } else if !self.control {
                     Err("This host is read-only (allow_control is off).")
-                } else if self.report.is_none() {
+                } else if self.report_state.report.is_none() {
                     Err("Saved settings are unavailable.")
                 } else if self.saved_read_only() {
                     Err("The saved settings file is read-only until it can be repaired.")
@@ -656,7 +653,7 @@ impl SettingsWindow {
     }
 
     fn saved_editable(&self) -> bool {
-        self.control && self.report.is_some() && !self.saved_read_only()
+        self.control && self.report_state.report.is_some() && !self.saved_read_only()
     }
 
     fn saved_read_only(&self) -> bool {
@@ -665,7 +662,8 @@ impl SettingsWindow {
             Target::Card(_) => "lotus-settings.json",
             Target::Secondary(_) => return false,
         };
-        self.report
+        self.report_state
+            .report
             .as_ref()
             .and_then(|report| report["read_only"].as_array())
             .is_some_and(|paths| {
@@ -680,6 +678,7 @@ impl SettingsWindow {
     fn unavailable_on_mounted_worker(&self, descriptor: &Descriptor) -> bool {
         matches!(descriptor.availability, Availability::BranchOnly { .. })
             && self
+                .report_state
                 .report
                 .as_ref()
                 .and_then(|report| report["effective_settings"].as_object())
@@ -694,7 +693,7 @@ impl SettingsWindow {
         if let Some(note) = self.host.as_deref().and_then(|host| budget_note(host, key)) {
             return Some(note);
         }
-        let report = self.report.as_ref()?;
+        let report = self.report_state.report.as_ref()?;
         if let Some(cards) = report["pending_cards"][key].as_array() {
             return Some(if cards.len() == 1 {
                 "Restart required on one mounted card.".into()
@@ -867,6 +866,25 @@ mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
     use crate::theme;
+    use gpui::px;
+
+    fn test_settings(
+        host: Option<Arc<Supervisor>>,
+        control: bool,
+        target: Target,
+        window: &mut Window,
+        cx: &mut Context<'_, SettingsWindow>,
+    ) -> SettingsWindow {
+        SettingsWindow::new(
+            crate::desktop_preferences::ensure(cx),
+            host,
+            control,
+            RootInputs::new(None, RootStatus::default()),
+            target,
+            window,
+            cx,
+        )
+    }
 
     #[test]
     fn shared_checkbox_writes_only_its_setting_and_read_only_boolean_cannot_activate() {
@@ -904,9 +922,7 @@ mod tests {
                 .find(|d| d.key == key)
                 .unwrap();
             let (row, cx) = app.add_window_view(|window, cx| Row {
-                settings: cx.new(|cx| {
-                    SettingsWindow::new(main.downgrade(), None, false, Target::Global, window, cx)
-                }),
+                settings: cx.new(|cx| test_settings(None, false, Target::Global, window, cx)),
                 descriptor,
             });
             draw(cx);
@@ -916,9 +932,18 @@ mod tests {
             cx.simulate_click(checkbox.center(), Modifiers::default());
             draw(cx);
             cx.update(|_, cx| {
-                assert_eq!(preference(main.read(cx), key, cx), Value::Bool(false));
                 assert_eq!(
-                    preference(main.read(cx), "lotus.desktop.inspector_open", cx),
+                    crate::lotus_window::preferences_of(&main, cx)
+                        .read(cx)
+                        .value(key)
+                        .unwrap_or_default(),
+                    Value::Bool(false)
+                );
+                assert_eq!(
+                    crate::lotus_window::preferences_of(&main, cx)
+                        .read(cx)
+                        .value("lotus.desktop.inspector_open")
+                        .unwrap_or_default(),
                     Value::Bool(false)
                 );
             });
@@ -927,7 +952,15 @@ mod tests {
                 keystroke: gpui::Keystroke::parse("space").unwrap(),
             });
             draw(cx);
-            cx.update(|_, cx| assert_eq!(preference(main.read(cx), key, cx), Value::Bool(true)));
+            cx.update(|_, cx| {
+                assert_eq!(
+                    crate::lotus_window::preferences_of(&main, cx)
+                        .read(cx)
+                        .value(key)
+                        .unwrap_or_default(),
+                    Value::Bool(true)
+                )
+            });
             let locked = Registry::builtin()
                 .descriptors()
                 .iter()
@@ -950,7 +983,13 @@ mod tests {
             cx.update(|window, cx| {
                 assert!(window.focused(cx).is_none());
                 assert!(row.read(cx).settings.read(cx).error.is_none());
-                assert_eq!(preference(main.read(cx), key, cx), Value::Bool(true));
+                assert_eq!(
+                    crate::lotus_window::preferences_of(&main, cx)
+                        .read(cx)
+                        .value(key)
+                        .unwrap_or_default(),
+                    Value::Bool(true)
+                );
             });
         }
     }
@@ -1073,9 +1112,8 @@ mod tests {
         let (main, main_cx) = app.add_window_view(test_preview);
         main_cx.simulate_resize(size(px(1280.), px(880.)));
         draw(main_cx);
-        let (settings, settings_cx) = app.add_window_view(|window, cx| {
-            SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
-        });
+        let (settings, settings_cx) =
+            app.add_window_view(|window, cx| test_settings(None, true, Target::Global, window, cx));
         draw(settings_cx);
         let general = settings_cx
             .debug_bounds("preference-pane-general")
@@ -1111,7 +1149,10 @@ mod tests {
             .update(crate::desktop_preferences::flush_on_quit);
         settings_cx.cx.update(|cx| {
             assert_eq!(
-                preference(main.read(cx), key, cx),
+                crate::lotus_window::preferences_of(&main, cx)
+                    .read(cx)
+                    .value(key)
+                    .unwrap_or_default(),
                 serde_json::json!(512.0),
                 "Quit published the typed value"
             );
@@ -1142,18 +1183,11 @@ mod tests {
                 cx,
             )
         });
-        let (main, main_cx) = app.add_window_view(test_preview);
+        let (_main, main_cx) = app.add_window_view(test_preview);
         main_cx.simulate_resize(size(px(1280.), px(880.)));
         draw(main_cx);
         let (_settings, cx) = app.add_window_view(|window, cx| {
-            SettingsWindow::new(
-                main.downgrade(),
-                None,
-                true,
-                Target::Card("dev".into()),
-                window,
-                cx,
-            )
+            test_settings(None, true, Target::Card("dev".into()), window, cx)
         });
         draw(cx);
         let general = cx
@@ -1186,9 +1220,8 @@ mod tests {
         main_cx.simulate_resize(size(px(1280.), px(880.)));
         draw(main_cx);
         let main_handle = main_cx.update(|window, _| window.window_handle());
-        let (_, cx) = app.add_window_view(|window, cx| {
-            SettingsWindow::new(main.downgrade(), None, false, Target::Global, window, cx)
-        });
+        let (_, cx) = app
+            .add_window_view(|window, cx| test_settings(None, false, Target::Global, window, cx));
         draw(cx);
         // Opens on the overview (HIG p. 244); its General icon shows the pane.
         let general = cx
@@ -1218,7 +1251,12 @@ mod tests {
             draw(&mut main_cx);
             cx.update(|window, cx| {
                 assert_eq!(cx.theme().id, expected);
-                assert_eq!(crate::lotus_window::ui_theme(main.read(cx), cx), expected);
+                assert_eq!(
+                    crate::lotus_window::preferences_of(&main, cx)
+                        .read(cx)
+                        .theme_id(),
+                    expected
+                );
                 assert_eq!(theme::palette(cx), theme::from_theme(cx.theme()));
                 assert_eq!(
                     window.focused(cx),
@@ -1267,7 +1305,10 @@ mod tests {
     #[test]
     fn every_target_scope_has_rows_and_hides_window_state() {
         let registry = Registry::builtin();
-        assert!(registry.get(BOUNDS_KEY).is_some(), "bounds key registered");
+        assert!(
+            registry.get(lotus_settings::SETTINGS_BOUNDS_KEY).is_some(),
+            "bounds key registered"
+        );
         for scope in [Scope::Global, Scope::Primary] {
             let shown = registry
                 .descriptors()
@@ -1302,15 +1343,14 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
-        let (settings, cx) = app.add_window_view(|window, cx| {
-            SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
-        });
+        let (_main, _) = app.add_window_view(test_preview);
+        let (settings, cx) =
+            app.add_window_view(|window, cx| test_settings(None, true, Target::Global, window, cx));
         cx.update(|_, cx| {
             settings.update(cx, |view, cx| {
                 // Switching targets advances the generation; A's response
                 // still carries the old one.
-                view.generation = 2;
+                view.report_state.generation = 2;
                 view.apply_report(
                     1,
                     Ok(serde_json::json!({"target": "a"})),
@@ -1320,7 +1360,7 @@ mod tests {
                     cx,
                 );
                 assert!(
-                    view.report.is_none(),
+                    view.report_state.report.is_none(),
                     "a delayed response for A was painted into B"
                 );
                 view.apply_report(
@@ -1331,7 +1371,7 @@ mod tests {
                     None,
                     cx,
                 );
-                assert_eq!(view.report.as_ref().unwrap()["target"], "b");
+                assert_eq!(view.report_state.report.as_ref().unwrap()["target"], "b");
             });
         });
     }

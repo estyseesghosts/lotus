@@ -552,7 +552,7 @@ mod tests {
         let toggled = cx.update(|_, cx| preferences_of(&view, cx).read(cx).values().sessions_open);
         assert_ne!(toggled, open_before, "ctrl-b toggles from the root");
         let (settings, settings_cx) = cx.add_window_view(|window, cx| {
-            crate::settings_window::SettingsWindow::new_for_test(view.downgrade(), window, cx)
+            crate::settings_window::SettingsWindow::new_for_test(window, cx)
         });
         settings_cx.update(|window, cx| {
             window.draw(cx).clear(cx);

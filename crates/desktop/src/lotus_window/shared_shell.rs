@@ -537,25 +537,6 @@ pub(super) fn render_shared_window(
         .into_any_element()
 }
 
-pub(crate) fn ui_theme(view: &LotusWindow, cx: &App) -> silvestris::ThemeId {
-    view.preferences.read(cx).ui().theme_id()
-}
-
-pub(crate) fn set_ui_theme(
-    view: &mut LotusWindow,
-    id: silvestris::ThemeId,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    view.preferences.update(cx, |prefs, cx| {
-        prefs.mutate(cx, |store| {
-            store.ui.theme_family = id.family;
-            store.ui.appearance = id.appearance;
-        });
-    });
-    silvestris::set_theme_preference(silvestris::ThemePreference::explicit(id), cx);
-    cx.notify();
-}
-
 /// Persist a scale the framework applied outside the Settings section
 /// (View menu, keyboard chord). The pending document is replaced, so an
 /// earlier value cannot be written after this one.
@@ -569,29 +550,6 @@ pub(super) fn adopt_runtime_scale(view: &mut LotusWindow, cx: &mut Context<'_, L
     });
 }
 
-pub(crate) fn window_control_side(
-    view: &LotusWindow,
-    cx: &App,
-) -> silvestris::core::presentation::WindowControlSide {
-    view.preferences.read(cx).ui().window_control_side
-}
-
-pub(crate) fn set_window_control_side(
-    view: &mut LotusWindow,
-    side: silvestris::core::presentation::WindowControlSide,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let changed = view.preferences.update(cx, |prefs, cx| {
-        prefs.mutate(cx, |store| {
-            store.ui.window_control_side = side;
-        })
-    });
-    if !changed {
-        return;
-    }
-    silvestris::theme::set_window_control_side(side, cx);
-    cx.notify();
-}
 pub(super) fn shared_inspector_target(view: &LotusWindow, cx: &App) -> Option<String> {
     let explicit = view.shell.inspect_tile().filter(|id| {
         super::shared_commands::split(view, cx)
@@ -2188,7 +2146,12 @@ mod tests {
             )
         });
         for id in silvestris::ThemeId::ALL {
-            cx.update(|_, cx| view.update(cx, |view, cx| set_ui_theme(view, id, cx)));
+            cx.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.preferences
+                        .update(cx, |prefs, cx| prefs.set_theme(cx, id))
+                })
+            });
             draw(cx);
             let bounds = cx.debug_bounds("shell-workspace").unwrap();
             let toolbar = cx.debug_bounds("silvestris-toolbar-band").unwrap();

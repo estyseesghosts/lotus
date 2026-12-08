@@ -5,9 +5,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use super::{closing, display, Descriptor, Group, Kind, Owner, SettingsWindow, Target, Value};
+use super::{
+    display, Descriptor, Group, Kind, Opened, Owner, RootInputs, RootStatus, SettingsEvent,
+    SettingsWindow, Target, Value,
+};
 use crate::theme;
 use gpui::prelude::FluentBuilder;
+use gpui::AppContext as _;
 use gpui::{
     div, px, AnyElement, Bounds, Context, Entity, ImageFormat, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window,
@@ -42,8 +46,9 @@ pub(crate) fn register_close_command(
                 .shortcut("escape"),
                 |_, window, cx| {
                     if let Some(Some(view)) = window.root::<SettingsWindow>() {
-                        let lotus = view.read(cx).lotus.clone();
-                        closing(&lotus, window, cx);
+                        let preferences = view.read(cx).preferences.clone();
+                        closing(&preferences, window, cx);
+                        view.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
                         window.remove_window();
                     }
                 },
@@ -51,6 +56,155 @@ pub(crate) fn register_close_command(
             )
             .expect("unique settings.close command");
     });
+}
+
+/// Reload on any settings change in this process (the window's own edits, MCP,
+/// presets: `Supervisor::settings_revision`, checked at the router's 250 ms) and
+/// on activation, which picks up edits another process saved meanwhile.
+pub(super) fn spawn_host_watcher(
+    host: Option<Arc<lotus_session::supervisor::Supervisor>>,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    if let Some(host) = host {
+        cx.spawn(async move |this, cx| {
+            let mut seen = host.settings_service().settings_revision();
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let now = host.settings_service().settings_revision();
+                let changed = now != seen;
+                seen = now;
+                let assets = host.asset_service().assets();
+                if this
+                    .update(cx, |view, cx| {
+                        if changed {
+                            view.refresh(cx);
+                        }
+                        if view.assets.seen != assets {
+                            view.assets.seen = assets;
+                            cx.notify();
+                        }
+                        view.refresh_controllers(cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    cx.observe_window_activation(window, |view, window, cx| {
+        if window.is_window_active() {
+            view.refresh(cx);
+        } else {
+            view.binding_window_deactivated(cx);
+        }
+    })
+    .detach();
+}
+
+/// Window options for the Settings window: fixed preferences size, saved origin.
+pub(super) fn settings_options(
+    saved: Option<Bounds<gpui::Pixels>>,
+    cx: &mut gpui::App,
+) -> gpui::WindowOptions {
+    let size = gpui::size(px(silvestris::preferences::WINDOW_WIDTH), px(480.0));
+    let bounds = saved
+        .map(|b| Bounds::new(b.origin, size))
+        .unwrap_or_else(|| Bounds::centered(None, size, cx));
+    silvestris::window_role::role_options(
+        silvestris::window_role::WindowRole::Preferences,
+        OVERVIEW_TITLE,
+        bounds,
+        cx,
+    )
+}
+
+/// Build the Settings window entity and its close hook.
+pub(super) fn build_settings_window(
+    window: &mut Window,
+    cx: &mut gpui::App,
+    preferences: &Entity<crate::desktop_preferences::DesktopPreferences>,
+    host: Option<Arc<lotus_session::supervisor::Supervisor>>,
+    control: bool,
+    inputs: RootInputs,
+    target: Target,
+) -> Entity<SettingsWindow> {
+    cx.new(|cx| {
+        let view = SettingsWindow::new(
+            preferences.clone(),
+            host,
+            control,
+            inputs,
+            target,
+            window,
+            cx,
+        );
+        let remember = preferences.clone();
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            closing(&remember, window, cx);
+            drop(this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed)));
+            true
+        });
+        view
+    })
+}
+
+/// Push the root's current status snapshots into the open Settings window.
+pub(crate) fn update_open_status(status: RootStatus, cx: &mut gpui::App) {
+    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
+        let handle = *handle;
+        drop(handle.update(cx, |view, _, cx| {
+            view.set_mcp_status(status.mcp_status, cx);
+            if view.root_status.presence_status != status.presence_status {
+                view.root_status.presence_status = status.presence_status;
+                cx.notify();
+            }
+        }));
+    }
+}
+
+/// Close the Settings window; the main window calls this when it closes.
+pub(crate) fn close(cx: &mut gpui::App) {
+    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
+        let handle = *handle;
+        drop(handle.update(cx, |view, window, cx| {
+            closing(&view.preferences, window, cx);
+            cx.emit(SettingsEvent::Closed);
+            window.remove_window();
+        }));
+    }
+}
+
+/// Every way the window closes (title bar, Esc, the main window closing) saves
+/// its bounds and forgets the handle. `remove_window` skips
+/// `on_window_should_close`, so the Esc and main-window paths call this
+/// themselves.
+pub(super) fn closing(
+    preferences: &Entity<crate::desktop_preferences::DesktopPreferences>,
+    window: &Window,
+    cx: &mut gpui::App,
+) {
+    // "how a window should be opened after it has been closed" (gpui window.rs
+    // `window_bounds`); `bounds()` drifts by the title bar on Windows.
+    let bounds = window.window_bounds().get_bounds();
+    let origin = bounds.origin;
+    let size = bounds.size;
+    preferences.update(cx, |prefs, cx| {
+        prefs.mutate(cx, |store| {
+            store.values.settings_bounds = Some([
+                f32::from(origin.x),
+                f32::from(origin.y),
+                f32::from(size.width),
+                f32::from(size.height),
+            ]);
+        });
+    });
+    cx.remove_global::<Opened>();
 }
 
 /// Overview title (the 10.6 overview window is titled with the app's name).
@@ -530,7 +684,6 @@ pub(super) fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
 mod tests {
     use super::super::*;
     use super::*;
-    use crate::lotus_window::shared_commands::preference;
     use crate::lotus_window::test_preview;
     use gpui::{Focusable, TestAppContext};
 
@@ -639,8 +792,15 @@ mod tests {
         });
         let (main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
-            let mut view =
-                SettingsWindow::new(main.downgrade(), None, false, Target::Global, window, cx);
+            let mut view = SettingsWindow::new(
+                crate::desktop_preferences::ensure(cx),
+                None,
+                false,
+                RootInputs::new(None, RootStatus::default()),
+                Target::Global,
+                window,
+                cx,
+            );
             view.show_group(Group::Discord, window, cx);
             view
         });
@@ -671,7 +831,13 @@ mod tests {
         cx.update(|_, cx| {
             let view = settings.read(cx);
             assert_eq!(view.prefs.fields[key].read(cx).text(), too_long);
-            assert_eq!(preference(main.read(cx), key, cx), Value::Null);
+            assert_eq!(
+                crate::lotus_window::preferences_of(&main, cx)
+                    .read(cx)
+                    .value(key)
+                    .unwrap_or_default(),
+                Value::Null
+            );
             assert!(view.error.is_none());
         });
         // A rejected draft is local to its row and survives a window resize.
@@ -688,7 +854,10 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds(invalid).is_none());
         assert_eq!(
-            cx.update(|_, cx| preference(main.read(cx), key, cx)),
+            cx.update(|_, cx| crate::lotus_window::preferences_of(&main, cx)
+                .read(cx)
+                .value(key)
+                .unwrap_or_default()),
             Value::from("123456789012345678")
         );
     }
@@ -700,9 +869,17 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
-            SettingsWindow::new(main.downgrade(), None, false, Target::Global, window, cx)
+            SettingsWindow::new(
+                crate::desktop_preferences::ensure(cx),
+                None,
+                false,
+                RootInputs::new(None, RootStatus::default()),
+                Target::Global,
+                window,
+                cx,
+            )
         });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -762,9 +939,17 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
-            SettingsWindow::new(main.downgrade(), None, true, Target::Global, window, cx)
+            SettingsWindow::new(
+                crate::desktop_preferences::ensure(cx),
+                None,
+                true,
+                RootInputs::new(None, RootStatus::default()),
+                Target::Global,
+                window,
+                cx,
+            )
         });
         // Mirror open(): closing() removes the Opened global it expects.
         cx.update(|window, cx| {
@@ -821,14 +1006,15 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let before = app.windows().len();
         {
             let (settings, cx) = app.add_window_view(|window, cx| {
                 SettingsWindow::new(
-                    main.downgrade(),
+                    crate::desktop_preferences::ensure(cx),
                     Some(host),
                     true,
+                    RootInputs::new(None, RootStatus::default()),
                     Target::Global,
                     window,
                     cx,
@@ -906,12 +1092,13 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
-                main.downgrade(),
+                crate::desktop_preferences::ensure(cx),
                 Some(host.clone()),
                 true,
+                RootInputs::new(None, RootStatus::default()),
                 Target::Card("dev".into()),
                 window,
                 cx,
@@ -927,7 +1114,10 @@ mod tests {
                 draw(cx);
                 let source = cx.update(|_, cx| {
                     let view = settings.read(cx);
-                    view.report.as_ref().map(|_| view.value(descriptor, cx))
+                    view.report_state
+                        .report
+                        .as_ref()
+                        .map(|_| view.value(descriptor, cx))
                 });
                 if source.as_ref().is_some_and(|(current, source)| {
                     current == &Value::Bool(value) && source == want
@@ -1005,12 +1195,13 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
-                main.downgrade(),
+                crate::desktop_preferences::ensure(cx),
                 Some(host.clone()),
                 true,
+                RootInputs::new(None, RootStatus::default()),
                 Target::Card("dev".into()),
                 window,
                 cx,
@@ -1026,7 +1217,10 @@ mod tests {
                 draw(cx);
                 let current = cx.update(|_, cx| {
                     let view = settings.read(cx);
-                    view.report.as_ref().map(|_| view.value(descriptor, cx))
+                    view.report_state
+                        .report
+                        .as_ref()
+                        .map(|_| view.value(descriptor, cx))
                 });
                 if current
                     .as_ref()
@@ -1174,7 +1368,14 @@ mod tests {
         let mut last = Value::Null;
         for _ in 0..100 {
             draw_parity(cx);
-            last = cx.update(|_, cx| settings.read(cx).report.clone().unwrap_or_default());
+            last = cx.update(|_, cx| {
+                settings
+                    .read(cx)
+                    .report_state
+                    .report
+                    .clone()
+                    .unwrap_or_default()
+            });
             if last["settings"] == want["settings"] {
                 break;
             }
@@ -1214,13 +1415,14 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let app: &'static mut TestAppContext = Box::leak(Box::new(app));
         let (settings, cx) = app.add_window_view(|window, cx| {
             SettingsWindow::new(
-                main.downgrade(),
+                crate::desktop_preferences::ensure(cx),
                 Some(host.clone()),
                 true,
+                RootInputs::new(None, RootStatus::default()),
                 Target::Global,
                 window,
                 cx,
@@ -1527,7 +1729,7 @@ mod tests {
         );
         cx.update(|_, cx| fx.settings.update(cx, |view, cx| view.refresh(cx)));
         draw_parity(cx);
-        let offered = cx.update(|_, cx| fx.settings.read(cx).presets.clone());
+        let offered = cx.update(|_, cx| fx.settings.read(cx).report_state.presets.clone());
         assert_eq!(
             serde_json::to_value(&offered).unwrap(),
             listed["saved"],

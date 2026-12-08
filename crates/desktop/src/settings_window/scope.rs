@@ -14,7 +14,7 @@ use super::SettingsWindow;
 impl SettingsWindow {
     pub(super) fn scope_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut targets: Vec<Target> = std::iter::once(Target::Global)
-            .chain(self.cards.iter().cloned().map(Target::Card))
+            .chain(self.report_state.cards.iter().cloned().map(Target::Card))
             .chain(
                 self.controllers
                     .secondaries

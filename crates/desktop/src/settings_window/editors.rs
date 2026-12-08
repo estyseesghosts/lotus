@@ -14,9 +14,7 @@ use super::Target;
 use super::Value;
 use super::Window;
 use super::{choice_text, choices, display, reset_label, stepper};
-use crate::lotus_window::shared_commands::presence_line;
 use crate::lotus_window::with_tooltip;
-use crate::theme;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, AnyElement, AppContext, Entity, Focusable};
 use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
@@ -27,6 +25,18 @@ use silvestris::preferences::{self as prefs, FormRow};
 use silvestris::ActiveTheme;
 
 use super::SettingsWindow;
+
+/// Rich Presence connection text for a root-pushed status snapshot.
+fn presence_text(status: &crate::presence::Status) -> String {
+    match status {
+        crate::presence::Status::Off => "Starting\u{2026}".to_string(),
+        crate::presence::Status::Waiting(_) => "Discord not reachable; retrying".to_string(),
+        crate::presence::Status::Shown(None) => "Connected \u{b7} nothing loaded".to_string(),
+        crate::presence::Status::Shown(Some(activity)) => {
+            format!("Connected \u{b7} {}", activity.details)
+        }
+    }
+}
 
 impl SettingsWindow {
     pub(super) fn status_notes(&self, group: Group, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -58,14 +68,14 @@ impl SettingsWindow {
         if let Some(error) = self.error.clone() {
             out.push(note(error, c.error));
         }
-        if let Some(error) = &self.report_error {
+        if let Some(error) = &self.report_state.report_error {
             let context = if matches!(self.target, Target::Secondary(_)) {
                 "Could not read temporary settings."
             } else {
                 "Could not read saved settings."
             };
             out.push(note(format!("{context} {error}"), c.error));
-        } else if self.host.is_some() && self.report.is_none() {
+        } else if self.host.is_some() && self.report_state.report.is_none() {
             out.push(note("Loading saved settings…".into(), c.text_secondary));
         }
         if self.saved_read_only() {
@@ -85,32 +95,24 @@ impl SettingsWindow {
                 c.warning,
             ));
         }
-        if !self
-            .lotus
-            .read_with(cx, |l, cx| l.preferences_saved(cx))
-            .unwrap_or(true)
-        {
+        if !self.preferences.read(cx).writable() {
             out.push(note(
                 "desktop.json has no location or could not be read: preference changes last until Lotus closes."
                     .into(),
                 c.warning,
             ));
         }
-        if group == Group::McpAutomation {
-            if let Ok(text) = self.lotus.read_with(cx, |l, _| l.mcp_line()) {
-                out.push(note(text.to_string(), c.text_secondary));
-            }
+        if group == Group::McpAutomation && !self.root_status.mcp_status.as_str().is_empty() {
+            out.push(note(
+                self.root_status.mcp_status.as_str().to_string(),
+                c.text_secondary,
+            ));
         }
-        if group == Group::Discord {
-            let palette = theme::palette(cx);
-            if let Some((_, text)) = self
-                .lotus
-                .read_with(cx, |l, cx| presence_line(l, palette, cx))
-                .ok()
-                .flatten()
-            {
-                out.push(note(text.to_string(), c.text_secondary));
-            }
+        if group == Group::Discord && self.preferences.read(cx).values().discord_presence {
+            out.push(note(
+                presence_text(&self.root_status.presence_status),
+                c.text_secondary,
+            ));
         }
         out
     }
@@ -193,7 +195,7 @@ impl SettingsWindow {
                 let mut presets: Vec<String> = lotus_input::layout::builtins()
                     .into_iter()
                     .map(|preset| preset.name)
-                    .chain(self.presets.iter().cloned())
+                    .chain(self.report_state.presets.iter().cloned())
                     .collect();
                 let missing = !presets.iter().any(|name| name == current);
                 if missing {
@@ -409,7 +411,7 @@ impl SettingsWindow {
                 Err(reason) if !window_wide => format!("{source}. {reason}"),
                 _ => source,
             };
-        } else if card_value && self.report.is_some() {
+        } else if card_value && self.report_state.report.is_some() {
             note.push_str(if overridden {
                 " Overridden for this card."
             } else {

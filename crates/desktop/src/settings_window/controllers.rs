@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use gpui::prelude::FluentBuilder;
+use gpui::{div, ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled};
 use lotus_input::DeviceId;
 use silvestris::controls::{Button, ControlSize, PopUpButton};
 use silvestris::preferences::{Form, FormRow};
 
-use super::*;
+use super::SettingsWindow;
 use crate::{input_routing, session_tree};
 
 #[derive(Default)]
@@ -16,16 +19,6 @@ pub(super) struct Panel {
 }
 
 impl SettingsWindow {
-    pub(super) fn init_controllers(&mut self, cx: &App) {
-        self.controllers.routing = self
-            .lotus
-            .read_with(cx, |main, _| {
-                crate::lotus_window::shared_commands::input_routing(main)
-            })
-            .ok()
-            .flatten();
-    }
-
     pub(super) fn refresh_controllers(&mut self, cx: &mut Context<Self>) {
         let devices = self
             .controllers
@@ -192,10 +185,15 @@ impl SettingsWindow {
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{px, Modifiers, TestAppContext, VisualTestContext};
     use lotus_input::{DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
-    use lotus_session::supervisor::{HostConfig, SessionKind};
+    use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
+    use lotus_session::telemetry::Actor;
+    use lotus_settings::Group;
+    use serde_json::Value;
+
+    use super::super::Target;
     use std::time::{Duration, Instant, SystemTime};
 
     /// Live controllers fixture (G3): a mock host running a primary and a
@@ -282,12 +280,16 @@ mod tests {
         app.update(|cx| {
             silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
         });
-        let (main, _) = app.add_window_view(test_preview);
+        let (_main, _) = app.add_window_view(test_preview);
         let (settings, cx) = app.add_window_view(|window, cx| {
             let mut view = SettingsWindow::new(
-                main.downgrade(),
+                crate::desktop_preferences::ensure(cx),
                 Some(host.clone()),
                 true,
+                crate::settings_window::RootInputs::new(
+                    None,
+                    crate::settings_window::RootStatus::default(),
+                ),
                 Target::Global,
                 window,
                 cx,

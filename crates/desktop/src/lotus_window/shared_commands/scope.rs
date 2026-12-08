@@ -4,7 +4,7 @@
 
 use gpui::{
     div, AnyElement, App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
-    Rgba, SharedString, Styled, Window,
+    SharedString, Styled, Window,
 };
 use silvestris::core::command::CommandId;
 
@@ -25,7 +25,6 @@ use std::sync::Arc;
 use lotus_protocol::debug::DebugCommand as D;
 use lotus_session::supervisor::SessionSummary;
 use lotus_session::workspace::{self, Layout};
-use serde_json::Value;
 
 use crate::desktop_controller::Command;
 use crate::inspection::Panel;
@@ -133,6 +132,37 @@ pub(crate) fn render_preferences_error(
         .into_any_element()
 }
 
+/// Last inspector and Discord values the root reacted to, so a preference
+/// write from any window applies pane and presence effects exactly once.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PreferenceSnapshot {
+    pub(crate) inspector_open: bool,
+    pub(crate) inspector_width: f32,
+    pub(crate) discord: DiscordKey,
+}
+
+/// The Discord inputs `Presence::configure` reads.
+#[derive(Clone, PartialEq)]
+pub(crate) struct DiscordKey {
+    pub(crate) enabled: bool,
+    pub(crate) hide_titles: bool,
+    pub(crate) application_id: Option<String>,
+}
+
+impl PreferenceSnapshot {
+    pub(crate) fn from_values(values: &crate::preferences::Preferences) -> Self {
+        Self {
+            inspector_open: values.inspector_open,
+            inspector_width: values.inspector_width,
+            discord: DiscordKey {
+                enabled: values.discord_presence,
+                hide_titles: values.discord_hide_titles,
+                application_id: values.discord_application_id.clone(),
+            },
+        }
+    }
+}
+
 pub(crate) fn pane_state(view: &LotusWindow, pane: Pane, cx: &App) -> PaneState {
     let values = view.preferences.read(cx).values();
     match pane {
@@ -185,6 +215,10 @@ pub(crate) fn set_pane(
     }
     if state.open && !was_open {
         view.shell.recent = pane;
+    }
+    if pane == Pane::Inspector {
+        view.preferences_snapshot =
+            PreferenceSnapshot::from_values(view.preferences.read(cx).values());
     }
 }
 
@@ -511,98 +545,6 @@ pub(crate) fn set_focused_screens(
     });
 }
 
-/// A `lotus.desktop.*` value from `desktop.json` (default when unset or unknown).
-pub(crate) fn preference(view: &LotusWindow, key: &str, cx: &App) -> Value {
-    let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
-    serde_json::to_value(view.preferences.read(cx).values())
-        .ok()
-        .and_then(|values| values.get(field).cloned())
-        .unwrap_or_default()
-}
-
-/// Change one `lotus.desktop.*` value after checking it against the registry, save
-/// `desktop.json` and apply it. Rich Presence stays off while the application ID is
-/// unusable, as the popover it replaces did.
-pub(crate) fn set_preference(
-    view: &mut LotusWindow,
-    key: &str,
-    value: Value,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let Some(descriptor) = lotus_settings::Registry::builtin().get(key) else {
-        return;
-    };
-    if descriptor.validate(&value).is_err() {
-        return;
-    }
-    if key == "lotus.desktop.discord_presence"
-        && value == Value::Bool(true)
-        && crate::presence::application_id(view.preferences.read(cx).values()).is_none()
-    {
-        return;
-    }
-    let field = key.strip_prefix("lotus.desktop.").unwrap_or(key);
-    let Ok(Value::Object(mut values)) = serde_json::to_value(view.preferences.read(cx).values())
-    else {
-        return;
-    };
-    values.insert(field.to_string(), value);
-    let Ok(updated) = serde_json::from_value(Value::Object(values)) else {
-        return;
-    };
-    view.preferences.update(cx, |prefs, cx| {
-        prefs.mutate(cx, |store| {
-            store.values = updated;
-        });
-    });
-    if key.starts_with("lotus.desktop.inspector_") {
-        set_pane(
-            view,
-            Pane::Inspector,
-            pane_state(view, Pane::Inspector, cx),
-            cx,
-        );
-    }
-    publish_presence(view, cx);
-    cx.notify();
-}
-
-/// Rich Presence connection state for the Settings window: colour and text.
-pub(crate) fn presence_line(
-    view: &LotusWindow,
-    theme: theme::Palette,
-    cx: &App,
-) -> Option<(Rgba, String)> {
-    if !view.preferences.read(cx).values().discord_presence {
-        return None;
-    }
-    let status = view
-        .controller
-        .as_ref()
-        .map(|controller| controller.presence.status())
-        .unwrap_or_default();
-    Some(match status {
-        crate::presence::Status::Off => (theme.text_muted, "Starting…".to_string()),
-        crate::presence::Status::Waiting(_) => {
-            (theme.warning, "Discord not reachable; retrying".to_string())
-        }
-        crate::presence::Status::Shown(None) => {
-            (theme.success, "Connected · nothing loaded".to_string())
-        }
-        crate::presence::Status::Shown(Some(activity)) => {
-            (theme.success, format!("Connected · {}", activity.details))
-        }
-    })
-}
-
-pub(crate) fn publish_presence(view: &LotusWindow, cx: &App) {
-    if let Some(controller) = &view.controller {
-        controller
-            .presence
-            .configure(view.preferences.read(cx).values());
-    }
-}
-
 /// Assign, unassign or replace from the controller list; refusals go to the error bar.
 pub(crate) fn assign_controller(
     view: &mut LotusWindow,
@@ -634,9 +576,18 @@ pub(crate) fn open_settings(
     cx: &mut Context<'_, LotusWindow>,
 ) {
     let host = view.controller.as_ref().map(|c| c.host().clone());
-    let lotus = cx.weak_entity();
     let control = view.host.control;
-    cx.defer(move |cx| crate::settings_window::open(cx, lotus, host, control, target));
+    let inputs = crate::settings_window::RootInputs::new(
+        input_routing(view),
+        crate::settings_window::RootStatus::new(
+            crate::settings_window::McpStatusText::new(view.mcp_line()),
+            view.controller
+                .as_ref()
+                .map(|c| c.presence.status())
+                .unwrap_or_default(),
+        ),
+    );
+    cx.defer(move |cx| crate::settings_window::open(cx, host, control, inputs, target));
 }
 
 /// A session or debug action deferred behind a confirmation sheet.

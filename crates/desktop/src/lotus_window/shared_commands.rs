@@ -25,10 +25,10 @@ pub(crate) use dispatch::{
 pub(crate) use scope::toggle_tile_inspector;
 pub(crate) use scope::{
     apply_inspector_intent, apply_workspace_intent, assign_controller, card_is_mounted,
-    debug_command, focused_screens, focused_summary, input_routing, inspection_target,
-    open_settings, pane_state, preference, presence_line, presented_summary, reveal_inspector,
-    run_clipboard_command, selected_summary, session_command_id, set_focused_screens, set_pane,
-    set_preference, show_panel, split, toggle_pane,
+    debug_command, focused_screens, focused_summary, inspection_target, open_settings, pane_state,
+    presented_summary, reveal_inspector, run_clipboard_command, selected_summary,
+    session_command_id, set_focused_screens, set_pane, show_panel, split, toggle_pane,
+    PreferenceSnapshot,
 };
 pub(super) use scope::{preferences_error, render_preferences_error};
 
