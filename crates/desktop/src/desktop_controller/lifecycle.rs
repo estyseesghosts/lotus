@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 use super::audio_focus_follower::AudioFocusFollower;
+use super::command_executor::CommandExecutor;
 use super::inspector_poller::InspectorPoller;
 use super::preview_scheduler::PreviewScheduler;
 use super::windowed_mcp;
@@ -232,14 +233,7 @@ fn spawn_supervisor_thread(
     std::thread::Builder::new()
         .name("lotus-supervisor".into())
         .spawn(move || {
-            runtime.block_on(context.run(
-                receiver,
-                mcp,
-                local,
-                background.follower,
-                background.scheduler,
-                background.poller,
-            ));
+            runtime.block_on(context.run(receiver, mcp, local, background));
         })
 }
 
@@ -365,6 +359,23 @@ fn build_poller(
     }
 }
 
+/// The command executor the status ticker drives each tick.
+fn build_executor(ch: &StartChannels, shared: &LoopShared) -> CommandExecutor {
+    CommandExecutor {
+        host: shared.host.clone(),
+        gdb: ch.gdb.clone(),
+        published: shared.published.clone(),
+        window_updates: shared.window_updates.clone(),
+        preview_visible: shared.preview_visible.clone(),
+        pending: ch.pending.clone(),
+        result_generation: ch.result_generation.clone(),
+        debug_sequence: ch.debug_sequence.clone(),
+        active_debug: ch.active_debug.clone(),
+        reveal: ch.reveal.clone(),
+        inspection_selection: ch.inspection_rx.clone(),
+    }
+}
+
 /// Runtime, supervisor (root claimed) and the shared-host endpoint.
 fn start_host(
     config: HostConfig,
@@ -408,7 +419,6 @@ struct ContextTail {
     controllers: Option<Arc<Controllers>>,
     ui: Arc<UiMetrics>,
     presence: Arc<Presence>,
-    inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
     generation: Arc<AtomicU64>,
     active_debug: Arc<Mutex<super::ActiveDebug>>,
     preview_sequence: Arc<AtomicU64>,
@@ -421,6 +431,8 @@ struct ContextTail {
     selected: tokio::sync::watch::Sender<String>,
     inspected: tokio::sync::watch::Sender<String>,
     gdb: Arc<lotus_gdb::Manager>,
+    pending: Arc<AtomicUsize>,
+    reveal: Arc<AtomicBool>,
 }
 
 /// Assemble the status-ticker context from the shared handles and tail.
@@ -433,18 +445,15 @@ fn build_context(shared: &LoopShared, tail: ContextTail) -> Loops {
         presence: tail.presence,
         published: shared.published.clone(),
         window_updates: shared.window_updates.clone(),
-        inspection_selection: tail.inspection_selection,
-        debug_sequence: Arc::default(),
         active_debug: tail.active_debug,
-        result_generation: Arc::default(),
         shutdown: tail.shutdown,
         shutdown_report: tail.shutdown_report,
         shutdown_complete: tail.shutdown_complete,
         activation: tail.activation,
         serve_shutdown: tail.serve_shutdown,
-        pending: Arc::new(AtomicUsize::new(0)),
+        pending: tail.pending,
         selected: tail.selected,
-        reveal: Arc::new(AtomicBool::new(false)),
+        reveal: tail.reveal,
         inspected: tail.inspected,
         generation: tail.generation,
         slots: shared.slots.clone(),
@@ -454,10 +463,11 @@ fn build_context(shared: &LoopShared, tail: ContextTail) -> Loops {
 }
 
 /// The background loops the controller thread spawns beside the ticker.
-struct BackgroundLoops {
-    follower: AudioFocusFollower,
-    scheduler: PreviewScheduler,
-    poller: InspectorPoller,
+pub(super) struct BackgroundLoops {
+    pub(super) follower: AudioFocusFollower,
+    pub(super) scheduler: PreviewScheduler,
+    pub(super) poller: InspectorPoller,
+    pub(super) executor: CommandExecutor,
 }
 
 /// Everything `start_owned` needs from the assembled controller loops.
@@ -515,6 +525,10 @@ struct StartChannels {
     inspected_tx: tokio::sync::watch::Sender<String>,
     inspected_rx: tokio::sync::watch::Receiver<String>,
     slots: super::operation::OperationSlots,
+    pending: Arc<AtomicUsize>,
+    debug_sequence: Arc<AtomicU64>,
+    result_generation: Arc<AtomicU64>,
+    reveal: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     active_debug: Arc<Mutex<super::ActiveDebug>>,
     preview_sequence: Arc<AtomicU64>,
@@ -543,6 +557,10 @@ fn start_channels(host: &Arc<Supervisor>, runtime: &tokio::runtime::Runtime) -> 
     let (selected_tx, selected_rx) = tokio::sync::watch::channel(String::new());
     let (inspected_tx, inspected_rx) = tokio::sync::watch::channel(String::new());
     let slots = super::operation::OperationSlots::default();
+    let pending = Arc::new(AtomicUsize::new(0));
+    let debug_sequence: Arc<AtomicU64> = Arc::default();
+    let result_generation: Arc<AtomicU64> = Arc::default();
+    let reveal = Arc::new(AtomicBool::new(false));
     let generation = Arc::new(AtomicU64::new(0));
     let active_debug: Arc<Mutex<super::ActiveDebug>> = Arc::default();
     let preview_sequence: Arc<AtomicU64> = Arc::default();
@@ -573,6 +591,10 @@ fn start_channels(host: &Arc<Supervisor>, runtime: &tokio::runtime::Runtime) -> 
         inspected_tx,
         inspected_rx,
         slots,
+        pending,
+        debug_sequence,
+        result_generation,
+        reveal,
         generation,
         active_debug,
         preview_sequence,
@@ -601,13 +623,13 @@ fn spawn_loops(
         &ch.visible,
         ch.slots.clone(),
     );
+    let executor = build_executor(&ch, &shared);
     let context = build_context(
         &shared,
         ContextTail {
             controllers: ch.controllers.clone(),
             ui: ch.ui.clone(),
             presence: ch.presence.clone(),
-            inspection_selection: ch.inspection_rx.clone(),
             generation: ch.generation.clone(),
             active_debug: ch.active_debug.clone(),
             preview_sequence: ch.preview_sequence.clone(),
@@ -619,6 +641,8 @@ fn spawn_loops(
             selected: ch.selected_tx,
             inspected: ch.inspected_tx,
             gdb: ch.gdb.clone(),
+            pending: ch.pending.clone(),
+            reveal: ch.reveal.clone(),
         },
     );
     let follower = build_follower(host, ch.selected_rx, ch.slots.clone());
@@ -641,6 +665,7 @@ fn spawn_loops(
             follower,
             scheduler,
             poller,
+            executor,
         },
     )?;
     Ok(Assembled {

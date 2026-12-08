@@ -456,12 +456,7 @@ struct Loops {
     presence: Arc<Presence>,
     published: Arc<Mutex<Update>>,
     window_updates: tokio::sync::watch::Sender<()>,
-    /// Inspection selection receiver (F4): changed() wakes the loop,
-    /// borrow() reads the newest full selection.
-    inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
-    debug_sequence: Arc<AtomicU64>,
     active_debug: Arc<Mutex<ActiveDebug>>,
-    result_generation: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
     /// Sends the shutdown report when the sequence completes (E2).
     /// Shared so `Loops` stays Clone for its background tasks.
@@ -476,7 +471,7 @@ struct Loops {
     /// The selected session, for the preview, inspector and audio tasks.
     selected: tokio::sync::watch::Sender<String>,
     /// Set when the selection was chosen (sidebar, focus request, a new or opened session,
-    /// or the fallback after the selected one stopped); [`Loops::show_selected`] then shows
+    /// or the fallback after the selected one stopped); `show_selected` on the command executor then shows
     /// it once. Otherwise the committed workspace stands, so an MCP `single` is kept (#112).
     reveal: Arc<AtomicBool>,
     /// The inspected session ([`Update::inspected`]), for the inspector task.
@@ -492,6 +487,24 @@ struct Loops {
 }
 
 impl Loops {
+    /// Refresh the card/asset catalog when the period has elapsed.
+    fn refresh_catalog(&self, catalog_at: &mut Option<Instant>) {
+        if catalog_at.is_none_or(|at| at.elapsed() >= CATALOG_PERIOD) {
+            let cards = self.host.cards().unwrap_or_default();
+            let assets = self.host.assets();
+            let artifacts = self.host.artifact_usage();
+            let mut update = lock(&self.published);
+            if *update.cards != cards {
+                update.cards = Arc::new(cards);
+            }
+            if *update.assets != assets {
+                update.assets = Arc::new(assets);
+            }
+            update.artifacts = Some(artifacts);
+            *catalog_at = Some(Instant::now());
+        }
+    }
+
     /// Samples supervisor state each tick without awaiting any worker. Preview, inspector polling
     /// and audio focus run as their own tasks; a slow worker delays only its own results.
     async fn run(
@@ -499,11 +512,9 @@ impl Loops {
         receiver: mpsc::Receiver<Command>,
         mcp: McpMode,
         local: Option<LocalHost>,
-        follower: audio_focus_follower::AudioFocusFollower,
-        scheduler: preview_scheduler::PreviewScheduler,
-        poller: inspector_poller::InspectorPoller,
+        background: lifecycle::BackgroundLoops,
     ) {
-        let mut background = Vec::new();
+        let mut handles = Vec::new();
         // Serve tasks are aborted first in the shutdown sequence (E2
         // stop-accepting step), ahead of the other background loops.
         let mut serve_tasks = Vec::new();
@@ -537,9 +548,11 @@ impl Loops {
                 }
             }));
         }
-        background.push(tokio::spawn(scheduler.run(self.shutdown.clone())));
-        background.push(tokio::spawn(poller.run(self.shutdown.clone())));
-        background.push(tokio::spawn(follower.run(self.shutdown.clone())));
+        handles.push(tokio::spawn(
+            background.scheduler.run(self.shutdown.clone()),
+        ));
+        handles.push(tokio::spawn(background.poller.run(self.shutdown.clone())));
+        handles.push(tokio::spawn(background.follower.run(self.shutdown.clone())));
         let mut catalog_at: Option<Instant> = None;
         let mut ticked_at: Option<Instant> = None;
         let mut metrics_at: Option<Instant> = None;
@@ -547,26 +560,13 @@ impl Loops {
         // Handle -> (canonical path, file name); resolved once per handle.
         let mut content_names: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
         while !self.shutdown.load(Ordering::Acquire) {
-            if !self.drain_commands(&receiver) {
+            if !background.executor.drain_commands(&receiver) {
                 break;
             }
             if let Some(id) = self.host.take_focus_request() {
-                self.select(id);
+                background.executor.select(id);
             }
-            if catalog_at.is_none_or(|at| at.elapsed() >= CATALOG_PERIOD) {
-                let cards = self.host.cards().unwrap_or_default();
-                let assets = self.host.assets();
-                let artifacts = self.host.artifact_usage();
-                let mut update = lock(&self.published);
-                if *update.cards != cards {
-                    update.cards = Arc::new(cards);
-                }
-                if *update.assets != assets {
-                    update.assets = Arc::new(assets);
-                }
-                update.artifacts = Some(artifacts);
-                catalog_at = Some(Instant::now());
-            }
+            self.refresh_catalog(&mut catalog_at);
             let sessions = self.host.summaries();
             let gdb_status = sessions
                 .iter()
@@ -641,7 +641,7 @@ impl Loops {
             if changed && !selected.is_empty() {
                 self.host.set_focus(&selected);
             }
-            let layout_changed = self.show_selected(&selected, reveal);
+            let layout_changed = background.executor.show_selected(&selected, reveal);
             let inspected = {
                 let mut update = lock(&self.published);
                 let shown = update.workspace.layout.visible();
@@ -706,7 +706,7 @@ impl Loops {
             ticked_at = Some(now);
             ticker.tick().await;
         }
-        self.shutdown_sequence(serve_tasks, background).await;
+        self.shutdown_sequence(serve_tasks, handles).await;
     }
 
     /// Shutdown sequence (E2), in contract order. Every failure is
@@ -893,7 +893,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 mod audio_focus_follower;
-mod commands;
+mod command_executor;
 mod controller_handle;
 mod debug;
 mod inspector_poller;
