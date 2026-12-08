@@ -18,7 +18,7 @@ pub(super) const MAX_MEMBERS: usize = 256;
 pub(super) const MAX_FRAMES: usize = 32;
 pub(super) const MAX_STRING: usize = 256;
 /// Typedef, qualifier and abstract-origin chains longer than this are corrupt.
-pub(super) const MAX_CHAIN: usize = 32;
+const MAX_CHAIN: usize = 32;
 pub(super) const MAX_ENTRY_DEPTH: u32 = 8;
 pub(super) const PAGE: u32 = 4096;
 
@@ -26,7 +26,7 @@ pub(super) const PAGE: u32 = 4096;
 pub(crate) struct Debug {
     pub(super) dwarf: gimli::Dwarf<Reader>,
     pub(super) units: Vec<gimli::Unit<Reader>>,
-    pub(super) ranges: Vec<Vec<(u64, u64)>>,
+    ranges: Vec<Vec<(u64, u64)>>,
 }
 
 pub(super) fn other(error: impl std::fmt::Display) -> io::Error {
@@ -60,7 +60,7 @@ impl Debug {
         })
     }
 
-    pub(crate) fn entry(
+    pub(super) fn entry(
         &self,
         unit: usize,
         offset: UnitOffset,
@@ -68,11 +68,11 @@ impl Debug {
         self.units[unit].entry(offset).map_err(other)
     }
 
-    pub(crate) fn unit_ref(&self, unit: usize) -> gimli::UnitRef<'_, Reader> {
+    pub(super) fn unit_ref(&self, unit: usize) -> gimli::UnitRef<'_, Reader> {
         self.units[unit].unit_ref(&self.dwarf)
     }
 
-    pub(crate) fn reference(
+    pub(super) fn reference(
         &self,
         unit: usize,
         value: AttributeValue<Reader>,
@@ -95,7 +95,7 @@ impl Debug {
 
     /// An attribute of a DIE, else of the DIEs it completes (`DW_AT_abstract_origin`,
     /// `DW_AT_specification`), with the unit it was found in.
-    pub(crate) fn inherited(
+    pub(super) fn inherited(
         &self,
         unit: usize,
         offset: UnitOffset,
@@ -118,7 +118,7 @@ impl Debug {
         Ok(None)
     }
 
-    pub(crate) fn string(&self, unit: usize, value: AttributeValue<Reader>) -> io::Result<String> {
+    fn string(&self, unit: usize, value: AttributeValue<Reader>) -> io::Result<String> {
         use gimli::Reader as _;
         Ok(self
             .unit_ref(unit)
@@ -129,14 +129,14 @@ impl Debug {
             .into_owned())
     }
 
-    pub(crate) fn name(&self, unit: usize, offset: UnitOffset) -> io::Result<Option<String>> {
+    pub(super) fn name(&self, unit: usize, offset: UnitOffset) -> io::Result<Option<String>> {
         match self.inherited(unit, offset, gimli::DW_AT_name)? {
             Some((unit, value)) => self.string(unit, value).map(Some),
             None => Ok(None),
         }
     }
 
-    pub(crate) fn type_of(&self, unit: usize, offset: UnitOffset) -> io::Result<Ty> {
+    pub(super) fn type_of(&self, unit: usize, offset: UnitOffset) -> io::Result<Ty> {
         Ok(self
             .inherited(unit, offset, gimli::DW_AT_type)?
             .and_then(|(unit, value)| self.reference(unit, value))
@@ -146,7 +146,7 @@ impl Debug {
     /// The scopes containing `pc`, outermost (a subprogram) first. A lexical block
     /// without PC bounds is processed as part of its parent, as gdb's
     /// `read_lexical_block_scope` does.
-    pub(crate) fn chain(&self, pc: u64) -> io::Result<Option<Chain>> {
+    pub(super) fn chain(&self, pc: u64) -> io::Result<Option<Chain>> {
         let Some(unit) = self
             .ranges
             .iter()
@@ -241,7 +241,7 @@ impl Debug {
     }
 
     /// Children of a DIE (one level).
-    pub(crate) fn children(&self, unit: usize, offset: UnitOffset) -> io::Result<Vec<UnitOffset>> {
+    pub(super) fn children(&self, unit: usize, offset: UnitOffset) -> io::Result<Vec<UnitOffset>> {
         let mut cursor = self.units[unit].entries_at_offset(offset).map_err(other)?;
         let mut children = Vec::new();
         let mut first = true;
@@ -266,7 +266,7 @@ impl Debug {
         Ok(children)
     }
 
-    pub(crate) fn value_type(
+    pub(super) fn value_type(
         &self,
         unit: usize,
         offset: UnitOffset,
@@ -291,36 +291,36 @@ impl Debug {
 }
 
 #[derive(Debug)]
-pub(crate) struct Scope {
-    pub(crate) offset: UnitOffset,
-    pub(crate) tag: gimli::DwTag,
-    pub(crate) vars: Vec<UnitOffset>,
-    pub(crate) call_sites: Vec<UnitOffset>,
+pub(super) struct Scope {
+    pub(super) offset: UnitOffset,
+    tag: gimli::DwTag,
+    pub(super) vars: Vec<UnitOffset>,
+    pub(super) call_sites: Vec<UnitOffset>,
 }
 
 #[derive(Debug)]
-pub(crate) struct Chain {
-    pub(crate) unit: usize,
-    pub(crate) scopes: Vec<Scope>,
+pub(super) struct Chain {
+    pub(super) unit: usize,
+    pub(super) scopes: Vec<Scope>,
 }
 
 /// One frame as a user sees it: a concrete function or an inlined subroutine.
 #[derive(Debug)]
-pub(crate) struct Virtual {
-    pub(crate) concrete: usize,
-    pub(crate) unit: usize,
+pub(super) struct Virtual {
+    pub(super) concrete: usize,
+    pub(super) unit: usize,
     /// The concrete subprogram, whose `DW_AT_frame_base` the frame uses.
-    pub(crate) subprogram: UnitOffset,
+    pub(super) subprogram: UnitOffset,
     /// The subprogram or inlined subroutine.
-    pub(crate) function: UnitOffset,
-    pub(crate) inline: bool,
+    pub(super) function: UnitOffset,
+    pub(super) inline: bool,
     /// Outermost first, ending at the innermost lexical block of this frame.
-    pub(crate) scopes: Vec<Scope>,
+    pub(super) scopes: Vec<Scope>,
     /// Position within the concrete frame's inline chain, innermost 0.
-    pub(crate) level: u32,
+    pub(super) level: u32,
 }
 
-pub(crate) fn virtuals(concrete: usize, chain: Chain) -> Vec<Virtual> {
+pub(super) fn virtuals(concrete: usize, chain: Chain) -> Vec<Virtual> {
     let subprogram = chain.scopes[0].offset;
     let mut frames: Vec<Virtual> = Vec::new();
     for scope in chain.scopes {
@@ -347,16 +347,16 @@ pub(crate) fn virtuals(concrete: usize, chain: Chain) -> Vec<Virtual> {
 
 /// A concrete frame recovered by unwinding.
 #[derive(Debug, Clone)]
-pub(crate) struct Concrete {
-    pub(crate) pc: u32,
-    pub(crate) thumb: bool,
-    pub(crate) registers: Registers,
-    pub(crate) cfa: Option<u32>,
-    pub(crate) caller: bool,
+pub(super) struct Concrete {
+    pub(super) pc: u32,
+    pub(super) thumb: bool,
+    pub(super) registers: Registers,
+    pub(super) cfa: Option<u32>,
+    pub(super) caller: bool,
 }
 
 impl Concrete {
-    pub(crate) fn lookup(&self) -> u32 {
+    pub(super) fn lookup(&self) -> u32 {
         if self.caller {
             self.pc.wrapping_sub(1)
         } else {
@@ -367,7 +367,7 @@ impl Concrete {
 
 /// Why a value is not shown.
 #[derive(Debug, Clone)]
-pub(crate) enum Missing {
+pub(super) enum Missing {
     OptimizedOut(String),
     Unavailable(String),
     InvalidPointer(String),
@@ -388,7 +388,7 @@ impl From<gimli::Error> for Missing {
 }
 
 impl Missing {
-    pub(crate) fn write(&self, out: &mut Value) {
+    pub(super) fn write(&self, out: &mut Value) {
         let (state, reason) = match self {
             Missing::OptimizedOut(reason) => ("optimized_out", reason),
             Missing::Unavailable(reason) => ("unavailable", reason),
@@ -402,13 +402,13 @@ impl Missing {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum Place {
+pub(super) enum Place {
     Memory(u32),
     Bytes { data: Vec<u8>, known: Vec<bool> },
 }
 
 impl Place {
-    pub(crate) fn offset(&self, by: u64) -> Place {
+    pub(super) fn offset(&self, by: u64) -> Place {
         match self {
             Place::Memory(address) => Place::Memory(address.wrapping_add(by as u32)),
             Place::Bytes { data, known } => {
@@ -421,7 +421,7 @@ impl Place {
         }
     }
 
-    pub(crate) fn known(data: Vec<u8>) -> Place {
+    pub(super) fn known(data: Vec<u8>) -> Place {
         let known = vec![true; data.len()];
         Place::Bytes { data, known }
     }
@@ -430,7 +430,7 @@ impl Place {
 /// A type: a DIE, or one built by an expression (`&x`, a slice of a multi-dimensional
 /// array).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum Ty {
+pub(super) enum Ty {
     Void,
     Die(usize, UnitOffset),
     Pointer(Box<Ty>),
@@ -438,7 +438,7 @@ pub(crate) enum Ty {
 }
 
 #[derive(Debug)]
-pub(crate) enum Shape {
+pub(super) enum Shape {
     Void,
     Base {
         encoding: gimli::DwAte,
@@ -468,16 +468,16 @@ pub(crate) enum Shape {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Member {
-    pub(crate) name: String,
-    pub(crate) ty: Ty,
-    pub(crate) offset: Result<u64, String>,
+pub(super) struct Member {
+    pub(super) name: String,
+    pub(super) ty: Ty,
+    pub(super) offset: Result<u64, String>,
     /// Bit position from the start of the containing object, and width.
-    pub(crate) bits: Option<(u64, u64)>,
+    pub(super) bits: Option<(u64, u64)>,
 }
 
 impl Debug {
-    pub(crate) fn shape(&self, ty: &Ty) -> io::Result<Shape> {
+    pub(super) fn shape(&self, ty: &Ty) -> io::Result<Shape> {
         let mut ty = ty.clone();
         for _ in 0..MAX_CHAIN {
             let (unit, offset) = match &ty {
@@ -592,11 +592,11 @@ impl Debug {
         Ok(Shape::Unknown("type chain exceeds 32 links".into()))
     }
 
-    pub(crate) fn size_of(&self, ty: &Ty) -> io::Result<Option<u64>> {
+    pub(super) fn size_of(&self, ty: &Ty) -> io::Result<Option<u64>> {
         self.size_bounded(ty, 0)
     }
 
-    pub(crate) fn size_bounded(&self, ty: &Ty, depth: usize) -> io::Result<Option<u64>> {
+    fn size_bounded(&self, ty: &Ty, depth: usize) -> io::Result<Option<u64>> {
         if depth > MAX_CHAIN {
             return Ok(None);
         }
@@ -611,12 +611,12 @@ impl Debug {
         })
     }
 
-    pub(crate) fn type_name(&self, ty: &Ty) -> String {
+    pub(super) fn type_name(&self, ty: &Ty) -> String {
         self.name_bounded(ty, 0)
             .unwrap_or_else(|error| format!("<{error}>"))
     }
 
-    pub(crate) fn name_bounded(&self, ty: &Ty, depth: usize) -> io::Result<String> {
+    fn name_bounded(&self, ty: &Ty, depth: usize) -> io::Result<String> {
         if depth > MAX_CHAIN {
             return Ok("<type chain exceeds 32 links>".into());
         }
@@ -685,7 +685,7 @@ impl Debug {
         })
     }
 
-    pub(crate) fn signature(
+    fn signature(
         &self,
         unit: usize,
         offset: UnitOffset,
@@ -705,7 +705,7 @@ impl Debug {
         Ok((result, parameters.join(", ")))
     }
 
-    pub(crate) fn members(
+    pub(super) fn members(
         &self,
         unit: usize,
         offset: UnitOffset,
@@ -788,7 +788,7 @@ impl Debug {
         Ok(members)
     }
 
-    pub(crate) fn enumerator(
+    pub(super) fn enumerator(
         &self,
         unit: usize,
         offset: UnitOffset,

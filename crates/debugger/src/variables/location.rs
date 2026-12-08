@@ -19,7 +19,7 @@ use crate::symbols::{Reader, Symbols};
 /// A boxed future returned by the recursive `Cx` traversals.
 pub(super) type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-pub(crate) fn register_name(register: u16) -> String {
+pub(super) fn register_name(register: u16) -> String {
     match register {
         13 => "sp".into(),
         14 => "lr".into(),
@@ -33,7 +33,7 @@ pub(crate) fn register_name(register: u16) -> String {
 
 /// The ARM DWARF register numbers of the VFP registers this host reads: `s0`-`s31` (64-95)
 /// and `d0`-`d31` (256-287), per the AADWARF32 register table.
-pub(crate) fn vfp_words(register: u16) -> Option<(usize, usize)> {
+fn vfp_words(register: u16) -> Option<(usize, usize)> {
     match register {
         64..=95 => Some((usize::from(register - 64), 1)),
         256..=287 => Some((usize::from(register - 256) * 2, 2)),
@@ -42,19 +42,19 @@ pub(crate) fn vfp_words(register: u16) -> Option<(usize, usize)> {
 }
 
 /// Page-cached reads of the stopped guest, bounded per request.
-pub(crate) struct Reads<'m, M> {
-    pub(crate) memory: &'m mut M,
-    pub(crate) pages: BTreeMap<u32, Result<Vec<u8>, String>>,
-    pub(crate) bytes: usize,
+pub(super) struct Reads<'m, M> {
+    pub(super) memory: &'m mut M,
+    pub(super) pages: BTreeMap<u32, Result<Vec<u8>, String>>,
+    pub(super) bytes: usize,
 }
 
-pub(crate) enum Failure {
+pub(super) enum Failure {
     Unreadable(String),
     Budget,
 }
 
 impl<M: Memory> Reads<'_, M> {
-    pub(crate) async fn bytes(&mut self, address: u32, length: u32) -> Result<Vec<u8>, Failure> {
+    pub(super) async fn bytes(&mut self, address: u32, length: u32) -> Result<Vec<u8>, Failure> {
         let mut out = Vec::with_capacity(length as usize);
         let end = u64::from(address) + u64::from(length);
         let mut at = u64::from(address);
@@ -93,20 +93,20 @@ impl<M: Memory> Reads<'_, M> {
         Ok(out)
     }
 
-    pub(crate) async fn word(&mut self, address: u32) -> Result<u32, Failure> {
+    pub(super) async fn word(&mut self, address: u32) -> Result<u32, Failure> {
         let bytes = self.bytes(address, 4).await?;
         Ok(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
     }
 }
 
-pub(crate) fn le(bytes: &[u8]) -> u64 {
+pub(super) fn le(bytes: &[u8]) -> u64 {
     let mut raw = [0u8; 8];
     let n = bytes.len().min(8);
     raw[..n].copy_from_slice(&bytes[..n]);
     u64::from_le_bytes(raw)
 }
 
-pub(crate) fn value_bits(value: gimli::Value) -> Result<u64, Missing> {
+fn value_bits(value: gimli::Value) -> Result<u64, Missing> {
     match value {
         gimli::Value::F32(v) => Ok(u64::from(v.to_bits())),
         gimli::Value::F64(v) => Ok(v.to_bits()),
@@ -114,37 +114,37 @@ pub(crate) fn value_bits(value: gimli::Value) -> Result<u64, Missing> {
     }
 }
 
-pub(crate) struct Cx<'s, 'm, M> {
-    pub(crate) symbols: &'s Symbols,
-    pub(crate) debug: &'s Debug,
-    pub(crate) reads: Reads<'m, M>,
-    pub(crate) frames: Vec<Concrete>,
-    pub(crate) nodes: usize,
-    pub(crate) entry_depth: u32,
-    pub(crate) path: HashSet<(u32, Ty)>,
+pub(super) struct Cx<'s, 'm, M> {
+    pub(super) symbols: &'s Symbols,
+    pub(super) debug: &'s Debug,
+    pub(super) reads: Reads<'m, M>,
+    pub(super) frames: Vec<Concrete>,
+    pub(super) nodes: usize,
+    pub(super) entry_depth: u32,
+    pub(super) path: HashSet<(u32, Ty)>,
 }
 
 /// A variable found by name, ready to be located.
-pub(crate) struct Found {
-    pub(crate) unit: usize,
-    pub(crate) offset: UnitOffset,
+pub(super) struct Found {
+    pub(super) unit: usize,
+    pub(super) offset: UnitOffset,
     /// Present in the abstract instance only: the inlined copy dropped it.
-    pub(crate) inherited: bool,
-    pub(crate) parameter: bool,
+    pub(super) inherited: bool,
+    pub(super) parameter: bool,
 }
 
 /// A located value: its type and where its bytes are.
-pub(crate) struct Lvalue {
-    pub(crate) name: String,
-    pub(crate) ty: Ty,
-    pub(crate) place: Result<Place, Missing>,
-    pub(crate) location: Value,
-    pub(crate) via_pointer: bool,
-    pub(crate) bits: Option<(u64, u64)>,
+pub(super) struct Lvalue {
+    pub(super) name: String,
+    pub(super) ty: Ty,
+    pub(super) place: Result<Place, Missing>,
+    pub(super) location: Value,
+    pub(super) via_pointer: bool,
+    pub(super) bits: Option<(u64, u64)>,
 }
 
 impl<M: Memory> Cx<'_, '_, M> {
-    pub(crate) fn register(&self, frame: usize, register: u16) -> Result<u64, Missing> {
+    fn register(&self, frame: usize, register: u16) -> Result<u64, Missing> {
         let concrete = &self.frames[frame];
         if let Some((word, count)) = vfp_words(register) {
             let words: Option<Vec<u32>> = (word..word + count)
@@ -175,12 +175,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         })
     }
 
-    pub(crate) fn register_bytes(
-        &self,
-        frame: usize,
-        register: u16,
-        size: u64,
-    ) -> Result<Vec<u8>, Missing> {
+    fn register_bytes(&self, frame: usize, register: u16, size: u64) -> Result<Vec<u8>, Missing> {
         let value = self.register(frame, register)?;
         let width = vfp_words(register).map_or(4, |(_, count)| count * 4);
         let mut bytes = value.to_le_bytes()[..width].to_vec();
@@ -188,7 +183,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         Ok(bytes)
     }
 
-    pub(crate) fn evaluate<'a>(
+    fn evaluate<'a>(
         &'a mut self,
         frame: usize,
         unit: usize,
@@ -290,7 +285,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         })
     }
 
-    pub(crate) async fn frame_base(
+    async fn frame_base(
         &mut self,
         frame: usize,
         unit: usize,
@@ -320,7 +315,7 @@ impl<M: Memory> Cx<'_, '_, M> {
 
     /// A location attribute's expression at `pc`: an expression, or the location-list entry
     /// covering `pc` (`None` when no entry does).
-    pub(crate) fn expression_at(
+    fn expression_at(
         &self,
         unit: usize,
         value: AttributeValue<Reader>,
@@ -344,7 +339,7 @@ impl<M: Memory> Cx<'_, '_, M> {
     /// `DW_OP_entry_value` of a register: the value the caller passed, from the call
     /// site's `DW_AT_call_value` evaluated in the caller frame, as gdb resolves entry
     /// values through `DW_TAG_call_site` parameters (DWARF 5, 3.4.2).
-    pub(crate) fn entry_value<'a>(
+    fn entry_value<'a>(
         &'a mut self,
         frame: usize,
         unit: usize,
@@ -456,7 +451,7 @@ impl<M: Memory> Cx<'_, '_, M> {
     }
 
     /// Where a variable's bytes are in `frame`, with the location's provenance.
-    pub(crate) async fn locate(
+    pub(super) async fn locate(
         &mut self,
         frame: usize,
         subprogram: Option<UnitOffset>,
@@ -523,7 +518,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         )
     }
 
-    pub(crate) async fn materialize(
+    async fn materialize(
         &mut self,
         frame: usize,
         pieces: Vec<gimli::Piece<Reader>>,
@@ -646,7 +641,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         )
     }
 
-    pub(crate) async fn load(
+    pub(super) async fn load(
         &mut self,
         place: &Place,
         size: u64,
@@ -676,7 +671,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         }
     }
 
-    pub(crate) async fn string(&mut self, address: u32) -> Result<String, Missing> {
+    async fn string(&mut self, address: u32) -> Result<String, Missing> {
         let mut text = Vec::new();
         let mut at = address;
         while text.len() < MAX_STRING {
@@ -694,7 +689,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         Ok(format!("{}…", String::from_utf8_lossy(&text)))
     }
 
-    pub(crate) fn is_char(&self, ty: &Ty) -> bool {
+    fn is_char(&self, ty: &Ty) -> bool {
         matches!(
             self.debug.shape(ty),
             Ok(Shape::Base {
@@ -704,7 +699,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         )
     }
 
-    pub(crate) fn node<'a>(&'a mut self, value: Lvalue, depth: u32) -> Boxed<'a, Value>
+    pub(super) fn node<'a>(&'a mut self, value: Lvalue, depth: u32) -> Boxed<'a, Value>
     where
         M: 'a,
     {

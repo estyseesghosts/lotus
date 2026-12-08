@@ -15,13 +15,13 @@ pub enum Expr {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Token {
+enum Token {
     Name(String),
     Number(u64),
     Punct(&'static str),
 }
 
-pub(crate) fn tokens(text: &str) -> Result<Vec<Token>, String> {
+fn tokens(text: &str) -> Result<Vec<Token>, String> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -154,7 +154,7 @@ pub fn parse_expression(text: &str) -> Result<Expr, String> {
     Ok(expr)
 }
 
-pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
+pub(super) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 

@@ -170,7 +170,7 @@
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
-"S05 crates/debugger/src/variables/location.rs production-lines" = 1009
+"S05 crates/debugger/src/variables/location.rs production-lines" = 1004
 "S05 crates/gdb/src/lib.rs production-lines" = 975
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875

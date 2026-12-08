@@ -8,6 +8,12 @@
 //! frame's registers, frame base and CFA, and values are rendered from their DWARF
 //! types within node, byte and depth budgets. Nothing is guessed: a value the DWARF
 //! cannot recover carries an explicit state and reason instead.
+//!
+//! Visibility: leaf-local items are private, items shared between leaves are
+//! `pub(super)` (visible only inside this module tree), and three items are
+//! `pub(crate)` because `crate::symbols` uses them: `Debug` and `Debug::parse`
+//! (`symbols.rs` stores the parsed units and constructs them), re-exported
+//! below.
 
 mod dwarf;
 mod expression;

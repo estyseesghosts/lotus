@@ -12,7 +12,7 @@ use super::location::{le, register_name, Boxed, Cx, Found, Lvalue};
 use super::variable_inspector::{Memory, Registers};
 use crate::symbols::RegisterRule;
 
-pub(crate) fn float(value: f64) -> Value {
+pub(super) fn float(value: f64) -> Value {
     if value.is_finite() {
         json!(value)
     } else {
@@ -24,7 +24,7 @@ impl Debug {
     /// Parameters, then locals from the innermost block outward. Variables of the
     /// abstract instance that the inlined or concrete copy omits are included as
     /// optimized out, as gdb's `inherit_abstract_dies` does.
-    pub(crate) fn frame_variables(&self, frame: &Virtual) -> io::Result<Vec<Found>> {
+    pub(super) fn frame_variables(&self, frame: &Virtual) -> io::Result<Vec<Found>> {
         let mut parameters = Vec::new();
         let mut locals = Vec::new();
         for (depth, scope) in frame.scopes.iter().enumerate().rev() {
@@ -80,11 +80,7 @@ impl Debug {
     }
 
     /// Globals named `name` (or `ns::name`), preferring the definition in `unit`.
-    pub(crate) fn global(
-        &self,
-        unit: usize,
-        name: &str,
-    ) -> io::Result<Option<(usize, UnitOffset)>> {
+    fn global(&self, unit: usize, name: &str) -> io::Result<Option<(usize, UnitOffset)>> {
         let order = std::iter::once(unit).chain((0..self.units.len()).filter(|u| *u != unit));
         for candidate in order {
             let mut cursor = self.units[candidate].entries();
@@ -132,7 +128,7 @@ impl<M: Memory> Cx<'_, '_, M> {
     /// Unwind from the innermost frame with `.debug_frame`. Registers without a rule
     /// keep their value only if AAPCS 6.1.1 has the callee preserve them (r4-r11; s16-s31
     /// by 6.1.2.1); SP becomes the CFA and LR is unknown, since the call wrote it.
-    pub(crate) async fn unwind(&mut self, registers: Registers, thumb: bool) -> String {
+    pub(super) async fn unwind(&mut self, registers: Registers, thumb: bool) -> String {
         let Some(pc) = registers.core[15] else {
             return "the worker reported no PC".into();
         };
@@ -246,7 +242,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         }
     }
 
-    pub(crate) async fn variable(&mut self, frame: &Virtual, found: &Found, depth: u32) -> Value {
+    pub(super) async fn variable(&mut self, frame: &Virtual, found: &Found, depth: u32) -> Value {
         let lvalue = self
             .lvalue(frame.concrete, Some(frame.subprogram), found)
             .await;
@@ -260,7 +256,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         node
     }
 
-    pub(crate) async fn lvalue(
+    async fn lvalue(
         &mut self,
         concrete: usize,
         subprogram: Option<UnitOffset>,
@@ -288,7 +284,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         }
     }
 
-    pub(crate) async fn named(&mut self, frame: &Virtual, name: &str) -> io::Result<Lvalue> {
+    pub(super) async fn named(&mut self, frame: &Virtual, name: &str) -> io::Result<Lvalue> {
         if !name.contains("::") {
             // Locals from the innermost block outward shadow parameters.
             let (parameters, locals): (Vec<_>, Vec<_>) = self
@@ -323,7 +319,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         }
     }
 
-    pub(crate) fn expression<'a>(
+    pub(super) fn expression<'a>(
         &'a mut self,
         frame: &'a Virtual,
         expr: &'a Expr,
@@ -416,7 +412,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         })
     }
 
-    pub(crate) fn member(&self, base: Lvalue, member: &str) -> io::Result<Lvalue> {
+    fn member(&self, base: Lvalue, member: &str) -> io::Result<Lvalue> {
         let Shape::Composite {
             kind, unit, offset, ..
         } = self.debug.shape(&base.ty)?
@@ -452,7 +448,7 @@ impl<M: Memory> Cx<'_, '_, M> {
         })
     }
 
-    pub(crate) async fn deref(&mut self, base: Lvalue, how: &str) -> io::Result<Lvalue> {
+    async fn deref(&mut self, base: Lvalue, how: &str) -> io::Result<Lvalue> {
         let Shape::Pointer { target, .. } = self.debug.shape(&base.ty)? else {
             return Err(invalid(format!("{} is not a pointer", base.name)));
         };
