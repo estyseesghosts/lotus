@@ -68,9 +68,6 @@
 "S02 crates/runner/src/lib.rs a struct" = 1
 "S02 crates/runner/src/lib.rs an enum" = 1
 "S02 crates/runner/src/lib.rs an impl" = 1
-"S02 crates/session/src/lib.rs a struct" = 1
-"S02 crates/session/src/lib.rs an enum" = 1
-"S02 crates/session/src/lib.rs an impl" = 1
 "S02 crates/session/src/native_session.rs a struct" = 1
 "S02 crates/session/src/native_session.rs an impl" = 1
 "S02 crates/session/src/native_session.rs file_hash" = 24
@@ -403,10 +400,10 @@
 "clippy::let_underscore_must_use crates/session/src/disassembly.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/failure.rs" = 1
 "clippy::let_underscore_must_use crates/session/src/host_resolve.rs" = 11
-"clippy::let_underscore_must_use crates/session/src/lib.rs" = 4
 "clippy::let_underscore_must_use crates/session/src/mock_native.rs" = 18
 "clippy::let_underscore_must_use crates/session/src/native_session.rs" = 7
 "clippy::let_underscore_must_use crates/session/src/root_lock.rs" = 2
+"clippy::let_underscore_must_use crates/session/src/session_manager.rs" = 4
 "clippy::let_underscore_must_use crates/session/src/settings_store.rs" = 8
 "clippy::let_underscore_must_use crates/session/src/shader_seed.rs" = 7
 "clippy::let_underscore_must_use crates/session/src/source_debug.rs" = 2
@@ -452,10 +449,10 @@
 "clippy::let_underscore_untyped crates/session/src/disassembly.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/failure.rs" = 1
 "clippy::let_underscore_untyped crates/session/src/host_resolve.rs" = 13
-"clippy::let_underscore_untyped crates/session/src/lib.rs" = 4
 "clippy::let_underscore_untyped crates/session/src/mock_native.rs" = 18
 "clippy::let_underscore_untyped crates/session/src/native_session.rs" = 7
 "clippy::let_underscore_untyped crates/session/src/root_lock.rs" = 2
+"clippy::let_underscore_untyped crates/session/src/session_manager.rs" = 4
 "clippy::let_underscore_untyped crates/session/src/settings_store.rs" = 8
 "clippy::let_underscore_untyped crates/session/src/shader_seed.rs" = 7
 "clippy::let_underscore_untyped crates/session/src/source_debug.rs" = 2
@@ -613,10 +610,10 @@
 "let_underscore_drop crates/session/src/disassembly.rs" = 2
 "let_underscore_drop crates/session/src/failure.rs" = 1
 "let_underscore_drop crates/session/src/host_resolve.rs" = 11
-"let_underscore_drop crates/session/src/lib.rs" = 4
 "let_underscore_drop crates/session/src/mock_native.rs" = 18
 "let_underscore_drop crates/session/src/native_session.rs" = 7
 "let_underscore_drop crates/session/src/root_lock.rs" = 2
+"let_underscore_drop crates/session/src/session_manager.rs" = 4
 "let_underscore_drop crates/session/src/settings_store.rs" = 8
 "let_underscore_drop crates/session/src/shader_seed.rs" = 7
 "let_underscore_drop crates/session/src/source_debug.rs" = 2
