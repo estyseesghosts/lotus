@@ -174,22 +174,6 @@ impl Loops {
         }
     }
 
-    pub(super) async fn dispatch_debug(
-        &self,
-        target: &SessionTarget,
-        command: &DebugCommand,
-    ) -> io::Result<Value> {
-        self.host
-            .debug_at(
-                &target.id,
-                target.created_unix_ms,
-                target.epoch,
-                command,
-                Actor::Desktop,
-            )
-            .await
-    }
-
     pub(super) fn target_exists(&self, target: &SessionTarget) -> bool {
         self.host
             .summary(&target.id)
@@ -448,4 +432,20 @@ impl Loops {
         }
         Ok((view, image))
     }
+}
+
+/// Dispatch one debug command to its guest worker.
+pub(super) async fn dispatch_debug(
+    host: &lotus_session::supervisor::Supervisor,
+    target: &SessionTarget,
+    command: &DebugCommand,
+) -> io::Result<Value> {
+    host.debug_at(
+        &target.id,
+        target.created_unix_ms,
+        target.epoch,
+        command,
+        Actor::Desktop,
+    )
+    .await
 }

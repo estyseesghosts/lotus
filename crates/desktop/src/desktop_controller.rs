@@ -391,7 +391,6 @@ pub struct DesktopController {
 const TICK: Duration = Duration::from_millis(33);
 const METRICS_PERIOD: Duration = Duration::from_millis(100);
 const CATALOG_PERIOD: Duration = Duration::from_secs(1);
-const INSPECT_PERIOD: Duration = Duration::from_millis(500);
 /// An operation pending this long is shown as waiting.
 const SLOW: Duration = Duration::from_secs(1);
 
@@ -446,17 +445,6 @@ pub struct PendingOperation {
     pub age_ms: f64,
 }
 
-type InspectionReply = Result<Value, (io::ErrorKind, String)>;
-
-/// Inspector refresh state, updated by the requests' own tasks.
-struct InspectorKeys {
-    registers: Option<(SessionTarget, u64)>,
-    inspection: Option<(SessionTarget, InspectionSelection, u64)>,
-    inspected_at: Instant,
-    last_view: Option<(InspectionReply, Arc<Inspection>)>,
-    cpu_model: Option<(SessionTarget, u32)>,
-}
-
 type ActiveDebug = BTreeMap<u64, (SessionTarget, DebugCancellation)>;
 
 #[derive(Clone)]
@@ -468,7 +456,6 @@ struct Loops {
     presence: Arc<Presence>,
     published: Arc<Mutex<Update>>,
     window_updates: tokio::sync::watch::Sender<()>,
-    inspector: Arc<AtomicBool>,
     /// Inspection selection receiver (F4): changed() wakes the loop,
     /// borrow() reads the newest full selection.
     inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
@@ -493,7 +480,7 @@ struct Loops {
     /// it once. Otherwise the committed workspace stands, so an MCP `single` is kept (#112).
     reveal: Arc<AtomicBool>,
     /// The inspected session ([`Update::inspected`]), for the inspector task.
-    inspected: Arc<tokio::sync::watch::Sender<String>>,
+    inspected: tokio::sync::watch::Sender<String>,
     /// Increments on every inspected-session change; results carry the value they started with.
     generation: Arc<AtomicU64>,
     /// (operation kind, session) -> start, at most one each; for [`Update::waiting`].
@@ -514,6 +501,7 @@ impl Loops {
         local: Option<LocalHost>,
         follower: audio_focus_follower::AudioFocusFollower,
         scheduler: preview_scheduler::PreviewScheduler,
+        poller: inspector_poller::InspectorPoller,
     ) {
         let mut background = Vec::new();
         // Serve tasks are aborted first in the shutdown sequence (E2
@@ -550,7 +538,7 @@ impl Loops {
             }));
         }
         background.push(tokio::spawn(scheduler.run(self.shutdown.clone())));
-        background.push(tokio::spawn(self.clone().inspector_loop()));
+        background.push(tokio::spawn(poller.run(self.shutdown.clone())));
         background.push(tokio::spawn(follower.run(self.shutdown.clone())));
         let mut catalog_at: Option<Instant> = None;
         let mut ticked_at: Option<Instant> = None;
@@ -908,9 +896,9 @@ mod audio_focus_follower;
 mod commands;
 mod controller_handle;
 mod debug;
+mod inspector_poller;
 mod lifecycle;
 mod operation;
-mod polling;
 mod preview_scheduler;
 mod update;
 

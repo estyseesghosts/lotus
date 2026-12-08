@@ -5,6 +5,7 @@ use std::io;
 
 use crate::inspection;
 
+use super::debug::dispatch_debug;
 use super::lock;
 use super::operation::begin;
 use super::operation::timed;
@@ -13,20 +14,54 @@ use super::update::wake_window;
 use super::Arc;
 use super::CpuQuery;
 use super::DebugCommand;
+use super::Duration;
 use super::Inspection;
+use super::InspectionSelection;
 use super::InspectionSnapshot;
-use super::InspectorKeys;
 use super::Instant;
-use super::Loops;
 use super::Mutex;
 use super::Ordering;
 use super::Panel;
 use super::SessionState;
 use super::SessionTarget;
 use super::Value;
-use super::INSPECT_PERIOD;
 
-impl Loops {
+use lotus_session::supervisor::Supervisor;
+
+use super::operation::OperationSlots;
+use super::{ActiveDebug, Update};
+
+/// Inspector refresh keys, updated by the poll's own tasks.
+pub(super) struct InspectorKeys {
+    registers: Option<(SessionTarget, u64)>,
+    inspection: Option<(SessionTarget, InspectionSelection, u64)>,
+    inspected_at: Instant,
+    last_view: Option<(InspectionReply, Arc<Inspection>)>,
+    cpu_model: Option<(SessionTarget, u32)>,
+}
+
+type InspectionReply = Result<Value, (io::ErrorKind, String)>;
+
+/// How often live inspector panels refresh.
+pub(super) const INSPECT_PERIOD: Duration = Duration::from_millis(500);
+
+/// Owns inspector polling for the inspected session while the panel is
+/// open; results apply only while target, generation and epoch match.
+#[derive(Clone)]
+pub(super) struct InspectorPoller {
+    pub(super) host: Arc<Supervisor>,
+    pub(super) published: Arc<Mutex<Update>>,
+    pub(super) window_updates: tokio::sync::watch::Sender<()>,
+    pub(super) preview_visible: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) inspected: tokio::sync::watch::Receiver<String>,
+    pub(super) inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
+    pub(super) generation: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) active_debug: Arc<Mutex<ActiveDebug>>,
+    pub(super) inspector: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) slots: OperationSlots,
+}
+
+impl InspectorPoller {
     /// Whether a result's target and request generation still match the view.
     pub(super) fn current(&self, target: &SessionTarget, generation: u64) -> bool {
         let current = *self.inspected.borrow() == target.id
@@ -98,7 +133,7 @@ impl Loops {
     /// paused frame changes. Registers and inspection each run as their own task, one per
     /// session at a time, so a worker stalled on the previous selection never delays the
     /// new one (#45) and a slow worker never piles requests up.
-    pub(super) async fn inspector_loop(self) {
+    pub(super) async fn run(self, _shutdown: Arc<std::sync::atomic::AtomicBool>) {
         let state = Arc::new(Mutex::new(InspectorKeys {
             registers: None,
             inspection: None,
@@ -203,14 +238,14 @@ impl Loops {
                             let count = if let Some(count) = known {
                                 Some(count)
                             } else {
-                                let profile = loops
-                                    .dispatch_debug(
-                                        &target,
-                                        &DebugCommand::SettingsGet {
-                                            name: "is_new_3ds".into(),
-                                        },
-                                    )
-                                    .await;
+                                let profile = dispatch_debug(
+                                    &loops.host,
+                                    &target,
+                                    &DebugCommand::SettingsGet {
+                                        name: "is_new_3ds".into(),
+                                    },
+                                )
+                                .await;
                                 profile
                                     .ok()
                                     .filter(|reply| target.accepts_reply(reply))
@@ -290,24 +325,22 @@ impl Loops {
         cpu: CpuQuery,
         command: &DebugCommand,
     ) -> io::Result<Value> {
-        let mut value = self.dispatch_debug(target, command).await?;
+        let mut value = dispatch_debug(&self.host, target, command).await?;
         if matches!(panel, Panel::Timeline | Panel::Ipc) {
-            let status = self.dispatch_debug(target, &DebugCommand::Status).await?;
+            let status = dispatch_debug(&self.host, target, &DebugCommand::Status).await?;
             if !target.accepts_reply(&status) {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"));
             }
             value["subscriptions"] = status["events"].clone();
             if panel == Panel::Timeline {
-                value["citrace"] = match self
-                    .dispatch_debug(target, &DebugCommand::CitraceStatus)
-                    .await
-                {
-                    Ok(reply) if target.accepts_reply(&reply) => reply,
-                    Ok(_) => {
-                        return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
-                    }
-                    Err(error) => serde_json::json!({"error": error.to_string()}),
-                };
+                value["citrace"] =
+                    match dispatch_debug(&self.host, target, &DebugCommand::CitraceStatus).await {
+                        Ok(reply) if target.accepts_reply(&reply) => reply,
+                        Ok(_) => {
+                            return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
+                        }
+                        Err(error) => serde_json::json!({"error": error.to_string()}),
+                    };
             }
         }
         if panel == Panel::States {
@@ -320,7 +353,7 @@ impl Loops {
                 if key == "checkpoints" && !paused {
                     continue;
                 }
-                match self.dispatch_debug(target, &command).await {
+                match dispatch_debug(&self.host, target, &command).await {
                     Ok(reply) if target.accepts_reply(&reply) => value[key] = reply,
                     Ok(_) => {
                         return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
@@ -346,7 +379,7 @@ impl Loops {
                     length: 64.min(PAGE_SIZE - address % PAGE_SIZE),
                     thumb,
                 };
-                match self.dispatch_debug(target, &command).await {
+                match dispatch_debug(&self.host, target, &command).await {
                     Ok(assembly) => value["disassembly"] = assembly,
                     Err(error) => {
                         value["disassembly_error"] = format!("0x{address:08x} · {error}").into();
@@ -373,7 +406,7 @@ impl Loops {
                     ("source_excerpt", excerpt),
                     ("source_breakpoints", DebugCommand::SourceBreakpoints),
                 ] {
-                    match self.dispatch_debug(target, &command).await {
+                    match dispatch_debug(&self.host, target, &command).await {
                         Ok(reply) if target.accepts_reply(&reply) => value[key] = reply,
                         Ok(_) => {
                             return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
@@ -390,7 +423,7 @@ impl Loops {
                     name: None,
                     depth: 1,
                 };
-                match self.dispatch_debug(target, &command).await {
+                match dispatch_debug(&self.host, target, &command).await {
                     Ok(reply) if target.accepts_reply(&reply) => value["variables"] = reply,
                     Ok(_) => {
                         return Err(io::Error::new(io::ErrorKind::Interrupted, "Guest changed"))
@@ -405,7 +438,7 @@ impl Loops {
                     address,
                     length: inspection::memory_length(address),
                 };
-                match self.dispatch_debug(target, &command).await {
+                match dispatch_debug(&self.host, target, &command).await {
                     Ok(bytes) if target.accepts_reply(&bytes) => value["memory_page"] = bytes,
                     Ok(_) => {
                         return Err(io::Error::new(

@@ -22,7 +22,6 @@
 "S01 crates/desktop/src/desktop_controller/commands.rs Loops" = 1
 "S01 crates/desktop/src/desktop_controller/debug.rs Loops" = 1
 "S01 crates/desktop/src/desktop_controller/lifecycle.rs DesktopController" = 1
-"S01 crates/desktop/src/desktop_controller/polling.rs Loops" = 1
 "S01 crates/desktop/src/desktop_controller/update.rs Update" = 1
 "S01 crates/desktop/src/inspection/trace.rs Inspection" = 1
 "S01 crates/desktop/src/lotus_window/shared_commands/scope.rs SessionCommand" = 1
@@ -178,9 +177,8 @@
 "S03 crates/desktop/src/desktop_controller/commands.rs Loops::execute" = 154
 "S03 crates/desktop/src/desktop_controller/debug.rs Loops::format_debug" = 81
 "S03 crates/desktop/src/desktop_controller/debug.rs Loops::run_debug" = 132
-"S03 crates/desktop/src/desktop_controller/lifecycle.rs DesktopController::start_owned" = 95
-"S03 crates/desktop/src/desktop_controller/polling.rs Loops::inspect" = 130
-"S03 crates/desktop/src/desktop_controller/polling.rs Loops::inspector_loop" = 181
+"S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::inspect" = 128
+"S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::run" = 181
 "S03 crates/desktop/src/gauges.rs gauges" = 83
 "S03 crates/desktop/src/inspection/decode.rs Inspection::from_value" = 235
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
@@ -236,14 +234,14 @@
 "S03 crates/settings/src/lib.rs Descriptor::validate" = 116
 "S03 crates/settings/src/lotus.rs descriptors" = 456
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
-"S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 25
+"S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 24
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
-"S05 crates/desktop/src/desktop_controller.rs production-lines" = 847
+"S05 crates/desktop/src/desktop_controller.rs production-lines" = 837
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -610,8 +608,7 @@
 "clippy::too_many_lines crates/desktop/src/desktop_controller.rs" = 2
 "clippy::too_many_lines crates/desktop/src/desktop_controller/commands.rs" = 4
 "clippy::too_many_lines crates/desktop/src/desktop_controller/debug.rs" = 4
-"clippy::too_many_lines crates/desktop/src/desktop_controller/lifecycle.rs" = 2
-"clippy::too_many_lines crates/desktop/src/desktop_controller/polling.rs" = 4
+"clippy::too_many_lines crates/desktop/src/desktop_controller/inspector_poller.rs" = 4
 "clippy::too_many_lines crates/desktop/src/gauges.rs" = 2
 "clippy::too_many_lines crates/desktop/src/inspection/decode.rs" = 4
 "clippy::too_many_lines crates/desktop/src/inspection/gpu.rs" = 2
