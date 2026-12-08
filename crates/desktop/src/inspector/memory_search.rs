@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::desktop_controller::{DebugRequest, DebugStatus};
 use crate::inspection::{Panel, SessionTarget};
-use crate::lotus_window::breakpoints::Input;
+use crate::inspector::Input;
 
 pub(crate) const PAGE: u32 = 256;
 

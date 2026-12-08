@@ -61,7 +61,8 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
     }
 }
 
-pub(crate) mod breakpoints;
+#[cfg(test)]
+mod breakpoint_tests;
 pub(crate) mod command_palette;
 mod console;
 mod console_policy;
@@ -76,11 +77,12 @@ mod selection;
 
 #[cfg(test)]
 pub(crate) use preview::{
-    bump_first_epoch, control_of, error_text, focus_console, gpu_form_first_handle,
-    gpu_form_first_text, gpu_form_is_open, gpu_form_last_handle, gpu_form_last_text, held_keys_of,
-    preferences_of, registry_of, seed_gpu_session, seed_live_two, seed_one_session,
-    seed_two_sessions_view, sessions_of, set_control, set_controller, show_panel_of,
-    spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
+    breakpoint_panel_cleared, breakpoints_of, bump_first_epoch, control_of, error_text,
+    focus_console, gpu_form_first_handle, gpu_form_first_text, gpu_form_is_open,
+    gpu_form_last_handle, gpu_form_last_text, held_keys_of, preferences_of, registry_of,
+    seed_gpu_session, seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of,
+    set_control, set_controller, show_panel_of, spawn_wake_loop, test_preview,
+    test_preview_detached, touch_at, workspace_of,
 };
 mod shared_commands;
 mod shared_navigation;
@@ -323,7 +325,8 @@ pub struct LotusWindow {
     inspection_panel: Panel,
     inspector_state: InspectorState,
     cpu_forms: BTreeMap<SessionTarget, cpu_panel::CpuForm>,
-    breakpoint_panels: BTreeMap<SessionTarget, breakpoints::BreakpointPanel>,
+    breakpoints_panel: gpui::Entity<crate::inspector::BreakpointsPanel>,
+    _breakpoints_panel_events: Option<gpui::Subscription>,
     surface_image: Option<Arc<RenderImage>>,
     surface_target: Option<SessionTarget>,
     error: String,
@@ -487,6 +490,13 @@ impl LotusWindow {
         let timeline_panel_entity = cx.new(|_| crate::inspector::EventTimelinePanel::default());
         let memory_panel_entity = cx.new(|_| crate::inspector::MemoryPanel::default());
         let gpu_panel_entity = cx.new(|_| crate::inspector::GpuPanel::default());
+        let breakpoints_panel_entity = cx.new(|_| crate::inspector::BreakpointsPanel::default());
+        let breakpoints_panel_events = Some(cx.subscribe(
+            &breakpoints_panel_entity,
+            |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            },
+        ));
         let gpu_panel_events = Some(cx.subscribe(&gpu_panel_entity, |view, _, intent, cx| {
             view.apply_inspector_intent(intent, cx);
         }));
@@ -567,7 +577,8 @@ impl LotusWindow {
             inspection: None,
             inspector_state: InspectorState::default(),
             cpu_forms: BTreeMap::new(),
-            breakpoint_panels: BTreeMap::new(),
+            breakpoints_panel: breakpoints_panel_entity,
+            _breakpoints_panel_events: breakpoints_panel_events,
             debug_request: None,
             debug_history: Arc::default(),
             toggled_debug_details: BTreeSet::new(),
@@ -1810,8 +1821,6 @@ impl LotusWindow {
             self.inspector_state.retain(&self.sessions);
             self.cpu_forms
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
-            self.breakpoint_panels
-                .retain(|target, _| target.resolve(&self.sessions).is_some());
             self.command_palettes
                 .retain(|target, _| target.resolve(&self.sessions).is_some());
         }
@@ -1911,6 +1920,27 @@ impl LotusWindow {
             self.gdb_panel_entity.update(cx, |panel, cx| {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
+            });
+        }
+        if self.inspection_panel == Panel::Breakpoints {
+            let input = self.panel_input();
+            let (list, error) = match self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::Breakpoints)
+            {
+                Some(snapshot) => (
+                    snapshot.view.breakpoints.as_deref().cloned(),
+                    snapshot
+                        .view
+                        .error
+                        .as_ref()
+                        .map(|(_, message)| message.clone()),
+                ),
+                None => (None, None),
+            };
+            self.breakpoints_panel.update(cx, |panel, cx| {
+                panel.set_snapshot(input, list, error, cx);
             });
         }
         if self.inspection_panel == Panel::Gpu {
@@ -2823,7 +2853,17 @@ impl LotusWindow {
                 cx.notify();
             }
             InspectorIntent::SetWatchpoint { target, address } => {
-                self.jump_to_watchpoint(target, *address, cx);
+                let panel = self.breakpoints_panel.clone();
+                let location = crate::inspector::BreakpointLocation {
+                    address: *address,
+                    length: 1,
+                    kind: lotus_protocol::debug::BreakpointKind::Access,
+                };
+                panel.update(cx, |panel, cx| panel.jump_to(target, location, cx));
+            }
+            InspectorIntent::JumpToMemory { target: _, address } => {
+                let panel = self.memory_panel.clone();
+                panel.update(cx, |panel, cx| panel.jump_to(Some(*address), cx));
             }
             InspectorIntent::Confirm { .. } => {
                 self.error = "Confirmation is not wired for this panel yet".into();

@@ -16,7 +16,7 @@ use super::inspector_intent::InspectorIntent;
 use super::panel_input::PanelInput;
 use crate::desktop_controller::DebugRequest;
 use crate::inspection::{self, Panel, SessionTarget};
-use crate::lotus_window::breakpoints::Input;
+use crate::inspector::Input;
 use crate::theme;
 
 const CATEGORIES: [(&str, &str, EventCategory); 6] = [

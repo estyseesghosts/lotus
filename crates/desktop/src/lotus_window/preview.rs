@@ -407,6 +407,31 @@ pub(crate) fn gpu_form_is_open(view: &gpui::Entity<LotusWindow>, cx: &gpui::App)
     view.read(cx).gpu_capture.read(cx).form_is_open()
 }
 
+/// The retained breakpoint list for a target, from the window snapshot.
+#[cfg(test)]
+pub(crate) fn breakpoints_of(
+    view: &LotusWindow,
+    target: &crate::inspection::SessionTarget,
+) -> Option<crate::inspection::BreakpointList> {
+    view.inspection
+        .as_ref()
+        .filter(|snap| {
+            snap.panel == crate::inspection::Panel::Breakpoints
+                && snap.target.as_ref() == Some(target)
+        })
+        .and_then(|snap| snap.view.breakpoints.as_deref().cloned())
+}
+
+/// Whether the breakpoints panel's state for `old` has been dropped.
+#[cfg(test)]
+pub(crate) fn breakpoint_panel_cleared(
+    view: &LotusWindow,
+    cx: &gpui::App,
+    old: &crate::inspection::SessionTarget,
+) -> bool {
+    view.breakpoints_panel.read(cx).bound_target() != Some(old)
+}
+
 #[cfg(test)]
 pub(crate) fn held_keys_of(
     view: &gpui::Entity<LotusWindow>,

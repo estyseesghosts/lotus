@@ -1,8 +1,8 @@
 use super::{
-    breakpoints, div, px, small_button_helper, theme, Context, DebugStatus, Div,
-    InspectionSnapshot, LotusWindow, Panel, SessionState, SessionTarget, Tone, Window, D,
+    div, px, small_button_helper, theme, Context, DebugStatus, Div, InspectionSnapshot,
+    LotusWindow, Panel, SessionState, SessionTarget, Tone, Window, D,
 };
-use breakpoints::Input;
+use crate::inspector::Input;
 use lotus_protocol::debug::SourceStepMode;
 use silvestris::controls::{ControlSize, PopUpButton};
 

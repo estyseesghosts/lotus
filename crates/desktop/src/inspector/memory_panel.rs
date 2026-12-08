@@ -19,7 +19,7 @@ use super::memory_search::{chain_view_model, scan_view_model, SearchForm, PAGE};
 use super::panel_input::PanelInput;
 use crate::desktop_controller::{Command, DebugStatus};
 use crate::inspection::{self, Panel, SessionTarget};
-use crate::lotus_window::breakpoints::Input;
+use crate::inspector::Input;
 use crate::theme;
 
 /// Why a memory write is blocked, in check order.

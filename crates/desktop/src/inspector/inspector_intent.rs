@@ -35,4 +35,6 @@ pub(crate) enum InspectorIntent {
     Confirm { command: D },
     /// Jump to a hardware watchpoint address in the breakpoints view.
     SetWatchpoint { target: SessionTarget, address: u32 },
+    /// Open a memory address in the sibling Memory panel.
+    JumpToMemory { target: SessionTarget, address: u32 },
 }

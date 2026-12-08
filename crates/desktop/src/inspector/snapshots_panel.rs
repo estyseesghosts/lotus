@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::inspector_intent::InspectorIntent;
 use super::panel_input::PanelInput;
 use crate::inspection::{Panel, SessionTarget};
-use crate::lotus_window::breakpoints::Input;
+use crate::inspector::Input;
 use crate::theme;
 
 /// Interval, compression level and queue the rewind form starts from: the

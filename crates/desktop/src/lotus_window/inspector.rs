@@ -257,13 +257,8 @@ impl LotusWindow {
                 panel = panel.children(self.render_saved_textures(&snap.view, cx));
             }
         }
-        if let Some(target) = target.as_ref().filter(|_| current == Panel::Breakpoints) {
-            if let Some(manager) = snapshot
-                .and_then(|snapshot| snapshot.view.breakpoints.as_deref())
-                .map(|list| self.render_breakpoint_manager(target, list, cx))
-            {
-                return panel.child(manager);
-            }
+        if current == Panel::Breakpoints && target.is_some() {
+            return panel.child(self.breakpoints_panel.clone());
         }
         if let Some(target) = target.as_ref().filter(|_| {
             current != Panel::Result && snapshot.is_none_or(|snapshot| snapshot.offset.is_some())
@@ -470,7 +465,16 @@ impl LotusWindow {
                                     .hover(|style| style.bg(theme.action_hover))
                                     .on_click(move |_, _, cx| {
                                         let _ = weak.update(cx, |view, cx| {
-                                            view.jump_to_breakpoint(&target, address, length, cx);
+                                            let panel = view.breakpoints_panel.clone();
+                                            let location = crate::inspector::BreakpointLocation {
+                                                address,
+                                                length,
+                                                kind:
+                                                    lotus_protocol::debug::BreakpointKind::Execute,
+                                            };
+                                            panel.update(cx, |panel, cx| {
+                                                panel.jump_to(&target, location, cx)
+                                            });
                                             cx.notify();
                                         });
                                     });
