@@ -672,13 +672,13 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             set_cards(&mut view, Arc::from(vec!["dev".into()]));
-            view.set_host_sessions(vec![summary(
-                "a",
-                SessionKind::Primary { card: "dev".into() },
-            )]);
+            set_host_sessions(
+                &mut view,
+                vec![summary("a", SessionKind::Primary { card: "dev".into() })],
+            );
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
-            view.set_host_control(true);
+            set_host_control(&mut view, true);
             view
         });
         draw(cx);
@@ -1001,17 +1001,20 @@ mod tests {
                     store.values.sessions_width = 264.;
                 });
             });
-            view.set_host_control(true);
+            set_host_control(&mut view, true);
             set_cards(&mut view, Arc::from(vec!["dev".into(), "saved".into()]));
-            view.set_host_sessions(vec![
-                summary("primary", SessionKind::Primary { card: "dev".into() }),
-                summary(
-                    "copy",
-                    SessionKind::Secondary {
-                        parent: Some("dev".into()),
-                    },
-                ),
-            ]);
+            set_host_sessions(
+                &mut view,
+                vec![
+                    summary("primary", SessionKind::Primary { card: "dev".into() }),
+                    summary(
+                        "copy",
+                        SessionKind::Secondary {
+                            parent: Some("dev".into()),
+                        },
+                    ),
+                ],
+            );
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("primary".into()));
             view.sync_shared_sources(cx);
@@ -1231,15 +1234,18 @@ mod tests {
                 });
             });
             set_cards(&mut view, Arc::from(vec!["dev".into()]));
-            view.set_host_sessions(vec![
-                summary("primary", SessionKind::Primary { card: "dev".into() }),
-                summary(
-                    "copy",
-                    SessionKind::Secondary {
-                        parent: Some("dev".into()),
-                    },
-                ),
-            ]);
+            set_host_sessions(
+                &mut view,
+                vec![
+                    summary("primary", SessionKind::Primary { card: "dev".into() }),
+                    summary(
+                        "copy",
+                        SessionKind::Secondary {
+                            parent: Some("dev".into()),
+                        },
+                    ),
+                ],
+            );
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("copy".into()));
             view.sync_shared_sources(cx);
@@ -1304,11 +1310,11 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
-            view.set_host_control(true);
-            view.set_host_sessions(vec![summary(
-                "copy",
-                SessionKind::Secondary { parent: None },
-            )]);
+            set_host_control(&mut view, true);
+            set_host_sessions(
+                &mut view,
+                vec![summary("copy", SessionKind::Secondary { parent: None })],
+            );
             view.sync_shared_sources(cx);
             view
         });
@@ -1322,14 +1328,14 @@ mod tests {
                     .unwrap()
                     .clone();
                 assert!(view.navigation.read(cx).source_action_current(&expected));
-                view.set_host_control(false);
+                set_host_control(view, false);
                 view.push_navigation_input(cx);
                 assert!(!view.navigation.read(cx).source_action_current(&expected));
-                view.set_host_control(true);
+                set_host_control(view, true);
                 {
                     let mut sessions = view.host.sessions.to_vec();
                     sessions[0].telemetry.epoch += 1;
-                    view.set_host_sessions(sessions);
+                    set_host_sessions(view, sessions);
                 }
                 view.push_navigation_input(cx);
                 assert!(!view.navigation.read(cx).source_action_current(&expected));
@@ -1365,10 +1371,10 @@ mod tests {
             running.telemetry.state = SessionState::Running;
             let mut view = test_preview(window, cx);
             set_cards(&mut view, Arc::from(vec!["dev".into()]));
-            view.set_host_sessions(vec![running]);
+            set_host_sessions(&mut view, vec![running]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
-            view.set_host_control(true);
+            set_host_control(&mut view, true);
             view
         });
         draw(cx);

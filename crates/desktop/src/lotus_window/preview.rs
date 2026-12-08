@@ -14,6 +14,8 @@ use crate::desktop_controller::ControllerHandle;
 use crate::desktop_controller::McpMode;
 #[cfg(test)]
 use crate::inspection::Panel;
+#[cfg(test)]
+use lotus_session::supervisor::SessionSummary;
 
 /// Spawn the poll wake loop for a handle (production and detached tests).
 pub(crate) fn spawn_wake_loop(handle: &ControllerHandle, cx: &mut Context<'_, LotusWindow>) {
@@ -116,7 +118,36 @@ pub(crate) fn control_of(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> bo
 
 #[cfg(test)]
 pub(crate) fn set_control(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App, control: bool) {
-    view.update(cx, |view, _| view.set_host_control(control));
+    view.update(cx, |view, _| set_host_control(view, control));
+}
+
+/// Replace the host snapshot's session list (test seeding).
+#[cfg(test)]
+pub(crate) fn set_host_sessions(view: &mut LotusWindow, sessions: Vec<SessionSummary>) {
+    view.host = std::sync::Arc::new(super::host_view::HostView {
+        sessions: std::sync::Arc::from(sessions),
+        connected: view.controller.is_some(),
+        ..(*view.host).clone()
+    });
+}
+
+/// Replace the host snapshot's asset list (test seeding).
+#[cfg(test)]
+pub(crate) fn set_host_assets(view: &mut LotusWindow, assets: Vec<String>) {
+    view.host = std::sync::Arc::new(super::host_view::HostView {
+        assets: std::sync::Arc::from(assets),
+        ..(*view.host).clone()
+    });
+}
+
+/// Replace the host snapshot's control flag (test seeding).
+#[cfg(test)]
+pub(crate) fn set_host_control(view: &mut LotusWindow, control: bool) {
+    view.host = std::sync::Arc::new(super::host_view::HostView {
+        control,
+        connected: view.controller.is_some(),
+        ..(*view.host).clone()
+    });
 }
 
 #[cfg(test)]
@@ -142,10 +173,7 @@ pub(crate) fn workspace_of(
 }
 
 #[cfg(test)]
-pub(crate) fn sessions_of(
-    view: &gpui::Entity<LotusWindow>,
-    cx: &gpui::App,
-) -> Vec<lotus_session::supervisor::SessionSummary> {
+pub(crate) fn sessions_of(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> Vec<SessionSummary> {
     view.read(cx).host.sessions.to_vec()
 }
 
@@ -173,7 +201,7 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
                 telemetry,
             }
         };
-        view.set_host_sessions(vec![entry("a"), entry("b")]);
+        set_host_sessions(view, vec![entry("a"), entry("b")]);
         let mut workspace = lotus_session::workspace::Workspace::default();
         workspace
             .apply(
@@ -202,14 +230,14 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
-        view.set_host_control(true);
+        set_host_control(view, true);
         // Reconcile the tiled widget onto the seeded projection now. The
         // poll reads the detached snapshot (empty sessions, no control),
         // so restore the seeded facts it just overwrote.
         let seeded_sessions = view.host.sessions.to_vec();
         view.poll(cx);
-        view.set_host_sessions(seeded_sessions);
-        view.set_host_control(true);
+        set_host_sessions(view, seeded_sessions);
+        set_host_control(view, true);
     }
 }
 
@@ -314,15 +342,18 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
         let mut telemetry = Telemetry::new();
         telemetry.state = lotus_session::SessionState::Paused;
         telemetry.epoch = 1;
-        view.set_host_sessions(vec![SessionSummary {
-            info: SessionInfo {
-                id: "a".into(),
-                kind: SessionKind::Secondary { parent: None },
-                asset: Some("fixture.3dsx".into()),
-                created_unix_ms: 1,
-            },
-            telemetry,
-        }]);
+        set_host_sessions(
+            view,
+            vec![SessionSummary {
+                info: SessionInfo {
+                    id: "a".into(),
+                    kind: SessionKind::Secondary { parent: None },
+                    asset: Some("fixture.3dsx".into()),
+                    created_unix_ms: 1,
+                },
+                telemetry,
+            }],
+        );
         let mut workspace = lotus_session::workspace::Workspace::default();
         workspace
             .apply(
@@ -338,13 +369,13 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.navigation
             .update(cx, |pane, _| pane.set_selected("a".into()));
-        view.set_host_control(true);
+        set_host_control(view, true);
         // Poll reconciles the tiled widget; it reads the detached snapshot
         // (empty sessions, no control), so restore the seeded facts after.
         let seeded_sessions = view.host.sessions.to_vec();
         view.poll(cx);
-        view.set_host_sessions(seeded_sessions);
-        view.set_host_control(true);
+        set_host_sessions(view, seeded_sessions);
+        set_host_control(view, true);
     });
 }
 

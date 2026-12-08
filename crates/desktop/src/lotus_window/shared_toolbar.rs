@@ -358,7 +358,7 @@ mod tests {
                 view.navigation
                     .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
                 view.selection.publish_inspected(&summary.info.id);
-                view.set_host_sessions(vec![summary]);
+                set_host_sessions(&mut view, vec![summary]);
                 let mut workspace = Workspace::default();
                 workspace
                     .apply(
@@ -508,7 +508,7 @@ mod tests {
         view.navigation
             .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
         view.selection.publish_inspected(&summary.info.id);
-        view.set_host_sessions(vec![summary]);
+        set_host_sessions(&mut view, vec![summary]);
         let mut workspace = lotus_session::workspace::Workspace::default();
         workspace
             .apply(

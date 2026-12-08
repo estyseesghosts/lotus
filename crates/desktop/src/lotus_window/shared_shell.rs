@@ -1407,7 +1407,7 @@ mod tests {
             view.navigation
                 .update(cx, |pane, _| pane.set_selected(loaded.info.id.clone()));
             focus_single(&mut view, cx, "loaded");
-            view.set_host_sessions(vec![loaded]);
+            set_host_sessions(&mut view, vec![loaded]);
             view
         });
         cx.simulate_resize(size(px(720.), px(560.)));
@@ -1442,11 +1442,11 @@ mod tests {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
-            view.set_host_sessions(vec![session("a"), session("b")]);
+            set_host_sessions(&mut view, vec![session("a"), session("b")]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
             view.selection.publish_inspected("a");
-            view.set_host_control(true);
+            set_host_control(&mut view, true);
             {
                 let seeded = Snapshot {
                     revision: 1,
@@ -1782,7 +1782,7 @@ mod tests {
                 {
                     let mut sessions = view.host.sessions.to_vec();
                     sessions[1].telemetry.frames += 1;
-                    view.set_host_sessions(sessions);
+                    set_host_sessions(view, sessions);
                 }
                 {
                     let pane = view.inspector.clone();
@@ -1923,7 +1923,7 @@ mod tests {
                 {
                     let mut sessions = view.host.sessions.to_vec();
                     sessions[1].telemetry.epoch += 1;
-                    view.set_host_sessions(sessions);
+                    set_host_sessions(view, sessions);
                 }
                 {
                     let pane = view.inspector.clone();
@@ -2004,7 +2004,7 @@ mod tests {
                     Panel::Cpu,
                     "old epoch action rejected"
                 );
-                view.set_host_control(false);
+                set_host_control(view, false);
                 shared_commands::debug_command(
                     view,
                     &shared_commands::inspection_target(view, cx),
@@ -2017,7 +2017,7 @@ mod tests {
                     Panel::Cpu,
                     "contextual read keeps its panel"
                 );
-                view.set_host_control(true);
+                set_host_control(view, true);
                 shared_commands::debug_command(
                     view,
                     &shared_commands::inspection_target(view, cx),

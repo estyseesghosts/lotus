@@ -56,7 +56,8 @@ pub(crate) use preview::{
     gpu_form_first_handle, gpu_form_first_text, gpu_form_last_handle, gpu_form_last_text,
     held_keys_of, panel_input_of, preferences_of, push_inspector_of, registry_of, seed_live_two,
     seed_one_session, seed_two_sessions_view, sessions_of, set_control, set_controller,
-    show_panel_of, test_preview, test_preview_detached, touch_at, workspace_of,
+    set_host_assets, set_host_control, set_host_sessions, show_panel_of, test_preview,
+    test_preview_detached, touch_at, workspace_of,
 };
 pub(crate) mod shared_commands;
 mod shared_navigation;

@@ -7,7 +7,9 @@ use gpui::Entity;
 pub(crate) mod tests {
     use super::*;
     use crate::debugger_palette as palette;
-    use crate::lotus_window::preview::test_preview_detached;
+    use crate::lotus_window::preview::{
+        set_host_control, set_host_sessions, test_preview_detached,
+    };
     use crate::lotus_window::shared_commands;
     use crate::lotus_window::LotusWindow;
     use gpui::{px, Focusable, TestAppContext};
@@ -478,7 +480,7 @@ pub(crate) mod tests {
             "blocked while control is disabled"
         );
         cx.update(|_, cx| {
-            view.update(cx, |view, _| view.set_host_control(true));
+            view.update(cx, |view, _| set_host_control(view, true));
             crate::lotus_window::push_inspector_of(view, cx);
         });
         assert!(
@@ -498,7 +500,7 @@ pub(crate) mod tests {
                 let mut sessions = view.host.sessions.to_vec();
                 sessions[0].telemetry.worker_features =
                     Arc::new(BTreeSet::from(["gpu_capture_levels".into()]));
-                view.set_host_sessions(sessions);
+                set_host_sessions(view, sessions);
             });
             crate::lotus_window::push_inspector_of(view, cx);
         });
@@ -517,7 +519,7 @@ pub(crate) mod tests {
             view.update(cx, |view, _| {
                 let mut sessions = view.host.sessions.to_vec();
                 sessions[0].telemetry.desktop_debug_lease_blocked = true;
-                view.set_host_sessions(sessions);
+                set_host_sessions(view, sessions);
             });
             crate::lotus_window::push_inspector_of(view, cx);
         });
@@ -549,7 +551,7 @@ pub(crate) mod tests {
                 {
                     let mut sessions = view.host.sessions.to_vec();
                     sessions[0].telemetry.epoch += 1;
-                    view.set_host_sessions(sessions);
+                    set_host_sessions(view, sessions);
                 }
                 let input = crate::lotus_window::panel_input_of(view, cx);
                 let assets = view.host.assets.clone();

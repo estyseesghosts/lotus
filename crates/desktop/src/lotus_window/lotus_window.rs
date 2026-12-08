@@ -541,39 +541,11 @@ impl Render for LotusWindow {
 }
 
 #[cfg(test)]
-impl LotusWindow {
-    /// Replace the host snapshot's session list (test seeding).
-    pub(super) fn set_host_sessions(&mut self, sessions: Vec<SessionSummary>) {
-        self.host = Arc::new(host_view::HostView {
-            sessions: Arc::from(sessions),
-            connected: self.controller.is_some(),
-            ..(*self.host).clone()
-        });
-    }
-
-    /// Replace the host snapshot's asset list (test seeding).
-    pub(super) fn set_host_assets(&mut self, assets: Vec<String>) {
-        self.host = Arc::new(host_view::HostView {
-            assets: Arc::from(assets),
-            ..(*self.host).clone()
-        });
-    }
-
-    /// Replace the host snapshot's control flag (test seeding).
-    pub(super) fn set_host_control(&mut self, control: bool) {
-        self.host = Arc::new(host_view::HostView {
-            control,
-            connected: self.controller.is_some(),
-            ..(*self.host).clone()
-        });
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::super::{
         guest_key, hex_string, mcp_line, pairing, push_inspector_of, seed_one_session,
-        test_preview, test_preview_detached, GuestKeyEdge, Metrics, ScreenLayout, TileView,
+        set_host_control, set_host_sessions, test_preview, test_preview_detached, GuestKeyEdge,
+        Metrics, ScreenLayout, TileView,
     };
     use super::*;
     use crate::inspection;
@@ -824,7 +796,7 @@ mod tests {
                 telemetry: Telemetry::new(),
             };
             let target = SessionTarget::from_summary(&session);
-            view.set_host_sessions(vec![session]);
+            set_host_sessions(&mut view, vec![session]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected(target.id.clone()));
             view.selection.publish_inspected(&target.id);
@@ -899,7 +871,7 @@ mod tests {
                     telemetry: Telemetry::new(),
                 });
             }
-            view.set_host_sessions(sessions);
+            set_host_sessions(&mut view, sessions);
             let seeded = Snapshot {
                 revision: 1,
                 layout: Layout::Split {
@@ -1229,14 +1201,17 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.set_host_sessions(vec![
-                summary("a", 5, SessionState::Running),
-                summary("b", 9, SessionState::Paused),
-            ]);
+            set_host_sessions(
+                &mut view,
+                vec![
+                    summary("a", 5, SessionState::Running),
+                    summary("b", 9, SessionState::Paused),
+                ],
+            );
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));
             view.selection.publish_inspected("a");
-            view.set_host_control(true);
+            set_host_control(&mut view, true);
             let mut workspace = Workspace::default();
             workspace
                 .apply(
@@ -2613,7 +2588,7 @@ mod tests {
         });
         let (_view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.set_host_control(true);
+            set_host_control(&mut view, true);
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));
@@ -2667,8 +2642,8 @@ mod tests {
                 // A resolvable, loaded session with control on: only the
                 // missing controller may disable session commands.
                 let entry = summary("a", 1, SessionState::Running);
-                view.set_host_sessions(vec![entry.clone()]);
-                view.set_host_control(true);
+                set_host_sessions(view, vec![entry.clone()]);
+                set_host_control(view, true);
                 let target = SessionTarget::from_summary(&entry);
                 let inputs = view.command_inputs(cx);
                 for command in GlobalCommand::ALL {
