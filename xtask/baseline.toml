@@ -49,10 +49,6 @@
 "S02 crates/gdb/src/lib.rs target_xml" = 27
 "S02 crates/gdb/src/lib.rs unhex" = 11
 "S02 crates/gdb/src/lib.rs write_packet" = 14
-"S02 crates/input/src/router.rs a struct" = 1
-"S02 crates/input/src/router.rs an enum" = 1
-"S02 crates/input/src/router.rs an impl" = 1
-"S02 crates/input/src/router.rs an item" = 1
 "S02 crates/mcp/src/server.rs a struct" = 1
 "S02 crates/mcp/src/server.rs an enum" = 1
 "S02 crates/mcp/src/server.rs an impl" = 1
@@ -619,7 +615,7 @@
 "unused_qualifications crates/desktop/src/shared_host.rs" = 1
 "unused_qualifications crates/desktop/src/workspace_bridge.rs" = 14
 "unused_qualifications crates/desktop/tests/native_inspector.rs" = 1
-"unused_qualifications crates/input/src/router.rs" = 3
+"unused_qualifications crates/input/src/router/router.rs" = 3
 "unused_qualifications crates/protocol/src/ffi.rs" = 8
 "unused_qualifications crates/runner/src/scenario.rs" = 1
 "unused_qualifications crates/session/src/native_session/native_session.rs" = 4
