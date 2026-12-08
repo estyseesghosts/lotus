@@ -36,6 +36,8 @@ pub use host_config::MAX_SESSIONS_LIMIT;
 pub use regression_fixture::regression_workspace_bytes;
 #[cfg(windows)]
 pub use regression_fixture::RegressionFixture;
+use session_handle::SessionHandle;
+use session_handle::SessionSettings;
 pub use session_info::SessionInfo;
 pub use session_kind::SessionKind;
 pub use session_summary::SessionSummary;
@@ -56,6 +58,7 @@ mod experiments;
 mod host_config;
 mod recording;
 mod regression_fixture;
+mod session_handle;
 mod session_info;
 mod session_kind;
 mod session_summary;
@@ -136,99 +139,6 @@ pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
             Ok((handle.to_string(), PathBuf::from(path)))
         }
         _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
-    }
-}
-
-/// A session's lock domain. Lock order: `native`, then `info`, `mailbox`, `telemetry`.
-struct SessionHandle {
-    info: Mutex<SessionInfo>,
-    budgets: Arc<crate::policy::Budgets>,
-    root: PathBuf,
-    native: tokio::sync::Mutex<NativeSession>,
-    telemetry: Mutex<Telemetry>,
-    playing: AtomicBool,
-    lease: Mutex<Option<String>>,
-    symbols: Mutex<crate::debug_image::SymbolSlot>,
-    /// Counts ELF bindings so replies identify which one produced them.
-    symbol_generation: AtomicU64,
-    /// Host-kept `file:line` breakpoints re-armed for each binding.
-    source_breakpoints: Mutex<crate::source_debug::SourceBreakpoints>,
-    /// (epoch, frames) of the last preview served while paused; see [`Supervisor::preview`].
-    previewed: Mutex<Option<(u64, u64)>>,
-    /// Set once when the session starts stopping; ends its tasks.
-    closed: AtomicBool,
-    /// Wakes the supervision task early.
-    wake: tokio::sync::Notify,
-    /// Wakes the input task when the mailbox gains a state.
-    input_wake: tokio::sync::Notify,
-    mailbox: Mutex<supervision::Mailbox>,
-    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    /// Ends the worker process without `native`, for a stop that cannot get the lock.
-    kill: Arc<Mutex<crate::controlled_worker::KillSwitch>>,
-    /// The worker listed `analog_input`, so queued stick states can be delivered.
-    analog_input: bool,
-    /// Settings resolved at creation and, for a secondary, its runtime overrides (lotus#51).
-    settings: Mutex<SessionSettings>,
-    /// Live test recording (lotus#95); see [`crate::test_recording`].
-    recording: Mutex<Option<crate::test_recording::TestRecording>>,
-}
-
-/// A session's settings: what it started with, and what changed since (secondaries only).
-#[derive(Debug, Clone, Default)]
-struct SessionSettings {
-    /// Resolution at creation; `None` for a checkpoint-seeded session, whose settings come
-    /// from the checkpoint.
-    snapshot: Option<crate::settings_store::Resolution>,
-    /// Secondary runtime overrides; never persisted.
-    runtime: BTreeMap<String, serde_json::Value>,
-}
-
-impl SessionHandle {
-    fn info(&self) -> SessionInfo {
-        lock(&self.info).clone()
-    }
-    fn telemetry(&self) -> MutexGuard<'_, Telemetry> {
-        lock(&self.telemetry)
-    }
-    fn release_tool_budgets(&self) {
-        self.budgets.release(&lock(&self.info).id);
-    }
-    fn record(&self, actor: Actor, operation: &str) {
-        self.telemetry().record(actor, operation);
-    }
-    fn set_playing(&self, playing: bool) {
-        self.playing.store(playing, Ordering::Release);
-        self.telemetry().playing = playing;
-    }
-    fn is_playing(&self) -> bool {
-        self.playing.load(Ordering::Acquire)
-    }
-    fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire)
-    }
-    /// Start this session's supervision and input tasks. Requires a Tokio runtime.
-    fn start(self: &Arc<Self>) {
-        *lock(&self.tasks) = vec![
-            tokio::spawn(supervision::supervise(self.clone())),
-            tokio::spawn(supervision::deliver_input(self.clone())),
-        ];
-    }
-    /// Mark the session closing; false if it already was.
-    fn close(&self) -> bool {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return false;
-        }
-        self.wake.notify_one();
-        self.input_wake.notify_one();
-        self.cancel_input(true);
-        true
-    }
-    /// Drop pending live input (load, reset, direct input, stop).
-    fn cancel_input(&self, forget: bool) {
-        let mut mailbox = lock(&self.mailbox);
-        let mut telemetry = self.telemetry();
-        mailbox.cancel(&mut telemetry.input, forget);
-        telemetry.input.pending = 0;
     }
 }
 
