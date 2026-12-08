@@ -324,6 +324,89 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
     });
 }
 
+/// Show an inspector panel on a preview window.
+#[cfg(test)]
+pub(crate) fn show_panel_of(
+    view: &mut LotusWindow,
+    panel: crate::inspection::Panel,
+    cx: &mut gpui::Context<'_, LotusWindow>,
+) {
+    view.show_panel(panel, cx);
+}
+
+/// Advance the first session's epoch, expiring forms bound to it.
+#[cfg(test)]
+pub(crate) fn bump_first_epoch(view: &mut LotusWindow) {
+    std::sync::Arc::make_mut(&mut view.sessions)[0]
+        .telemetry
+        .epoch += 1;
+}
+
+/// Seed one paused session with GPU capture support for the mounted form test.
+#[cfg(test)]
+pub(crate) fn seed_gpu_session(view: &mut LotusWindow) {
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::supervisor::SessionKind;
+    use lotus_session::supervisor::SessionSummary;
+    use lotus_session::telemetry::Telemetry;
+    let mut telemetry = Telemetry::new();
+    telemetry.state = lotus_session::SessionState::Paused;
+    telemetry.epoch = 2;
+    telemetry.worker_features = std::sync::Arc::new(std::collections::BTreeSet::from([
+        lotus_protocol::capabilities::feature::GPU_CAPTURE_LEVELS.into(),
+    ]));
+    view.sessions = std::sync::Arc::new(vec![SessionSummary {
+        info: SessionInfo {
+            id: "fixture".into(),
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some("fixture.3dsx".into()),
+            created_unix_ms: 1,
+        },
+        telemetry,
+    }]);
+    view.selection.select("fixture");
+    view.selection.publish_inspected("fixture");
+    view.control = true;
+}
+
+/// The GPU capture form's first draw field text, for the mounted test.
+#[cfg(test)]
+pub(crate) fn gpu_form_first_handle(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Option<gpui::FocusHandle> {
+    view.read(cx).gpu_capture.read(cx).form_first_handle(cx)
+}
+
+#[cfg(test)]
+pub(crate) fn gpu_form_last_handle(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Option<gpui::FocusHandle> {
+    view.read(cx).gpu_capture.read(cx).form_last_handle(cx)
+}
+
+#[cfg(test)]
+pub(crate) fn gpu_form_first_text(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Option<String> {
+    view.read(cx).gpu_capture.read(cx).form_first_text(cx)
+}
+
+#[cfg(test)]
+pub(crate) fn gpu_form_last_text(
+    view: &gpui::Entity<LotusWindow>,
+    cx: &gpui::App,
+) -> Option<String> {
+    view.read(cx).gpu_capture.read(cx).form_last_text(cx)
+}
+
+#[cfg(test)]
+pub(crate) fn gpu_form_is_open(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> bool {
+    view.read(cx).gpu_capture.read(cx).form_is_open()
+}
+
 #[cfg(test)]
 pub(crate) fn held_keys_of(
     view: &gpui::Entity<LotusWindow>,

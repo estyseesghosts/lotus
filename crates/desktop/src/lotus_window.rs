@@ -68,7 +68,6 @@ mod console_policy;
 mod cpu_panel;
 #[cfg(test)]
 mod file_panel_acceptance;
-mod gpu_capture;
 mod input;
 mod inspector;
 mod modal;
@@ -77,9 +76,11 @@ mod selection;
 
 #[cfg(test)]
 pub(crate) use preview::{
-    control_of, error_text, focus_console, held_keys_of, preferences_of, registry_of,
-    seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of, set_control,
-    set_controller, spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
+    bump_first_epoch, control_of, error_text, focus_console, gpu_form_first_handle,
+    gpu_form_first_text, gpu_form_is_open, gpu_form_last_handle, gpu_form_last_text, held_keys_of,
+    preferences_of, registry_of, seed_gpu_session, seed_live_two, seed_one_session,
+    seed_two_sessions_view, sessions_of, set_control, set_controller, show_panel_of,
+    spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
 };
 mod shared_commands;
 mod shared_navigation;
@@ -250,7 +251,8 @@ pub struct LotusWindow {
     _scale_observation: Option<gpui::Subscription>,
     command_palettes: BTreeMap<SessionTarget, command_palette::CommandPalette>,
 
-    gpu_capture: gpu_capture::GpuPanel,
+    gpu_capture: gpui::Entity<crate::inspector::GpuPanel>,
+    _gpu_panel_events: Option<gpui::Subscription>,
     /// The Builds inspector panel; the window answers its intents.
     builds_panel: gpui::Entity<crate::inspector::BuildsPanel>,
     _builds_panel_events: Option<gpui::Subscription>,
@@ -484,6 +486,10 @@ impl LotusWindow {
         let kernel_panel_entity = cx.new(|_| crate::inspector::KernelPanel::default());
         let timeline_panel_entity = cx.new(|_| crate::inspector::EventTimelinePanel::default());
         let memory_panel_entity = cx.new(|_| crate::inspector::MemoryPanel::default());
+        let gpu_panel_entity = cx.new(|_| crate::inspector::GpuPanel::default());
+        let gpu_panel_events = Some(cx.subscribe(&gpu_panel_entity, |view, _, intent, cx| {
+            view.apply_inspector_intent(intent, cx);
+        }));
         let memory_panel_events =
             Some(cx.subscribe(&memory_panel_entity, |view, _, intent, cx| {
                 view.apply_inspector_intent(intent, cx);
@@ -512,7 +518,8 @@ impl LotusWindow {
             shared_commands,
             _scale_observation: scale_observation,
             command_palettes: BTreeMap::new(),
-            gpu_capture: gpu_capture::GpuPanel::default(),
+            gpu_capture: gpu_panel_entity,
+            _gpu_panel_events: gpu_panel_events,
             builds_panel: builds_panel_entity,
             _builds_panel_events: builds_panel_events,
             gdb_panel_entity,
@@ -1658,7 +1665,7 @@ impl LotusWindow {
             self.waiting.clone_from(&update.waiting);
             self.artifacts.clone_from(&update.artifacts);
             self.registers = update.registers.clone();
-            self.gpu_capture.refresh(&update);
+
             // The public snapshot is the only workspace authority. A widget
             // gesture stays a local projection until this acknowledgement.
             let admission = self.workspace_bridge.acknowledge(update.workspace.clone());
@@ -1905,6 +1912,20 @@ impl LotusWindow {
                 panel.set_input(input, cx);
                 panel.refresh(&gdb_update, cx);
             });
+        }
+        if self.inspection_panel == Panel::Gpu {
+            let input = self.panel_input();
+            let mut gpu_update = crate::desktop_controller::Update::default();
+            gpu_update.inspection = self
+                .inspection
+                .as_ref()
+                .filter(|snapshot| snapshot.panel == Panel::Gpu)
+                .cloned();
+            gpu_update.debug_requests = self.debug_history.clone();
+            gpu_update.inspected = self.selection.inspected().to_owned();
+            gpu_update.sessions = self.sessions.clone();
+            self.gpu_capture
+                .update(cx, |panel, cx| panel.refresh(&gpu_update, input, cx));
         }
         if self.inspection_panel == Panel::Memory {
             let input = self.panel_input();

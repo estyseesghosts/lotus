@@ -94,11 +94,8 @@ impl LotusWindow {
             panel = panel.child(self.gdb_panel_entity.clone());
         }
         if current == Panel::Gpu {
-            if let Some(target) = &target {
-                if let Some(form) = self.render_gpu_capture_form(target, cx) {
-                    return panel.child(form);
-                }
-                panel = panel.child(self.render_gpu_capture(target, cx));
+            if target.is_some() {
+                panel = panel.child(self.gpu_capture.clone());
             }
         }
         if !commands.is_empty() {
