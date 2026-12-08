@@ -26,4 +26,5 @@ mod source;
 
 pub(crate) use context::Config;
 pub(crate) use context::{findings, run, RunOptions};
+pub(crate) use module_map::module_files;
 pub(crate) use source::{span_lines, walk_items as walk_for_commits};

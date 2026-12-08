@@ -1,4 +1,4 @@
-//! Repository hygiene rules H01-H05.
+//! Repository hygiene rules H01-H06.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -9,7 +9,7 @@ use crate::cargo_steps::git_output;
 use crate::report::Finding;
 use crate::structure::Config;
 
-/// Run H01-H05.
+/// Run H01-H06.
 pub(crate) fn findings(root: &Path, remote: bool) -> Result<Vec<Finding>> {
     let tracked = tracked_files(root)?;
     let config = Config::load(root)?;
@@ -19,7 +19,49 @@ pub(crate) fn findings(root: &Path, remote: bool) -> Result<Vec<Finding>> {
     out.extend(evidence_refs(root, &tracked, &config, remote)?);
     out.extend(encoding(&tracked));
     out.extend(large_files(&tracked));
+    out.extend(planned_module_paths(root));
     Ok(out)
+}
+
+/// H06: every path in a `(planned)` marker of `ownership.md` names a real
+/// module file: a `.rs` file that exists, or the module path `foo::bar` that
+/// resolves through a `mod` tree rooted at a crate's `src/`. The map is
+/// written before the files exist, so a typo in a future file's name would
+/// otherwise go unnoticed until the task that creates it.
+fn planned_module_paths(root: &Path) -> Vec<Finding> {
+    let record = root.join("docs/architecture/ownership.md");
+    let Ok(text) = std::fs::read_to_string(&record) else {
+        return Vec::new();
+    };
+    let Some(tree) = crate::structure::module_files(root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        for token in backticked_tokens(line) {
+            let token = token.trim_end_matches(" (planned)");
+            if !line.contains(&format!("`{token}` (planned)")) {
+                continue;
+            }
+            let Some(exists) = planned_path_exists(root, &tree, token) else {
+                continue;
+            };
+            if !exists {
+                out.push(
+                    Finding::new(
+                        "H06",
+                        "docs/architecture/ownership.md",
+                        index + 1,
+                        token,
+                        1,
+                        format!("planned module `{token}` does not resolve"),
+                    )
+                    .advisory(),
+                );
+            }
+        }
+    }
+    out
 }
 
 /// Every tracked path, relative to the repository root.
@@ -189,6 +231,28 @@ fn evidence_refs(
     Ok(out)
 }
 
+/// Whether a `(planned)` token names a real module, or `None` when the token
+/// is not a module reference (a test name, a symbol). Rust-file tokens carry
+/// a path; module tokens carry `crate::path` and resolve through the map.
+fn planned_path_exists(
+    root: &Path,
+    tree: &BTreeSet<(String, Vec<String>)>,
+    token: &str,
+) -> Option<bool> {
+    let is_rust_file = token.ends_with(".rs") && token.starts_with("crates/");
+    let is_module = !token.contains('/') && token.contains("::");
+    if is_rust_file {
+        return Some(root.join(token).is_file());
+    }
+    if !is_module {
+        return None;
+    }
+    let mut parts = token.split("::");
+    let crate_name = parts.next().unwrap_or_default();
+    let module: Vec<String> = parts.map(str::to_string).collect();
+    Some(tree.contains(&(crate_name.to_owned(), module)))
+}
+
 fn is_evidence_record(path: &str) -> bool {
     (path.starts_with("docs/silvestris-0.2.1/") && path.ends_with(".md"))
         || (path.starts_with("docs/4") && path.ends_with(".md"))
@@ -321,6 +385,44 @@ mod tests {
             backticked_tokens("`46f7244` and `x`"),
             vec!["46f7244", "x"],
             "backticked tokens are extracted"
+        );
+    }
+
+    #[test]
+    fn planned_tokens_resolve_against_files_and_the_module_tree() {
+        let mut tree = BTreeSet::new();
+        tree.insert((
+            "lotus_desktop".to_string(),
+            vec!["workspace_pane".to_string()],
+        ));
+        tree.insert((
+            "lotus_desktop".to_string(),
+            vec!["workspace_pane".to_string(), "guest_input".to_string()],
+        ));
+        assert_eq!(
+            planned_path_exists(Path::new("/repo"), &tree, "lotus_desktop::workspace_pane"),
+            Some(true),
+            "a module in the map exists"
+        );
+        assert_eq!(
+            planned_path_exists(Path::new("/repo"), &tree, "lotus_desktop::workspace_panel"),
+            Some(false),
+            "a module absent from the map does not exist"
+        );
+        assert_eq!(
+            planned_path_exists(Path::new("/repo"), &tree, "tests::a_test_name"),
+            Some(false),
+            "a crate the map does not know cannot be resolved"
+        );
+        assert_eq!(
+            planned_path_exists(Path::new("/repo"), &tree, "InspectionRequest"),
+            None,
+            "a symbol token is not a module reference"
+        );
+        assert_eq!(
+            planned_path_exists(Path::new("/repo"), &tree, "crates/desktop/src/absent.rs"),
+            Some(false),
+            "a planned Rust file must exist on disk"
         );
     }
 }

@@ -47,6 +47,15 @@ pub(crate) fn current_findings(root: &Path) -> Result<Vec<Finding>> {
     Ok(findings)
 }
 
+/// Findings that enter the baseline; advisories never do.
+fn baseline_findings(findings: &[Finding]) -> Vec<Finding> {
+    findings
+        .iter()
+        .filter(|finding| finding.blocks())
+        .cloned()
+        .collect()
+}
+
 /// One `xtask/exceptions.toml` entry: a permanent, reviewed exception.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Exception {
@@ -126,6 +135,7 @@ pub(crate) fn check_exceptions(root: &Path) -> Result<Vec<Finding>> {
 /// Keep only the findings the baseline does not already excuse, and report
 /// baselined findings that are gone or smaller.
 pub(crate) fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
+    let findings = &baseline_findings(findings);
     let baseline = load(root)?;
     let current: BTreeMap<String, u64> = findings
         .iter()
@@ -194,7 +204,7 @@ pub(crate) fn run(root: &Path, mode: Mode) -> Result<bool> {
             return Ok(false);
         }
         let baseline = Baseline {
-            structure: findings
+            structure: baseline_findings(&findings)
                 .iter()
                 .map(|finding| (finding.key(), finding.value))
                 .collect(),
@@ -219,7 +229,7 @@ pub(crate) fn run(root: &Path, mode: Mode) -> Result<bool> {
             return Ok(false);
         }
         let mut structure = BTreeMap::new();
-        for finding in &findings {
+        for finding in &baseline_findings(&findings) {
             let key = finding.key();
             if !old.structure.contains_key(&key) {
                 bail!("refusing to add {key}; a ratchet update may only remove or lower entries");

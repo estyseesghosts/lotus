@@ -44,6 +44,26 @@ pub(crate) struct CrateModules {
     pub(crate) test_files: BTreeSet<PathBuf>,
 }
 
+/// Every `(crate name, module path)` pair a workspace crate's `src/` tree
+/// defines. Used by H06 to resolve a planned `crate::module::path` against
+/// the real `mod` tree, so `#[path]` and inline modules resolve the way
+/// they do for the compiler.
+pub(crate) fn module_files(root: &Path) -> Option<BTreeSet<(String, Vec<String>)>> {
+    let files = source::discover(root).ok()?;
+    let crates = build(root, &files).ok()?;
+    let mut out = BTreeSet::new();
+    for krate in crates {
+        for tree in krate.lib.iter().chain(krate.bins.iter()) {
+            for (path, info) in &tree.modules {
+                if info.file.starts_with(krate.package_dir.join("src")) {
+                    out.insert((krate.crate_name.clone(), path.clone()));
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Build the module map for every workspace package.
 pub(crate) fn build(root: &Path, files: &[RustFile]) -> Result<Vec<CrateModules>> {
     let by_path: BTreeMap<PathBuf, &RustFile> =

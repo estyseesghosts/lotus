@@ -16,6 +16,10 @@ pub(crate) struct Finding {
     /// Measured value for the ratchet (1 for boolean rules).
     #[serde(skip)]
     pub(crate) value: u64,
+    /// Printed, but not a gate: a reference that may legitimately name a file
+    /// a later task has not created yet.
+    #[serde(skip)]
+    pub(crate) advisory: bool,
 }
 
 impl Finding {
@@ -34,6 +38,7 @@ impl Finding {
             message: message.into(),
             item: item.into(),
             value,
+            advisory: false,
         }
     }
 
@@ -41,6 +46,27 @@ impl Finding {
     pub(crate) fn key(&self) -> String {
         format!("{} {} {}", self.rule, self.path, self.item)
     }
+
+    /// Printed but not failing: a reference to a file a later task has not
+    /// created yet.
+    pub(crate) fn advisory(mut self) -> Self {
+        self.advisory = true;
+        self
+    }
+
+    /// Whether this finding blocks the gate.
+    pub(crate) fn blocks(&self) -> bool {
+        !self.advisory
+    }
+}
+
+/// The findings that block the gate.
+pub(crate) fn gating(findings: &[Finding]) -> Vec<Finding> {
+    findings
+        .iter()
+        .filter(|finding| finding.blocks())
+        .cloned()
+        .collect()
 }
 
 /// Print one progress or result line. xtask is a reporting tool; this is

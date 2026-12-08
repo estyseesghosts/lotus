@@ -1,31 +1,338 @@
-# Ownership notes
+# Ownership
 
 Decisions about which component owns which invariant, recorded where
 the state-owner map would otherwise be ambiguous. Newest first.
 
+Every section names the owner's file, state, invariants, inputs, outputs
+and kind (Phase 0.3 step 2). A path marked `(planned)` does not exist yet;
+task H0's link check (`cargo xtask check`, rule H06) resolves it against the
+real module tree, so a typo in a future file's name fails the commit that
+writes it. Remove the marker in the commit that creates the file.
+
+Module naming uses the inception layout from the plan's Phase H preamble:
+a parent named after its type holds `mod` lines and re-exports, and the type
+lives in `<parent>/<parent>.rs`. A3 turns `clippy::module_inception` off
+for exactly this layout.
+
+Numbers are measured at `46f7244`'s successor at phase G
+(`cargo xtask structure --report`) unless a line is cited.
+
+## Target: state owners of `LotusWindow`
+
+`LotusWindow` holds 66 stateful fields and 182 methods across 18 impl
+blocks (S04, measured at phase G). Phase H moves each group below onto an
+owner with a narrow input. The root keeps composition only.
+
+| Field(s) | Owner (file) | Kind |
+|---|---|---|
+| `command_palettes`, `gdb_panel`, `gpu_capture`, `registers`, `inspection`, `debug_request`, `debug_history`, `snapshot_forms`, `timeline_forms`, `kernel_panels`, `toggled_debug_details`, `inspection_panel`, `inspector_state`, `memory_panels`, `cpu_forms`, `breakpoint_panels`, `surface_image`, `surface_target`, `Selection::inspected` | `InspectorPane` (`crates/desktop/src/inspector/inspector_pane.rs`) | `Entity` |
+| `workspace_bridge`, `tiled`, `_tiled_events`, `tiled_stale`, `consoles`, `tiles`, `split_held`, `tile_over_sidebar`, `console_visibility`, `visibility_measured`, `cancel_active_drag`, `workspace_rejection_seen`, `resolved_sent`, `zoom`, `input` | `WorkspacePane` (`crates/desktop/src/workspace_pane/workspace_pane.rs`) | `Entity` |
+| `workspace` (duplicate snapshot) | deleted; callers read `WorkspaceBinding::acknowledged()` | — |
+| `shared_sources`, `navigation`, `source_branches`, `source_context`, `Selection::selected` | `NavigationPane` (`crates/desktop/src/navigation_pane/navigation_pane.rs`) | `Entity` |
+| `shared_plan`, `shared_plan_key`, `overlay_width`, `overlay_drag`, `recent`, `drag`, `Selection::inspect_tile` | `ShellLayout` (`crates/desktop/src/lotus_window/shell_layout.rs`) | plain struct |
+| `error`, `dismissed_error`, `mcp`, `pending`, `waiting`, `artifacts`, `gauges_expanded`, `startup_error` | `StatusModel` (`crates/desktop/src/lotus_window/status_model.rs`) | plain struct |
+| `sessions`, `cards`, `assets`, `max_sessions`, `control`, `controllers` | `HostView` (`crates/desktop/src/lotus_window/host_view.rs`) | plain data, `Arc<HostView>` |
+| `modals` | `OpenContent` (`crates/desktop/src/lotus_window/open_content.rs`) | plain struct |
+| `shared_commands` | `SharedCommands` (stays in place); descriptors read `CommandInputs`, not `&LotusWindow` | plain struct |
+| `focus`, `window_handle`, `controller`, `preferences`, `_scale_observation` | `LotusWindow` (composition root) | — |
+
+`selection.rs` disappears: its three fields belong to three owners. Grouping
+them by "things about which session" is not an invariant.
+
+The root ends at 13 fields: `focus`, `window_handle`, `controller`, `host`,
+`preferences`, `commands`, `navigation`, `workspace`, `inspector`, `shell`,
+`status`, `open_content`, `_subscriptions`.
+
+## Records the last task writes
+
+The "measured" line under each section from H5 on is filled in by that
+task's last commit, with `cargo xtask structure --report` numbers pasted
+verbatim.
+
+## H2: `WorkspacePane`
+
+`WorkspacePane` (`crates/desktop/src/workspace_pane/workspace_pane.rs`,
+planned) is an `Entity`. It owns the mounted tiled workspace, the console
+entities, guest input and the workspace gesture state.
+
+State:
+
+- `binding: WorkspaceBinding` — the acknowledged snapshot and proposal
+  bookkeeping (today `workspace_bridge`);
+- `tiled: Option<Entity<TiledWorkspace>>` and its `_events` subscription;
+- `tiled_stale: bool`;
+- `consoles: Rc<RefCell<ConsoleViews>>` — see the exception below;
+- `tiles: BTreeMap<String, TileView>`;
+- `split_held: Cell<Option<SplitPlan>>`;
+- `tile_over_sidebar: bool`;
+- `console_visibility: BTreeMap<ViewInstanceId, bool>`;
+- `visibility_measured: bool`;
+- `cancel_active_drag: bool`;
+- `workspace_rejection_seen: u64`;
+- `resolved_sent: Cell<Option<Resolved>>`;
+- `zoom: Zoom`;
+- `input: GuestInput` (`workspace_pane/guest_input.rs`, planned; today
+  `lotus_window/input.rs`).
+
+Invariants, one sentence each:
+
+- A newer acknowledgement is installed first, then the widget is
+  reconciled, then the active gesture is stopped (`lotus_window.rs:1697-1720`).
+- A snapshot with a lower or equal revision than the acknowledged one never
+  applies (F1).
+- A visibility event from a projection older than the current one is
+  filtered by `ViewInstanceId`.
+- Guest input belongs to exactly one console: the one it was pressed on.
+- The framework's drag state is never mutated while an external commit is
+  pending.
+
+Inputs: `Arc<HostView>`, `Update` (narrow fields: activation, workspace
+proposal), the controller handle's narrow senders (`Command`, visible
+sessions), and `&mut Context<Self>` for entities.
+
+Outputs: `WorkspaceIntent` (`workspace_pane/workspace_intent.rs`, planned):
+
+- `Controller(Command)`;
+- `VisibleSessions(Vec<String>)`;
+- `PreviewVisible(bool)`;
+- `ToggleTileInspector(String)`;
+- `ReportError(String)`;
+- `FocusedConsoleChanged(Option<String>)`.
+
+Exception, `exceptions.toml`, GSG §Avoid `Rc` and `Arc`: the framework's
+`ViewProvider` cannot borrow the pane while it renders
+(`silvestris:crates/silvestris-tiling/src/provider.rs:82`), so
+`ConsoleViews` stays `Rc<RefCell<_>>` on one thread.
+
+Takes over: the `WorkspacePane` rows of the root table and the methods
+`tiled_workspace`, the workspace event handler, `drag_view`, `console_drag`,
+`drop_console_on_sidebar`, `prepare_console_views`, `sync_consoles`,
+`stash_empty_workspace`, `reconcile_tiled`, `refresh_auto_axis`,
+`publish_render_observations`, `report_resolved`, `screens_of`,
+`focused_screens`, `set_focused_screens`, `keyboard_target`,
+`publish_input`, `release_input`, `button`, `touch_at`, `tile_with`,
+`tile_gauges`.
+
+## H1: inspector panels and `InspectorPane`
+
+`InspectorPane` (`crates/desktop/src/inspector/inspector_pane.rs`, planned)
+is an `Entity`. Each inner panel is its own `Entity` holding only the
+per-target form map that was a `LotusWindow` field.
+
+State (pane): `tab: Panel`, `inspector_state: InspectorState`, `inspection:
+Option<InspectionSnapshot>`, `debug_request`, `debug_history: Arc<VecDeque<_>>`,
+`registers`, `toggled_debug_details`, `surface_image`, `surface_target`,
+`inspected: String` (published target), `panels: PanelEntities`.
+
+Invariants:
+
+- A delayed result for target A never paints into target B: every snapshot
+  is checked against the target and its creation/epoch at the pane boundary.
+- A replaced `surface_image` is released with `cx.drop_image` exactly once.
+- The inspected target follows the controller's published target, not the
+  sidebar selection.
+
+Inputs: `PanelInput { target: Option<SessionTarget>, control: ControlState,
+host: Arc<HostView>, history: Arc<VecDeque<DebugRequest>> }`.
+
+Outputs: `InspectorIntent` (`inspector/inspector_intent.rs`, planned):
+`Debug`, `Controller(Command)`, `SelectInspection`, `ShowPanel`,
+`OpenTrace`, `ReportError`, `Confirm`.
+
+Panel leaves (each `crates/desktop/src/inspector/<x>_panel.rs`, planned and
+created in that commit): builds, gdb, snapshots, kernel, event timeline,
+memory search + memory (one commit), GPU capture, breakpoints, CPU, command
+palette. Panel state is its form map only; a panel reads another panel's
+data only through `PanelInput`.
+
+Takes over: the 18 inspector fields of the root table, the 12 panel impl
+blocks (756 + 531 + 515 + 503 + 483 + 433 + 428 + 418 + 274 + 270 + 187 + 124
+lines), and the pane methods `debug_details_visible`, `choose_inspection`,
+`persist_inspection_panel`, `inspection_offset`, `cpu_query`,
+`sync_inspection_selection`, `change_inspection_page`, `set_inspection`,
+`retain_current_inspection`, `inspection_target`, `panel_history`,
+`reply_data`, `inspector_action`, `inspector_control`, `show_panel`.
+
+## H3: `NavigationPane`
+
+`NavigationPane` (`crates/desktop/src/navigation_pane/navigation_pane.rs`,
+planned) is an `Entity`.
+
+State: `source_list: Entity<silvestris::controls::SourceList>`, `rows:
+Navigation` (the row model), `branches: BTreeSet<String>`, `selected:
+String`, `context: SourceContext`.
+
+`SourceContext { revision: u64, controllers_changed: bool, selected:
+String }` (`navigation_pane/source_context.rs`, planned) replaces
+`lotus_window.rs`'s `(u64, bool, String)` tuple with named fields whose
+meanings match what the comparison uses.
+
+Invariants:
+
+- Selection survives a rescale by stable row id (`cc05d9f`).
+- A row action keeps the row's captured `SessionTarget` even if selection
+  moves before the sheet is confirmed.
+- The sidebar highlights exactly the presented session.
+
+Inputs: `Arc<HostView>`, the current revision, the source-list entity.
+
+Outputs: `NavigationIntent::Select`, `RowCommand`, `OpenSettings`,
+`StartCard`, `Fork`, `ReturnTileToSidebar(TileDrag)`.
+
+Takes over: `shared_sources`, `navigation`, `source_branches`,
+`source_context`, `Selection::selected`, `shared_navigation.rs`'s impl block,
+`render_sidebar`, and `session_name`.
+
+## H4: `ShellLayout`, `StatusModel`, `HostView`, `OpenContent`, `CommandInputs`
+
+`ShellLayout` (`crates/desktop/src/lotus_window/shell_layout.rs`, planned) is
+a plain struct. State: `measured: Option<MeasuredPlan>` where `MeasuredPlan
+{ key: PlanKey, plan: ShellPlan }` and `PlanKey { scale_revision: u64,
+viewport_width: u32 }`; `overlay_width`; `overlay_drag`; `recent`; `drag`;
+`inspect_tile`. Invariants: the measured plan is reused only while its key
+matches; a divider drag persists the baseline width computed by
+`baseline_length` (`9618fe3`). Inputs: `&ShellInputs` (scale revision,
+viewport, preferences). Outputs: `Plan` on measure; `ShellChange` on drag end.
+
+`StatusModel` (`crates/desktop/src/lotus_window/status_model.rs`, planned) is
+a plain struct. State: `error`, `dismissed_error`, `mcp`, `pending`,
+`waiting`, `artifacts`, `gauges_expanded`, `startup_error`. Invariants: a
+dismissed error stays dismissed until the next distinct error. Inputs:
+`&Update`. Outputs: `AnyElement` from `render`, errors from `report_error`.
+
+`HostView` (`crates/desktop/src/lotus_window/host_view.rs`, planned) is
+immutable data built once per update: `sessions`, `cards`, `assets`,
+`max_sessions`, `control`, `controllers`. Invariant: its fields never change
+after construction; each update builds a new one. It is shared as
+`Arc<HostView>` (exception, GSG §Avoid `Rc` and `Arc`: one read-only `Arc`
+per update).
+
+`OpenContent` (`crates/desktop/src/lotus_window/open_content.rs`, planned) is
+a plain struct holding the Open Content provider, its panel state and
+`open_file`. Invariant: a modal Open result is re-resolved against the
+current session before it dispatches `Load`.
+
+`CommandInputs` (`crates/desktop/src/lotus_window/shared_commands/
+command_inputs.rs`, planned) is a plain struct built by the root from
+`HostView`, `ShellLayout`, `WorkspacePane::focused()` and preference values.
+`GlobalCommand::descriptor` and `SessionCommand::descriptor` take it instead
+of `&LotusWindow`. `route_global` and `route_session` return `RootAction` — a
+pure mapping the root applies.
+
+## H5: the root and the reducer
+
+`LotusWindow` (`crates/desktop/src/lotus_window/lotus_window.rs`, planned)
+is the composition root: it creates the children, subscribes to their
+intents and applies `Update` to each child's `apply`. Invariants: it decides
+nothing about a child's state; each intent is one `match` arm calling one
+root method of at most 30 lines. `apply_update` handles host snapshot,
+status, child inputs, activation and preference saves in that order.
+
+## H6: controller loops
+
+The `Loops` context (27 fields, 6 impl blocks, 1,662 impl lines) is deleted.
+Each loop owns only what it uses (`crates/desktop/src/desktop_controller/
+<loop>.rs`, planned):
+
+| Struct | State | Shared handles |
+|---|---|---|
+| `AudioFocusFollower` | `host: Arc<Supervisor>`, `selected: watch::Receiver<String>` | — |
+| `PreviewScheduler` | `host`, `preview_visible`, `published`, `visible`, `preview_sequence` | `visible` set |
+| `InspectorPoller` | `active_debug`, `generation`, `host`, `inspected`, `inspection_selection`, `inspector` | `active_debug` (debug executor) |
+| `CommandExecutor` | `pending`, `published`, `result_generation`, `host`, `gdb`, `selected`, `reveal`, `active_debug`, `debug_sequence`, `in_flight` | `active_debug` |
+| `StatusTicker` | `published`, `ui`, `presence`, `controllers`, `metrics`, `pending`, `in_flight` | `in_flight` (executor) |
+
+Each has one `async fn run(self, shutdown: Shutdown)` of at most 60 lines.
+The lock order is written once in `desktop_controller/desktop_controller.rs`'s
+module doc.
+
+## H7: `Supervisor` and its owners
+
+`Supervisor` (`crates/session/src/supervisor/supervisor.rs`, planned) stays
+one file at 16 fields or fewer and 40 methods or fewer (facade exception,
+`exceptions.toml`, GSG §Apply API design rules in context). Eight owners, one
+per commit:
+
+| Owner (file) | Fields | Notes |
+|---|---|---|
+| `SessionRegistry` (`crates/session/src/supervisor/registry.rs`) | `registry` | `handle`, `sessions`, `summary`, reservations |
+| `WorkspaceAuthority` (`crates/session/src/supervisor/workspace_authority.rs`, planned) | `workspace`, `workspace_resolved`, `workspace_available` | documents registry → workspace lock order |
+| `SettingsService` (`crates/session/src/supervisor/settings_service.rs`, planned) | `settings`, `settings_edits`, `settings_revision` | everything in `settings_dispatch.rs` |
+| `PresentationFocus` (`crates/session/src/supervisor/presentation_focus.rs`, planned) | `focus_request`, `audio_focus`, `focused` | focus and audio focus |
+| `RootOwnership` (`crates/session/src/supervisor/root_ownership.rs`, planned) | `ownership`, `ownership_path` | `release_root`, `owns_root` |
+| `AssetService` (`crates/session/src/supervisor/asset_service.rs`, planned) | `catalog`, `asset_index` | approvals, refresh, resolve |
+| `ProfileComparison` (`crates/session/src/supervisor/profile_comparison.rs`, planned) | — | `experiments.rs` |
+| `RecordingService` (`crates/session/src/supervisor/recording_service.rs`, planned) | — | `recording.rs` |
+
+Debug dispatch moves to `crates/session/src/debug_router/` (planned) with an
+exhaustive `classify()` and one handler per route. `Supervisor::debug_inner`
+shrinks to at most 60 lines and applies preconditions in this fixed order:
+scoped-target check, closed/inactive check, pause, required feature, scan
+generation. The order test is mandatory because a reordering changes which
+error a client sees.
+
+## H8: `SettingsWindow`
+
+`SettingsWindow` (`crates/desktop/src/settings_window/settings_window.rs`,
+planned) stops naming `LotusWindow`. It holds `preferences:
+Entity<DesktopPreferences>`, `mcp_status: McpStatusText`, the input-routing
+handle passed at open, and a `ReportState { report, report_error,
+generation }` owner with the stale-report guard. It emits
+`SettingsEvent::Closed`. `form_row` is split by descriptor kind. It ends at
+16 fields or fewer, and S17 shows it named only in its own file and
+`main_window`'s open call.
+
+
+## H9: `lotus-debugger::variables`
+
+Leaves import from their real module (`std::collections::BTreeMap`,
+`serde_json::Value`, `gimli::…`, or a sibling leaf by path). `variables.rs`
+keeps `mod` and public `pub use` only. `Symbols::inspect` moves to
+`lotus_debugger::variables::variable_inspector` (planned) as
+`VariableInspector<'a> { symbols: &'a Symbols }`. `pub(crate)` falls from 116
+to 20 or fewer. `Cx::node` splits by DWARF tag with one function per tag and
+one dispatch `match`; the `MAX_*` budgets keep their check points.
+
+## H10: remaining non-leaf modules
+
+`native_session/native_session.rs`, `server/lotus_server.rs`,
+`inspection/inspection.rs` and the `shared_commands` root (all planned) move
+their types into leaves named after them and keep only `mod` and re-exports.
+The rmcp `#[tool_router]` impl stays whole in `server/lotus_server.rs`. The
+`shared_commands/scope.rs` residue is renamed after what it holds
+(`session_command_id.rs`) once H1 removes the inspector helpers.
+
+## H11: function length
+
+Every remaining production function over 80 lines is split by shape
+(renderer, dispatcher, parser, loop-with-phases, test double, declarative
+table, wire validator), never by line count. Side-effect order is preserved
+per split. The tests that pin each split are the ones that already covered
+the function; a new function has a doc comment stating what it returns and
+any panic case.
+
 ## Workspace bridge ordering (F1, 2026-12-07)
 
-`WorkspaceBridge::acknowledge` orders snapshots by public revision
-only. The in-process host cannot restart under a live window — the
-window's supervisor is created once per window, and a host restart
-with a smaller revision therefore means a new process, a new window
-and a fresh bridge — so phase doc 3.4.5's "compare host generation
-first, then Lotus revision" has nothing to compare. The generation
-parameter production passed was the public revision itself, which
-made the generation-first branch dead in practice while its tests
-claimed otherwise.
+`WorkspaceBridge::acknowledge` orders snapshots by public revision only. The
+in-process host cannot restart under a live window — the window's supervisor
+is created once per window, and a host restart with a smaller revision
+therefore means a new process, a new window and a fresh bridge — so phase doc
+3.4.5's "compare host generation first, then Lotus revision" has nothing to
+compare. The generation parameter production passed was the public revision
+itself, which made the generation-first branch dead in practice while its
+tests claimed otherwise.
 
 Rules now enforced by the bridge:
 
 - a lower revision than the acknowledged one is `StaleRevision`;
-- the same revision with a different layout is `StaleRevision` (a
-  public revision is immutable);
+- the same revision with a different layout is `StaleRevision` (a public
+  revision is immutable);
 - the identical snapshot again is `TelemetryOnly`;
 - anything newer applies and clears pending proposals/gestures.
 
-A future feature that replaces a window's controller in-process must
-add a real generation carried in `Update`, together with a test,
-before the bridge grows a generation comparison again.
+A future feature that replaces a window's controller in-process must add a
+real generation carried in `Update`, together with a test, before the bridge
+grows a generation comparison again.
 
 Recorded in `docs/silvestris-0.2.1/evidence/errata.md` as well.
 **Decision recorded by the F1 repair task; owner confirmation pending.**

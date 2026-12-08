@@ -86,9 +86,11 @@ pub(crate) fn check(root: &Path, options: &CheckOptions) -> Result<bool> {
     findings.extend(crate::ratchet::gate(root, &raw)?);
     findings.extend(crate::ratchet::check_exceptions(root)?);
     findings.extend(crate::ratchet::check_clippy(root)?);
+    findings.extend(raw.iter().filter(|finding| !finding.blocks()).cloned());
     crate::report::emit(&findings, json);
-    if !findings.is_empty() {
-        eprintln!("xtask: {} rule violation(s)", findings.len());
+    let blocking = crate::report::gating(&findings);
+    if !blocking.is_empty() {
+        eprintln!("xtask: {} rule violation(s)", blocking.len());
         return Ok(false);
     }
     let tests = run(
