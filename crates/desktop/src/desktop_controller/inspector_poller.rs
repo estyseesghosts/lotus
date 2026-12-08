@@ -115,7 +115,7 @@ impl InspectorPoller {
                 &loops.slots,
                 "registers",
                 &selected,
-                loops.host.registers(&selected, 0),
+                loops.host.session_registry().registers(&selected, 0),
             )
             .await;
             if let Ok(value) = result {

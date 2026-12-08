@@ -213,15 +213,21 @@ async fn supervisor_traffic_stays_inside_the_worker_request_window() {
         .expect("session")
         .id;
     host.run(&id, Actor::Host).await.expect("run");
-    let before = host.status(&id).await.expect("status")["transport"]["requests"].clone();
+    let before =
+        host.session_registry().status(&id).await.expect("status")["transport"]["requests"].clone();
     let mut tasks = Vec::new();
     for index in 0..CALLS {
         let (host, id) = (host.clone(), id.clone());
         tasks.push(tokio::spawn(async move {
             match index % 4 {
-                0 => drop(host.status(&id).await.expect("status")),
-                1 => drop(host.registers(&id, 0).await.expect("registers")),
-                2 => drop(host.preview(&id).await),
+                0 => drop(host.session_registry().status(&id).await.expect("status")),
+                1 => drop(
+                    host.session_registry()
+                        .registers(&id, 0)
+                        .await
+                        .expect("registers"),
+                ),
+                2 => drop(host.session_registry().preview(&id).await),
                 _ => host
                     .submit_input(
                         &id,
@@ -239,7 +245,11 @@ async fn supervisor_traffic_stays_inside_the_worker_request_window() {
     for task in tasks {
         task.await.expect("caller");
     }
-    let status = host.status(&id).await.expect("status after burst");
+    let status = host
+        .session_registry()
+        .status(&id)
+        .await
+        .expect("status after burst");
     let requests = &status["transport"]["requests"];
     println!("before {before}\nafter {requests}");
     assert_eq!(requests["limit"], 16, "{requests}");
@@ -306,7 +316,8 @@ async fn supervisor_bounds_concurrent_sessions_and_retains_scoped_artifacts() {
     first.expect("primary frames");
     second.expect("secondary frames");
     let capture = host
-        .capture(&sessions[0])
+        .session_registry()
+        .capture(host.asset_service(), &sessions[0])
         .await
         .expect("immutable artifacts");
     for id in &sessions {

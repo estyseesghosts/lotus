@@ -23,7 +23,13 @@ use super::ResourceContents;
 use super::SessionArgs;
 
 pub(super) async fn lotus_capture(server: &LotusServer, args: SessionArgs) -> CallToolResult {
-    let result = async { server.require_host()?.capture(&args.session).await }.await;
+    let result = async {
+        let host = server.require_host()?;
+        host.session_registry()
+            .capture(host.asset_service(), &args.session)
+            .await
+    }
+    .await;
     match result {
         Ok(artifacts) => CallToolResult::success(
             artifacts
@@ -49,6 +55,7 @@ pub(super) async fn lotus_capture_image(
             .await
             .map_err(io::Error::other)?;
         let frames = host
+            .session_registry()
             .capture_frames(&args.session, args.scale.unwrap_or(1))
             .await?;
         // The worker can make progress while its owned screen copies are encoded.

@@ -92,3 +92,13 @@ impl HostConfig {
         }
     }
 }
+
+/// Parse a `--asset-dir handle=path` command-line override.
+pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
+    match argument.split_once('=') {
+        Some((handle, path)) if !handle.is_empty() && !path.is_empty() => {
+            Ok((handle.to_string(), PathBuf::from(path)))
+        }
+        _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
+    }
+}

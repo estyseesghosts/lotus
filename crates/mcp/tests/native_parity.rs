@@ -207,6 +207,7 @@ async fn capture_image_scales_match_raw_pixels() {
             .server
             .host()
             .unwrap()
+            .session_registry()
             .capture_frames(&session, scale)
             .await
             .expect("raw pixels from the same paused worker");

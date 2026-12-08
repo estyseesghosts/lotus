@@ -5,7 +5,10 @@ use lotus_session::investigation::{
     ArtifactReference, ArtifactState, InvestigationDetails, ReferenceState, SessionReference,
     SourceLocation,
 };
-use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
+use lotus_session::supervisor::{
+    create_investigation, investigation, investigations, update_investigation, HostConfig,
+    SessionKind, Supervisor,
+};
 use lotus_session::telemetry::Actor;
 use std::io::ErrorKind;
 use std::sync::Arc;
@@ -58,10 +61,10 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
         }],
         ..InvestigationDetails::default()
     };
-    let record = host.create_investigation(details.clone()).unwrap();
-    let another = host.create_investigation(details.clone()).unwrap();
+    let record = create_investigation(&host, details.clone()).unwrap();
+    let another = create_investigation(&host, details.clone()).unwrap();
     for id in [&record.id, &another.id] {
-        let view = host.investigation(id).unwrap();
+        let view = investigation(&host, id).unwrap();
         assert_eq!(view.session_states, [ReferenceState::Live]);
         assert_eq!(view.artifact_states, [ArtifactState::Missing]);
     }
@@ -72,15 +75,16 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
         initial.desktop_debug_lease_blocked
     );
     assert_eq!(after_reads.pid, initial.pid);
-
     // Each writer opens its own catalog lock handle. Only one can publish revision 2.
     let contender = |next_steps: &str| {
         let host = host.clone();
         let id = record.id.clone();
         let revision = record.revision;
-        let mut details = details.clone();
-        details.next_steps = next_steps.into();
-        tokio::task::spawn_blocking(move || host.update_investigation(&id, revision, details))
+        let details = InvestigationDetails {
+            next_steps: next_steps.into(),
+            ..details.clone()
+        };
+        tokio::task::spawn_blocking(move || update_investigation(&host, &id, revision, details))
     };
     let (a, b) = tokio::join!(
         contender("compare top screen"),
@@ -95,13 +99,13 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
         }
         other => panic!("expected one successful edit and one conflict: {other:?}"),
     };
-    assert_eq!(host.investigation(&saved.id).unwrap().record, saved);
+    assert_eq!(investigation(&host, &saved.id).unwrap().record, saved);
 
     host.debug(&session.id, &DebugCommand::Reset, Actor::Desktop)
         .await
         .unwrap();
     assert_eq!(
-        host.investigation(&saved.id).unwrap().session_states,
+        investigation(&host, &saved.id).unwrap().session_states,
         [ReferenceState::EpochChanged]
     );
     let sibling_summary = registry.summary(&sibling.id).unwrap();
@@ -116,15 +120,15 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
     config.allow_control = false;
     let reopened = Supervisor::new(config).unwrap();
     assert!(reopened.session_registry().sessions().is_empty());
-    let view = reopened.investigation(&saved.id).unwrap();
+    let view = investigation(&reopened, &saved.id).unwrap();
     assert_eq!(view.record, saved);
     assert_eq!(view.session_states, [ReferenceState::Expired]);
     assert!(!view.writable);
     assert_eq!(
-        reopened.create_investigation(details).unwrap_err().kind(),
+        create_investigation(&reopened, details).unwrap_err().kind(),
         ErrorKind::PermissionDenied
     );
-    assert_eq!(reopened.investigations().unwrap().len(), 2);
+    assert_eq!(investigations(&reopened).unwrap().len(), 2);
     drop(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -142,11 +146,11 @@ fn unknown_catalog_version_survives_attempted_write() {
         title: "Replay".into(),
         ..InvestigationDetails::default()
     };
-    host.create_investigation(details.clone()).unwrap();
+    create_investigation(&host, details.clone()).unwrap();
     let path = root.join("investigations/catalog.json");
     let newer = br#"{"version":2,"schema_change":["preserve me"]}"#;
     std::fs::write(&path, newer).unwrap();
-    assert!(host.create_investigation(details).is_err());
+    assert!(create_investigation(&host, details).is_err());
     assert_eq!(std::fs::read(path).unwrap(), newer);
     drop(host);
     std::fs::remove_dir_all(root).unwrap();

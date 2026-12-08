@@ -1,6 +1,7 @@
 //! Window command execution: the queue drain, the host operations it
 //! dispatches, and the debug and GDB requests behind them.
 
+use lotus_session::supervisor::debug_target_current;
 use std::io;
 use std::path::PathBuf;
 
@@ -307,9 +308,8 @@ impl CommandExecutor {
             Command::ExportTrace { target, uri, path } => {
                 let host = self.host.clone();
                 tokio::task::spawn_blocking(move || {
-                    if !host
-                        .debug_target_current(&target.id, (target.created_unix_ms, target.epoch))
-                    {
+                    let expected = (target.created_unix_ms, target.epoch);
+                    if !debug_target_current(&host, &target.id, expected) {
                         return Err(io::Error::new(
                             io::ErrorKind::NotFound,
                             "Guest changed before export",

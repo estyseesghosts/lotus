@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex};
 use lotus_runner::Scenario;
 use lotus_session::native_session::InputState;
 use lotus_session::supervisor::{
+    create_investigation, investigation, investigations, update_investigation,
+};
+use lotus_session::supervisor::{
     Artifact, HostConfig, RecordingAccess, RecordingDeps, SessionKind, Supervisor,
 };
 use lotus_session::telemetry::{Actor, GUEST_REFRESH_HZ};
@@ -300,8 +303,7 @@ fn investigation_operation(
     };
     match operation {
         InvestigationOperation::List => {
-            let investigations = host
-                .investigations()?
+            let investigations = investigations(host)?
                 .into_iter()
                 .map(|record| {
                     serde_json::json!({
@@ -318,10 +320,10 @@ fn investigation_operation(
             let id = id.or_else(|| selection().clone()).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "no investigation attached")
             })?;
-            json(&host.investigation(&id)?)
+            json(&investigation(host, &id)?)
         }
         InvestigationOperation::Attach { id } => {
-            let view = json(&host.investigation(&id)?)?;
+            let view = json(&investigation(host, &id)?)?;
             *selection() = Some(id);
             Ok(view)
         }
@@ -329,7 +331,7 @@ fn investigation_operation(
             let previous = selection().take();
             Ok(serde_json::json!({ "detached": previous }))
         }
-        InvestigationOperation::Create { details } => json(&host.create_investigation(*details)?),
+        InvestigationOperation::Create { details } => json(&create_investigation(host, *details)?),
         InvestigationOperation::Export {
             id,
             expected_revision,
@@ -337,32 +339,28 @@ fn investigation_operation(
             trace_slices,
             replay_scenario,
             include_notes,
-        } => {
-            if host.allows_control() && replay_scenario.is_some() && replay_path.is_none() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "unknown scenario handle",
-                ));
-            }
-            crate::evidence::export(
-                host,
-                &id,
-                expected_revision,
-                crate::evidence::Selections {
-                    screenshots: &screenshots,
-                    trace_slices: &trace_slices,
-                    include_notes,
-                    replay_scenario: replay_path.as_deref(),
-                },
-            )
-        }
+        } => investigations::export_recording(
+            host,
+            &id,
+            expected_revision,
+            &screenshots,
+            &trace_slices,
+            &replay_scenario,
+            include_notes,
+            replay_path.as_deref(),
+        ),
         InvestigationOperation::Bundle { bundle } => crate::evidence::read(host, &bundle),
         InvestigationOperation::Summary { bundle } => crate::evidence::summary(host, &bundle),
         InvestigationOperation::Update {
             id,
             expected_revision,
             details,
-        } => json(&host.update_investigation(&id, expected_revision, *details)?),
+        } => json(&update_investigation(
+            host,
+            &id,
+            expected_revision,
+            *details,
+        )?),
     }
 }
 

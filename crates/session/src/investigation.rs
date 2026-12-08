@@ -141,9 +141,11 @@ impl InvestigationView {
                 if summary.telemetry.epoch != target.epoch {
                     return ReferenceState::EpochChanged;
                 }
-                if host
-                    .debug_target_current(&target.session, (target.created_unix_ms, target.epoch))
-                {
+                if crate::supervisor::debug_target_current(
+                    host,
+                    &target.session,
+                    (target.created_unix_ms, target.epoch),
+                ) {
                     ReferenceState::Live
                 } else {
                     ReferenceState::Expired

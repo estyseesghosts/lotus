@@ -17,10 +17,10 @@ use std::io;
 
 use lotus_protocol::debug::DebugCommand;
 
-use super::super::check_debug_target;
 use super::super::debug_scope::DebugPrecondition;
 use super::super::session_handle::SessionHandle;
 use super::super::DebugScope;
+use super::super::OptionTarget;
 
 /// Which handler leaf owns a debug command. Routing is exhaustive by
 /// construction: a new [`DebugCommand`] variant fails to compile here
@@ -224,5 +224,32 @@ pub(crate) async fn dispatch(
         }
         DebugRoute::Execution => super::execution::run(call, scope, permit).await,
         DebugRoute::HostPresentation | DebugRoute::Build => unreachable!("routed above"),
+    }
+}
+
+pub(crate) fn check_debug_target(
+    expected: OptionTarget,
+    created: u64,
+    epoch: u64,
+) -> io::Result<()> {
+    if expected.is_some_and(|target| target != (created, epoch)) {
+        return Err(crate::error::categorized(
+            io::ErrorKind::Other,
+            crate::error::FailureCategory::StaleEpoch,
+            "operation expired because the session or guest changed",
+        ));
+    }
+    Ok(())
+}
+
+/// Operation name of a debug command, as in its JSON `operation` tag.
+pub(crate) fn command_name(command: &lotus_protocol::debug::DebugCommand) -> &'static str {
+    use lotus_protocol::debug::DebugCommand;
+    match command {
+        DebugCommand::SaveState { .. } => "save_state",
+        DebugCommand::LoadState { .. } => "load_state",
+        DebugCommand::Fork { .. } => "fork",
+        DebugCommand::Matrix { .. } => "matrix",
+        _ => "debug command",
     }
 }

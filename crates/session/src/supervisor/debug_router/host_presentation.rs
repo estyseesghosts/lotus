@@ -21,7 +21,10 @@ pub(crate) async fn run(
     match command {
         DebugCommand::AudioFocus { enabled } => host.focus_audio(id, *enabled).await,
         DebugCommand::CaptureScaled { scale } => {
-            let artifacts = host.capture_scaled(id, *scale).await?;
+            let artifacts = host
+                .session_registry()
+                .capture_scaled(host.asset_service(), id, *scale)
+                .await?;
             Ok(serde_json::json!({"artifacts": artifacts, "scale": scale}))
         }
         DebugCommand::Matrix {

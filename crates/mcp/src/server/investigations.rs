@@ -61,7 +61,9 @@ pub(super) async fn lotus_debug(server: &LotusServer, args: DebugArgs) -> CallTo
 pub(super) async fn lotus_registers(server: &LotusServer, args: RegistersArgs) -> CallToolResult {
     let result = async {
         let host = server.require_host()?;
-        host.registers(&args.session, args.core).await
+        host.session_registry()
+            .registers(&args.session, args.core)
+            .await
     }
     .await;
     tool_result(result)
@@ -70,7 +72,9 @@ pub(super) async fn lotus_registers(server: &LotusServer, args: RegistersArgs) -
 pub(super) async fn lotus_read_memory(server: &LotusServer, args: MemoryArgs) -> CallToolResult {
     let result = async {
         let host = server.require_host()?;
-        host.memory(&args.session, args.address, args.length).await
+        host.session_registry()
+            .memory(&args.session, args.address, args.length)
+            .await
     }
     .await;
     tool_result(result)
@@ -159,7 +163,8 @@ pub(super) async fn lotus_investigation_restore_breakpoint(
         return tool_result(Err(unconfigured_host()));
     };
     tool_result(
-        host.restore_investigation_breakpoint(
+        lotus_session::supervisor::restore_investigation_breakpoint(
+            host,
             args.id,
             args.expected_revision,
             args.index,
@@ -167,5 +172,35 @@ pub(super) async fn lotus_investigation_restore_breakpoint(
             Actor::Mcp,
         )
         .await,
+    )
+}
+
+/// Export one investigation as a scenario bundle.
+pub(super) fn export_recording(
+    host: &lotus_session::supervisor::Supervisor,
+    id: &str,
+    expected_revision: u64,
+    screenshots: &[String],
+    trace_slices: &[crate::tool_arguments::EvidenceTraceSlice],
+    replay_scenario: &Option<String>,
+    include_notes: bool,
+    replay_path: Option<&std::path::Path>,
+) -> std::io::Result<serde_json::Value> {
+    if host.allows_control() && replay_scenario.is_some() && replay_path.is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "unknown scenario handle",
+        ));
+    }
+    crate::evidence::export(
+        host,
+        id,
+        expected_revision,
+        crate::evidence::Selections {
+            screenshots,
+            trace_slices,
+            include_notes,
+            replay_scenario: replay_path,
+        },
     )
 }

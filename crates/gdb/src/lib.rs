@@ -6,6 +6,8 @@ use lotus_protocol::{
     debug::{BreakpointKind, DebugCommand as D},
     envelope::SessionUuid,
 };
+use lotus_session::supervisor::debug_target_current;
+use lotus_session::supervisor::investigations as inv;
 use lotus_session::supervisor::Supervisor;
 use serde_json::Value;
 use std::{
@@ -40,7 +42,6 @@ impl Server {
         let target = Target::resolve(&host, &session)?;
         Self::start_at(host, target, port).await
     }
-
     async fn start_at(host: Arc<Supervisor>, target: Target, port: u16) -> io::Result<Self> {
         host.require_control()?;
         target.check(&host)?;
@@ -152,7 +153,7 @@ impl Target {
     }
 
     pub fn current(&self, host: &Supervisor) -> bool {
-        host.debug_target_current(&self.session, (self.created_unix_ms, self.epoch))
+        debug_target_current(host, &self.session, (self.created_unix_ms, self.epoch))
     }
 
     fn check(&self, host: &Supervisor) -> io::Result<()> {
@@ -187,8 +188,7 @@ struct Lifetime {
 
 impl Lifetime {
     fn current(&self) -> bool {
-        self.host
-            .debug_target_current(&self.binding.session, self.binding.revision())
+        debug_target_current(&self.host, &self.binding.session, self.binding.revision())
     }
 
     async fn ended(&mut self) {

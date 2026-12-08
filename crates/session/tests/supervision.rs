@@ -153,7 +153,12 @@ async fn back_to_back_commands_do_not_starve_supervision() {
     let mut commands = 0;
     // The mock's 600-frame runs last one second each.
     while start.elapsed() < Duration::from_millis(2500) {
-        fixture.host.registers(&id, 0).await.expect("registers");
+        fixture
+            .host
+            .session_registry()
+            .registers(&id, 0)
+            .await
+            .expect("registers");
         commands += 1;
     }
     let status = telemetry(&fixture.host, &id);

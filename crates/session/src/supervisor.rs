@@ -31,15 +31,25 @@ use asset_index::SCAN_TEST_LOCK;
 use asset_service::failure_value;
 pub use asset_service::AssetService;
 pub use asset_service::LocalApprovals;
+pub(super) use debug_router::debug_route::check_debug_target;
+pub(super) use debug_router::debug_route::command_name;
 use debug_scope::debug_cancelled;
 pub use debug_scope::debug_requires_control;
 pub use debug_scope::DebugCancellation;
 use debug_scope::DebugPhase;
 pub use debug_scope::DebugPrecondition;
 use debug_scope::DebugScope;
+pub use host_config::parse_asset_dir;
 pub use host_config::HostConfig;
 pub use host_config::DEFAULT_MAX_SESSIONS;
 pub use host_config::MAX_SESSIONS_LIMIT;
+pub use investigations::create_investigation;
+pub use investigations::debug_target_current;
+pub use investigations::investigation;
+pub use investigations::investigation_target_identity;
+pub use investigations::investigations;
+pub use investigations::restore_investigation_breakpoint;
+pub use investigations::update_investigation;
 #[cfg(test)]
 use lotus_protocol::envelope::SessionUuid;
 pub use presentation_focus::PresentationFocus;
@@ -61,7 +71,15 @@ pub use session_summary::SessionSummary;
 pub use settings_change::SettingChange;
 pub use settings_change::SettingStatus;
 pub use settings_change::SettingsTarget;
+pub use settings_service::validate_profile;
 pub use settings_service::SettingsService;
+pub(super) use supervisor::actor_client;
+pub(super) use supervisor::canonical;
+pub(super) use supervisor::labeled;
+pub(super) use supervisor::lock;
+pub(super) use supervisor::observe;
+pub(super) use supervisor::pause_if_running;
+pub(super) use supervisor::unix_ms;
 pub use supervisor::Supervisor;
 pub use workspace_authority::WorkspaceAuthority;
 
@@ -76,6 +94,7 @@ mod debug_dispatch;
 mod debug_router;
 mod debug_scope;
 mod host_config;
+mod investigations;
 mod presentation_focus;
 mod profile_comparison;
 mod recording;
@@ -101,116 +120,7 @@ const QUIESCE_FRAMES: u32 = 30;
 /// After terminating a worker's job, how long its in-flight exchange may take to fail.
 const RELEASE_DEADLINE: Duration = Duration::from_secs(2);
 
-/// Check `HostConfig.profile` against the settings registry (lotus#50): every key must be an
-/// Azahar worker setting that is not excluded, settable globally, with a valid value. The
-/// configured workers' branch is not known before they start, so a CITnLO-only key passes
-/// here and the AZAHAR worker refuses it at `settings_set`.
-pub fn validate_profile(
-    profile: &BTreeMap<String, lotus_protocol::debug::SettingValue>,
-) -> io::Result<()> {
-    use lotus_settings::{Branch, Owner, Registry, Scope};
-    let invalid = |message: String| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("profile: {message}"))
-    };
-    for (key, value) in profile {
-        let value = serde_json::to_value(value).map_err(io::Error::other)?;
-        let registry = Registry::builtin();
-        let checked = registry
-            .validate(key, &value, Scope::Global, Some(Branch::Integration))
-            .or_else(|_| registry.validate(key, &value, Scope::Global, Some(Branch::Experimental)))
-            .map_err(|error| invalid(error.to_string()))?;
-        if checked.owner != Owner::Azahar {
-            return Err(invalid(format!(
-                "{key} is a Lotus setting, not a worker setting"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Parse a `--asset-dir handle=path` command-line override.
-pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
-    match argument.split_once('=') {
-        Some((handle, path)) if !handle.is_empty() && !path.is_empty() => {
-            Ok((handle.to_string(), PathBuf::from(path)))
-        }
-        _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
-    }
-}
-
-/// `path.canonicalize()` with an error naming the host configuration key and path.
-fn canonical(key: &str, path: &Path) -> io::Result<PathBuf> {
-    path.canonicalize()
-        .map_err(|error| labeled(key, path, error))
-}
-
-fn labeled(key: &str, path: &Path, error: io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{key}: {}: {error}", path.display()))
-}
-
 type OptionTarget = Option<(u64, u64)>;
-
-fn check_debug_target(expected: OptionTarget, created: u64, epoch: u64) -> io::Result<()> {
-    if expected.is_some_and(|target| target != (created, epoch)) {
-        return Err(crate::error::categorized(
-            io::ErrorKind::Other,
-            crate::error::FailureCategory::StaleEpoch,
-            "operation expired because the session or guest changed",
-        ));
-    }
-    Ok(())
-}
-
-fn observe(handle: &SessionHandle, native: &NativeSession, status: &serde_json::Value) {
-    if !native.state().is_active() {
-        handle.release_tool_budgets();
-    }
-    let mut telemetry = handle.telemetry();
-    telemetry.playing = handle.is_playing();
-    telemetry.observe(status, native.state(), native.epoch(), Instant::now());
-    telemetry.pid = native.pid();
-    telemetry.memory_bytes = native.working_set();
-}
-
-/// Operation name of a debug command, as in its JSON `operation` tag.
-fn command_name(command: &lotus_protocol::debug::DebugCommand) -> &'static str {
-    use lotus_protocol::debug::DebugCommand;
-    match command {
-        DebugCommand::SaveState { .. } => "save_state",
-        DebugCommand::LoadState { .. } => "load_state",
-        DebugCommand::Fork { .. } => "fork",
-        DebugCommand::Matrix { .. } => "matrix",
-        _ => "debug command",
-    }
-}
-
-async fn pause_if_running(native: &mut NativeSession) -> io::Result<()> {
-    if native.state() == SessionState::Running {
-        native.pause().await?;
-    }
-    Ok(())
-}
-
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
-}
-
-/// Registry state stays consistent across a panicking holder: every critical
-/// section is a single map update, so recover the guard instead of cascading.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn actor_client(actor: Actor) -> &'static str {
-    match actor {
-        Actor::Host => "host",
-        Actor::Desktop => "desktop",
-        Actor::Mcp => "mcp",
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -774,7 +684,7 @@ mod tests {
         assert!(host.create(kind, None, Actor::Mcp).await.is_err());
         assert!(host.run("x", Actor::Mcp).await.is_err());
         assert!(host.stop("x", Actor::Mcp).await.is_err());
-        assert!(host.status("x").await.is_err());
+        assert!(host.session_registry().status("x").await.is_err());
         assert!(host
             .asset_service()
             .read_artifact("lotus://artifact/../x")

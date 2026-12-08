@@ -394,7 +394,7 @@
 "S12 crates/session/src/process_group.rs ProcessGroup::terminate@poison" = 1
 "S12 crates/session/src/settings_store.rs SettingsStore::locked@poison" = 1
 "S12 crates/session/src/source_debug.rs lock@poison" = 1
-"S12 crates/session/src/supervisor.rs lock@poison" = 1
+"S12 crates/session/src/supervisor/supervisor.rs lock@poison" = 1
 "S14 crates/desktop/src/lib.rs lotus_desktop::shutdown" = 1
 "S16 crates/mcp/src/server.rs default" = 1
 "S16 crates/session/src/telemetry.rs default" = 1

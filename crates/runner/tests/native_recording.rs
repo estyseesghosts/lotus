@@ -207,6 +207,7 @@ async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveReco
         .expect("stop recording");
     let changes = fx
         .host
+        .session_registry()
         .memory(&fx.id, symbol(&fx.elf, "changes"), 64 * 12)
         .await
         .expect("changes memory");

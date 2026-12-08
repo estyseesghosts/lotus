@@ -75,7 +75,7 @@ impl PreviewScheduler {
             for session in &visible {
                 if !previewed.contains(session) {
                     // The window drops a tile's images when it stops being shown.
-                    self.host.forget_preview(session);
+                    self.host.session_registry().forget_preview(session);
                 }
             }
             if previewed != visible {
@@ -97,7 +97,7 @@ impl PreviewScheduler {
                         &scheduler.slots,
                         "preview",
                         &session,
-                        scheduler.host.preview(&session),
+                        scheduler.host.session_registry().preview(&session),
                     )
                     .await
                     else {

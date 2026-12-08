@@ -5,9 +5,13 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use super::lock;
+use super::observe;
 use super::SessionHandle;
 use super::SessionKind;
+use super::SessionState;
 use super::SessionSummary;
+use crate::artifacts::{Artifact, NewArtifact};
+use crate::native_session::Frame;
 
 #[derive(Default)]
 pub(super) struct Registry {
@@ -153,5 +157,117 @@ impl SessionRegistry {
             card,
             committed: false,
         })
+    }
+}
+
+impl SessionRegistry {
+    /// Query the worker at a safe point and refresh gauges.
+    pub async fn status(&self, id: &str) -> io::Result<serde_json::Value> {
+        let handle = self.handle(id)?;
+        let mut native = handle.native.lock().await;
+        let status = native.status().await?;
+        observe(&handle, &native, &status);
+        Ok(status)
+    }
+
+    pub async fn registers(&self, id: &str, core: u32) -> io::Result<serde_json::Value> {
+        let handle = self.handle(id)?;
+        let mut native = handle.native.lock().await;
+        native.registers(core).await
+    }
+
+    pub async fn memory(
+        &self,
+        id: &str,
+        address: u32,
+        length: u16,
+    ) -> io::Result<serde_json::Value> {
+        let handle = self.handle(id)?;
+        let mut native = handle.native.lock().await;
+        native.memory(address, length).await
+    }
+
+    /// Make the next [`Self::preview`] capture even if the paused session is unchanged
+    /// (a frontend that dropped its images, e.g. after switching sessions).
+    pub fn forget_preview(&self, id: &str) {
+        if let Ok(handle) = self.handle(id) {
+            *lock(&handle.previewed) = None;
+        }
+    }
+
+    /// Latest screens for display, or `None` when the session is busy, blank, or paused
+    /// with nothing new since the last preview.
+    pub async fn preview(&self, id: &str) -> Option<Vec<Frame>> {
+        let handle = self.handle(id).ok()?;
+        let mut native = handle.native.try_lock().ok()?;
+        let (frames, epoch) = {
+            let telemetry = handle.telemetry();
+            (telemetry.frames, native.epoch())
+        };
+        if !matches!(native.state(), SessionState::Running | SessionState::Paused) || frames == 0 {
+            return None;
+        }
+        // Between bounded runs, keep polling for completed readbacks without a GPU wait.
+        // A manual stop needs one exact frame until its frame or epoch changes.
+        let key = (epoch, frames);
+        let playing = handle.is_playing();
+        let paused = !playing && native.state() == SessionState::Paused;
+        if paused && *lock(&handle.previewed) == Some(key) {
+            return None;
+        }
+        let preview = native.preview_with_policy(playing).await;
+        handle.telemetry().preview = native.preview_metrics().clone();
+        let (captured, shown) = preview.ok()?;
+        // A tile can be shown again at the same paused frame after forget_preview.
+        // The worker's ring may reuse the exact slot even though the tile has no image.
+        let deliver = native.preview_metrics().fresh
+            || (paused && shown == Some(frames) && !captured.is_empty());
+        *lock(&handle.previewed) = (paused && deliver).then_some(key);
+        deliver.then_some(captured)
+    }
+
+    pub async fn capture(
+        &self,
+        assets: &super::asset_service::AssetService,
+        id: &str,
+    ) -> io::Result<Vec<Artifact>> {
+        self.capture_scaled(assets, id, 1).await
+    }
+
+    pub async fn capture_scaled(
+        &self,
+        assets: &super::asset_service::AssetService,
+        id: &str,
+        scale: u32,
+    ) -> io::Result<Vec<Artifact>> {
+        let frames = self.capture_frames(id, scale).await?;
+        let batch = frames
+            .into_iter()
+            .map(|frame| NewArtifact {
+                bytes: frame.bgra,
+                screen: frame.lease.screen,
+                width: frame.lease.width,
+                height: frame.lease.height,
+                mime_type: "application/octet-stream".into(),
+                extension: "bgra",
+            })
+            .collect();
+        assets.publish(self, id, batch)
+    }
+
+    /// Capture owned, exact pixels using the same size and lease checks as artifact capture.
+    pub async fn capture_frames(&self, id: &str, scale: u32) -> io::Result<Vec<Frame>> {
+        let handle = self.handle(id)?;
+        let frames = handle.native.lock().await.capture_scaled(scale).await?;
+        Ok(frames)
+    }
+
+    pub async fn subscribe(
+        &self,
+        id: &str,
+    ) -> io::Result<tokio::sync::broadcast::Receiver<serde_json::Value>> {
+        let handle = self.handle(id)?;
+        let subscribed = Ok(handle.native.lock().await.subscribe());
+        subscribed
     }
 }

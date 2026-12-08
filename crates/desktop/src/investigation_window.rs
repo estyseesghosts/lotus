@@ -124,7 +124,7 @@ impl InvestigationWindow {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.run(
             cx,
-            |host| host.investigations(),
+            |host| lotus_session::supervisor::investigations(host),
             |view, records, _| view.records = records,
         );
     }
@@ -132,7 +132,7 @@ impl InvestigationWindow {
     fn load(&mut self, id: String, cx: &mut Context<Self>) {
         self.run(
             cx,
-            move |host| host.investigation(&id),
+            move |host| lotus_session::supervisor::investigation(host, &id),
             |view, record, cx| view.edit(Some(record), cx),
         );
     }
@@ -166,10 +166,15 @@ impl InvestigationWindow {
             cx,
             move |host| {
                 let record = match revision {
-                    Some((id, revision)) => host.update_investigation(&id, revision, details)?,
-                    None => host.create_investigation(details)?,
+                    Some((id, revision)) => lotus_session::supervisor::update_investigation(
+                        host, &id, revision, details,
+                    )?,
+                    None => lotus_session::supervisor::create_investigation(host, details)?,
                 };
-                Ok((host.investigations()?, host.investigation(&record.id)?))
+                Ok((
+                    lotus_session::supervisor::investigations(host)?,
+                    lotus_session::supervisor::investigation(host, &record.id)?,
+                ))
             },
             |view, (records, record), _| {
                 view.records = records;

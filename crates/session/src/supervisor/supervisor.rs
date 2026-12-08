@@ -7,8 +7,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lotus_protocol::envelope::SessionUuid;
 
@@ -17,19 +17,12 @@ use crate::card_store::CardStore;
 use crate::native_session::NativeSession;
 use crate::telemetry::Telemetry;
 
-use super::actor_client;
-use super::canonical;
 use super::check_debug_target;
 use super::debug_router::execution::check_lease;
 use super::host_config::HostConfig;
-use super::labeled;
-use super::lock;
-use super::observe;
-use super::pause_if_running;
 use super::session_handle::SessionHandle;
 use super::session_handle::SessionSettings;
-use super::unix_ms;
-use super::validate_profile;
+use super::settings_service::validate_profile;
 use super::Actor;
 use super::Artifact;
 use super::AssetService;
@@ -79,6 +72,55 @@ pub struct Supervisor {
     pub(super) root_ownership: RootOwnership,
 }
 
+/// `path.canonicalize()` with an error naming the host configuration key and path.
+pub(crate) fn canonical(key: &str, path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize()
+        .map_err(|error| labeled(key, path, &error))
+}
+
+pub(crate) fn labeled(key: &str, path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{key}: {}: {error}", path.display()))
+}
+
+pub(crate) fn observe(handle: &SessionHandle, native: &NativeSession, status: &serde_json::Value) {
+    if !native.state().is_active() {
+        handle.release_tool_budgets();
+    }
+    let mut telemetry = handle.telemetry();
+    telemetry.playing = handle.is_playing();
+    telemetry.observe(status, native.state(), native.epoch(), Instant::now());
+    telemetry.pid = native.pid();
+    telemetry.memory_bytes = native.working_set();
+}
+
+pub(crate) async fn pause_if_running(native: &mut NativeSession) -> io::Result<()> {
+    if native.state() == SessionState::Running {
+        native.pause().await?;
+    }
+    Ok(())
+}
+
+pub(crate) fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Registry state stays consistent across a panicking holder: every critical
+/// section is a single map update, so recover the guard instead of cascading.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn actor_client(actor: Actor) -> &'static str {
+    match actor {
+        Actor::Host => "host",
+        Actor::Desktop => "desktop",
+        Actor::Mcp => "mcp",
+    }
+}
+
 impl Supervisor {
     /// Open the host and claim its storage root.
     pub fn new(config: HostConfig) -> io::Result<Self> {
@@ -122,11 +164,11 @@ impl Supervisor {
             // A directory may be configured before it exists (a build output folder). It
             // lists nothing until created and is canonicalized again on every use.
             *path = std::path::absolute(&*path).map_err(|error| {
-                labeled(&format!("asset_directories[\"{handle}\"]"), path, error)
+                labeled(&format!("asset_directories[\"{handle}\"]"), path, &error)
             })?;
         }
         fs::create_dir_all(&config.storage_root)
-            .map_err(|error| labeled("storage_root", &config.storage_root, error))?;
+            .map_err(|error| labeled("storage_root", &config.storage_root, &error))?;
         config.storage_root = canonical("storage_root", &config.storage_root)?;
         // Ownership precedes every store: ArtifactStore::open removes files on the assumption
         // that no other catalog can name them, which is only true once the root is ours.
@@ -200,130 +242,6 @@ impl Supervisor {
                 "host has not enabled control for this client",
             ))
         }
-    }
-
-    pub fn investigations(&self) -> io::Result<Vec<crate::investigation::Investigation>> {
-        self.investigations.list()
-    }
-
-    pub fn investigation(&self, id: &str) -> io::Result<crate::investigation::InvestigationView> {
-        let record = self.investigations.get(id)?;
-        Ok(crate::investigation::InvestigationView::new(self, record))
-    }
-
-    pub fn create_investigation(
-        &self,
-        details: crate::investigation::InvestigationDetails,
-    ) -> io::Result<crate::investigation::Investigation> {
-        self.require_control()?;
-        self.investigations.create(details)
-    }
-
-    pub fn update_investigation(
-        &self,
-        id: &str,
-        expected_revision: u64,
-        details: crate::investigation::InvestigationDetails,
-    ) -> io::Result<crate::investigation::Investigation> {
-        self.require_control()?;
-        self.investigations.update(id, expected_revision, details)
-    }
-
-    /// Restore one definition after checking the saved revision, live target,
-    /// debugger lease and verified executable. The guest must already be paused.
-    pub async fn restore_investigation_breakpoint(
-        self: &Arc<Self>,
-        id: String,
-        expected_revision: u64,
-        index: usize,
-        target: &crate::investigation::SessionReference,
-        actor: Actor,
-    ) -> io::Result<serde_json::Value> {
-        self.require_control()?;
-        let host = self.clone();
-        let record = tokio::task::spawn_blocking(move || host.investigations.get(&id))
-            .await
-            .map_err(io::Error::other)??;
-        record.check_revision(expected_revision)?;
-        let breakpoint = record.details.breakpoints.get(index).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "unknown investigation breakpoint index",
-            )
-        })?;
-        let handle = self.session_registry.handle(&target.session)?;
-        let mut native = handle.native.lock().await;
-        check_debug_target(
-            Some((target.created_unix_ms, target.epoch)),
-            handle.info().created_unix_ms,
-            native.epoch(),
-        )?;
-        if self.is_closing() || handle.is_closed() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "debug session is stopping",
-            ));
-        }
-        check_lease(&handle, actor_client(actor))?;
-        if native.state() != SessionState::Paused || handle.is_playing() {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "pause the guest before restoring an investigation breakpoint",
-            ));
-        }
-        let mut restored = crate::source_debug::restore(
-            &handle.symbols,
-            &handle.source_breakpoints,
-            &mut native,
-            breakpoint,
-        )
-        .await?;
-        restored["investigation"] = record.id.into();
-        restored["investigation_revision"] = record.revision.into();
-        handle.record(actor, "restore_investigation_breakpoint");
-        Ok(restored)
-    }
-
-    /// Check a debugger target against the latest published worker state without
-    /// waiting for its IPC lock. Scoped dispatch also checks the live epoch.
-    pub fn debug_target_current(&self, id: &str, expected: (u64, u64)) -> bool {
-        !self.is_closing()
-            && self.session_registry.handle(id).is_ok_and(|handle| {
-                !handle.is_closed() && handle.info().created_unix_ms == expected.0 && {
-                    let telemetry = handle.telemetry();
-                    telemetry.state.is_active() && telemetry.epoch == expected.1
-                }
-            })
-    }
-
-    /// Read the live or failed worker's identity without issuing a guest command.
-    /// A busy worker or changed epoch leaves the identity unavailable.
-    pub fn investigation_target_identity(
-        &self,
-        target: &crate::investigation::SessionReference,
-    ) -> Option<serde_json::Value> {
-        let handle = self.session_registry.handle(&target.session).ok()?;
-        let native = handle.native.try_lock().ok()?;
-        if handle.info().created_unix_ms != target.created_unix_ms || native.epoch() != target.epoch
-        {
-            return None;
-        }
-        let metadata = native.metadata();
-        let settings = native.settings_values();
-        let source = metadata["identity"]["source"].as_str().filter(|source| {
-            source.len() == 40 && source.bytes().all(|byte| byte.is_ascii_hexdigit())
-        });
-        Some(serde_json::json!({
-            "worker_sha256": metadata["identity"]["worker_sha256"],
-            "worker_source": source,
-            "profile_sha256": (!native.profile_hash().is_empty()).then(|| native.profile_hash()),
-            "content_sha256": native.content_identity()["sha256"],
-            "options": {
-                "is_new_3ds": settings.get("is_new_3ds").and_then(serde_json::Value::as_bool),
-                "use_cpu_jit": settings.get("use_cpu_jit").and_then(serde_json::Value::as_bool),
-                "graphics_api": settings.get("graphics_api").and_then(serde_json::Value::as_u64),
-            },
-        }))
     }
 
     /// The session registry: live handles, pending creations, card mounts.
@@ -985,15 +903,6 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Query the worker at a safe point and refresh gauges.
-    pub async fn status(&self, id: &str) -> io::Result<serde_json::Value> {
-        let handle = self.session_registry.handle(id)?;
-        let mut native = handle.native.lock().await;
-        let status = native.status().await?;
-        observe(&handle, &native, &status);
-        Ok(status)
-    }
-
     pub(super) async fn focus_audio(
         &self,
         id: &str,
@@ -1002,89 +911,6 @@ impl Supervisor {
         self.presentation_focus
             .focus_audio(id, enabled, &self.session_registry, &self.config)
             .await
-    }
-
-    pub async fn registers(&self, id: &str, core: u32) -> io::Result<serde_json::Value> {
-        let handle = self.session_registry.handle(id)?;
-        let mut native = handle.native.lock().await;
-        native.registers(core).await
-    }
-
-    pub async fn memory(
-        &self,
-        id: &str,
-        address: u32,
-        length: u16,
-    ) -> io::Result<serde_json::Value> {
-        let handle = self.session_registry.handle(id)?;
-        let mut native = handle.native.lock().await;
-        native.memory(address, length).await
-    }
-
-    /// Make the next [`Self::preview`] capture even if the paused session is unchanged
-    /// (a frontend that dropped its images, e.g. after switching sessions).
-    pub fn forget_preview(&self, id: &str) {
-        if let Ok(handle) = self.session_registry.handle(id) {
-            *lock(&handle.previewed) = None;
-        }
-    }
-
-    /// Latest screens for display, or `None` when the session is busy, blank, or paused
-    /// with nothing new since the last preview.
-    pub async fn preview(&self, id: &str) -> Option<Vec<Frame>> {
-        let handle = self.session_registry.handle(id).ok()?;
-        let mut native = handle.native.try_lock().ok()?;
-        let (frames, epoch) = {
-            let telemetry = handle.telemetry();
-            (telemetry.frames, native.epoch())
-        };
-        if !matches!(native.state(), SessionState::Running | SessionState::Paused) || frames == 0 {
-            return None;
-        }
-        // Between bounded runs, keep polling for completed readbacks without a GPU wait.
-        // A manual stop needs one exact frame until its frame or epoch changes.
-        let key = (epoch, frames);
-        let playing = handle.is_playing();
-        let paused = !playing && native.state() == SessionState::Paused;
-        if paused && *lock(&handle.previewed) == Some(key) {
-            return None;
-        }
-        let preview = native.preview_with_policy(playing).await;
-        handle.telemetry().preview = native.preview_metrics().clone();
-        let (captured, shown) = preview.ok()?;
-        // A tile can be shown again at the same paused frame after forget_preview.
-        // The worker's ring may reuse the exact slot even though the tile has no image.
-        let deliver = native.preview_metrics().fresh
-            || (paused && shown == Some(frames) && !captured.is_empty());
-        *lock(&handle.previewed) = (paused && deliver).then_some(key);
-        deliver.then_some(captured)
-    }
-
-    pub async fn capture(&self, id: &str) -> io::Result<Vec<Artifact>> {
-        self.capture_scaled(id, 1).await
-    }
-    pub async fn capture_scaled(&self, id: &str, scale: u32) -> io::Result<Vec<Artifact>> {
-        let frames = self.capture_frames(id, scale).await?;
-        let batch = frames
-            .into_iter()
-            .map(|frame| NewArtifact {
-                bytes: frame.bgra,
-                screen: frame.lease.screen,
-                width: frame.lease.width,
-                height: frame.lease.height,
-                mime_type: "application/octet-stream".into(),
-                extension: "bgra",
-            })
-            .collect();
-        self.asset_service
-            .publish(&self.session_registry, id, batch)
-    }
-
-    /// Capture owned, exact pixels using the same size and lease checks as artifact capture.
-    pub async fn capture_frames(&self, id: &str, scale: u32) -> io::Result<Vec<Frame>> {
-        let handle = self.session_registry.handle(id)?;
-        let frames = handle.native.lock().await.capture_scaled(scale).await?;
-        Ok(frames)
     }
 
     /// Publish files a debug command wrote below the session root (`gpu/`, `audio/`,

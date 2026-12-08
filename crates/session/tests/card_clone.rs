@@ -152,7 +152,12 @@ async fn pending_guest_fs_work_advances_a_running_primary_but_never_a_paused_one
     let primary = fixture.primary("dev").await;
     let root = fixture.store().join("cards/dev");
     std::fs::write(root.join("mock-async-pending"), "3").expect("pending");
-    let before = fixture.host.status(&primary).await.expect("status")["frames"]
+    let before = fixture
+        .host
+        .session_registry()
+        .status(&primary)
+        .await
+        .expect("status")["frames"]
         .as_u64()
         .expect("frames");
     let clone = fixture
@@ -164,7 +169,12 @@ async fn pending_guest_fs_work_advances_a_running_primary_but_never_a_paused_one
         std::fs::read_to_string(root.join("mock-async-pending")).expect("left"),
         "0"
     );
-    let after = fixture.host.status(&primary).await.expect("status")["frames"]
+    let after = fixture
+        .host
+        .session_registry()
+        .status(&primary)
+        .await
+        .expect("status")["frames"]
         .as_u64()
         .expect("frames");
     assert!(after >= before + 3);
@@ -175,7 +185,13 @@ async fn pending_guest_fs_work_advances_a_running_primary_but_never_a_paused_one
         .pause(&primary, Actor::Host)
         .await
         .expect("pause");
-    let paused = fixture.host.status(&primary).await.expect("status")["frames"].clone();
+    let paused = fixture
+        .host
+        .session_registry()
+        .status(&primary)
+        .await
+        .expect("status")["frames"]
+        .clone();
     std::fs::write(root.join("mock-async-pending"), "1").expect("pending");
     let error = fixture
         .clone("dev")
@@ -187,7 +203,12 @@ async fn pending_guest_fs_work_advances_a_running_primary_but_never_a_paused_one
         "{error}"
     );
     assert_eq!(
-        fixture.host.status(&primary).await.expect("status")["frames"],
+        fixture
+            .host
+            .session_registry()
+            .status(&primary)
+            .await
+            .expect("status")["frames"],
         paused
     );
     assert_eq!(

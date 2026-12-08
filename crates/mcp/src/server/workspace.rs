@@ -258,7 +258,7 @@ pub(super) async fn lotus_session_status(
 ) -> CallToolResult {
     let result = async {
         let host = server.require_host()?;
-        let status = host.status(&args.session).await?;
+        let status = host.session_registry().status(&args.session).await?;
         let summary = host.session_registry().summary(&args.session)?;
         Ok(serde_json::json!({"status": status, "session": summary}))
     }

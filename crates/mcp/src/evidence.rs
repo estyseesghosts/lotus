@@ -1,5 +1,6 @@
 use crate::tool_arguments::EvidenceTraceSlice;
 use base64::prelude::*;
+use lotus_session::supervisor::{investigation, investigation_target_identity};
 use lotus_session::{investigation::SessionReference, supervisor::Supervisor};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -68,7 +69,7 @@ pub fn export(
             "select up to two distinct saved traces with limits of 1–128 events",
         ));
     }
-    let view = host.investigation(id)?;
+    let view = investigation(host, id)?;
     if view.record.revision != expected_revision {
         return Err(invalid(
             "investigation revision mismatch; reload before exporting",
@@ -310,7 +311,7 @@ fn observe_session(host: &Supervisor, reference: &SessionReference) -> Value {
     json!({
         "confidence": "measured", "state": telemetry.state, "frames": telemetry.frames,
         "renderer": telemetry.renderer, "failure": failure, "stop_reason": stop_reason,
-        "identity": host.investigation_target_identity(reference),
+        "identity": investigation_target_identity(host, reference),
     })
 }
 
