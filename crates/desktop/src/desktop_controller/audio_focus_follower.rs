@@ -1,21 +1,34 @@
 //! Audio focus scheduling: only the inspected target can hold focus.
 
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+use lotus_session::supervisor::Supervisor;
+
 use super::lock;
-use super::Arc;
-use super::Duration;
-use super::Loops;
+use super::operation::{begin, timed};
 use super::Mutex;
 
-impl Loops {
-    /// Exclusive audio follows the selection, latest selection wins. Each hand-off runs as
-    /// its own task, so one stalled worker never delays focus moving to another (#45);
-    /// [`Supervisor::focus_audio`] orders hand-offs per worker. A failed hand-off is retried
-    /// after a second unless the selection moves on first.
-    pub(super) async fn audio_focus_loop(self) {
+/// Exclusive audio follows the selection, latest selection wins.
+#[derive(Clone)]
+pub(super) struct AudioFocusFollower {
+    pub(super) host: Arc<Supervisor>,
+    pub(super) selected: tokio::sync::watch::Receiver<String>,
+    pub(super) slots: super::operation::OperationSlots,
+}
+
+impl AudioFocusFollower {
+    /// Each hand-off runs as its own task, so one stalled worker never
+    /// delays focus moving to another (#45); `Supervisor::focus_audio`
+    /// orders hand-offs per worker. A failed hand-off is retried after
+    /// a second unless the selection moves on first. Stopped by abort
+    /// from the shutdown sequence, as before.
+    pub(super) async fn run(self, _shutdown: Arc<AtomicBool>) {
         if !self.host.allows_control() {
             return;
         }
-        let mut selection = self.selected.subscribe();
+        let mut selection = self.selected.clone();
         // Last target requested and whether it has failed since.
         let requested = Arc::new(Mutex::new((String::new(), false)));
         let failed_wake = Arc::new(tokio::sync::Notify::new());
@@ -29,17 +42,17 @@ impl Loops {
                 }
                 start
             };
-            if retry && self.begin("audio focus", &target) {
-                let (loops, requested, wake) =
+            if retry && begin(&self.slots, "audio focus", &target) {
+                let (follower, requested, wake) =
                     (self.clone(), requested.clone(), failed_wake.clone());
                 tokio::spawn(async move {
-                    let result = loops
-                        .timed(
-                            "audio focus",
-                            &target,
-                            loops.host.focus_audio(&target, true),
-                        )
-                        .await;
+                    let result = timed(
+                        &follower.slots,
+                        "audio focus",
+                        &target,
+                        follower.host.focus_audio(&target, true),
+                    )
+                    .await;
                     if result.is_err() {
                         let mut requested = lock(&requested);
                         if requested.0 == target {

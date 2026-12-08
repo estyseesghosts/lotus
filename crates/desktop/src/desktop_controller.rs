@@ -487,7 +487,7 @@ struct Loops {
     serve_shutdown: crate::shared_host::serve::ShutdownSignal,
     pending: Arc<AtomicUsize>,
     /// The selected session, for the preview, inspector and audio tasks.
-    selected: Arc<tokio::sync::watch::Sender<String>>,
+    selected: tokio::sync::watch::Sender<String>,
     /// Set when the selection was chosen (sidebar, focus request, a new or opened session,
     /// or the fallback after the selected one stopped); [`Loops::show_selected`] then shows
     /// it once. Otherwise the committed workspace stands, so an MCP `single` is kept (#112).
@@ -497,23 +497,16 @@ struct Loops {
     /// Increments on every inspected-session change; results carry the value they started with.
     generation: Arc<AtomicU64>,
     /// (operation kind, session) -> start, at most one each; for [`Update::waiting`].
-    in_flight: Arc<Mutex<BTreeMap<(&'static str, String), Instant>>>,
+    slots: operation::OperationSlots,
     /// Sequence of published previews.
     preview_sequence: Arc<AtomicU64>,
     preview_visible: Arc<AtomicBool>,
     /// Views the mounted workspace measured as actually drawn.
     visible: Arc<Mutex<VisibleSet>>,
-    metrics: Arc<Mutex<LoopMetrics>>,
     ui: Arc<UiMetrics>,
 }
 
 impl Loops {
-    fn wake_window(&self) {
-        if self.preview_visible.load(Ordering::Acquire) {
-            self.window_updates.send_replace(());
-        }
-    }
-
     /// Samples supervisor state each tick without awaiting any worker. Preview, inspector polling
     /// and audio focus run as their own tasks; a slow worker delays only its own results.
     async fn run(
@@ -521,6 +514,7 @@ impl Loops {
         receiver: mpsc::Receiver<Command>,
         mcp: McpMode,
         local: Option<LocalHost>,
+        follower: audio_focus_follower::AudioFocusFollower,
     ) {
         let mut background = Vec::new();
         // Serve tasks are aborted first in the shutdown sequence (E2
@@ -565,7 +559,7 @@ impl Loops {
         }
         background.push(tokio::spawn(self.clone().preview_loop()));
         background.push(tokio::spawn(self.clone().inspector_loop()));
-        background.push(tokio::spawn(self.clone().audio_focus_loop()));
+        background.push(tokio::spawn(follower.run(self.shutdown.clone())));
         let mut catalog_at: Option<Instant> = None;
         let mut ticked_at: Option<Instant> = None;
         let mut metrics_at: Option<Instant> = None;
@@ -704,12 +698,12 @@ impl Loops {
                 changed
             });
             if rows_changed || feedback_changed || changed || layout_changed || inspector_changed {
-                self.wake_window();
+                update::wake_window(&self.window_updates, &self.preview_visible);
             }
             let now = Instant::now();
             if let Some(previous) = ticked_at {
                 let interval = now.duration_since(previous).as_secs_f64() * 1e3;
-                let mut metrics = lock(&self.metrics);
+                let mut metrics = lock(&self.slots.metrics);
                 metrics.ticks += 1;
                 metrics.session_publications += u64::from(rows_changed);
                 metrics.tick_interval_ms = interval;
@@ -829,7 +823,7 @@ impl Loops {
 
     /// Operations older than [`SLOW`], for the toolbar instead of a frozen window.
     fn waiting(&self) -> Vec<String> {
-        lock(&self.in_flight)
+        lock(&self.slots.in_flight)
             .iter()
             .filter(|(_, started)| started.elapsed() >= SLOW)
             .map(|((kind, session), started)| {
@@ -841,7 +835,7 @@ impl Loops {
 
     /// Every outstanding desktop operation with its age, for `frontend_metrics.pending`.
     fn pending_operations(&self) -> Vec<PendingOperation> {
-        lock(&self.in_flight)
+        lock(&self.slots.in_flight)
             .iter()
             .map(|((kind, session), started)| PendingOperation {
                 kind,
@@ -849,45 +843,6 @@ impl Loops {
                 age_ms: started.elapsed().as_secs_f64() * 1e3,
             })
             .collect()
-    }
-
-    /// Claim the one slot for `kind` on `session`. False while an earlier request of that
-    /// kind on that session is still in flight (counted as saturated).
-    fn begin(&self, kind: &'static str, session: &str) -> bool {
-        let mut in_flight = lock(&self.in_flight);
-        let key = (kind, session.to_string());
-        if in_flight.contains_key(&key) {
-            drop(in_flight);
-            lock(&self.metrics).saturated += 1;
-            return false;
-        }
-        in_flight.insert(key, Instant::now());
-        true
-    }
-
-    /// Run one worker operation claimed with [`Self::begin`], recording its host latency.
-    /// The slot is released when the operation completes, however long the worker takes.
-    async fn timed<T>(
-        &self,
-        kind: &'static str,
-        session: &str,
-        operation: impl std::future::Future<Output = T>,
-    ) -> T {
-        let started = Instant::now();
-        let output = operation.await;
-        lock(&self.in_flight).remove(&(kind, session.to_string()));
-        let ms = started.elapsed().as_secs_f64() * 1e3;
-        let mut metrics = lock(&self.metrics);
-        let stats = match kind {
-            "preview" => &mut metrics.preview,
-            "registers" => &mut metrics.registers,
-            "audio focus" => &mut metrics.audio_focus,
-            _ => &mut metrics.inspection,
-        };
-        stats.count += 1;
-        stats.last_ms = ms;
-        stats.max_ms = stats.max_ms.max(ms);
-        output
     }
 
     async fn serve_mcp(self) {
@@ -957,11 +912,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-mod audio;
+mod audio_focus_follower;
 mod commands;
 mod controller_handle;
 mod debug;
 mod lifecycle;
+mod operation;
 mod polling;
 mod preview;
 mod update;

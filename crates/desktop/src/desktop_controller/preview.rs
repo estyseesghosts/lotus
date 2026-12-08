@@ -2,7 +2,10 @@
 //! session, results dropped when their generation, session or epoch moved.
 
 use super::lock;
+use super::operation::begin;
+use super::operation::timed;
 use super::tick;
+use super::update::wake_window;
 use super::Loops;
 use super::Ordering;
 use super::Preview;
@@ -70,14 +73,18 @@ impl Loops {
                 continue;
             }
             for session in visible {
-                if !self.begin("preview", &session) {
+                if !begin(&self.slots, "preview", &session) {
                     continue;
                 }
                 let loops = self.clone();
                 tokio::spawn(async move {
-                    let Some(frames) = loops
-                        .timed("preview", &session, loops.host.preview(&session))
-                        .await
+                    let Some(frames) = timed(
+                        &loops.slots,
+                        "preview",
+                        &session,
+                        loops.host.preview(&session),
+                    )
+                    .await
                     else {
                         return;
                     };
@@ -88,7 +95,7 @@ impl Loops {
                         .is_ok_and(|summary| summary.telemetry.epoch > epoch);
                     let current = loops.visible_state();
                     if !Loops::preview_is_current(generation, &session, &current, newer_epoch) {
-                        lock(&loops.metrics).stale_dropped += 1;
+                        lock(&loops.slots.metrics).stale_dropped += 1;
                         return;
                     }
                     let sequence = loops.preview_sequence.fetch_add(1, Ordering::AcqRel) + 1;
@@ -100,7 +107,7 @@ impl Loops {
                             frames,
                         },
                     );
-                    loops.wake_window();
+                    wake_window(&loops.window_updates, &loops.preview_visible);
                 });
             }
         }

@@ -4,6 +4,7 @@ use std::io;
 
 use std::sync::mpsc;
 
+use super::audio_focus_follower::AudioFocusFollower;
 use super::windowed_mcp;
 use super::Arc;
 use super::AtomicBool;
@@ -16,6 +17,7 @@ use super::DesktopController;
 use super::HostConfig;
 use super::InputRouting;
 use super::InspectionSelection;
+use super::LocalHost;
 use super::Loops;
 use super::LotusServer;
 use super::McpMode;
@@ -47,25 +49,10 @@ impl DesktopController {
         } else {
             None
         };
-        let host = Arc::new(match ownership {
-            Some(ownership) => Supervisor::new_owned(config, ownership)?,
-            None => Supervisor::new(config)?,
-        });
+        let host = start_supervisor(config, ownership)?;
         // The endpoint may only clear a stale socket/pipe while the root is ours, which the
         // supervisor has just established.
-        let local = match endpoint {
-            Some(endpoint) => {
-                let _runtime = runtime.enter();
-                // A stale socket/pipe may only be cleared under the root lock.
-                debug_assert!(host.owns_root(), "listen requires the claimed root");
-                #[cfg(windows)]
-                let listener = endpoint.listen(crate::local_mcp::PipeInstance::First)?;
-                #[cfg(unix)]
-                let listener = endpoint.listen()?;
-                Some((endpoint, listener))
-            }
-            None => None,
-        };
+        let local = listen_endpoint(endpoint, &runtime, &host)?;
         host.start_asset_refresh();
         // A desktop host has a window; previews follow what its workspace shows. The window
         // replaces these defaults with the saved ones.
@@ -92,6 +79,8 @@ impl DesktopController {
             runtime.handle().clone(),
         ));
         let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
+        let (selected_tx, selected_rx) = tokio::sync::watch::channel(String::new());
+        let slots = super::operation::OperationSlots::default();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         let shutdown_complete = Arc::new(AtomicBool::new(false));
         let serve_shutdown = crate::shared_host::serve::ShutdownSignal::new();
@@ -116,22 +105,22 @@ impl DesktopController {
             activation: activation.clone(),
             serve_shutdown,
             pending: Arc::new(AtomicUsize::new(0)),
-            selected: Arc::new(tokio::sync::watch::channel(String::new()).0),
+            selected: selected_tx,
             reveal: Arc::new(AtomicBool::new(false)),
             inspected: Arc::new(tokio::sync::watch::channel(String::new()).0),
             generation: Arc::new(AtomicU64::new(0)),
-            in_flight: Arc::default(),
+            slots: slots.clone(),
             preview_sequence: Arc::default(),
             preview_visible: preview_visible.clone(),
             visible: visible.clone(),
-            metrics: Arc::default(),
+        };
+        let follower = AudioFocusFollower {
+            host: host.clone(),
+            selected: selected_rx,
+            slots,
         };
         let root = host.config().storage_root.clone();
-        let thread = std::thread::Builder::new()
-            .name("lotus-supervisor".into())
-            .spawn(move || {
-                runtime.block_on(context.run(receiver, mcp, local));
-            })?;
+        let thread = spawn_supervisor_thread(runtime, context, receiver, mcp, local, follower)?;
         Ok(Self {
             routing,
             commands: sender,
@@ -252,4 +241,53 @@ impl Drop for DesktopController {
             report_unordered_shutdown();
         }
     }
+}
+
+/// Start the supervisor, claiming the storage root when the launcher
+/// already owns it.
+fn start_supervisor(
+    config: HostConfig,
+    ownership: Option<lotus_session::root_lock::HostLock>,
+) -> io::Result<Arc<Supervisor>> {
+    Ok(Arc::new(match ownership {
+        Some(ownership) => Supervisor::new_owned(config, ownership)?,
+        None => Supervisor::new(config)?,
+    }))
+}
+
+/// Spawn the supervisor thread running the controller loops.
+fn spawn_supervisor_thread(
+    runtime: tokio::runtime::Runtime,
+    context: Loops,
+    receiver: mpsc::Receiver<Command>,
+    mcp: McpMode,
+    local: Option<LocalHost>,
+    follower: AudioFocusFollower,
+) -> io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("lotus-supervisor".into())
+        .spawn(move || {
+            runtime.block_on(context.run(receiver, mcp, local, follower));
+        })
+}
+
+/// Listen on the shared-host endpoint. The endpoint may only clear a
+/// stale socket/pipe while the root is ours, which the supervisor has
+/// just established.
+fn listen_endpoint(
+    endpoint: Option<crate::shared_host::Endpoint>,
+    runtime: &tokio::runtime::Runtime,
+    host: &Supervisor,
+) -> io::Result<Option<LocalHost>> {
+    let Some(endpoint) = endpoint else {
+        return Ok(None);
+    };
+    let _runtime = runtime.enter();
+    // A stale socket/pipe may only be cleared under the root lock.
+    debug_assert!(host.owns_root(), "listen requires the claimed root");
+    #[cfg(windows)]
+    let listener = endpoint.listen(crate::local_mcp::PipeInstance::First)?;
+    #[cfg(unix)]
+    let listener = endpoint.listen()?;
+    Ok(Some((endpoint, listener)))
 }

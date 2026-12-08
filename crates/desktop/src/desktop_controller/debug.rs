@@ -5,6 +5,7 @@ use std::io;
 
 use super::debug_requires_control;
 use super::lock;
+use super::update::wake_window;
 use super::Actor;
 use super::Arc;
 use super::DebugAction;
@@ -43,7 +44,7 @@ impl Loops {
             .gdb_feedback
             .insert(target.clone(), GdbFeedback::Pending(action));
         drop(update);
-        self.wake_window();
+        wake_window(&self.window_updates, &self.preview_visible);
         let loops = self.clone();
         tokio::spawn(async move {
             let result = match action {
@@ -67,7 +68,7 @@ impl Loops {
                         update.gdb_feedback.insert(target, feedback);
                     }
                 }
-                loops.wake_window();
+                wake_window(&loops.window_updates, &loops.preview_visible);
             }
         });
     }
@@ -132,7 +133,7 @@ impl Loops {
                 }
             },
         });
-        self.wake_window();
+        wake_window(&self.window_updates, &self.preview_visible);
         if !allowed {
             return;
         }
@@ -149,7 +150,7 @@ impl Loops {
                 .find(|request| request.id == id && matches!(request.status, DebugStatus::Running))
             {
                 request.status = status;
-                loops.wake_window();
+                wake_window(&loops.window_updates, &loops.preview_visible);
             }
             lock(&loops.active_debug).remove(&id);
         });
@@ -168,7 +169,7 @@ impl Loops {
                     active.remove(&id);
                 }
                 request.status = DebugStatus::Cancelled { dispatched };
-                self.wake_window();
+                wake_window(&self.window_updates, &self.preview_visible);
             }
         }
     }

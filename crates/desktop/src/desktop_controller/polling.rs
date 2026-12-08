@@ -6,7 +6,10 @@ use std::io;
 use crate::inspection;
 
 use super::lock;
+use super::operation::begin;
+use super::operation::timed;
 use super::tick;
+use super::update::wake_window;
 use super::Arc;
 use super::CpuQuery;
 use super::DebugCommand;
@@ -33,7 +36,7 @@ impl Loops {
                 .summary(&target.id)
                 .is_ok_and(|summary| target.resolve(std::slice::from_ref(&summary)).is_some());
         if !current {
-            lock(&self.metrics).stale_dropped += 1;
+            lock(&self.slots.metrics).stale_dropped += 1;
         }
         current
     }
@@ -45,10 +48,49 @@ impl Loops {
         value: &Value,
     ) -> bool {
         if !target.accepts_reply(value) {
-            lock(&self.metrics).stale_dropped += 1;
+            lock(&self.slots.metrics).stale_dropped += 1;
             return false;
         }
         self.current(target, generation)
+    }
+
+    /// Spawn one registers poll for the paused target.
+    fn spawn_registers_poll(
+        &self,
+        state: &Arc<Mutex<InspectorKeys>>,
+        selected: &str,
+        target: &SessionTarget,
+        key: &Option<(SessionTarget, u64)>,
+        generation: u64,
+    ) {
+        if !begin(&self.slots, "registers", selected) {
+            return;
+        }
+        let (loops, state, selected, key) = (
+            self.clone(),
+            state.clone(),
+            selected.to_string(),
+            key.clone(),
+        );
+        let target = target.clone();
+        tokio::spawn(async move {
+            let result = timed(
+                &loops.slots,
+                "registers",
+                &selected,
+                loops.host.registers(&selected, 0),
+            )
+            .await;
+            if let Ok(value) = result {
+                let mut update = lock(&loops.published);
+                if loops.current_reply(&target, generation, &value)
+                    && target.is_current(&update.inspected, &update.sessions)
+                {
+                    update.registers = Some((target, Arc::new(value)));
+                    lock(&state).registers = key;
+                }
+            }
+        });
     }
 
     /// Inspector data for the inspected session while the inspector is open. Live panels
@@ -103,24 +145,8 @@ impl Loops {
                 }
                 key.is_some() && key != keys.registers
             };
-            if registers_due && self.begin("registers", &selected) {
-                let (loops, state, selected, key) =
-                    (self.clone(), state.clone(), selected.clone(), key.clone());
-                let target = target.clone();
-                tokio::spawn(async move {
-                    let result = loops
-                        .timed("registers", &selected, loops.host.registers(&selected, 0))
-                        .await;
-                    if let Ok(value) = result {
-                        let mut update = lock(&loops.published);
-                        if loops.current_reply(&target, generation, &value)
-                            && target.is_current(&update.inspected, &update.sessions)
-                        {
-                            update.registers = Some((target, Arc::new(value)));
-                            lock(&state).registers = key;
-                        }
-                    }
-                });
+            if registers_due {
+                self.spawn_registers_poll(&state, &selected, &target, &key, generation);
             }
             let selection = inspection_rx.borrow().clone();
             let panel = selection.panel;
@@ -159,13 +185,13 @@ impl Loops {
                 keys.last_view = None;
                 continue;
             };
-            if !self.begin("inspection", &selected) {
+            if !begin(&self.slots, "inspection", &selected) {
                 continue;
             }
             let (loops, state) = (self.clone(), state.clone());
             tokio::spawn(async move {
-                let result: io::Result<Value> = loops
-                    .timed("inspection", &selected, async {
+                let result: io::Result<Value> =
+                    timed(&loops.slots, "inspection", &selected, async {
                         let mut value =
                             loops.inspect(&target, panel, offset, cpu, &command).await?;
                         if panel == Panel::Cpu {
@@ -249,7 +275,7 @@ impl Loops {
                     keys.inspection = Some(view_key);
                     keys.last_view = Some((reply, view));
                     if !already_published {
-                        loops.wake_window();
+                        wake_window(&loops.window_updates, &loops.preview_visible);
                     }
                 }
             });

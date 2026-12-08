@@ -6,6 +6,7 @@ use std::io;
 use std::sync::mpsc;
 
 use super::lock;
+use super::update::wake_window;
 use super::Actor;
 use super::Arc;
 use super::Command;
@@ -165,7 +166,7 @@ impl Loops {
                     Err(error) => update.error = error.to_string(),
                 }
                 loops.pending.fetch_sub(1, Ordering::AcqRel);
-                loops.wake_window();
+                wake_window(&loops.window_updates, &loops.preview_visible);
             });
         }
         true

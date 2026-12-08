@@ -2,6 +2,8 @@
 
 use crate::inspection;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::Arc;
 use super::DebugRequest;
 use super::DebugStatus;
@@ -59,5 +61,12 @@ impl Update {
                 && request.target.is_current(&self.inspected, &self.sessions)
                 && !matches!(request.status, DebugStatus::Expired)
         })
+    }
+}
+
+/// Wake the window after a published-state change, unless hidden.
+pub(super) fn wake_window(updates: &tokio::sync::watch::Sender<()>, visible: &AtomicBool) {
+    if visible.load(Ordering::Acquire) {
+        updates.send_replace(());
     }
 }
