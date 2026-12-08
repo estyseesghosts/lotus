@@ -105,6 +105,184 @@ pub struct LotusWindow {
     pub(super) open_content: open_content::OpenContent,
 }
 
+/// Focus, close and visibility/activation hooks for a new main window.
+/// Returns the focus handle the window tracks.
+fn install_window_hooks(
+    window: &mut Window,
+    mcp: McpMode,
+    cx: &mut Context<'_, LotusWindow>,
+) -> FocusHandle {
+    let focus = cx.focus_handle();
+    window.focus(&focus, cx);
+    // The Settings window belongs to this one; it never outlives it (lotus#53).
+    let close_owner = cx.weak_entity();
+    window.on_window_should_close(cx, move |window, cx| {
+        silvestris::modal::cancel_owned(window.window_handle(), cx);
+        if let Ok(preferences) = close_owner.read_with(cx, |view, _| view.preferences.clone()) {
+            drop(preferences.update(cx, |prefs, cx| prefs.flush_now(cx)));
+        }
+        crate::settings_window::close(cx);
+        #[cfg(windows)]
+        crate::investigation_window::close(cx);
+        #[cfg(windows)]
+        crate::regression_window::close(cx);
+        #[cfg(windows)]
+        crate::record_test_window::close(cx);
+        if mcp == McpMode::Shared {
+            window.minimize_window();
+            return false;
+        }
+        true
+    });
+    cx.observe_window_activation(window, |view, window, cx| {
+        if let Some(controller) = &view.controller {
+            controller.ui.activation(window.is_window_active());
+        }
+        if !window.is_window_active() {
+            view.workspace
+                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            view.end_shell_drag(cx);
+        }
+    })
+    .detach();
+    cx.observe_window_visibility(window, |view, visibility, _, cx| {
+        if let Some(controller) = &view.controller {
+            controller.set_preview_visible(visibility.is_visible());
+        }
+        if visibility.is_visible() {
+            view.workspace.update(cx, |pane, cx| {
+                crate::workspace_pane::publish_visible_sessions(pane, cx)
+            });
+            view.poll(cx);
+            cx.notify();
+        }
+    })
+    .detach();
+    focus
+}
+
+/// What `create_children` built for the root struct.
+struct CreatedChildren {
+    controller: Option<ControllerHandle>,
+    startup_error: String,
+    preferences: gpui::Entity<DesktopPreferences>,
+    values: crate::preferences::Preferences,
+    open_panel_state: silvestris::file_panel::PanelState,
+    trace_panel_state: silvestris::file_panel::PanelState,
+    inspector_panel: String,
+    shared_commands: shared_commands::SharedCommands,
+}
+
+/// Start the controller and the preferences/command owners, in the
+/// original creation order.
+fn create_children(
+    config: Option<HostConfig>,
+    mcp: McpMode,
+    ownership: Option<lotus_session::root_lock::HostLock>,
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+) -> CreatedChildren {
+    // Until E2 owns the controller at app level, the started controller
+    // lives for the process; the window holds only its handle.
+    let (controller, startup_error) = match config {
+        Some(config) => match DesktopController::start_owned(config, mcp, ownership) {
+            Ok(started) => {
+                let handle = Box::leak(Box::new(started)).handle();
+                (Some(handle), String::new())
+            }
+            Err(error) => (None, error.to_string()),
+        },
+        None => (None, String::new()),
+    };
+    if let Some(controller) = &controller {
+        spawn_wake_loop(controller, cx);
+    }
+    let preferences = crate::desktop_preferences::ensure(cx);
+    // A background write failure or a later successful retry repaints the
+    // window that owns this surface. Every window observes the one entity.
+    cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
+    use silvestris::ActiveTheme;
+    let active = cx.theme().id;
+    preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
+    let values = preferences.read(cx).values().clone();
+    let open_panel_state = preferences.read(cx).values().open_content_panel.clone();
+    let trace_panel_state = preferences.read(cx).values().trace_panel.clone();
+    let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
+    if let Some(controller) = &controller {
+        controller.set_preview_visible(window.is_visible());
+        controller.select_inspection(InspectionSelection::first_page(
+            Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
+        ));
+        controller
+            .inspector
+            .store(values.inspector_open, Ordering::Release);
+        controller.presence.configure(&values);
+        controller
+            .host()
+            .enable_workspace(workspace::SplitDefaults {
+                axis: values.split_axis,
+                ratio: values.split_ratio,
+            });
+    }
+    let shared_commands = shared_commands::SharedCommands::new(window, cx, mcp == McpMode::Shared);
+    CreatedChildren {
+        controller,
+        startup_error,
+        preferences,
+        values,
+        open_panel_state,
+        trace_panel_state,
+        inspector_panel,
+        shared_commands,
+    }
+}
+
+/// What `subscribe_children` created for the root struct.
+struct Subscriptions {
+    scale_observation: Option<gpui::Subscription>,
+    inspector_entity: gpui::Entity<crate::inspector::InspectorPane>,
+    inspector_events: gpui::Subscription,
+    inspector_reveal: gpui::Subscription,
+    navigation_entity: gpui::Entity<crate::navigation_pane::NavigationPane>,
+    navigation_events: gpui::Subscription,
+    workspace_entity: gpui::Entity<crate::workspace_pane::WorkspacePane>,
+    workspace_events: Option<gpui::Subscription>,
+}
+
+/// Create the child entities and subscribe to their intents.
+fn subscribe_children(
+    preferences: &gpui::Entity<DesktopPreferences>,
+    inspector_panel: &str,
+    shared_commands: &shared_commands::SharedCommands,
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+) -> Subscriptions {
+    let (navigation_entity, navigation_events) = LotusWindow::make_navigation(cx);
+    // A scale edit from any window reaches this window's copy of the
+    // entity; when a View command or chord changed the framework value,
+    // record it. The handle is kept so two windows do not observe each
+    // other's adoptions without bound.
+    let scale_observation = Some(cx.observe(&shared_commands.registry, |view, _, cx| {
+        view.adopt_runtime_scale(cx)
+    }));
+    let (inspector_entity, inspector_events, inspector_reveal) =
+        shared_navigation::make_inspector(preferences, inspector_panel, window, cx);
+    let workspace_entity = cx.new(|_| crate::workspace_pane::WorkspacePane::new());
+    let workspace_events = Some(cx.subscribe(&workspace_entity, |view, _, intent, cx| {
+        shared_commands::apply_workspace_intent(view, intent, cx);
+    }));
+    Subscriptions {
+        scale_observation,
+        inspector_entity,
+        inspector_events,
+        inspector_reveal,
+        navigation_entity,
+        navigation_events,
+        workspace_entity,
+        workspace_events,
+    }
+}
+
 impl LotusWindow {
     pub fn new(
         config: Option<HostConfig>,
@@ -132,134 +310,47 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        // The Settings window belongs to this one; it never outlives it (lotus#53).
-        let close_owner = cx.weak_entity();
-        window.on_window_should_close(cx, move |window, cx| {
-            silvestris::modal::cancel_owned(window.window_handle(), cx);
-            if let Ok(preferences) = close_owner.read_with(cx, |view, _| view.preferences.clone()) {
-                let _ = preferences.update(cx, |prefs, cx| prefs.flush_now(cx));
-            }
-            crate::settings_window::close(cx);
-            #[cfg(windows)]
-            crate::investigation_window::close(cx);
-            #[cfg(windows)]
-            crate::regression_window::close(cx);
-            #[cfg(windows)]
-            crate::record_test_window::close(cx);
-            if mcp == McpMode::Shared {
-                window.minimize_window();
-                return false;
-            }
-            true
-        });
-        cx.observe_window_activation(window, |view, window, cx| {
-            if let Some(controller) = &view.controller {
-                controller.ui.activation(window.is_window_active());
-            }
-            if !window.is_window_active() {
-                view.workspace
-                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-                view.end_shell_drag(cx);
-            }
-        })
-        .detach();
-        cx.observe_window_visibility(window, |view, visibility, _, cx| {
-            if let Some(controller) = &view.controller {
-                controller.set_preview_visible(visibility.is_visible());
-            }
-            if visibility.is_visible() {
-                view.workspace.update(cx, |pane, cx| {
-                    crate::workspace_pane::publish_visible_sessions(pane, cx)
-                });
-                view.poll(cx);
-                cx.notify();
-            }
-        })
-        .detach();
-        // Until E2 owns the controller at app level, the started controller
-        // lives for the process; the window holds only its handle.
-        let (controller, startup_error) = match config {
-            Some(config) => match DesktopController::start_owned(config, mcp, ownership) {
-                Ok(started) => {
-                    let handle = Box::leak(Box::new(started)).handle();
-                    (Some(handle), String::new())
-                }
-                Err(error) => (None, error.to_string()),
-            },
-            None => (None, String::new()),
-        };
-        if let Some(controller) = &controller {
-            spawn_wake_loop(controller, cx);
-        }
-        let preferences = crate::desktop_preferences::ensure(cx);
-        // A background write failure or a later successful retry repaints the
-        // window that owns this surface. Every window observes the one entity.
-        cx.observe(&preferences, |_, _, cx| cx.notify()).detach();
-        use silvestris::ActiveTheme;
-        let active = cx.theme().id;
-        preferences.update(cx, |prefs, _| prefs.remember_active_theme(active));
-        let values = preferences.read(cx).values().clone();
-        let open_panel_state = preferences.read(cx).values().open_content_panel.clone();
-        let trace_panel_state = preferences.read(cx).values().trace_panel.clone();
-        let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
-        if let Some(controller) = &controller {
-            controller.set_preview_visible(window.is_visible());
-            controller.select_inspection(InspectionSelection::first_page(
-                Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
-            ));
-            controller
-                .inspector
-                .store(values.inspector_open, Ordering::Release);
-            controller.presence.configure(&values);
-            controller
-                .host()
-                .enable_workspace(workspace::SplitDefaults {
-                    axis: values.split_axis,
-                    ratio: values.split_ratio,
-                });
-        }
-        let (navigation_entity, navigation_events) = Self::make_navigation(cx);
-        let shared_commands =
-            shared_commands::SharedCommands::new(window, cx, mcp == McpMode::Shared);
-        // A scale edit from any window reaches this window's copy of the
-        // entity; when a View command or chord changed the framework value,
-        // record it. The handle is kept so two windows do not observe each
-        // other's adoptions without bound.
-        let scale_observation = Some(cx.observe(&shared_commands.registry, |view, _, cx| {
-            view.adopt_runtime_scale(cx)
-        }));
-        let (inspector_entity, inspector_events, inspector_reveal) =
-            shared_navigation::make_inspector(&preferences, &inspector_panel, window, cx);
-        let workspace_entity = cx.new(|_| crate::workspace_pane::WorkspacePane::new());
-        let workspace_events = Some(cx.subscribe(&workspace_entity, |view, _, intent, cx| {
-            shared_commands::apply_workspace_intent(view, intent, cx);
-        }));
+        let focus = install_window_hooks(window, mcp, cx);
+        let children = create_children(config, mcp, ownership, window, cx);
+        let subscriptions = subscribe_children(
+            &children.preferences,
+            &children.inspector_panel,
+            &children.shared_commands,
+            window,
+            cx,
+        );
         Self {
-            shared_commands,
-            _subscriptions: scale_observation
+            _subscriptions: subscriptions
+                .scale_observation
                 .into_iter()
-                .chain([inspector_events, inspector_reveal, navigation_events])
-                .chain(workspace_events)
+                .chain([
+                    subscriptions.inspector_events,
+                    subscriptions.inspector_reveal,
+                    subscriptions.navigation_events,
+                ])
+                .chain(subscriptions.workspace_events)
                 .collect(),
-            inspector: inspector_entity,
-            navigation: navigation_entity,
-            workspace: workspace_entity,
-            controller,
-            status: status_model::StatusModel::new(startup_error),
+            inspector: subscriptions.inspector_entity,
+            navigation: subscriptions.navigation_entity,
+            workspace: subscriptions.workspace_entity,
+            shared_commands: children.shared_commands,
+            controller: children.controller,
+            status: status_model::StatusModel::new(children.startup_error),
             activation_seen: 0,
             host: Arc::default(),
             selection: selection::Selection::default(),
-            shell: shell_layout::ShellLayout::new(if values.inspector_open {
+            shell: shell_layout::ShellLayout::new(if children.values.inspector_open {
                 Pane::Inspector
             } else {
                 Pane::Sessions
             }),
             focus,
             window_handle: window.window_handle(),
-            preferences,
-            open_content: open_content::OpenContent::new(open_panel_state, trace_panel_state),
+            preferences: children.preferences,
+            open_content: open_content::OpenContent::new(
+                children.open_panel_state,
+                children.trace_panel_state,
+            ),
         }
     }
 

@@ -193,7 +193,6 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow::build" = 129
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 88
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 112
 "S03 crates/desktop/src/presence.rs run" = 86
@@ -341,7 +340,6 @@
 "S11 crates/desktop/src/local_socket.rs runtime_directory@let-underscore" = 1
 "S11 crates/desktop/src/local_socket.rs runtime_directory@let-underscore#2" = 1
 "S11 crates/desktop/src/lotus_window/file_panel_acceptance.rs open_dialog_at_the_minimum_does_not_clip_the_toolbar_or_buttons@let-underscore" = 1
-"S11 crates/desktop/src/lotus_window/lotus_window.rs LotusWindow::build@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/shared_commands.rs SharedCommands::new@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/shared_commands/dispatch.rs LotusWindow::open_load_menu@let-underscore" = 1
 "S11 crates/desktop/src/lotus_window/shared_commands/dispatch.rs LotusWindow::popup_action@let-underscore" = 1
@@ -486,7 +484,6 @@
 "clippy::let_underscore_must_use crates/cli/tests/cli_smoke.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/desktop_preferences.rs" = 9
 "clippy::let_underscore_must_use crates/desktop/src/local_socket.rs" = 6
-"clippy::let_underscore_must_use crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/lotus_window/shared_commands.rs" = 2
 "clippy::let_underscore_must_use crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 4
 "clippy::let_underscore_must_use crates/desktop/src/lotus_window/shared_commands/scope.rs" = 2
@@ -538,7 +535,6 @@
 "clippy::let_underscore_untyped crates/desktop/src/desktop_preferences.rs" = 9
 "clippy::let_underscore_untyped crates/desktop/src/local_socket.rs" = 6
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 1
-"clippy::let_underscore_untyped crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/shared_commands.rs" = 2
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 4
 "clippy::let_underscore_untyped crates/desktop/src/lotus_window/shared_commands/scope.rs" = 2
@@ -634,7 +630,6 @@
 "clippy::too_many_lines crates/desktop/src/gauges.rs" = 2
 "clippy::too_many_lines crates/desktop/src/inspection/decode.rs" = 4
 "clippy::too_many_lines crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::too_many_lines crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_navigation.rs" = 1
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_shell.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_toolbar.rs" = 4
@@ -717,7 +712,6 @@
 "let_underscore_drop crates/desktop/src/desktop_preferences.rs" = 9
 "let_underscore_drop crates/desktop/src/local_socket.rs" = 6
 "let_underscore_drop crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 1
-"let_underscore_drop crates/desktop/src/lotus_window/lotus_window.rs" = 2
 "let_underscore_drop crates/desktop/src/lotus_window/shared_commands.rs" = 2
 "let_underscore_drop crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 4
 "let_underscore_drop crates/desktop/src/lotus_window/shared_commands/scope.rs" = 2
