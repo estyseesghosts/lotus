@@ -434,12 +434,39 @@ explicit in `xtask/baseline.toml` rather than being hidden.
 ## H9: `lotus-debugger::variables`
 
 Leaves import from their real module (`std::collections::BTreeMap`,
-`serde_json::Value`, `gimli::…`, or a sibling leaf by path). `variables.rs`
-keeps `mod` and public `pub use` only. `Symbols::inspect` moves to
-`lotus_debugger::variables::variable_inspector` (planned) as
-`VariableInspector<'a> { symbols: &'a Symbols }`. `pub(crate)` falls from 116
-to 20 or fewer. `Cx::node` splits by DWARF tag with one function per tag and
-one dispatch `match`; the `MAX_*` budgets keep their check points.
+`serde_json::Value`, `gimli::…`, or a sibling leaf by path); the four
+`pub(crate) use …::*` glob imports are deleted. `variables.rs` keeps `mod`
+declarations and re-exports only. `Symbols::inspect` is now
+`VariableInspector<'a> { symbols: &'a Symbols }` in `variable_inspector.rs`,
+with frame listing in the free functions `describe_frame` and
+`listed_frames`; the session caller was updated in the same commit.
+`pub(crate)` falls from 116 to 3: `Debug`, `Debug::parse` and their
+re-export, all used by `crate::symbols` (`symbols.rs:34` field,
+`symbols.rs:158` construction). Leaf-local items are private; items shared
+between leaves are `pub(super)`, visible only inside the variables tree.
+
+The former `Cx::node` is the free function `node` in the new leaf
+`node.rs`, dispatching on `Shape` to one function per DWARF tag family
+(`bits_node`, `base_node`, `enum_node`, `pointer_node`, `composite_node`,
+`array_node`). Free functions rather than `Cx` methods: `Cx` inherent
+impls already live in two files (S01 baselined), and a third would be a new
+baseline entry. The `MAX_*` budget constants live in `dwarf.rs` and keep
+their check points; `corrupt_type_chains_are_bounded` passes unchanged.
+The five production `unwrap`s are `expect`s naming the proven invariant
+(one lexical-block arm was restructured instead).
+
+Tests: `cargo test -p lotus-debugger` passes 8. The planned synthetic
+per-branch `node` tests were not built: the `gimli::write` feature is not
+enabled (`crates/debugger/Cargo.toml`), and JSON rendering needs a bound
+image plus guest memory. Instead, `scalar_shapes_resolve` and
+`composite_and_array_shapes_resolve` (hand-assembled DWARF over the shared
+`synthetic_debug` builder, executed) pin every `Shape` variant `node`
+dispatches on — base, enum, composite with members, array, function, void;
+pointer was already covered by the corrupt-chains test. The depth-8 and
+depth-9 `record.ring` fixture cases from `decomposition.md:103` are not
+executed: there is no J1 fixture or `LOTUS_*` environment here
+(`tests/fixtures/` holds only a README) and J1 is Phase J work, outside
+Phase H. They remain for J1, as `decomposition.md:105` already recorded.
 
 ## H10: remaining non-leaf modules
 

@@ -869,4 +869,126 @@ mod tests {
             debug.type_name(&die(31))
         );
     }
+    /// Hand-assembled DWARF 4 debug info with one type per shape family
+    /// `node` renders. DIE offsets are the running byte positions noted on
+    /// each line: int 12, enum 19, struct 42, array 75, subroutine 83,
+    /// unspecified 84.
+    fn synthetic_debug() -> Debug {
+        let abbrev: Vec<u8> = vec![
+            1, 0x11, 1, 0, 0, // compile_unit, children
+            2, 0x24, 0, 0x03, 0x08, 0x0b, 0x0b, 0x3e, 0x0b, 0,
+            0, // base_type: name, byte_size, encoding
+            3, 0x04, 1, 0x03, 0x08, 0x0b, 0x0b, 0,
+            0, // enumeration_type, children: name, byte_size
+            4, 0x28, 0, 0x03, 0x08, 0x1c, 0x0f, 0, 0, // enumerator: name, const_value udata
+            5, 0x13, 1, 0x03, 0x08, 0x0b, 0x0b, 0,
+            0, // structure_type, children: name, byte_size
+            6, 0x0d, 0, 0x03, 0x08, 0x49, 0x13, 0x38, 0x0b, 0,
+            0, // member: name, type, data_member_location
+            7, 0x01, 1, 0x49, 0x13, 0, 0, // array_type, children: type ref4
+            8, 0x21, 0, 0x37, 0x0b, 0, 0, // subrange_type: count data1
+            9, 0x15, 0, 0, 0, // subroutine_type
+            10, 0x3b, 0, 0x03, 0x08, 0, 0, // unspecified_type: name
+            0,
+        ];
+        let mut info: Vec<u8> = vec![0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 4];
+        info.push(1); // 11: compile_unit
+        info.extend([2, b'i', b'n', b't', 0, 4, 5]); // 12: int, signed, 4 bytes
+        info.extend([3, b'C', b'o', b'l', b'o', b'r', 0, 4]); // 19: enum Color, 4 bytes
+        info.extend([4, b'r', b'e', b'd', 0, 1]); // 27: red = 1
+        info.extend([4, b'g', b'r', b'e', b'e', b'n', 0, 2]); // 33: green = 2
+        info.push(0); // 41: end of enumerators
+        info.extend([5, b'P', b'a', b'i', b'r', 0, 8]); // 42: struct Pair, 8 bytes
+        info.extend([6, b'f', b'i', b'r', b's', b't', 0, 12, 0, 0, 0, 0]); // 49: first: int @ 0
+        info.extend([6, b's', b'e', b'c', b'o', b'n', b'd', 0, 12, 0, 0, 0, 4]); // 61: second: int @ 4
+        info.push(0); // 74: end of members
+        info.extend([7, 12, 0, 0, 0]); // 75: array of int
+        info.extend([8, 3]); // 80: subrange count 3
+        info.push(0); // 82: end of array children
+        info.push(9); // 83: subroutine_type
+        info.extend([10, b'v', b'o', b'i', b'd', 0]); // 84: unspecified void
+        info.push(0); // 90: end of compile unit
+        assert_eq!(info.len(), 91);
+        let length = (info.len() - 4) as u32;
+        info[..4].copy_from_slice(&length.to_le_bytes());
+        let dwarf = gimli::Dwarf::load(|id| -> Result<Reader, gimli::Error> {
+            let data: &[u8] = match id {
+                gimli::SectionId::DebugInfo => &info,
+                gimli::SectionId::DebugAbbrev => &abbrev,
+                _ => &[],
+            };
+            Ok(Reader::new(
+                std::sync::Arc::from(data),
+                gimli::RunTimeEndian::Little,
+            ))
+        })
+        .unwrap();
+        Debug::parse(dwarf).unwrap()
+    }
+
+    /// Scalar shapes: signed base type, enumeration with enumerator lookup,
+    /// subroutine (function) and unspecified (void) types.
+    #[test]
+    fn scalar_shapes_resolve() {
+        let debug = synthetic_debug();
+        let die = |offset| Ty::Die(0, UnitOffset(offset));
+        assert!(matches!(
+            debug.shape(&die(12)).unwrap(),
+            Shape::Base { encoding, size: 4 } if encoding == gimli::DW_ATE_signed
+        ));
+        let enum_shape = debug.shape(&die(19)).unwrap();
+        assert!(
+            matches!(
+                enum_shape,
+                Shape::Enum {
+                    size: 4,
+                    offset: UnitOffset(19),
+                    ..
+                }
+            ),
+            "{enum_shape:?}"
+        );
+        assert_eq!(
+            debug.enumerator(0, UnitOffset(19), 2).unwrap(),
+            Some("green".to_string())
+        );
+        assert_eq!(debug.enumerator(0, UnitOffset(19), 9).unwrap(), None);
+        assert!(matches!(debug.shape(&die(83)).unwrap(), Shape::Function));
+        assert!(matches!(debug.shape(&die(84)).unwrap(), Shape::Void));
+    }
+
+    /// Composite shapes: a struct reports its kind, size and members with
+    /// names, types and offsets; an array reports element type and count.
+    /// The JSON rendering of these shapes needs a bound image and guest
+    /// memory, which only the J1 fixture provides.
+    #[test]
+    fn composite_and_array_shapes_resolve() {
+        let debug = synthetic_debug();
+        let die = |offset| Ty::Die(0, UnitOffset(offset));
+        assert!(matches!(
+            debug.shape(&die(42)).unwrap(),
+            Shape::Composite {
+                kind: "struct",
+                size: Some(8),
+                offset: UnitOffset(42),
+                ..
+            }
+        ));
+        let members = debug.members(0, UnitOffset(42), false).unwrap();
+        let found: Vec<(&str, Ty, u64)> = members
+            .iter()
+            .map(|member| {
+                (
+                    member.name.as_str(),
+                    member.ty.clone(),
+                    *member.offset.as_ref().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(found, vec![("first", die(12), 0), ("second", die(12), 4)]);
+        assert!(matches!(
+            debug.shape(&die(75)).unwrap(),
+            Shape::Array { element, count: Some(3) } if element == die(12)
+        ));
+    }
 }
