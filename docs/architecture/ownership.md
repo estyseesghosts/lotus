@@ -470,12 +470,48 @@ Phase H. They remain for J1, as `decomposition.md:105` already recorded.
 
 ## H10: remaining non-leaf modules
 
-`native_session/native_session.rs`, `server/lotus_server.rs`,
-`inspection/inspection.rs` and the `shared_commands` root (all planned) move
-their types into leaves named after them and keep only `mod` and re-exports.
-The rmcp `#[tool_router]` impl stays whole in `server/lotus_server.rs`. The
-`shared_commands/scope.rs` residue is renamed after what it holds
-(`session_command_id.rs`) once H1 removes the inspector helpers.
+As built, `78d5cb4` through `449f666`. S02 (`xtask/src/structure/s02.rs`)
+allows a module file that declares child modules to hold only `mod`, `use`,
+`const` and `type` declarations. The baseline held 66 S02 entries before this
+phase and holds none now; the report shows no S02 findings.
+
+The four planned modules:
+
+- `shared_commands` (`crates/desktop/src/lotus_window/shared_commands.rs`):
+  the root keeps its doc comment, `mod` declarations and re-exports. The
+  planned `scope.rs` rename to `session_command_id.rs` did not happen; the
+  residue split into `descriptors.rs` (stable ids, `SessionCommand` and
+  descriptor assembly; `session_command_id` is re-exported from there) and
+  `intents.rs` (workspace and inspector intent application), beside the
+  `dispatch`, `routing` and `command_inputs` handler leaves (`da2404a`).
+- `native_session` (`crates/session/src/native_session.rs`): leaves `frame`
+  (frame leases and input state), `path` (worker executable path
+  normalization), `preview` (acquisition and metrics), `profile` (bootstrap
+  profile, Vulkan admission, software fallback) and `native_session`
+  (`NativeSession`, `RUN_BUDGET`, `worker_hash`); the root re-exports
+  (`3a77b37`).
+- `inspection` (`crates/desktop/src/inspection.rs`, desktop crate, not the
+  debugger): the six domain leaves `target`, `panel`, `state`, `decode`,
+  `gpu` and `trace` came from the earlier model split `a63e9c5`; H10 added
+  `inspection_snapshot`, holding `InspectionSnapshot` (`78d5cb4`).
+- MCP server (`crates/mcp/src/server.rs`): leaves `workspace`,
+  `investigations`, `resources` and `lotus_server`. The rmcp `#[tool_router]`
+  impl stays whole in the `lotus_server` leaf and delegates to the other
+  three, as planned (`449f666`).
+
+The same treatment extended past the plan where S02 demanded it: the session
+lib into `session`, `session_config`, `session_id`, `session_manager` and
+`session_state` leaves (`7384121`), the debugger lib into `breakpoint`,
+`memory_read_request` and `state_snapshot` (`dcba667`), protocol version and
+capabilities (`02c9e82`), the runner scenario (`2d60145`), the settings lib
+into `descriptor`, `drift`, `registry` and `setting_error` (`02c2796`), the
+input lib per item (`b439024`), `PreviewRing` per platform (`1ecf361`), the
+gdb lib into `server`, `target`, `connection` and `packet` (`bf7a868`), the
+cli binary delegating to a `run` leaf with `pins` and `suite` leaves
+(`1700700`), and the Router with a `bits` leaf (`f6c4fdb`). Two gate fixes
+came with the splits: S14 matches nested `pub mod` by full module path
+(`5506881`), and S16 exempts delegating binary entry points (`66e1364`).
+`cargo xtask structure` exits 0 with an empty S02 baseline.
 
 ## H11: function length
 
