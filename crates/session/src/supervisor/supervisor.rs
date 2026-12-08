@@ -38,6 +38,7 @@ use super::InputState;
 use super::NewArtifact;
 use super::OptionTarget;
 use super::PresentationFocus;
+use super::ProfileComparison;
 use super::Reservation;
 use super::RootOwnership;
 use super::ScratchEnd;
@@ -352,6 +353,12 @@ impl Supervisor {
     #[must_use]
     pub fn asset_service(&self) -> &AssetService {
         &self.asset_service
+    }
+
+    /// Fresh-root profile comparisons over this host's sessions.
+    #[must_use]
+    pub fn profile_comparison(&self) -> ProfileComparison {
+        ProfileComparison
     }
 
     /// Saved settings, input layouts and presets for this host.
@@ -1358,18 +1365,8 @@ impl Supervisor {
         .await
         .map_err(io::Error::other)?
     }
+
     pub(super) fn resolve_asset(&self, handle: &str) -> io::Result<PathBuf> {
         self.asset_service.resolve_asset(handle)
     }
-}
-
-/// Path-free failure summary for telemetry (lotus#47).
-pub(crate) fn failure_value(report: &crate::failure::FailureReport) -> serde_json::Value {
-    serde_json::json!({
-        "cause": report.cause,
-        "summary": report.summary(),
-        "renderer": report.cause.is_renderer(),
-        "exit_code": report.exit_code,
-        "gpu": report.gpu,
-    })
 }

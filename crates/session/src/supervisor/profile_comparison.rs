@@ -1,8 +1,47 @@
 //! Fresh-root profile comparisons. A divergence is an observation, never a bug verdict.
-use super::*;
-use lotus_protocol::debug::MatrixProfile;
 
-impl Supervisor {
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use lotus_protocol::debug::MatrixProfile;
+use sha2::{Digest, Sha256};
+
+use crate::artifacts::NewArtifact;
+
+use super::asset_service::AssetService;
+use super::check_lease;
+use super::pause_if_running;
+use super::session_handle::SessionHandle;
+use super::Artifact;
+use super::HostConfig;
+use super::SessionInfo;
+use super::SessionRegistry;
+
+/// The narrow host services a matrix run drives: session lookup, worker
+/// selection, artifact publishing, and session creation/stopping.
+pub(super) struct MatrixDeps<'a> {
+    pub(super) sessions: &'a SessionRegistry,
+    pub(super) config: &'a HostConfig,
+    pub(super) builds: &'a crate::build::Builds,
+    pub(super) assets: &'a AssetService,
+}
+
+/// One matrix run's parameters.
+pub(super) struct MatrixRequest<'a> {
+    pub(super) id: &'a str,
+    pub(super) profiles: &'a [MatrixProfile],
+    pub(super) frames: u16,
+    pub(super) checkpoints: &'a [u16],
+    pub(super) repeats: u8,
+    pub(super) client: &'a str,
+}
+
+/// Stateless profile-comparison operations over a host's sessions.
+pub struct ProfileComparison;
+
+impl ProfileComparison {
     pub(super) fn browse_storage(
         &self,
         root: &Path,
@@ -49,16 +88,28 @@ impl Supervisor {
             "entries":entries.into_iter().skip(offset as usize).take(limit as usize).collect::<Vec<_>>(),
             "next":if (offset as usize)+(limit as usize)<total{Some(offset+limit)}else{None}}))
     }
-    pub(super) async fn matrix(
+    pub(super) async fn matrix<Create, CreateFut, Stop, StopFut>(
         &self,
-        id: &str,
-        profiles: &[MatrixProfile],
-        frames: u16,
-        checkpoints: &[u16],
-        repeats: u8,
-        client: &str,
-    ) -> io::Result<serde_json::Value> {
-        let parent = self.session_registry.handle(id)?;
+        deps: &MatrixDeps<'_>,
+        create: &Create,
+        stop: &Stop,
+        request: &MatrixRequest<'_>,
+    ) -> io::Result<serde_json::Value>
+    where
+        Create: Fn(Option<PathBuf>) -> CreateFut,
+        CreateFut: std::future::Future<Output = io::Result<SessionInfo>> + Send,
+        Stop: Fn(String) -> StopFut,
+        StopFut: std::future::Future<Output = io::Result<()>> + Send,
+    {
+        let MatrixRequest {
+            id,
+            profiles,
+            frames,
+            checkpoints,
+            repeats,
+            client,
+        } = *request;
+        let parent = deps.sessions.handle(id)?;
         let asset = parent
             .info()
             .asset
@@ -73,7 +124,7 @@ impl Supervisor {
             if profile
                 .backend
                 .as_ref()
-                .is_some_and(|name| !self.config.workers.contains_key(name))
+                .is_some_and(|name| !deps.config.workers.contains_key(name))
             {
                 return Err(io::Error::other(
                     "matrix backend is not a configured worker handle",
@@ -86,7 +137,7 @@ impl Supervisor {
             let worker = profile
                 .backend
                 .as_ref()
-                .and_then(|name| self.config.workers.get(name))
+                .and_then(|name| deps.config.workers.get(name))
                 .map(PathBuf::as_path);
             let mut runs = Vec::new();
             for repeat in 0..repeats {
@@ -96,20 +147,12 @@ impl Supervisor {
                         "matrix host deadline",
                     ));
                 }
-                let info = self
-                    .create_seeded(
-                        SessionKind::Secondary { parent: None },
-                        None,
-                        Actor::Host,
-                        None,
-                        worker,
-                    )
-                    .await?;
+                let info = create(worker.map(PathBuf::from)).await?;
                 let run=async {
-                    let handle=self.session_registry.handle(&info.id)?;
+                    let handle=deps.sessions.handle(&info.id)?;
                     let mut native=handle.native.lock().await;
                     native.apply_profile(&profile.settings).await?;
-                    native.load(&self.resolve_asset(&asset)?).await?;
+                    native.load(&deps.assets.resolve_asset(&asset)?).await?;
                     let mut at=0;let mut snapshots=Vec::new();
                     for checkpoint in checkpoints {
                         let status=native.advance(checkpoint-at).await?; at = *checkpoint;
@@ -127,7 +170,7 @@ impl Supervisor {
                         "identity":status["identity"],"renderer":status["identity"]["renderer"],
                         "checkpoints":snapshots,"final_status":status}))
                 }.await;
-                let stopped = self.stop(&info.id, Actor::Host).await;
+                let stopped = stop(info.id.clone()).await;
                 let value = run?;
                 stopped?;
                 runs.push(value);
@@ -156,16 +199,18 @@ impl Supervisor {
                 "repeatability_confirmed":stable,"verdict":"observation; requires an independent reference to identify a bug"}));
             }
         }
-        let build = self.builds.content_record(&asset);
+        let build = deps.builds.content_record(&asset);
         let report = serde_json::json!({"build":build,"profiles":rows,"comparisons":comparisons,
             "alignment":"presented guest frames; CPU state and screen hashes compared separately from host time",
             "source_session":id,"asset":asset,"evidence":"verified emulator run"});
-        let artifact = self.publish_json(id, &report)?;
+        let artifact = self.publish_json(deps.assets, deps.sessions, id, &report)?;
         Ok(serde_json::json!({"report":report,"artifacts":[artifact]}))
     }
 
     pub(super) fn publish_json(
         &self,
+        assets: &AssetService,
+        sessions: &SessionRegistry,
         session: &str,
         value: &serde_json::Value,
     ) -> io::Result<Artifact> {
@@ -173,8 +218,8 @@ impl Supervisor {
         if bytes.len() > 8 << 20 {
             return Err(io::Error::other("report artifact exceeds 8 MiB"));
         }
-        let mut published = self.asset_service.publish(
-            &self.session_registry,
+        let mut published = assets.publish(
+            sessions,
             session,
             vec![NewArtifact {
                 bytes,
@@ -187,4 +232,66 @@ impl Supervisor {
         )?;
         Ok(published.remove(0))
     }
+}
+
+/// Run one matrix comparison over `host`'s sessions.
+pub(super) async fn matrix_route(
+    host: &super::Supervisor,
+    id: &str,
+    profiles: &[MatrixProfile],
+    frames: u16,
+    checkpoints: &[u16],
+    repeats: u8,
+    client: &str,
+) -> io::Result<serde_json::Value> {
+    let deps = MatrixDeps {
+        sessions: &host.session_registry,
+        config: &host.config,
+        builds: &host.builds,
+        assets: &host.asset_service,
+    };
+    let request = MatrixRequest {
+        id,
+        profiles,
+        frames,
+        checkpoints,
+        repeats,
+        client,
+    };
+    host.profile_comparison()
+        .matrix(
+            &deps,
+            &|worker: Option<PathBuf>| {
+                async move {
+                    host.create_seeded(
+                        super::SessionKind::Secondary { parent: None },
+                        None,
+                        crate::telemetry::Actor::Host,
+                        None,
+                        worker.as_deref(),
+                    )
+                    .await
+                }
+            },
+            &|session: String| async move { host.stop(&session, crate::telemetry::Actor::Host).await },
+            &request,
+        )
+        .await
+}
+
+/// Browse one session's storage area and decorate the listing for return.
+pub(super) fn browse_route(
+    host: &super::Supervisor,
+    handle: &SessionHandle,
+    area: lotus_protocol::debug::StorageArea,
+    path: &str,
+    offset: u32,
+    limit: u32,
+    native: &mut crate::native_session::NativeSession,
+) -> io::Result<serde_json::Value> {
+    let mut result =
+        host.profile_comparison()
+            .browse_storage(&handle.root, area, path, offset, limit)?;
+    native.decorate(&mut result);
+    Ok(result)
 }

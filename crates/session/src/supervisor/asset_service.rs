@@ -339,3 +339,14 @@ impl LocalApprovals<'_> {
         &self.document.directories
     }
 }
+
+/// Path-free failure summary for telemetry (lotus#47).
+pub(super) fn failure_value(report: &crate::failure::FailureReport) -> serde_json::Value {
+    serde_json::json!({
+        "cause": report.cause,
+        "summary": report.summary(),
+        "renderer": report.cause.is_renderer(),
+        "exit_code": report.exit_code,
+        "gpu": report.gpu,
+    })
+}

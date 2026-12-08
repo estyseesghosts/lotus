@@ -13,7 +13,6 @@
 //! native state; the artifact store is independent. The registry lock is
 //! released before awaiting a worker, and no lock is held across IPC.
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -29,6 +28,7 @@ use asset_index::AssetIndex;
 use asset_index::AssetSnapshot;
 #[cfg(test)]
 use asset_index::SCAN_TEST_LOCK;
+use asset_service::failure_value;
 pub use asset_service::AssetService;
 pub use asset_service::LocalApprovals;
 use debug_scope::debug_cancelled;
@@ -43,6 +43,7 @@ pub use host_config::MAX_SESSIONS_LIMIT;
 #[cfg(test)]
 use lotus_protocol::envelope::SessionUuid;
 pub use presentation_focus::PresentationFocus;
+pub use profile_comparison::ProfileComparison;
 use registry::Reservation;
 pub use registry::SessionRegistry;
 #[cfg(windows)]
@@ -58,7 +59,6 @@ pub use settings_change::SettingChange;
 pub use settings_change::SettingStatus;
 pub use settings_change::SettingsTarget;
 pub use settings_service::SettingsService;
-use supervisor::failure_value;
 pub use supervisor::Supervisor;
 pub use workspace_authority::WorkspaceAuthority;
 
@@ -67,14 +67,13 @@ use crate::native_session::{Frame, InputState, NativeSession};
 pub use crate::source_debug::SourceRoot;
 use crate::telemetry::Actor;
 use crate::SessionState;
-use sha2::{Digest, Sha256};
 mod asset_index;
 mod asset_service;
 mod debug_dispatch;
 mod debug_scope;
-mod experiments;
 mod host_config;
 mod presentation_focus;
+mod profile_comparison;
 mod recording;
 mod registry;
 mod regression_fixture;
@@ -253,9 +252,9 @@ mod tests {
     fn host(name: &str, control: bool) -> (PathBuf, Supervisor) {
         let base =
             std::env::temp_dir().join(format!("lotus-host-{name}-{}", SessionUuid::generate()));
-        fs::create_dir_all(base.join("content")).expect("content dir");
-        fs::write(base.join("content/demo.3dsx"), b"3DSX").expect("content");
-        fs::write(base.join("content/notes.txt"), b"x").expect("other");
+        std::fs::create_dir_all(base.join("content")).expect("content dir");
+        std::fs::write(base.join("content/demo.3dsx"), b"3DSX").expect("content");
+        std::fs::write(base.join("content/notes.txt"), b"x").expect("other");
         let mut config = HostConfig::new(std::env::current_exe().expect("exe"), base.join("store"));
         config
             .asset_directories
@@ -290,7 +289,7 @@ mod tests {
                 "{bad}"
             );
         }
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -312,8 +311,8 @@ mod tests {
             crate::error::category(&error),
             Some(crate::error::FailureCategory::AssetUnavailable)
         );
-        fs::create_dir_all(&late).expect("late dir");
-        fs::write(late.join("demo.3dsx"), b"3DSX").expect("content");
+        std::fs::create_dir_all(&late).expect("late dir");
+        std::fs::write(late.join("demo.3dsx"), b"3DSX").expect("content");
         host.asset_service().rescan_assets_now(); // the refresh worker also does this periodically
         assert_eq!(
             host.asset_service().assets(),
@@ -324,7 +323,7 @@ mod tests {
             .asset_service()
             .unavailable_asset_directories()
             .is_empty());
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -359,7 +358,7 @@ mod tests {
             .approve_local_asset(&base.join("content/notes.txt"))
             .is_err());
         assert!(host.asset_service().resolve_asset(&first).is_ok());
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -367,8 +366,8 @@ mod tests {
         let (base, host) = host("durable", true);
         let store = base.join("store");
         let builds = base.join("builds");
-        fs::create_dir_all(&builds).expect("builds");
-        fs::write(builds.join("artifact.3dsx"), b"3DSX").expect("output");
+        std::fs::create_dir_all(&builds).expect("builds");
+        std::fs::write(builds.join("artifact.3dsx"), b"3DSX").expect("output");
         let file = host
             .asset_service()
             .approve_local_asset(&base.join("content/demo.3dsx"))
@@ -416,14 +415,14 @@ mod tests {
             .contains(&"dir/builds/artifact.3dsx".to_string()));
         assert!(host.asset_service().revoke_asset(&file).unwrap());
         assert!(host.asset_service().resolve_asset(&file).is_err());
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
     fn content_directory_and_failed_approval_are_reported() {
         let (base, host) = host("content", true);
         let content = host.asset_service().content_directory().to_path_buf();
-        fs::write(content.join("dropped.3dsx"), b"3DSX").expect("content file");
+        std::fs::write(content.join("dropped.3dsx"), b"3DSX").expect("content file");
         host.asset_service().rescan_assets_now();
         assert!(host
             .asset_service()
@@ -435,7 +434,7 @@ mod tests {
             .is_ok());
         // A file that cannot be recorded in the catalog is not made usable either.
         let catalog = base.join("store/assets.json");
-        fs::create_dir_all(&catalog).expect("block the catalog");
+        std::fs::create_dir_all(&catalog).expect("block the catalog");
         let error = host
             .asset_service()
             .approve_local_asset(&base.join("content/demo.3dsx"))
@@ -446,14 +445,14 @@ mod tests {
             .assets()
             .iter()
             .any(|handle| handle == "local/demo.3dsx"));
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
     fn listing_is_cached_and_refresh_picks_up_directory_changes() {
         let (base, host) = host("cached", true);
         let directory = base.join("content");
-        fs::write(directory.join("late.3dsx"), b"3DSX").expect("late output");
+        std::fs::write(directory.join("late.3dsx"), b"3DSX").expect("late output");
         // No filesystem scan happens on read: the earlier snapshot is served.
         assert_eq!(
             host.asset_service().assets(),
@@ -466,7 +465,7 @@ mod tests {
             .asset_service()
             .assets()
             .contains(&"builds/late.3dsx".to_string()));
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -527,7 +526,7 @@ mod tests {
         );
         // The blocked result is stale by the time it finishes; a coalesced scan runs
         // again and publishes the file created meanwhile.
-        fs::write(base.join("content/late.3dsx"), b"3DSX").expect("late output");
+        std::fs::write(base.join("content/late.3dsx"), b"3DSX").expect("late output");
         release_tx.send(()).expect("release the scan");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !host
@@ -539,7 +538,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         drop(host);
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// E5: approval writes durably and returns without waiting for the
@@ -566,7 +565,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(2))
             .expect("scan started");
         let file = base.join("content/new-game.3dsx");
-        fs::write(&file, b"3DSX").expect("asset file");
+        std::fs::write(&file, b"3DSX").expect("asset file");
         let started = Instant::now();
         let handle = host
             .asset_service()
@@ -585,7 +584,7 @@ mod tests {
             Ok(()) | Err(_) => {}
         }
         drop(host);
-        drop(fs::remove_dir_all(base));
+        drop(std::fs::remove_dir_all(base));
     }
 
     /// E5: a revocation during an in-flight scan refuses immediately —
@@ -596,7 +595,7 @@ mod tests {
         let (base, host) = host("revoke-stalled", true);
         let host = Arc::new(host);
         let file = base.join("content/doomed.3dsx");
-        fs::write(&file, b"3DSX").expect("asset file");
+        std::fs::write(&file, b"3DSX").expect("asset file");
         let handle = host
             .asset_service()
             .approve_local_asset(&file)
@@ -638,7 +637,7 @@ mod tests {
             Ok(()) | Err(_) => {}
         }
         drop(host);
-        drop(fs::remove_dir_all(base));
+        drop(std::fs::remove_dir_all(base));
     }
 
     #[test]
@@ -654,7 +653,7 @@ mod tests {
         // ArtifactStore::open clears files of an expired catalog; a losing start must leave
         // a live host's capture where it is.
         let capture = store.join("artifacts").join("live.bin");
-        fs::write(&capture, b"live capture").expect("capture");
+        std::fs::write(&capture, b"live capture").expect("capture");
         let refused = Supervisor::new(config.clone())
             .err()
             .expect("second host refused");
@@ -668,12 +667,12 @@ mod tests {
             "{refused}"
         );
         assert_eq!(
-            fs::read(&capture).expect("capture survives"),
+            std::fs::read(&capture).expect("capture survives"),
             b"live capture"
         );
         drop(first);
         let _reacquired = Supervisor::new(config).expect("released on drop");
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[tokio::test]
@@ -696,7 +695,7 @@ mod tests {
         let restarted = Supervisor::new(config).expect("release_root freed the root");
         drop(restarted);
         drop(host);
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -737,7 +736,7 @@ mod tests {
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert_eq!(missing.to_string(), "no session missing");
         assert_eq!(category(&missing), Some(FailureCategory::MissingSession));
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -758,7 +757,7 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("lotus-host-alias-{}", SessionUuid::generate()));
         let store = base.join("store");
-        fs::create_dir_all(&store).expect("store");
+        std::fs::create_dir_all(&store).expect("store");
         let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
         let first = Supervisor::new(config).expect("first host");
         let alias = store.join(".").join("..").join("store");
@@ -766,7 +765,7 @@ mod tests {
         let refused = Supervisor::new(config).err().expect("alias refused");
         assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
         drop(first);
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -798,7 +797,7 @@ mod tests {
                 }
             )
             .is_err());
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[tokio::test]
@@ -813,7 +812,7 @@ mod tests {
             .asset_service()
             .read_artifact("lotus://artifact/../x")
             .is_err());
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -862,11 +861,11 @@ mod tests {
                 .expect("catalogued file readable");
             assert_eq!(bytes.len(), artifact.bytes);
         }
-        let files = fs::read_dir(base.join("store/artifacts"))
+        let files = std::fs::read_dir(base.join("store/artifacts"))
             .expect("dir")
             .count();
         assert_eq!(files, listed.len(), "no orphaned or temporary files");
-        let _ = fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

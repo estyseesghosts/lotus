@@ -18,6 +18,8 @@ use super::lock;
 use super::memory_reply_matches;
 use super::observe;
 use super::pause_if_running;
+use super::profile_comparison::browse_route;
+use super::profile_comparison::matrix_route;
 use super::recording;
 use super::release_debug_lease;
 use super::Actor;
@@ -32,8 +34,8 @@ use super::Ordering;
 use super::SessionHandle;
 use super::SessionKind;
 use super::SessionState;
-use super::Sha256;
 use super::Supervisor;
+use sha2::Sha256;
 
 impl Supervisor {
     /// Typed debugger entry point shared by CLI, MCP, desktop and GDB.
@@ -288,9 +290,7 @@ impl Supervisor {
             repeats,
         } = command
         {
-            return self
-                .matrix(id, profiles, *frames, checkpoints, *repeats, client)
-                .await;
+            return matrix_route(self, id, profiles, *frames, checkpoints, *repeats, client).await;
         }
         // Builds run outside every session; only `relaunch_build` touches this one.
         match command {
@@ -367,9 +367,7 @@ impl Supervisor {
             limit,
         } = command
         {
-            let mut result = self.browse_storage(&handle.root, *area, path, *offset, *limit)?;
-            native.decorate(&mut result);
-            return Ok(result);
+            return browse_route(self, &handle, *area, path, *offset, *limit, &mut native);
         }
         if let DebugCommand::InstallCia { asset } | DebugCommand::ContentTransform { asset, .. } =
             command
