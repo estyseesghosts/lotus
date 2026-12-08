@@ -29,11 +29,6 @@
 "S01 crates/session/src/native_session/preview.rs NativeSession" = 1
 "S01 crates/session/src/native_session/profile.rs NativeSession" = 1
 "S01 crates/session/src/supervisor/debug_dispatch.rs Supervisor" = 1
-"S02 crates/cli/src/main.rs a struct" = 1
-"S02 crates/cli/src/main.rs load_pins" = 4
-"S02 crates/cli/src/main.rs main" = 217
-"S02 crates/cli/src/main.rs pins_path" = 12
-"S02 crates/cli/src/main.rs suite" = 75
 "S02 crates/mcp/src/server.rs a struct" = 1
 "S02 crates/mcp/src/server.rs an enum" = 1
 "S02 crates/mcp/src/server.rs an impl" = 1
@@ -42,7 +37,7 @@
 "S02 crates/mcp/src/server.rs json" = 1
 "S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
-"S03 crates/cli/src/main.rs main" = 217
+"S03 crates/cli/src/run.rs run" = 217
 "S03 crates/debugger/src/symbols.rs Symbols::parse" = 157
 "S03 crates/debugger/src/variables/dwarf.rs Debug::chain" = 91
 "S03 crates/debugger/src/variables/dwarf.rs Debug::shape" = 112
@@ -137,8 +132,8 @@
 "S06 crates/settings/src/tests.rs crate::*" = 1
 "S07 crates/cli/src/investigation.rs rmcp::model::CallToolRequestParams, rmcp::transport::TokioChildProcess, rmcp::ServiceExt" = 1
 "S07 crates/cli/src/investigation.rs std::io::BufRead, std::path::PathBuf, std::time::Duration" = 1
-"S07 crates/cli/src/main.rs lotus_runner::assessment::Status, lotus_runner::history, lotus_runner::suite" = 1
-"S07 crates/cli/src/main.rs std::path::Path, std::sync::Arc" = 1
+"S07 crates/cli/src/suite.rs lotus_runner::assessment::Status, lotus_runner::history, lotus_runner::suite" = 1
+"S07 crates/cli/src/suite.rs std::path::Path, std::sync::Arc" = 1
 "S07 crates/debugger/src/lines.rs std::collections::BTreeMap, std::collections::HashMap, std::io" = 1
 "S07 crates/debugger/src/symbols.rs std::collections::BTreeMap, std::io, std::sync::Arc" = 1
 "S07 crates/desktop/src/debugger_coverage.rs lotus_protocol::capabilities::feature, lotus_protocol::debug_schema" = 1
@@ -430,7 +425,8 @@
 "clippy::needless_pass_by_value crates/runner/src/recording.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/host_resolve.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/investigation.rs" = 2
-"clippy::print_stdout crates/cli/src/main.rs" = 40
+"clippy::print_stdout crates/cli/src/run.rs" = 30
+"clippy::print_stdout crates/cli/src/suite.rs" = 10
 "clippy::print_stdout crates/desktop/tests/discord_live.rs" = 1
 "clippy::print_stdout crates/input/src/bin/lotus-pads.rs" = 4
 "clippy::print_stdout crates/session/tests/native_process.rs" = 1
@@ -449,7 +445,7 @@
 "clippy::struct_excessive_bools crates/session/src/supervisor/host_config.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
 "clippy::struct_excessive_bools crates/settings/src/descriptor.rs" = 2
-"clippy::too_many_lines crates/cli/src/main.rs" = 2
+"clippy::too_many_lines crates/cli/src/run.rs" = 2
 "clippy::too_many_lines crates/debugger/src/symbols.rs" = 2
 "clippy::too_many_lines crates/debugger/src/variables/dwarf.rs" = 4
 "clippy::too_many_lines crates/debugger/src/variables/expression.rs" = 2
