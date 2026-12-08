@@ -257,7 +257,7 @@ fn subscribe_children(
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) -> Subscriptions {
-    let (navigation_entity, navigation_events) = LotusWindow::make_navigation(cx);
+    let (navigation_entity, navigation_events) = shared_navigation::make_navigation(cx);
     // A scale edit from any window reaches this window's copy of the
     // entity; when a View command or chord changed the framework value,
     // record it. The handle is kept so two windows do not observe each
@@ -446,7 +446,12 @@ impl LotusWindow {
                 });
             }
         }
-        self.sync_navigation_selection(&update.selected, navigation_changed, cx);
+        shared_navigation::sync_navigation_selection(
+            self,
+            &update.selected,
+            navigation_changed,
+            cx,
+        );
         changed |= shared_navigation::push_inspector_snapshot(
             self,
             update.registers.clone(),

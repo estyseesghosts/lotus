@@ -410,7 +410,7 @@ pub(super) fn stage_workspace(
     });
     // Navigation staging after workspace staging: drag view ids are
     // allocated by prepare above, so the sidebar decorates with them.
-    view.push_navigation_input(cx);
+    super::shared_navigation::push_navigation_input(view, cx);
     if !cx.has_active_drag() {
         // A drag released outside every drop target, or cancelled.
         view.workspace
@@ -1473,7 +1473,7 @@ mod tests {
                 view.workspace
                     .update(cx, |pane, _| pane.seed_snapshot(seeded));
             }
-            view.sync_shared_sources(cx);
+            shared_navigation::sync_shared_sources(&mut view, cx);
             view
         });
         cx.update(|_, cx| push_inspector_of(&view, cx));
