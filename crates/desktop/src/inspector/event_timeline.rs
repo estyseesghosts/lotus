@@ -8,8 +8,9 @@ use gpui::{
     div, px, AnyElement, Context, Div, EventEmitter, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
+use lotus_protocol::capabilities::feature;
 use lotus_protocol::debug::DebugCommand as D;
-use lotus_protocol::{capabilities::feature, debug::EventCategory};
+use lotus_protocol::debug::EventCategory;
 use serde_json::Value;
 
 use super::inspector_intent::InspectorIntent;
@@ -154,6 +155,7 @@ pub(crate) fn timeline_view_model(
 
 /// The Timeline/IPC inspector panel. One entity serves both panels; the
 /// current panel rides in `PanelInput`'s history and the snapshot.
+#[derive(Default)]
 pub(crate) struct EventTimelinePanel {
     input: PanelInput,
     snapshot: Option<inspection::InspectionSnapshot>,
@@ -162,21 +164,10 @@ pub(crate) struct EventTimelinePanel {
     paused: bool,
     subscriptions: bool,
     history: Vec<DebugRequest>,
+    bound_target: Option<SessionTarget>,
 }
 
 impl EventTimelinePanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            snapshot: None,
-            form: None,
-            panel: Panel::Timeline,
-            paused: false,
-            subscriptions: false,
-            history: Vec::new(),
-        }
-    }
-
     /// Push the current input and snapshot.
     pub(crate) fn set_snapshot(
         &mut self,
@@ -185,8 +176,12 @@ impl EventTimelinePanel {
         snapshot: Option<inspection::InspectionSnapshot>,
         summary: Option<&lotus_session::supervisor::SessionSummary>,
         history: Vec<DebugRequest>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
+        if self.bound_target != input.target || self.panel != panel {
+            self.bound_target = input.target.clone();
+            self.form = None;
+        }
         self.input = input;
         self.panel = panel;
         self.snapshot = snapshot;
@@ -238,8 +233,9 @@ impl EventTimelinePanel {
         id: &'static str,
         label: &'static str,
         enabled: bool,
-        destination: u64,
-        cx: &mut Context<Self>,
+        offset: u64,
+        next: Option<u64>,
+        cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
         let target = self.input.target.clone();
         let panel = self.panel;
@@ -252,20 +248,15 @@ impl EventTimelinePanel {
         .on_click(cx.listener(move |_, _, _, cx| {
             if enabled {
                 if let Some(target) = &target {
-                    cx.emit(InspectorIntent::SelectInspection(
-                        crate::inspection::InspectionSelection::with_offset(
-                            panel,
-                            target,
-                            destination,
-                        ),
-                    ));
+                    cx.emit(InspectorIntent::ChangeInspectionPage {
+                        target: target.clone(),
+                        panel,
+                        offset,
+                        next,
+                    });
                 }
             }
         }))
-    }
-
-    fn panel_for(&self, _destination: u64) -> Panel {
-        self.panel
     }
 
     fn action(
@@ -274,7 +265,7 @@ impl EventTimelinePanel {
         label: &'static str,
         command: D,
         permitted: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
         let target = self.input.target.clone();
         let panel = self.panel;
@@ -299,30 +290,15 @@ impl EventTimelinePanel {
     }
 }
 
-impl Default for EventTimelinePanel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EventEmitter<InspectorIntent> for EventTimelinePanel {}
 
-impl Render for EventTimelinePanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let palette = theme::palette(cx);
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_1()
-            .p_2()
-            .text_size(px(palette.small_size));
-        let Some(target) = self.input.target.clone() else {
-            return div()
-                .child("Select a session to inspect")
-                .into_any_element();
-        };
+impl EventTimelinePanel {
+    fn timeline_header(
+        &self,
+        mut body: Div,
+        target: &SessionTarget,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         body = body.child(format!("{} · epoch {}", target.id, target.epoch));
         body = body.child(
             crate::lotus_window::small_button_helper(
@@ -341,43 +317,17 @@ impl Render for EventTimelinePanel {
                 cx.notify();
             })),
         );
-        let view = self.view(cx);
-        if view.loading {
-            return body.child("Loading events…").into_any_element();
-        }
-        if let Some(error) = &view.error {
-            return body.child(error.clone()).into_any_element();
-        }
-        let Some(data) = self.snapshot.as_ref().and_then(|s| s.view.data.clone()) else {
-            return body.into_any_element();
-        };
-        let mut pages = div().flex().flex_wrap().gap_1();
-        pages = pages
-            .child(self.page_button("event-previous", "Previous", view.offset > 0, 0, cx))
-            .child(
-                self.page_button(
-                    "event-next",
-                    "Next",
-                    view.next
-                        .is_some_and(|n| n > view.offset && n < view.latest),
-                    view.next.unwrap_or(view.offset),
-                    cx,
-                ),
-            )
-            .child(self.page_button(
-                "event-latest",
-                "Latest page",
-                view.latest.saturating_sub(64) > view.offset,
-                view.latest.saturating_sub(64),
-                cx,
-            ));
-        body = body.child(pages).child(format!(
-            "After #{} · latest #{} · {} history evictions · {} pending drops",
-            view.offset, view.latest, view.lost_total, view.pending_lost_total
-        ));
-        if view.history_gap {
-            body = body.child("The worker reports a history gap before this page.");
-        }
+        body
+    }
+
+    fn search_section(
+        &self,
+        mut body: Div,
+        view: &TimelineView,
+        data: &Value,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let palette = theme::palette(cx);
         if let Some(form) = &self.form {
             body = body.child(form.query.render("Search raw fields on this page", cx));
             if self.panel == Panel::Timeline {
@@ -410,7 +360,7 @@ impl Render for EventTimelinePanel {
                 );
             }
             if form.capture {
-                body = body.child(self.capture_section(&data, cx));
+                body = body.child(self.capture_section(data, cx));
             }
         }
         if view.gaps > 0 {
@@ -426,11 +376,17 @@ impl Render for EventTimelinePanel {
                     .child(raw.clone()),
             );
         }
-        if view.rows.is_empty() {
-            return body.child("No events match this page.").into_any_element();
-        }
+        body
+    }
+
+    fn rows_section(
+        &self,
+        body: Div,
+        view: &TimelineView,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let palette = theme::palette(cx);
         let rows = std::rc::Rc::new(view.rows.clone());
-        let palette = palette;
         let hover = palette.action_hover;
         let weak_panel = cx.entity().downgrade();
         body.child(
@@ -449,14 +405,16 @@ impl Render for EventTimelinePanel {
                                 .child(text)
                                 .on_click(move |_, window, cx| {
                                     let seq = seq;
-                                    let _ = weak_panel_row.update(cx, |panel, cx| {
-                                        ensure_form(panel, window, cx);
-                                        if let Some(form) = &mut panel.form {
-                                            form.selected =
-                                                (form.selected != Some(seq)).then_some(seq);
-                                        }
-                                        cx.notify();
-                                    });
+                                    weak_panel_row
+                                        .update(cx, |panel, cx| {
+                                            ensure_form(panel, window, cx);
+                                            if let Some(form) = &mut panel.form {
+                                                form.selected =
+                                                    (form.selected != Some(seq)).then_some(seq);
+                                            }
+                                            cx.notify();
+                                        })
+                                        .ok();
                                 })
                         })
                         .collect()
@@ -469,10 +427,81 @@ impl Render for EventTimelinePanel {
     }
 }
 
+impl Render for EventTimelinePanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .p_2()
+            .text_size(px(palette.small_size));
+        let Some(target) = self.input.target.clone() else {
+            return div()
+                .child("Select a session to inspect")
+                .into_any_element();
+        };
+        body = self.timeline_header(body, &target, cx);
+        let view = self.view(cx);
+        if view.loading {
+            return body.child("Loading events…").into_any_element();
+        }
+        if let Some(error) = &view.error {
+            return body.child(error.clone()).into_any_element();
+        }
+        let Some(data) = self.snapshot.as_ref().and_then(|s| s.view.data.clone()) else {
+            return body.into_any_element();
+        };
+        let mut pages = div().flex().flex_wrap().gap_1();
+        pages = pages
+            .child(self.page_button(
+                "event-previous",
+                "Previous",
+                view.offset > 0,
+                view.offset,
+                None,
+                cx,
+            ))
+            .child(
+                self.page_button(
+                    "event-next",
+                    "Next",
+                    view.next
+                        .is_some_and(|n| n > view.offset && n < view.latest),
+                    view.offset,
+                    view.next,
+                    cx,
+                ),
+            )
+            .child(self.page_button(
+                "event-latest",
+                "Latest page",
+                view.latest.saturating_sub(64) > view.offset,
+                view.offset,
+                Some(view.latest.saturating_sub(64)),
+                cx,
+            ));
+        body = body.child(pages).child(format!(
+            "After #{} · latest #{} · {} history evictions · {} pending drops",
+            view.offset, view.latest, view.lost_total, view.pending_lost_total
+        ));
+        if view.history_gap {
+            body = body.child("The worker reports a history gap before this page.");
+        }
+        body = self.search_section(body, &view, &data, cx);
+        if view.rows.is_empty() {
+            return body.child("No events match this page.").into_any_element();
+        }
+        self.rows_section(body, &view, cx).into_any_element()
+    }
+}
+
 fn ensure_form(
     panel: &mut EventTimelinePanel,
     window: &mut Window,
-    cx: &mut Context<EventTimelinePanel>,
+    cx: &mut Context<'_, EventTimelinePanel>,
 ) {
     if panel.form.is_none() {
         panel.form = Some(TimelineForm::new(window, cx));
@@ -480,7 +509,7 @@ fn ensure_form(
 }
 
 impl EventTimelinePanel {
-    fn capture_section(&self, data: &Value, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn capture_section(&self, data: &Value, cx: &mut Context<'_, Self>) -> gpui::Stateful<Div> {
         let mut controls = div()
             .id("event-capture")
             .max_h(crate::ui_scale::ui_px(200.0, cx))
@@ -489,6 +518,19 @@ impl EventTimelinePanel {
             .flex()
             .flex_col()
             .gap_1();
+        controls = self.subscriptions_section(controls, data, cx);
+        if self.panel == Panel::Timeline {
+            controls = self.citrace_section(controls, data, cx);
+        }
+        controls
+    }
+
+    fn subscriptions_section(
+        &self,
+        mut controls: gpui::Stateful<Div>,
+        data: &Value,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
         let status = &data["subscriptions"];
         let control = self.control();
         if self.subscriptions {
@@ -539,7 +581,6 @@ impl EventTimelinePanel {
                             allowed,
                         )
                         .on_click(cx.listener(move |panel, _, _, cx| {
-                            let _ = panel;
                             if allowed {
                                 if let Some(target) = panel.input.target.clone() {
                                     cx.emit(InspectorIntent::Debug {
@@ -564,6 +605,125 @@ impl EventTimelinePanel {
         ] {
             controls = controls.child(self.action(id, label, D::Trace { enabled }, control, cx));
         }
+        controls
+    }
+
+    fn citrace_status(
+        &self,
+        mut controls: gpui::Stateful<Div>,
+        trace: &Value,
+        recording: bool,
+    ) -> gpui::Stateful<Div> {
+        let supported = trace["recording"].is_boolean();
+        if supported {
+            controls = controls
+                .child(format!(
+                    "CiTrace · {} · {} frames · {} elements · {} bytes · {} dropped",
+                    if recording {
+                        "Recording"
+                    } else if trace["gpu_replay_view"] == true {
+                        "Replay view"
+                    } else {
+                        "Idle"
+                    },
+                    trace["frames"],
+                    trace["elements"],
+                    trace["data_bytes"],
+                    trace["dropped"]
+                ))
+                .child(format!(
+                    "Worker pin {} · profile {}",
+                    trace["identity"]["source"], trace["profile_hash"]
+                ))
+                .child("CiTrace scanning is opt-in and can slow emulation.");
+            if trace["truncated"] == true {
+                controls = controls.child("The recording is truncated.");
+            }
+        }
+        controls
+    }
+
+    fn citrace_artifact(
+        &self,
+        mut controls: gpui::Stateful<Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        let artifact = self
+            .history
+            .iter()
+            .rev()
+            .find(|request| matches!(request.native_command(), Some(D::CitraceStop)))
+            .and_then(|request| match &request.status {
+                crate::desktop_controller::DebugStatus::Finished { view, .. } => {
+                    view.data.as_deref()
+                }
+                _ => None,
+            })
+            .map(|reply| &reply["artifacts"][0])
+            .filter(|artifact| artifact["uri"].is_string());
+        if let Some(artifact) = artifact {
+            let uri = artifact["uri"].as_str().unwrap_or_default().to_owned();
+            let export_uri = uri.clone();
+            controls = controls
+                .child(format!(
+                    "Captured artifact · SHA-256 {}",
+                    artifact["sha256"]
+                ))
+                .child(
+                    crate::lotus_window::small_button_helper(
+                        "citrace-export",
+                        "Save trace as…",
+                        crate::lotus_window::Tone::Plain,
+                        true,
+                    )
+                    .on_click(cx.listener(move |panel, _, _, cx| {
+                        let target = panel.input.target.clone();
+                        let uri = export_uri.clone();
+                        let path = cx.prompt_for_new_path(
+                            &std::path::PathBuf::new(),
+                            Some("lotus-trace.ctf"),
+                        );
+                        cx.spawn(async move |this, cx| {
+                            if let Ok(Ok(Some(path))) = path.await {
+                                if let Some(target) = target {
+                                    this.update(cx, |_panel, cx| {
+                                        cx.emit(InspectorIntent::Controller(
+                                            crate::desktop_controller::Command::ExportTrace {
+                                                target,
+                                                uri,
+                                                path,
+                                            },
+                                        ));
+                                    })
+                                    .ok();
+                                }
+                            }
+                        })
+                        .detach();
+                    })),
+                )
+                .child(
+                    crate::lotus_window::small_button_helper(
+                        "citrace-copy",
+                        "Copy artifact URI",
+                        crate::lotus_window::Tone::Plain,
+                        true,
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri.clone()));
+                    })),
+                );
+        }
+        controls
+    }
+
+    fn citrace_section(
+        &self,
+        mut controls: gpui::Stateful<Div>,
+        data: &Value,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        let control = self.control();
         if self.panel == Panel::Timeline {
             let trace = &data["citrace"];
             if let Some(error) = trace["error"].as_str() {
@@ -571,31 +731,7 @@ impl EventTimelinePanel {
             }
             let supported = trace["recording"].is_boolean();
             let recording = trace["recording"] == true;
-            if supported {
-                controls = controls
-                    .child(format!(
-                        "CiTrace · {} · {} frames · {} elements · {} bytes · {} dropped",
-                        if recording {
-                            "Recording"
-                        } else if trace["gpu_replay_view"] == true {
-                            "Replay view"
-                        } else {
-                            "Idle"
-                        },
-                        trace["frames"],
-                        trace["elements"],
-                        trace["data_bytes"],
-                        trace["dropped"]
-                    ))
-                    .child(format!(
-                        "Worker pin {} · profile {}",
-                        trace["identity"]["source"], trace["profile_hash"]
-                    ))
-                    .child("CiTrace scanning is opt-in and can slow emulation.");
-                if trace["truncated"] == true {
-                    controls = controls.child("The recording is truncated.");
-                }
-            }
+            controls = self.citrace_status(controls, trace, recording);
             for (id, label, command, permitted) in [
                 (
                     "citrace-start",
@@ -619,71 +755,7 @@ impl EventTimelinePanel {
                     cx,
                 ));
             }
-            let artifact = self
-                .history
-                .iter()
-                .rev()
-                .find(|request| matches!(request.native_command(), Some(D::CitraceStop)))
-                .and_then(|request| match &request.status {
-                    crate::desktop_controller::DebugStatus::Finished { view, .. } => {
-                        view.data.as_deref()
-                    }
-                    _ => None,
-                })
-                .map(|reply| &reply["artifacts"][0])
-                .filter(|artifact| artifact["uri"].is_string());
-            if let Some(artifact) = artifact {
-                let uri = artifact["uri"].as_str().unwrap_or_default().to_owned();
-                let export_uri = uri.clone();
-                controls = controls
-                    .child(format!(
-                        "Captured artifact · SHA-256 {}",
-                        artifact["sha256"]
-                    ))
-                    .child(
-                        crate::lotus_window::small_button_helper(
-                            "citrace-export",
-                            "Save trace as…",
-                            crate::lotus_window::Tone::Plain,
-                            true,
-                        )
-                        .on_click(cx.listener(move |panel, _, _, cx| {
-                            let target = panel.input.target.clone();
-                            let uri = export_uri.clone();
-                            let path = cx.prompt_for_new_path(
-                                &std::path::PathBuf::new(),
-                                Some("lotus-trace.ctf"),
-                            );
-                            cx.spawn(async move |this, cx| {
-                                if let Ok(Ok(Some(path))) = path.await {
-                                    if let Some(target) = target {
-                                        let _ = this.update(cx, |panel, cx| {
-                                            cx.emit(InspectorIntent::Controller(
-                                                crate::desktop_controller::Command::ExportTrace {
-                                                    target,
-                                                    uri,
-                                                    path,
-                                                },
-                                            ));
-                                        });
-                                    }
-                                }
-                            })
-                            .detach();
-                        })),
-                    )
-                    .child(
-                        crate::lotus_window::small_button_helper(
-                            "citrace-copy",
-                            "Copy artifact URI",
-                            crate::lotus_window::Tone::Plain,
-                            true,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri.clone()));
-                        })),
-                    );
-            }
+            controls = self.citrace_artifact(controls, cx);
             controls = controls.child(
                 crate::lotus_window::small_button_helper(
                     "events-import",
@@ -704,13 +776,13 @@ impl EventTimelinePanel {
 mod tests {
     use super::*;
 
-    fn snapshot(data: Value, _next: Option<u64>) -> inspection::InspectionSnapshot {
+    fn snapshot(data: &Value) -> inspection::InspectionSnapshot {
         inspection::InspectionSnapshot {
             target: None,
             panel: Panel::Timeline,
             offset: Some(0),
             cpu: Default::default(),
-            view: std::sync::Arc::new(inspection::Inspection::from_value(&data, Panel::Timeline)),
+            view: std::sync::Arc::new(inspection::Inspection::from_value(data, Panel::Timeline)),
         }
     }
 
@@ -732,7 +804,7 @@ mod tests {
                 {"sequence": 5, "kind": "teleport_event", "guest_ticks": 12},
             ],
         });
-        let snap = snapshot(data, Some(3));
+        let snap = snapshot(&data);
         let all = timeline_view_model(Some(&snap), 0, "");
         assert_eq!(all.rows.len(), 3, "all events match the empty filter");
         assert_eq!(all.gaps, 1, "one sequence gap (2 -> 5)");

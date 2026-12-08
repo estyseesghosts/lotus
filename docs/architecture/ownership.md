@@ -25,7 +25,7 @@ owner with a narrow input. The root keeps composition only.
 
 | Field(s) | Owner (file) | Kind |
 |---|---|---|
-| `command_palettes`, `gdb_panel`, `gpu_capture`, `registers`, `inspection`, `debug_request`, `debug_history`, `snapshot_forms`, `timeline_forms`, `kernel_panels`, `toggled_debug_details`, `inspection_panel`, `inspector_state`, `memory_panels`, `cpu_forms`, `breakpoint_panels`, `surface_image`, `surface_target`, `Selection::inspected` | `InspectorPane` (`crates/desktop/src/inspector/inspector_pane.rs`) | `Entity` |
+| `command_palettes`, `gdb_panel`, `gpu_capture`, `registers`, `inspection`, `debug_request`, `debug_history`, `snapshot_forms`, `timeline_forms`, `kernel_panels`, `toggled_debug_details`, `inspection_panel`, `inspector_state`, `memory_panels`, `cpu_forms`, `breakpoint_panels`, `surface_image`, `surface_target`, `Selection::inspected` | `InspectorPane` (`crates/desktop/src/inspector/inspector_pane/inspector_pane.rs`) | `Entity` |
 | `workspace_bridge`, `tiled`, `_tiled_events`, `tiled_stale`, `consoles`, `tiles`, `split_held`, `tile_over_sidebar`, `console_visibility`, `visibility_measured`, `cancel_active_drag`, `workspace_rejection_seen`, `resolved_sent`, `zoom`, `input` | `WorkspacePane` (`crates/desktop/src/workspace_pane/workspace_pane.rs`) | `Entity` |
 | `workspace` (duplicate snapshot) | deleted; callers read `WorkspaceBinding::acknowledged()` | — |
 | `shared_sources`, `navigation`, `source_branches`, `source_context`, `Selection::selected` | `NavigationPane` (`crates/desktop/src/navigation_pane/navigation_pane.rs`) | `Entity` |
@@ -115,9 +115,14 @@ Takes over: the `WorkspacePane` rows of the root table and the methods
 
 ## H1: inspector panels and `InspectorPane`
 
-`InspectorPane` (`crates/desktop/src/inspector/inspector_pane.rs`, planned)
-is an `Entity`. Each inner panel is its own `Entity` holding only the
-per-target form map that was a `LotusWindow` field.
+`InspectorPane` (`crates/desktop/src/inspector/inspector_pane/inspector_pane.rs`;
+parent `inspector_pane.rs` holds the child mods and re-exports) is an
+`Entity`. It owns the shared reply state and the ten panel entities
+(grouped in `Panels`); each inner panel is its own `Entity` holding only
+its per-target form state. Measured after H1: 13 fields, 30 production
+methods (the `cargo xtask structure --report` count also lists the
+`#[cfg(test)]` accessors). `LotusWindow` drops 66 fields / 182 methods to
+52 / 129 at this step; H4/H5 take it to the 16/30 targets.
 
 State (pane): `tab: Panel`, `inspector_state: InspectorState`, `inspection:
 Option<InspectionSnapshot>`, `debug_request`, `debug_history: Arc<VecDeque<_>>`,
@@ -132,18 +137,26 @@ Invariants:
 - The inspected target follows the controller's published target, not the
   sidebar selection.
 
-Inputs: `PanelInput { target: Option<SessionTarget>, control: ControlState,
-host: Arc<HostView>, history: Arc<VecDeque<DebugRequest>> }`.
+Inputs: the pane takes `InspectorInput` (target, effective/inspected,
+sessions, control, registers, history, background snapshot, assets, GDB
+status/feedback, controller handle) pushed from the root's poll after the
+selection is published. Panels take `PanelInput { target, control:
+ControlState, sessions: Arc<[SessionSummary]>, history }` from the pane.
 
-Outputs: `InspectorIntent` (`inspector/inspector_intent.rs`, planned):
-`Debug`, `Controller(Command)`, `SelectInspection`, `ShowPanel`,
-`OpenTrace`, `ReportError`, `Confirm`.
+Outputs: `InspectorIntent` (`inspector/inspector_intent.rs`): `Debug`,
+`DebugConfirm`, `Controller(Command)`, `SelectInspection`,
+`ChangeInspectionPage`, `ShowPanel`, `OpenUtilities(Point)`, `OpenTrace`,
+`SetWatchpoint`, `JumpToMemory`. The pane emits `InspectorPaneIntent::Reveal`
+when a panel gesture asks the window to open it. (The planned
+`ReportError`/`Confirm` variants were removed as dead code: nothing
+constructs them.)
 
-Panel leaves (each `crates/desktop/src/inspector/<x>_panel.rs`, planned and
-created in that commit): builds, gdb, snapshots, kernel, event timeline,
-memory search + memory (one commit), GPU capture, breakpoints, CPU, command
-palette. Panel state is its form map only; a panel reads another panel's
-data only through `PanelInput`.
+Panel leaves (each `crates/desktop/src/inspector/<x>_panel.rs`): builds,
+gdb, snapshots, kernel (+ `kernel_view.rs` model), event timeline, memory
+(+ `memory_search.rs`), GPU capture, breakpoints (+ `breakpoints_form.rs`),
+CPU, command palette. Panel state is its form map only; a panel reads
+another panel's data only through `PanelInput`. Pure `*_view_model`
+functions beside some panels are tested without a window.
 
 Takes over: the 18 inspector fields of the root table, the 12 panel impl
 blocks (756 + 531 + 515 + 503 + 483 + 433 + 428 + 418 + 274 + 270 + 187 + 124

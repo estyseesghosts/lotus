@@ -59,7 +59,8 @@ fn preview_detached(
     let (handle, detached) = ControllerHandle::detached();
     let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
     view.controller = Some(handle);
-    view.inspection_panel = Panel::Cpu;
+    view.inspector
+        .update(cx, |pane, cx| pane.choose(Panel::Cpu, cx));
     view.recent = Pane::Sessions;
     if wake {
         spawn_wake_loop(view.controller.as_ref().expect("detached handle"), cx);
@@ -328,45 +329,10 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
 #[cfg(test)]
 pub(crate) fn show_panel_of(
     view: &mut LotusWindow,
-    panel: crate::inspection::Panel,
-    cx: &mut gpui::Context<'_, LotusWindow>,
+    panel: Panel,
+    cx: &mut Context<'_, LotusWindow>,
 ) {
     view.show_panel(panel, cx);
-}
-
-/// Advance the first session's epoch, expiring forms bound to it.
-#[cfg(test)]
-pub(crate) fn bump_first_epoch(view: &mut LotusWindow) {
-    std::sync::Arc::make_mut(&mut view.sessions)[0]
-        .telemetry
-        .epoch += 1;
-}
-
-/// Seed one paused session with GPU capture support for the mounted form test.
-#[cfg(test)]
-pub(crate) fn seed_gpu_session(view: &mut LotusWindow) {
-    use lotus_session::supervisor::SessionInfo;
-    use lotus_session::supervisor::SessionKind;
-    use lotus_session::supervisor::SessionSummary;
-    use lotus_session::telemetry::Telemetry;
-    let mut telemetry = Telemetry::new();
-    telemetry.state = lotus_session::SessionState::Paused;
-    telemetry.epoch = 2;
-    telemetry.worker_features = std::sync::Arc::new(std::collections::BTreeSet::from([
-        lotus_protocol::capabilities::feature::GPU_CAPTURE_LEVELS.into(),
-    ]));
-    view.sessions = std::sync::Arc::new(vec![SessionSummary {
-        info: SessionInfo {
-            id: "fixture".into(),
-            kind: SessionKind::Secondary { parent: None },
-            asset: Some("fixture.3dsx".into()),
-            created_unix_ms: 1,
-        },
-        telemetry,
-    }]);
-    view.selection.select("fixture");
-    view.selection.publish_inspected("fixture");
-    view.control = true;
 }
 
 /// The GPU capture form's first draw field text, for the mounted test.
@@ -375,7 +341,12 @@ pub(crate) fn gpu_form_first_handle(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Option<gpui::FocusHandle> {
-    view.read(cx).gpu_capture.read(cx).form_first_handle(cx)
+    view.read(cx)
+        .inspector
+        .read(cx)
+        .gpu_panel()
+        .read(cx)
+        .form_first_handle(cx)
 }
 
 #[cfg(test)]
@@ -383,7 +354,12 @@ pub(crate) fn gpu_form_last_handle(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Option<gpui::FocusHandle> {
-    view.read(cx).gpu_capture.read(cx).form_last_handle(cx)
+    view.read(cx)
+        .inspector
+        .read(cx)
+        .gpu_panel()
+        .read(cx)
+        .form_last_handle(cx)
 }
 
 #[cfg(test)]
@@ -391,7 +367,12 @@ pub(crate) fn gpu_form_first_text(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Option<String> {
-    view.read(cx).gpu_capture.read(cx).form_first_text(cx)
+    view.read(cx)
+        .inspector
+        .read(cx)
+        .gpu_panel()
+        .read(cx)
+        .form_first_text(cx)
 }
 
 #[cfg(test)]
@@ -399,27 +380,50 @@ pub(crate) fn gpu_form_last_text(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Option<String> {
-    view.read(cx).gpu_capture.read(cx).form_last_text(cx)
-}
-
-#[cfg(test)]
-pub(crate) fn gpu_form_is_open(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> bool {
-    view.read(cx).gpu_capture.read(cx).form_is_open()
+    view.read(cx)
+        .inspector
+        .read(cx)
+        .gpu_panel()
+        .read(cx)
+        .form_last_text(cx)
 }
 
 /// The retained breakpoint list for a target, from the window snapshot.
 #[cfg(test)]
 pub(crate) fn breakpoints_of(
     view: &LotusWindow,
+    cx: &gpui::App,
     target: &crate::inspection::SessionTarget,
 ) -> Option<crate::inspection::BreakpointList> {
-    view.inspection
-        .as_ref()
-        .filter(|snap| {
-            snap.panel == crate::inspection::Panel::Breakpoints
-                && snap.target.as_ref() == Some(target)
-        })
+    view.inspector
+        .read(cx)
+        .snapshot()
+        .filter(|snap| snap.panel == Panel::Breakpoints && snap.target.as_ref() == Some(target))
         .and_then(|snap| snap.view.breakpoints.as_deref().cloned())
+}
+
+/// The retained inspection snapshot.
+#[cfg(test)]
+pub(crate) fn inspection_of(
+    view: &LotusWindow,
+    cx: &gpui::App,
+) -> Option<crate::inspection::InspectionSnapshot> {
+    view.inspector.read(cx).snapshot().cloned()
+}
+
+/// The inspector view currently chosen.
+#[cfg(test)]
+pub(crate) fn inspection_panel_of(view: &LotusWindow, cx: &gpui::App) -> Panel {
+    view.inspector.read(cx).tab()
+}
+
+/// The current debug request for the chosen view.
+#[cfg(test)]
+pub(crate) fn debug_request_of(
+    view: &LotusWindow,
+    cx: &gpui::App,
+) -> Option<crate::desktop_controller::DebugRequest> {
+    view.inspector.read(cx).debug_request().cloned()
 }
 
 /// Whether the breakpoints panel's state for `old` has been dropped.
@@ -429,7 +433,12 @@ pub(crate) fn breakpoint_panel_cleared(
     cx: &gpui::App,
     old: &crate::inspection::SessionTarget,
 ) -> bool {
-    view.breakpoints_panel.read(cx).bound_target() != Some(old)
+    view.inspector
+        .read(cx)
+        .breakpoints_panel()
+        .read(cx)
+        .bound_target()
+        != Some(old)
 }
 
 /// The CPU address form's field entity, for the mounted tests.
@@ -438,7 +447,12 @@ pub(crate) fn cpu_address_field_of(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Option<gpui::Entity<silvestris::controls::TextField>> {
-    view.read(cx).cpu_panel.read(cx).address_field()
+    view.read(cx)
+        .inspector
+        .read(cx)
+        .cpu_panel()
+        .read(cx)
+        .address_field()
 }
 
 /// The CPU register form's (field, core, register), for the mounted tests.
@@ -447,7 +461,45 @@ pub(crate) fn cpu_register_form_of(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> Option<(gpui::Entity<silvestris::controls::TextField>, u32, u32)> {
-    view.read(cx).cpu_panel.read(cx).register_form()
+    view.read(cx)
+        .inspector
+        .read(cx)
+        .cpu_panel()
+        .read(cx)
+        .register_form()
+}
+
+/// The panel input for the current inspection target, computed live.
+#[cfg(test)]
+pub(crate) fn panel_input_of(view: &LotusWindow, cx: &gpui::App) -> crate::inspector::PanelInput {
+    let pane = view.inspector.read(cx);
+    pane.panel_input_for(view.control, pane.tab())
+}
+
+/// Push the window's live inspection state into the pane (tests that
+/// seed the window directly instead of publishing through a controller).
+#[cfg(test)]
+pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {
+    view.update(cx, |view, cx| {
+        let pane = view.inspector.read(cx);
+        let input = crate::inspector::InspectorInput {
+            target: view.inspection_target(),
+            effective: view.shared_inspector_target().map(str::to_owned),
+            inspected: view.selection.inspected().to_owned(),
+            sessions: std::sync::Arc::from(view.sessions.as_slice()),
+            control: view.control,
+            registers: pane.registers().clone(),
+            history: pane.history().clone(),
+            background: pane.snapshot().cloned(),
+            assets: std::sync::Arc::from(view.assets.as_slice()),
+            gdb_status: std::collections::BTreeMap::new(),
+            gdb_feedback: std::collections::BTreeMap::new(),
+            controller: view.controller.clone(),
+        };
+        view.inspector.update(cx, |pane, cx| {
+            pane.set_snapshot(input, cx);
+        });
+    });
 }
 
 #[cfg(test)]

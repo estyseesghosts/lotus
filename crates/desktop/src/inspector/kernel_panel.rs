@@ -14,343 +14,43 @@ use lotus_protocol::debug::DebugCommand as D;
 use serde_json::Value;
 
 use super::inspector_intent::InspectorIntent;
+use super::kernel_view::{kernel_view_model, KernelState, KernelView};
 use super::panel_input::PanelInput;
-use crate::desktop_controller::{Command, DebugRequest, DebugStatus};
+use crate::desktop_controller::Command;
 use crate::inspection::{self, Panel, SessionTarget};
 use crate::inspector::Input;
 use crate::theme;
 
-/// What the kernel view shows for the current selection.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct KernelView {
-    pub(crate) advanced: bool,
-    pub(crate) paused: bool,
-    pub(crate) running: bool,
-    pub(crate) processes: Vec<(u32, String)>,
-    pub(crate) threads: Vec<(u32, String)>,
-    pub(crate) process: Option<u32>,
-    pub(crate) thread: Option<u32>,
-    pub(crate) thread_line: Option<String>,
-    pub(crate) edges: Vec<String>,
-    pub(crate) registers: Option<Value>,
-    pub(crate) register_line: Option<String>,
-    pub(crate) core: Option<u32>,
-    pub(crate) frames: Vec<FrameRow>,
-    pub(crate) handles: Vec<(u32, String)>,
-    pub(crate) handles_truncated: bool,
-    pub(crate) selected_handle: Option<u64>,
-    pub(crate) selected_object: Option<u64>,
-    pub(crate) deadlock_scope: Option<String>,
-    pub(crate) deadlock_cycles: Vec<String>,
-    pub(crate) deadlock_raw: Option<String>,
-    pub(crate) no_processes: bool,
-    pub(crate) no_threads: bool,
-}
-
-/// One backtrace frame row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FrameRow {
-    pub(crate) index: usize,
-    pub(crate) pc: u32,
-    pub(crate) thumb: bool,
-    pub(crate) core: Option<u32>,
-}
-
-fn id(row: &Value, key: &str) -> Option<u32> {
-    row[key]
-        .as_u64()
-        .and_then(|value| u32::try_from(value).ok())
-}
-
-fn status_label(value: &Value) -> &'static str {
-    // Kernel::ThreadStatus from the pinned workers' thread.h.
-    match value.as_u64() {
-        Some(0) => "Running",
-        Some(1) => "Ready",
-        Some(2) => "Address arbiter",
-        Some(3) => "Sleeping",
-        Some(4) => "IPC",
-        Some(5) => "Wait any",
-        Some(6) => "Wait all",
-        Some(7) => "HLE event",
-        Some(8) => "Dormant",
-        Some(9) => "Dead",
-        _ => "Unknown",
-    }
-}
-
-fn reply_data(request: &DebugRequest) -> Option<&Value> {
-    match &request.status {
-        DebugStatus::Finished { view, .. } => view.data.as_deref(),
-        _ => None,
-    }
-}
-
-fn panel_history<'a>(
-    history: &'a [DebugRequest],
-    target: &'a SessionTarget,
-    panel: Panel,
-) -> impl Iterator<Item = &'a DebugRequest> + 'a {
-    history
-        .iter()
-        .rev()
-        .filter(move |request| request.panel == panel && &request.target == target)
-}
-
-/// Resolve the kernel view from a Threads reply, the pending selection and
-/// the panel history. `state` is the retained per-target selection.
-pub(crate) fn kernel_view_model(
-    target: &SessionTarget,
-    summary: &lotus_session::supervisor::SessionSummary,
-    data: Option<&Value>,
-    history: &[DebugRequest],
-    state: &KernelState,
-) -> KernelView {
-    let advanced = summary.telemetry.backend_name == "CITnLO";
-    let paused = !summary.telemetry.playing
-        && summary.telemetry.state == lotus_session::SessionState::Paused;
-    let running = panel_history(history, target, Panel::Threads)
-        .any(|request| matches!(request.status, DebugStatus::Running));
-    let Some(data) = data else {
-        return KernelView {
-            advanced,
-            paused,
-            running,
-            ..KernelView::default()
-        };
-    };
-    let processes = data["processes"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let threads = data["threads"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let process_rows: Vec<(u32, String)> = processes
-        .iter()
-        .filter_map(|row| {
-            Some((
-                id(row, "id")?,
-                format!(
-                    "PID {} · {} · status {}",
-                    row["id"], row["name"], row["status"]
-                ),
-            ))
-        })
-        .collect();
-    let process = state
-        .process
-        .filter(|pid| processes.iter().any(|row| id(row, "id") == Some(*pid)));
-    let thread_rows: Vec<(u32, String)> = threads
-        .iter()
-        .filter(|row| process.is_some() && id(row, "process") == process)
-        .filter_map(|row| {
-            Some((
-                id(row, "id")?,
-                format!(
-                    "TID {} · {} · core {} · priority {} · {}",
-                    row["id"],
-                    row["name"],
-                    row["core"],
-                    row["priority"],
-                    status_label(&row["status"])
-                ),
-            ))
-        })
-        .collect();
-    let thread = state
-        .thread
-        .filter(|tid| thread_rows.iter().any(|row| row.0 == *tid));
-    let mut edge_lines = Vec::new();
-    let mut thread_line = None;
-    let mut registers = None;
-    let mut register_line = None;
-    let mut core = None;
-    let mut frames = Vec::new();
-    if let (Some(process), Some(thread)) = (process, thread) {
-        let _ = process;
-        if let Some(row) = threads.iter().find(|row| id(row, "id") == Some(thread)) {
-            thread_line = Some(format!(
-                "TID {thread} · wait address {} · saved PC {} · scheduling {}",
-                crate::lotus_window::hex_string(&row["wait_address"]),
-                crate::lotus_window::hex_string(&row["pc_saved"]),
-                if row["suspended"] == true {
-                    "suspended"
-                } else {
-                    "allowed"
-                }
-            ));
-        }
-        if let Some(edges) = data["wait_edges"].as_array() {
-            edge_lines = edges
-                .iter()
-                .filter(|edge| id(edge, "thread") == Some(thread))
-                .take(16)
-                .map(|edge| {
-                    format!(
-                        "Waiting on {} {} · object {} · owner TID {}",
-                        edge["type"], edge["name"], edge["object"], edge["owner_thread"]
-                    )
-                })
-                .collect();
-        }
-        let is_selected = |request: &&DebugRequest| matches!(&*request.action, crate::desktop_controller::DebugAction::KernelAt(_, pid, tid) if *pid == process && *tid == thread);
-        registers = panel_history(history, target, Panel::Threads)
-            .filter(is_selected)
-            .find(|request| {
-                matches!(
-                    request.native_command(),
-                    Some(D::ThreadRegisters { .. } | D::WriteThreadRegister { .. })
-                )
-            })
-            .and_then(reply_data)
-            .cloned();
-        if let Some(regs) = &registers {
-            register_line = Some(if regs["saved_context"] == true {
-                "Saved thread register sample".into()
-            } else {
-                "Active thread register sample".into()
-            });
-            core = id(regs, "core");
-            let trace = panel_history(history, target, Panel::Threads)
-                .filter(is_selected)
-                .find(|request| matches!(request.native_command(), Some(D::Backtrace { .. })))
-                .and_then(reply_data);
-            if let Some(frame_rows) = trace.and_then(|trace| trace["frames"].as_array()) {
-                let first_thumb = regs["cpsr"].as_u64().is_some_and(|cpsr| cpsr & 32 != 0);
-                frames = frame_rows
-                    .iter()
-                    .take(32)
-                    .enumerate()
-                    .filter_map(|(index, frame)| {
-                        let pc = id(frame, "pc")?;
-                        Some(FrameRow {
-                            index,
-                            pc,
-                            thumb: if index == 0 { first_thumb } else { pc & 1 != 0 },
-                            core,
-                        })
-                    })
-                    .collect();
-            }
-        }
-        let _ = process;
-    }
-    let handles_reply = panel_history(history, target, Panel::Threads)
-        .find(|request| matches!(request.native_command(), Some(D::Handles)))
-        .and_then(reply_data);
-    let mut handle_rows = Vec::new();
-    let mut handles_truncated = false;
-    if let (Some(process), Some(handles_data)) = (process, handles_reply) {
-        handles_truncated = handles_data["truncated"] == true;
-        handle_rows = handles_data["handles"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .filter(|row| id(row, "process") == Some(process))
-            .take(256)
-            .filter_map(|row| {
-                Some((
-                    id(row, "handle")?,
-                    format!(
-                        "{} · {} · {}",
-                        crate::lotus_window::hex_string(&row["handle"]),
-                        row["type"],
-                        row["name"]
-                    ),
-                ))
-            })
-            .collect();
-    }
-    let deadlocks = panel_history(history, target, Panel::Threads)
-        .find(|request| matches!(request.native_command(), Some(D::Deadlocks)))
-        .and_then(reply_data);
-    let deadlock_scope = deadlocks.map(|data| {
-        data["scope"]
-            .as_str()
-            .unwrap_or("Worker-reported wait edges")
-            .to_owned()
-    });
-    let deadlock_raw = deadlocks.map(|data| inspection::json_preview(&data["wait_edges"], 16_384));
-    let deadlock_cycles = deadlocks
-        .and_then(|data| data["mutex_cycles"].as_array())
-        .map(|cycles| {
-            cycles
-                .iter()
-                .take(64)
-                .map(|cycle| format!("Mutex cycle · {cycle}"))
-                .collect()
-        })
-        .unwrap_or_default();
-    KernelView {
-        advanced,
-        paused,
-        running,
-        processes: process_rows.clone(),
-        threads: thread_rows,
-        process,
-        thread,
-        thread_line,
-        edges: edge_lines,
-        registers,
-        register_line,
-        core,
-        frames,
-        handles: handle_rows,
-        handles_truncated,
-        selected_handle: state.object.map(|(handle, _)| handle),
-        selected_object: state.object.map(|(_, object)| object),
-        deadlock_scope,
-        deadlock_cycles,
-        deadlock_raw,
-        no_processes: process_rows.is_empty(),
-        no_threads: process.is_some() && state.thread.is_none(),
-    }
-}
-
-/// Retained per-target kernel selection.
-#[derive(Default)]
-pub(crate) struct KernelState {
-    pub(crate) process: Option<u32>,
-    pub(crate) thread: Option<u32>,
-    pub(crate) object: Option<(u64, u64)>,
-    edit: Option<(Input, Input)>,
-}
-
-impl KernelState {
-    fn edit(&self) -> Option<&(Input, Input)> {
-        self.edit.as_ref()
-    }
-}
-
 /// The Threads inspector panel.
+#[derive(Default)]
 pub(crate) struct KernelPanel {
     input: PanelInput,
     view: KernelView,
     state: KernelState,
     snapshot: Option<inspection::InspectionSnapshot>,
+    bound_target: Option<SessionTarget>,
+}
+
+/// Register-edit permissions for the selected thread.
+#[derive(Clone, Copy)]
+struct RegisterAccess {
+    permitted: bool,
+    paused: bool,
 }
 
 impl KernelPanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            view: KernelView::default(),
-            state: KernelState::default(),
-            snapshot: None,
-        }
-    }
-
     /// Push the current input, summary, reply and history.
     pub(crate) fn set_snapshot(
         &mut self,
-        input: PanelInput,
+        input: &PanelInput,
         summary: Option<&lotus_session::supervisor::SessionSummary>,
-        snapshot: Option<inspection::InspectionSnapshot>,
-        cx: &mut Context<Self>,
+        snapshot: &Option<inspection::InspectionSnapshot>,
+        cx: &mut Context<'_, Self>,
     ) {
+        if self.bound_target != input.target {
+            self.bound_target = input.target.clone();
+            self.state = KernelState::default();
+        }
         let target = input.target.clone();
         self.input = input.clone();
         self.snapshot = snapshot.clone();
@@ -369,12 +69,7 @@ impl KernelPanel {
         cx.notify();
     }
 
-    /// The retained selection for the current target, if any.
-    pub(crate) fn state(&self) -> &KernelState {
-        &self.state
-    }
-
-    fn select_process(&mut self, process: u32, cx: &mut Context<Self>) {
+    fn select_process(&mut self, process: u32, cx: &mut Context<'_, Self>) {
         self.state = KernelState {
             process: Some(process),
             ..KernelState::default()
@@ -382,10 +77,14 @@ impl KernelPanel {
         cx.notify();
     }
 
-    fn select_thread(&mut self, thread: u32, cx: &mut Context<Self>) {
+    fn select_thread(&mut self, thread: u32, cx: &mut Context<'_, Self>) {
         self.state.thread = Some(thread);
         self.state.edit = None;
-        if self.view.advanced {
+        if self
+            .view
+            .flags
+            .contains(crate::inspector::kernel_view::KernelFlags::ADVANCED)
+        {
             if let (Some(target), Some(process)) = (self.input.target.clone(), self.view.process) {
                 cx.emit(InspectorIntent::Controller(Command::KernelAt {
                     target,
@@ -398,13 +97,7 @@ impl KernelPanel {
         cx.notify();
     }
 
-    fn select_object(&mut self, handle: u32, identities: &std::collections::BTreeMap<u32, u64>) {
-        self.state.object = identities
-            .get(&handle)
-            .map(|object| (u64::from(handle), *object));
-    }
-
-    fn kernel_at(&self, command: D, cx: &mut Context<Self>) {
+    fn kernel_at(&self, command: D, cx: &mut Context<'_, Self>) {
         if self.view.running {
             return;
         }
@@ -427,7 +120,7 @@ impl KernelPanel {
         id: &'static str,
         label: &'static str,
         permitted: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
         command: D,
     ) -> silvestris::controls::Button {
         let enabled = permitted && !self.view.running;
@@ -445,20 +138,14 @@ impl KernelPanel {
     }
 }
 
-impl Default for KernelPanel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EventEmitter<InspectorIntent> for KernelPanel {}
 
 fn list(
     title: &'static str,
     rows: &[(u32, String)],
     selected: Option<u32>,
-    cx: &mut Context<KernelPanel>,
-    on_select: impl Fn(&mut KernelPanel, u32, &mut Context<KernelPanel>) + 'static,
+    cx: &mut Context<'_, KernelPanel>,
+    on_select: impl Fn(&mut KernelPanel, u32, &mut Context<'_, KernelPanel>) + 'static,
 ) -> AnyElement {
     let visible = rows.len().clamp(1, 6) as f32;
     let theme = theme::palette(cx);
@@ -467,8 +154,7 @@ fn list(
     let weak = cx.entity().downgrade();
     silvestris::controls::table::virtual_table(title, rows.len(), move |range, _, cx| {
         let weak = weak.clone();
-        let selected2 = selected;
-        let _ = selected2;
+        let _selected2 = selected;
         range
             .map(|index| {
                 let (id, text) = &rows[index];
@@ -481,9 +167,10 @@ fn list(
                     .cursor_pointer()
                     .child(text.clone())
                     .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |panel, cx| {
+                        weak.update(cx, |panel, cx| {
                             select(panel, id, cx);
-                        });
+                        })
+                        .ok();
                     })
             })
             .collect()
@@ -493,8 +180,102 @@ fn list(
     .into_any_element()
 }
 
+impl KernelPanel {
+    fn process_section(
+        &self,
+        mut body: gpui::Stateful<Div>,
+        view: &KernelView,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        if view.processes.is_empty() {
+            body = body.child("No guest processes.");
+        } else {
+            body = body.child("Processes").child(list(
+                "kernel-processes",
+                &view.processes,
+                view.process,
+                cx,
+                |panel, id, cx| {
+                    panel.select_process(id, cx);
+                },
+            ));
+        }
+        body
+    }
+
+    fn thread_section(
+        &mut self,
+        mut body: gpui::Stateful<Div>,
+        view: &KernelView,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        if view.threads.is_empty() {
+            body = body.child("No threads in this process.");
+        } else {
+            body = body.child("Threads").child(list(
+                "kernel-threads",
+                &view.threads,
+                view.thread,
+                cx,
+                |panel, id, cx| {
+                    panel.select_thread(id, cx);
+                },
+            ));
+        }
+        if !view
+            .flags
+            .contains(crate::inspector::kernel_view::KernelFlags::ADVANCED)
+        {
+            body = body.child("This worker exposes process and thread snapshots. Thread registers, suspension, handles and cycle reports require CITnLO.");
+        }
+        if let Some(line) = &view.thread_line {
+            body = body.child(line.clone());
+        }
+        for edge in &view.edges {
+            body = body.child(edge.clone());
+        }
+        if view
+            .flags
+            .contains(crate::inspector::kernel_view::KernelFlags::ADVANCED)
+            && view.thread.is_some()
+        {
+            body = body.child(self.thread_details(window, cx));
+        }
+        body.child(self.handles_section(cx))
+    }
+
+    fn deadlock_section(
+        &self,
+        mut body: gpui::Stateful<Div>,
+        view: &KernelView,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        if let Some(scope) = &view.deadlock_scope {
+            body = body.child(format!("Scope · {scope}"));
+            if view.deadlock_cycles.is_empty() {
+                body = body.child("The worker reported no mutex cycles.");
+            }
+            for cycle in &view.deadlock_cycles {
+                body = body.child(cycle.clone());
+            }
+        }
+        if let Some(raw) = &view.deadlock_raw {
+            body = body.child(
+                div()
+                    .id("kernel-deadlock-raw")
+                    .max_h(crate::ui_scale::ui_px(120.0, cx))
+                    .overflow_y_scroll()
+                    .font_family(theme::palette(cx).mono)
+                    .child(raw.clone()),
+            );
+        }
+        body
+    }
+}
+
 impl Render for KernelPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let mut body = div()
             .id("kernel-panel")
             .flex()
@@ -524,7 +305,7 @@ impl Render for KernelPanel {
                 .child(body.child(error.clone()))
                 .into_any_element();
         }
-        let Some(data) = self
+        let Some(_data) = self
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.view.data.as_deref())
@@ -534,48 +315,14 @@ impl Render for KernelPanel {
                 .into_any_element();
         };
         let view = self.view.clone();
-        if view.no_processes {
-            body = body.child("No guest processes.");
-        } else {
-            body = body.child("Processes").child(list(
-                "kernel-processes",
-                &view.processes,
-                view.process,
-                cx,
-                |panel, id, cx| {
-                    panel.select_process(id, cx);
-                },
-            ));
-        }
+        body = self.process_section(body, &view, cx);
         if view.process.is_some() {
-            if view.threads.is_empty() {
-                body = body.child("No threads in this process.");
-            } else {
-                body = body.child("Threads").child(list(
-                    "kernel-threads",
-                    &view.threads,
-                    view.thread,
-                    cx,
-                    |panel, id, cx| {
-                        panel.select_thread(id, cx);
-                    },
-                ));
-            }
-            if !view.advanced {
-                body = body.child("This worker exposes process and thread snapshots. Thread registers, suspension, handles and cycle reports require CITnLO.");
-            }
-            if let Some(line) = &view.thread_line {
-                body = body.child(line.clone());
-            }
-            for edge in &view.edges {
-                body = body.child(edge.clone());
-            }
-            if view.advanced && view.thread.is_some() {
-                body = body.child(self.thread_details(window, cx));
-            }
-            body = body.child(self.handles_section(cx));
+            body = self.thread_section(body, &view, window, cx);
         }
-        let can_read = view.advanced && !view.running;
+        let can_read = view
+            .flags
+            .contains(crate::inspector::kernel_view::KernelFlags::ADVANCED)
+            && !view.running;
         body = body.child(self.action_button(
             "kernel-deadlocks",
             "Inspect wait cycles",
@@ -583,25 +330,7 @@ impl Render for KernelPanel {
             can_read,
             cx,
         ));
-        if let Some(scope) = &view.deadlock_scope {
-            body = body.child(format!("Scope · {scope}"));
-            if view.deadlock_cycles.is_empty() {
-                body = body.child("The worker reported no mutex cycles.");
-            }
-            for cycle in &view.deadlock_cycles {
-                body = body.child(cycle.clone());
-            }
-        }
-        if let Some(raw) = &view.deadlock_raw {
-            body = body.child(
-                div()
-                    .id("kernel-deadlock-raw")
-                    .max_h(crate::ui_scale::ui_px(120.0, cx))
-                    .overflow_y_scroll()
-                    .font_family(theme::palette(cx).mono)
-                    .child(raw.clone()),
-            );
-        }
+        body = self.deadlock_section(body, &view, cx);
         div()
             .flex()
             .flex_col()
@@ -619,7 +348,7 @@ impl KernelPanel {
         label: &'static str,
         command: D,
         permitted: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
         let target = self.input.target.clone();
         let enabled = permitted;
@@ -642,8 +371,8 @@ impl KernelPanel {
         }))
     }
 
-    fn thread_details(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
+    fn thread_details(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> Div {
+        let _palette = theme::palette(cx);
         let thread = self.view.thread.expect("thread details need a thread");
         let paused = self.view.paused;
         let control = self.input.control.permits_mutation();
@@ -684,6 +413,26 @@ impl KernelPanel {
         let Some(regs) = self.view.registers.clone() else {
             return body;
         };
+        body = self.registers_section(
+            &regs,
+            body,
+            RegisterAccess { permitted, paused },
+            thread,
+            cx,
+        );
+        body = self.frames_section(body, cx);
+        body
+    }
+
+    fn registers_section(
+        &self,
+        regs: &Value,
+        mut body: Div,
+        access: RegisterAccess,
+        thread: u32,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let palette = theme::palette(cx);
         if let Some(line) = &self.view.register_line {
             body = body.child(line.clone());
         }
@@ -705,10 +454,10 @@ impl KernelPanel {
                 "thread-edit",
                 "Edit register…",
                 crate::lotus_window::Tone::Plain,
-                permitted,
+                access.permitted,
             )
             .on_click(cx.listener(move |panel, _, window, cx| {
-                if permitted {
+                if access.permitted {
                     panel.state.edit = Some((
                         Input::new(window, cx, "Register index", "0".into()),
                         Input::new(window, cx, "Register value", String::new()),
@@ -739,7 +488,7 @@ impl KernelPanel {
                     body = body.child(self.button(
                         "thread-write",
                         "Write register",
-                        permitted,
+                        access.permitted,
                         cx,
                         command,
                     ));
@@ -751,14 +500,17 @@ impl KernelPanel {
             body = body.child(self.button(
                 "thread-backtrace",
                 "Unwind active stack",
-                paused,
+                access.paused,
                 cx,
                 D::Backtrace { core, limit: 32 },
             ));
         } else {
             body = body.child("The pinned worker unwinds only an active core. This thread's saved PC is shown above.");
         }
-        let _ = window;
+        body
+    }
+
+    fn frames_section(&self, mut body: Div, cx: &mut Context<'_, Self>) -> Div {
         for frame in self.view.frames.clone() {
             let target = self.input.target.clone();
             body = body.child(
@@ -776,14 +528,14 @@ impl KernelPanel {
                         .on_click(cx.listener(move |_, _, _, cx| {
                             if let Some(target) = &target {
                                 cx.emit(InspectorIntent::SelectInspection(
-                                    crate::inspection::InspectionSelection::with_offset(
+                                    inspection::InspectionSelection::with_offset(
                                         Panel::Cpu,
                                         target,
                                         0,
                                     )
                                     .with_cpu(
                                         target,
-                                        crate::inspection::CpuQuery {
+                                        inspection::CpuQuery {
                                             core: frame.core.unwrap_or(0),
                                             address: Some((frame.pc & !1, frame.thumb)),
                                         },
@@ -798,33 +550,53 @@ impl KernelPanel {
         body
     }
 
-    fn handles_section(&self, cx: &mut Context<Self>) -> Div {
-        let mut body = div().flex().flex_col().gap_1().child(self.action_button(
-            "kernel-handles",
-            "Inspect handles",
-            D::Handles,
-            self.view.advanced && !self.view.running,
-            cx,
-        ));
+    fn handles_section(&self, cx: &mut Context<'_, Self>) -> Div {
+        let mut body = div().flex().flex_col().gap_1().child(
+            self.action_button(
+                "kernel-handles",
+                "Inspect handles",
+                D::Handles,
+                self.view
+                    .flags
+                    .contains(crate::inspector::kernel_view::KernelFlags::ADVANCED)
+                    && !self.view.running,
+                cx,
+            ),
+        );
         if self.view.handles.is_empty() {
             return body;
         }
-        if self.view.handles_truncated {
+        if self
+            .view
+            .flags
+            .contains(crate::inspector::kernel_view::KernelFlags::HANDLES_TRUNCATED)
+        {
             body = body.child("The worker capped the full handle snapshot at 256 entries.");
         }
         let selected = self.view.selected_handle.map(|handle| handle as u32);
+        let objects = self.view.handle_objects.clone();
         body = body.child(list(
             "kernel-objects",
             &self.view.handles,
             selected,
             cx,
-            |panel, id, cx| {
-                let _ = (panel, id, cx);
+            move |panel, id, cx| {
+                panel.state.object = objects.get(&id).map(|object| (u64::from(id), *object));
+                cx.notify();
             },
         ));
         if let (Some(handle), Some(object)) = (self.view.selected_handle, self.view.selected_object)
         {
-            let _ = (handle, object);
+            body = body.child(format!("Handle {handle:08x} · object {object:08x}"));
+            if let Some(text) = self
+                .view
+                .handles
+                .iter()
+                .find(|(id, _)| *id as u64 == handle)
+                .map(|(_, text)| text.clone())
+            {
+                body = body.child(text);
+            }
         }
         body
     }
@@ -833,6 +605,8 @@ impl KernelPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop_controller::{DebugRequest, DebugStatus};
+    use crate::inspector::kernel_view::status_label;
 
     fn summary() -> lotus_session::supervisor::SessionSummary {
         let mut telemetry = lotus_session::telemetry::Telemetry::new();
@@ -933,7 +707,7 @@ mod tests {
             operation: String::new(),
             requires_control: false,
             status: DebugStatus::Finished {
-                view: std::sync::Arc::new(crate::inspection::Inspection::from_value(
+                view: std::sync::Arc::new(inspection::Inspection::from_value(
                     &serde_json::json!({
                         "registers": [1, 2],
                         "cpsr": 32,
@@ -957,7 +731,7 @@ mod tests {
             operation: String::new(),
             requires_control: false,
             status: DebugStatus::Finished {
-                view: std::sync::Arc::new(crate::inspection::Inspection::from_value(
+                view: std::sync::Arc::new(inspection::Inspection::from_value(
                     &serde_json::json!({
                         "frames": [{"pc": 4097}, {"pc": 8192}],
                     }),

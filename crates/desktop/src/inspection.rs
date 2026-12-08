@@ -21,9 +21,7 @@ use lotus_session::supervisor::SessionSummary;
 pub use panel::Panel;
 pub use target::{InspectionSelection, SessionTarget};
 
-pub(crate) use decode::{
-    instruction_address, json_preview, BreakpointEntry, BreakpointList, BreakpointSettings,
-};
+pub(crate) use decode::{instruction_address, json_preview, BreakpointEntry, BreakpointList};
 pub(crate) use state::{
     memory_address, memory_length, InspectorState, MemoryInspection, MemoryPage, PanelState,
     MEMORY_PAGE_BYTES,

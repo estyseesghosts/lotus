@@ -2,9 +2,10 @@
 
 use lotus_protocol::debug::DebugCommand as D;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(usize)]
 pub enum Panel {
+    #[default]
     Cpu,
     Threads,
     Breakpoints,

@@ -5,13 +5,18 @@
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::desktop_controller::{Command, DebugStatus, McpMode};
+    use crate::inspection;
+    use crate::inspection::{Panel, SessionTarget};
     use crate::lotus_window::preview::{
         breakpoint_panel_cleared, breakpoints_of, cpu_address_field_of, cpu_register_form_of,
+        debug_request_of, inspection_of, inspection_panel_of,
     };
-    use crate::lotus_window::*;
-    use gpui::{Entity, Focusable};
-    use lotus_protocol::debug::{BreakpointKind, Condition};
+    use crate::lotus_window::LotusWindow;
+    use gpui::{px, App, Entity, Focusable};
+    use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand as D};
+    use lotus_session::supervisor::{HostConfig, SessionKind};
+    use std::time::Duration;
     use std::time::Instant;
 
     /// Live native-worker fixture for the breakpoint scenarios: a paused
@@ -35,15 +40,14 @@ mod tests {
                 entity.update(cx, |view, cx| {
                     view.poll(cx);
                     cx.notify();
-                    if let Some((operation, message)) =
-                        view.debug_request
-                            .as_ref()
-                            .and_then(|request| match &request.status {
-                                DebugStatus::Failed { message, .. } => {
-                                    Some((&request.operation, message))
-                                }
-                                _ => None,
-                            })
+                    if let Some((operation, message)) = debug_request_of(view, cx)
+                        .as_ref()
+                        .and_then(|request| match &request.status {
+                            DebugStatus::Failed { message, .. } => {
+                                Some((&request.operation, message))
+                            }
+                            _ => None,
+                        })
                     {
                         panic!("{operation} during {description}: {message}");
                     }
@@ -51,7 +55,7 @@ mod tests {
                         Instant::now() < deadline,
                         "deadline waiting for {description}: {} · {:?}",
                         view.error,
-                        view.debug_request
+                        debug_request_of(view, cx)
                     );
                     ready(view, cx)
                 })
@@ -71,12 +75,11 @@ mod tests {
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
     }
 
-    fn memory_page(view: &LotusWindow) -> Option<(u32, u8)> {
-        view.inspection
-            .as_ref()
+    fn memory_page(view: &LotusWindow, cx: &App) -> Option<(u32, u8)> {
+        inspection_of(view, cx)
             .filter(|snap| snap.panel == Panel::Memory)
-            .and_then(|snap| snap.view.memory.as_ref())
-            .and_then(|data| data.page.as_ref())
+            .and_then(|snap| snap.view.memory.clone())
+            .and_then(|data| data.page.clone())
             .map(|page| (page.address, page.bytes[0]))
     }
 
@@ -117,11 +120,11 @@ mod tests {
                 view.send(Command::Pause(view.selection.selected().to_string()))
             });
         });
-        bp_wait(&entity, cx, "paused disassembly", &|view, _| {
+        bp_wait(&entity, cx, "paused disassembly", &|view, cx| {
             view.inspection_target().is_some_and(|target| {
                 target.resolve(&view.sessions).is_some_and(|summary| {
                     !summary.telemetry.playing
-                        && view.inspection.as_ref().is_some_and(|snapshot| {
+                        && inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                             snapshot.panel == Panel::Cpu
                                 && snapshot.view.instruction_width.is_some()
                                 && snapshot
@@ -135,8 +138,7 @@ mod tests {
         });
         let (target, address) = cx.update(|_, cx| {
             let view = entity.read(cx);
-            let address = view
-                .inspection
+            let address = inspection_of(view, cx)
                 .as_ref()
                 .unwrap()
                 .view
@@ -170,8 +172,8 @@ mod tests {
             });
         });
         bp_click(cx, "cpu-form-submit");
-        bp_wait(&fx.entity, cx, "address navigation", &|view, _| {
-            view.inspection.as_ref().is_some_and(|snapshot| {
+        bp_wait(&fx.entity, cx, "address navigation", &|view, cx| {
+            inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                 snapshot
                     .cpu
                     .address
@@ -189,8 +191,8 @@ mod tests {
             fx.entity
                 .update(cx, |view, cx| view.show_panel(Panel::Cpu, cx))
         });
-        bp_wait(&fx.entity, cx, "return to CPU", &|view, _| {
-            view.inspection
+        bp_wait(&fx.entity, cx, "return to CPU", &|view, cx| {
+            inspection_of(view, cx)
                 .as_ref()
                 .is_some_and(|snap| snap.panel == Panel::Cpu)
         });
@@ -199,9 +201,9 @@ mod tests {
             Box::leak(format!("instruction-{:08x}", fx.address).into_boxed_str()),
         );
         let target = &fx.target;
-        bp_wait(&fx.entity, cx, "breakpoint manager", &|view, _| {
-            view.inspection_panel == Panel::Breakpoints
-                && breakpoints_of(view, target)
+        bp_wait(&fx.entity, cx, "breakpoint manager", &|view, cx| {
+            inspection_panel_of(view, cx) == Panel::Breakpoints
+                && breakpoints_of(view, cx, target)
                     .is_some_and(|list| list.breakpoints.is_empty() && list.watchpoints.is_some())
         });
     }
@@ -211,8 +213,8 @@ mod tests {
         bp_click(cx, "breakpoint-submit");
         let target = &fx.target;
         let address = fx.address;
-        bp_wait(&fx.entity, cx, "created breakpoint", &|view, _| {
-            breakpoints_of(view, target)
+        bp_wait(&fx.entity, cx, "created breakpoint", &|view, cx| {
+            breakpoints_of(view, cx, target)
                 .is_some_and(|list| list.breakpoints.iter().any(|bp| bp.address == address))
         });
     }
@@ -221,7 +223,7 @@ mod tests {
         bp_click(cx, "breakpoint-configure");
         cx.update(|window, cx| {
             let view = fx.entity.read(cx);
-            let panel = view.breakpoints_panel.clone();
+            let panel = view.inspector.read(cx).breakpoints_panel();
             let fields = panel
                 .read(cx)
                 .edit_fields()
@@ -233,7 +235,7 @@ mod tests {
         bp_click(cx, "popup-item-1");
         cx.update(|_, cx| {
             let view = fx.entity.read(cx);
-            let panel = view.breakpoints_panel.clone();
+            let panel = view.inspector.read(cx).breakpoints_panel();
             let fields = panel
                 .read(cx)
                 .edit_fields()
@@ -250,7 +252,7 @@ mod tests {
         bp_click(cx, "breakpoint-submit"); // Register 17 is invalid, so the form stays open.
         cx.update(|_, cx| {
             let view = fx.entity.read(cx);
-            let panel = view.breakpoints_panel.clone();
+            let panel = view.inspector.read(cx).breakpoints_panel();
             let fields = panel
                 .read(cx)
                 .edit_fields()
@@ -265,8 +267,8 @@ mod tests {
             &fx.entity,
             cx,
             "acknowledged condition and threshold",
-            &|view, _| {
-                breakpoints_of(view, target).is_some_and(|list| {
+            &|view, cx| {
+                breakpoints_of(view, cx, target).is_some_and(|list| {
                     list.breakpoints[0]
                         .host_configuration
                         .as_ref()
@@ -297,7 +299,7 @@ mod tests {
         let address = fx.address;
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                let panel = view.memory_panel.clone();
+                let panel = view.inspector.read(cx).memory_panel();
                 panel.update(cx, |panel, cx| panel.jump_to(Some(address), cx))
             })
         });
@@ -305,12 +307,18 @@ mod tests {
             &fx.entity,
             cx,
             "memory draft can be opened before reset",
-            &|view, _| memory_page(view).is_some(),
+            &|view, cx| memory_page(view, cx).is_some(),
         );
         bp_click(cx, "memory-edit");
         cx.update(|_, cx| {
             assert!(
-                fx.entity.read(cx).memory_panel.read(cx).edit_is_open(),
+                fx.entity
+                    .read(cx)
+                    .inspector
+                    .read(cx)
+                    .memory_panel()
+                    .read(cx)
+                    .edit_is_open(),
                 "memory edit draft is open before reset"
             );
             fx.entity
@@ -344,8 +352,8 @@ mod tests {
         navigate_to_address(&fx, cx);
         bp_click(cx, "cpu-core");
         bp_click(cx, "popup-item-1");
-        bp_wait(&fx.entity, cx, "core 1 registers", &|view, _| {
-            view.inspection.as_ref().is_some_and(|snapshot| {
+        bp_wait(&fx.entity, cx, "core 1 registers", &|view, cx| {
+            inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                 snapshot.cpu.core == 1 && snapshot.view.rows.iter().any(|row| row.key == "r0")
             })
         });
@@ -361,8 +369,8 @@ mod tests {
             field.update(cx, |field, cx| field.set_text("0x12345678".to_owned(), cx));
         });
         bp_click(cx, "cpu-form-submit");
-        bp_wait(&fx.entity, cx, "core 1 r0 readback", &|view, _| {
-            view.inspection.as_ref().is_some_and(|snapshot| {
+        bp_wait(&fx.entity, cx, "core 1 r0 readback", &|view, cx| {
+            inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                 snapshot.cpu.core == 1
                     && snapshot
                         .view
@@ -380,16 +388,16 @@ mod tests {
         navigate_to_address(&fx, cx);
         bp_click(cx, "cpu-core");
         bp_click(cx, "popup-item-1");
-        bp_wait(&fx.entity, cx, "core 1 registers", &|view, _| {
-            view.inspection.as_ref().is_some_and(|snapshot| {
+        bp_wait(&fx.entity, cx, "core 1 registers", &|view, cx| {
+            inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                 snapshot.cpu.core == 1 && snapshot.view.rows.iter().any(|row| row.key == "r0")
             })
         });
         bp_click(cx, "cpu-core");
         bp_click(cx, "popup-item-0");
         bp_click(cx, "cpu-follow-pc");
-        bp_wait(&fx.entity, cx, "core 0 PC", &|view, _| {
-            view.inspection.as_ref().is_some_and(|snapshot| {
+        bp_wait(&fx.entity, cx, "core 0 PC", &|view, cx| {
+            inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                 snapshot.cpu == inspection::CpuQuery::default()
                     && snapshot
                         .view
@@ -405,28 +413,30 @@ mod tests {
     fn memory_edit_writes_and_restores_the_byte() {
         let (fx, cx) = open_breakpoint_fixture();
         bp_click(cx, "cpu-open-memory");
-        bp_wait(&fx.entity, cx, "mapped memory page", &|view, _| {
-            memory_page(view).is_some()
+        bp_wait(&fx.entity, cx, "mapped memory page", &|view, cx| {
+            memory_page(view, cx).is_some()
         });
         let (memory_address, original) =
-            cx.update(|_, cx| memory_page(fx.entity.read(cx)).unwrap());
+            cx.update(|_, cx| memory_page(fx.entity.read(cx), cx).unwrap());
         for desired in [!original, original] {
             bp_click(cx, "memory-edit");
             cx.update(|_, cx| {
                 let input = fx
                     .entity
                     .read(cx)
-                    .memory_panel
+                    .inspector
+                    .read(cx)
+                    .memory_panel()
                     .read(cx)
                     .edit_field()
                     .expect("edit form open");
                 input.update(cx, |input, cx| input.set_text(format!("{desired:02x}"), cx));
             });
             bp_click(cx, "memory-write");
-            bp_wait(&fx.entity, cx, "memory write and reload", &|view, _| {
-                matches!(&view.debug_request, Some(request) if request.operation == "write_memory"
+            bp_wait(&fx.entity, cx, "memory write and reload", &|view, cx| {
+                matches!(&debug_request_of(view, cx), Some(request) if request.operation == "write_memory"
                     && matches!(request.status, DebugStatus::Finished { .. }))
-                    && memory_page(view) == Some((memory_address, desired))
+                    && memory_page(view, cx) == Some((memory_address, desired))
             });
         }
     }
@@ -436,17 +446,19 @@ mod tests {
     fn memory_scan_finds_the_byte_and_jumps_to_it() {
         let (fx, cx) = open_breakpoint_fixture();
         bp_click(cx, "cpu-open-memory");
-        bp_wait(&fx.entity, cx, "mapped memory page", &|view, _| {
-            memory_page(view).is_some()
+        bp_wait(&fx.entity, cx, "mapped memory page", &|view, cx| {
+            memory_page(view, cx).is_some()
         });
         let (memory_address, original) =
-            cx.update(|_, cx| memory_page(fx.entity.read(cx)).unwrap());
+            cx.update(|_, cx| memory_page(fx.entity.read(cx), cx).unwrap());
         bp_click(cx, "memory-search-toggle");
         cx.update(|_, cx| {
             let (width_f, length_f, value_f) = fx
                 .entity
                 .read(cx)
-                .memory_panel
+                .inspector
+                .read(cx)
+                .memory_panel()
                 .read(cx)
                 .search_fields()
                 .expect("search form open");
@@ -460,10 +472,10 @@ mod tests {
             }
         });
         bp_click(cx, "memory-new-scan");
-        bp_wait(&fx.entity, cx, "memory scan result", &|view, _| {
-            view.debug_request.as_ref().is_some_and(|request| {
+        bp_wait(&fx.entity, cx, "memory scan result", &|view, cx| {
+            debug_request_of(view, cx).as_ref().is_some_and(|request| {
                 request.operation == "scan"
-                    && LotusWindow::reply_data(request).is_some_and(|data| {
+                    && crate::inspector::InspectorPane::reply_data(request).is_some_and(|data| {
                         data["total"] == 1 && data["matches"][0]["address"] == memory_address
                     })
             })
@@ -474,8 +486,8 @@ mod tests {
             cx,
             "jump from scan into the hex viewer",
             &|view, cx| {
-                !view.memory_panel.read(cx).searching()
-                    && memory_page(view) == Some((memory_address, original))
+                !view.inspector.read(cx).memory_panel().read(cx).searching()
+                    && memory_page(view, cx) == Some((memory_address, original))
             },
         );
     }
@@ -484,15 +496,15 @@ mod tests {
     #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_FIXTURE"]
     fn unmapped_address_shows_an_unmapped_error() {
         let (fx, cx) = open_breakpoint_fixture();
-        let target = fx.target.clone();
+        let _target = fx.target.clone();
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                let panel = view.memory_panel.clone();
+                let panel = view.inspector.read(cx).memory_panel();
                 panel.update(cx, |panel, cx| panel.jump_to(Some(0), cx))
             })
         });
-        bp_wait(&fx.entity, cx, "unmapped address", &|view, _| {
-            view.inspection
+        bp_wait(&fx.entity, cx, "unmapped address", &|view, cx| {
+            inspection_of(view, cx)
                 .as_ref()
                 .filter(|snap| snap.offset == Some(1))
                 .and_then(|snap| snap.view.memory.as_ref())
@@ -531,23 +543,24 @@ mod tests {
         create_breakpoint(&fx, cx);
         configure_condition(&fx, cx);
         cx.update(|_, cx| {
-            fx.entity.update(cx, |view, _| {
+            fx.entity.update(cx, |view, cx| {
                 view.debug_command(
                     &Some(fx.target.clone()),
                     Panel::Breakpoints,
                     D::Advance { frames: 1 },
+                    cx,
                 );
             });
         });
         let target = &fx.target;
-        bp_wait(&fx.entity, cx, "breakpoint hit", &|view, _| {
-            breakpoints_of(view, target).is_some_and(|list| list.breakpoints[0].hits == Some(1))
+        bp_wait(&fx.entity, cx, "breakpoint hit", &|view, cx| {
+            breakpoints_of(view, cx, target).is_some_and(|list| list.breakpoints[0].hits == Some(1))
         });
         bp_click(cx, "breakpoint-remove");
         bp_click(cx, "breakpoint-submit");
-        bp_wait(&fx.entity, cx, "removed breakpoint", &|view, _| {
-            view.inspection_panel == Panel::Breakpoints
-                && breakpoints_of(view, target).is_some_and(|list| list.breakpoints.is_empty())
+        bp_wait(&fx.entity, cx, "removed breakpoint", &|view, cx| {
+            inspection_panel_of(view, cx) == Panel::Breakpoints
+                && breakpoints_of(view, cx, target).is_some_and(|list| list.breakpoints.is_empty())
         });
     }
 
@@ -562,8 +575,8 @@ mod tests {
         bp_click(cx, "breakpoint-submit");
         let target = &fx.target;
         let address = fx.address;
-        bp_wait(&fx.entity, cx, "created write watchpoint", &|view, _| {
-            breakpoints_of(view, target).is_some_and(|list| {
+        bp_wait(&fx.entity, cx, "created write watchpoint", &|view, cx| {
+            breakpoints_of(view, cx, target).is_some_and(|list| {
                 list.breakpoints
                     .iter()
                     .any(|bp| bp.kind == BreakpointKind::Write && bp.address == address)
@@ -571,16 +584,16 @@ mod tests {
         });
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                let panel = view.memory_panel.clone();
+                let panel = view.inspector.read(cx).memory_panel();
                 panel.update(cx, |panel, cx| panel.jump_to(Some(address), cx))
             })
         });
-        bp_wait(&fx.entity, cx, "watchpoint target memory", &|view, _| {
-            memory_page(view).is_some()
+        bp_wait(&fx.entity, cx, "watchpoint target memory", &|view, cx| {
+            memory_page(view, cx).is_some()
         });
         bp_click(cx, "memory-watch");
-        bp_wait(&fx.entity, cx, "watchpoint selection", &|view, _| {
-            breakpoints_of(view, target).is_some()
+        bp_wait(&fx.entity, cx, "watchpoint selection", &|view, cx| {
+            breakpoints_of(view, cx, target).is_some()
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
@@ -604,8 +617,8 @@ mod tests {
             bp_click(cx, "breakpoint-kind");
             bp_click(cx, index);
             bp_click(cx, "breakpoint-submit");
-            bp_wait(&fx.entity, cx, "created watchpoint", &|view, _| {
-                breakpoints_of(view, target).is_some_and(|list| {
+            bp_wait(&fx.entity, cx, "created watchpoint", &|view, cx| {
+                breakpoints_of(view, cx, target).is_some_and(|list| {
                     list.breakpoints
                         .iter()
                         .any(|bp| bp.kind == kind && bp.address == address)
@@ -634,8 +647,8 @@ mod tests {
             (Panel::Threads, "processes"),
         ] {
             cx.update(|_, cx| fx.entity.update(cx, |view, cx| view.show_panel(panel, cx)));
-            bp_wait(&fx.entity, cx, "desktop debugger panel", &|view, _| {
-                view.inspection.as_ref().is_some_and(|snapshot| {
+            bp_wait(&fx.entity, cx, "desktop debugger panel", &|view, cx| {
+                inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                     snapshot.panel == panel
                         && snapshot
                             .view
@@ -668,7 +681,11 @@ mod tests {
         let (fx, cx) = open_breakpoint_fixture();
         open_breakpoint_manager(&fx, cx);
         let replacement = reset_expires_forms(&fx, cx);
-        crate::lotus_window::palette_tests::exercise_guest_tools(&fx.entity, cx, &replacement);
+        crate::lotus_window::palette_tests::tests::exercise_guest_tools(
+            &fx.entity,
+            cx,
+            &replacement,
+        );
         let target = fx.target.clone();
         cx.update(|_, cx| {
             fx.entity

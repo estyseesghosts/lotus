@@ -103,6 +103,10 @@ impl PanelState {
         self.offset = next;
     }
 
+    pub(crate) fn set_offset(&mut self, offset: u64) {
+        self.offset = offset;
+    }
+
     pub(crate) fn back(&mut self) {
         self.offset = self.back.pop_back().unwrap_or(0);
     }

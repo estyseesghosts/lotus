@@ -4,8 +4,7 @@
 //! `debug_command`/`dispatch_inspector_command` -> `Debug`,
 //! `send` -> `Controller`, `sync_inspection_selection` -> `SelectInspection`,
 //! `show_panel` -> `ShowPanel`, `open_trace` -> `OpenTrace`,
-//! `self.error = …` -> `ReportError`.
-
+//!
 use lotus_protocol::debug::DebugCommand as D;
 
 use crate::desktop_controller::Command;
@@ -22,17 +21,28 @@ pub(crate) enum InspectorIntent {
     /// A controller command that is not a debugger command (GDB, inspect,
     /// cancel): search, cancel a running debug request, preview a texture.
     Controller(Command),
+    /// A debugger command the window must dispatch with confirmation
+    /// (the old `dispatch_inspector_command` path).
+    DebugConfirm {
+        target: SessionTarget,
+        panel: Panel,
+        command: D,
+    },
     /// A change of the selected inspection page (F4).
     SelectInspection(InspectionSelection),
     /// A request to show another inspector view.
     ShowPanel(Panel),
     /// Open the event-trace file picker.
     OpenTrace,
-    /// A user-visible error the panel cannot post itself.
-    ReportError(String),
-    /// A destructive debugger command. The window presents it through the
-    /// modal confirmation sheet (D5) and only then runs it.
-    Confirm { command: D },
+    /// Change the inspection page through the pane's offset history.
+    ChangeInspectionPage {
+        target: SessionTarget,
+        panel: Panel,
+        offset: u64,
+        next: Option<u64>,
+    },
+    /// Open the inspector utilities menu at this window point.
+    OpenUtilities(gpui::Point<gpui::Pixels>),
     /// Jump to a hardware watchpoint address in the breakpoints view.
     SetWatchpoint { target: SessionTarget, address: u32 },
     /// Open a memory address in the sibling Memory panel.

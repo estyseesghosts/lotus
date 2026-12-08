@@ -7,8 +7,8 @@
 use std::io::ErrorKind;
 
 use gpui::{
-    div, px, AnyElement, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, px, AnyElement, Context, Div, Entity, EventEmitter, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window,
 };
 use lotus_gdb::{State, Status};
 
@@ -18,6 +18,17 @@ use crate::desktop_controller::{Command, GdbAction, GdbFeedback, Update};
 use crate::inspection::SessionTarget;
 use crate::theme;
 
+/// Which lifecycle action the GDB view offers, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdbStartStop {
+    /// Start is offered: stopped, supported, controlled.
+    Start,
+    /// Stop is offered: listening under control.
+    Stop,
+    /// Neither action is offered.
+    None,
+}
+
 /// What the GDB view shows, resolved from one `Update`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GdbView {
@@ -25,10 +36,7 @@ pub(crate) struct GdbView {
     pub(crate) backend: String,
     pub(crate) address: Option<std::net::SocketAddr>,
     pub(crate) error: Option<String>,
-    /// Start is offered: stopped, supported, controlled.
-    pub(crate) can_start: bool,
-    /// Stop is offered: listening under control.
-    pub(crate) can_stop: bool,
+    pub(crate) start_stop: GdbStartStop,
     pub(crate) busy: bool,
 }
 
@@ -87,8 +95,13 @@ fn view_from(status: &Status, feedback: Option<&GdbFeedback>, controlled: bool) 
         backend,
         address: status.address,
         error,
-        can_start: status.state == State::Stopped && support != Some(false) && controlled,
-        can_stop: status.state == State::Listening && controlled,
+        start_stop: if status.state == State::Stopped && support != Some(false) && controlled {
+            GdbStartStop::Start
+        } else if status.state == State::Listening && controlled {
+            GdbStartStop::Stop
+        } else {
+            GdbStartStop::None
+        },
         busy,
     }
 }
@@ -101,6 +114,7 @@ struct Port {
 }
 
 /// The GDB inspector panel.
+#[derive(Default)]
 pub(crate) struct GdbPanel {
     input: PanelInput,
     view: Option<GdbView>,
@@ -108,16 +122,8 @@ pub(crate) struct GdbPanel {
 }
 
 impl GdbPanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            view: None,
-            port: None,
-        }
-    }
-
     /// Push the current input; drops a port field bound to another target.
-    pub(crate) fn set_input(&mut self, input: PanelInput, cx: &mut Context<Self>) {
+    pub(crate) fn set_input(&mut self, input: PanelInput, _cx: &mut Context<'_, Self>) {
         let target_changed = self.input.target != input.target;
         self.input = input;
         if target_changed {
@@ -127,7 +133,7 @@ impl GdbPanel {
 
     /// Create the port field for the current target, if missing. Render
     /// calls this because `field` needs a `&mut Window`.
-    pub(crate) fn ensure_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ensure_port(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.port.is_some() {
             return;
         }
@@ -145,7 +151,7 @@ impl GdbPanel {
 
     /// Push the newest update, returning whether the view changed (the
     /// window polls for the Copy-address guard's sake).
-    pub(crate) fn refresh(&mut self, update: &Update, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn refresh(&mut self, update: &Update, cx: &mut Context<'_, Self>) -> bool {
         let controlled = self.input.control.permits_mutation();
         let view = self
             .input
@@ -160,7 +166,7 @@ impl GdbPanel {
         changed
     }
 
-    fn command(&self, target: &SessionTarget, action: GdbAction, cx: &mut Context<Self>) {
+    fn command(&self, target: &SessionTarget, action: GdbAction, cx: &mut Context<'_, Self>) {
         if !self.input.control.permits_mutation() && action != GdbAction::Status {
             return;
         }
@@ -171,16 +177,103 @@ impl GdbPanel {
     }
 }
 
-impl Default for GdbPanel {
-    fn default() -> Self {
-        Self::new()
+impl EventEmitter<InspectorIntent> for GdbPanel {}
+
+impl GdbPanel {
+    fn address_row(
+        &self,
+        address: std::net::SocketAddr,
+        busy: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(address.to_string())
+            .child(
+                crate::lotus_window::small_button_helper(
+                    "gdb-copy",
+                    "Copy address",
+                    crate::lotus_window::Tone::Plain,
+                    !busy,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_string()));
+                })),
+            )
+    }
+
+    fn start_stop_actions(
+        &mut self,
+        view: &GdbView,
+        target: &SessionTarget,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let mut content = div();
+        let mut actions = div().flex().flex_wrap().gap_1();
+        if view.start_stop == GdbStartStop::Start {
+            if let Some(port) = self.port.as_ref().filter(|port| port.target == *target) {
+                let raw = port.field.read(cx).text();
+                let value = parse_port(raw);
+                content = content.child(port.field.clone());
+                if value.is_none() {
+                    content = content.child("Enter a port from 0 to 65535");
+                }
+                let target = target.clone();
+                actions = actions.child(
+                    crate::lotus_window::small_button_helper(
+                        "gdb-start",
+                        "Start",
+                        crate::lotus_window::Tone::Primary,
+                        !view.busy && value.is_some(),
+                    )
+                    .on_click(cx.listener(move |panel, _, _, cx| {
+                        if let Some(port) = value {
+                            panel.command(&target, GdbAction::Start { port }, cx);
+                        }
+                    })),
+                );
+            }
+        } else if view.start_stop == GdbStartStop::Stop {
+            let target = target.clone();
+            actions = actions.child(
+                crate::lotus_window::small_button_helper(
+                    "gdb-stop",
+                    "Stop",
+                    crate::lotus_window::Tone::Danger,
+                    !view.busy,
+                )
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    panel.command(&target, GdbAction::Stop, cx);
+                })),
+            );
+        }
+        let target = target.clone();
+        actions = actions.child(
+            crate::lotus_window::small_button_helper(
+                "gdb-status",
+                "Refresh status",
+                crate::lotus_window::Tone::Plain,
+                !view.busy,
+            )
+            .on_click(cx.listener(move |panel, _, _, cx| {
+                panel.command(&target, GdbAction::Status, cx);
+            })),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(content)
+            .child(actions)
+            .into_any_element()
     }
 }
 
-impl EventEmitter<InspectorIntent> for GdbPanel {}
-
 impl Render for GdbPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.ensure_port(window, cx);
         let palette = theme::palette(cx);
         let mut content = div()
@@ -212,92 +305,19 @@ impl Render for GdbPanel {
             content = content.child("Host is read-only");
         }
         if let Some(address) = view.address {
-            let bound = target.clone();
-            let shown_address = address;
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(address.to_string())
-                    .child(
-                        crate::lotus_window::small_button_helper(
-                            "gdb-copy",
-                            "Copy address",
-                            crate::lotus_window::Tone::Plain,
-                            !view.busy,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                shown_address.to_string(),
-                            ));
-                        })),
-                    ),
-            );
-            let _ = bound;
+            content = content.child(self.address_row(address, view.busy, cx));
         }
-        let mut actions = div().flex().flex_wrap().gap_1();
-        if view.can_start {
-            if let Some(port) = self.port.as_ref().filter(|port| port.target == target) {
-                let raw = port.field.read(cx).text();
-                let value = parse_port(raw);
-                content = content.child(port.field.clone());
-                if value.is_none() {
-                    content = content.child("Enter a port from 0 to 65535");
-                }
-                let target = target.clone();
-                actions = actions.child(
-                    crate::lotus_window::small_button_helper(
-                        "gdb-start",
-                        "Start",
-                        crate::lotus_window::Tone::Primary,
-                        !view.busy && value.is_some(),
-                    )
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        if let Some(port) = value {
-                            panel.command(&target, GdbAction::Start { port }, cx);
-                        }
-                    })),
-                );
-            }
-        } else if view.can_stop {
-            let target = target.clone();
-            actions = actions.child(
-                crate::lotus_window::small_button_helper(
-                    "gdb-stop",
-                    "Stop",
-                    crate::lotus_window::Tone::Danger,
-                    !view.busy,
-                )
-                .on_click(cx.listener(move |panel, _, _, cx| {
-                    panel.command(&target, GdbAction::Stop, cx);
-                })),
-            );
-        }
+        content = content.child(self.start_stop_actions(&view, &target, cx));
         if let Some(error) = &view.error {
             content = content.child(error.clone());
         }
-        let target = target.clone();
-        actions = actions.child(
-            crate::lotus_window::small_button_helper(
-                "gdb-status",
-                "Refresh status",
-                crate::lotus_window::Tone::Plain,
-                !view.busy,
-            )
-            .on_click(cx.listener(move |panel, _, _, cx| {
-                panel.command(&target, GdbAction::Status, cx);
-            })),
-        );
-        content.child(actions).into_any_element()
+        content.into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inspector::ControlState;
 
     fn update_with(status: Status, feedback: Option<GdbFeedback>) -> (Update, SessionTarget) {
         let target = SessionTarget {
@@ -340,14 +360,26 @@ mod tests {
     fn a_stopped_supported_session_can_start_only_under_control() {
         let (update, target) = update_with(status(State::Stopped, "CITnLO"), None);
         let denied = gdb_view_model(&update, &target, false).expect("a view");
-        assert!(!denied.can_start, "read-only cannot start");
+        assert_eq!(
+            denied.start_stop,
+            GdbStartStop::None,
+            "read-only cannot start"
+        );
         let allowed = gdb_view_model(&update, &target, true).expect("a view");
-        assert!(allowed.can_start, "controlled may start");
+        assert_eq!(
+            allowed.start_stop,
+            GdbStartStop::Start,
+            "controlled may start"
+        );
         assert_eq!(allowed.state, "Stopped");
         let unsupported = update_with(status(State::Stopped, "AZAHAR"), None);
         let (update, target) = unsupported;
         let view = gdb_view_model(&update, &target, true).expect("a view");
-        assert!(!view.can_start, "an unsupported backend cannot start");
+        assert_eq!(
+            view.start_stop,
+            GdbStartStop::None,
+            "an unsupported backend cannot start"
+        );
         assert!(
             view.backend.contains("Unsupported"),
             "the unsupported backend is named: {}",
@@ -361,7 +393,11 @@ mod tests {
         listening.leased = true;
         let (update, target) = update_with(listening, None);
         let view = gdb_view_model(&update, &target, true).expect("a view");
-        assert!(view.can_stop, "a listening session can stop under control");
+        assert_eq!(
+            view.start_stop,
+            GdbStartStop::Stop,
+            "a listening session can stop under control"
+        );
         assert_eq!(view.state, "Client connected · Mutation lease held");
         let pending = GdbFeedback::Pending(GdbAction::Stop);
         let (update, target) = update_with(status(State::Listening, "CITnLO"), Some(pending));

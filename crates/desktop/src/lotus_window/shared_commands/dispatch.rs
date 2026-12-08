@@ -29,7 +29,7 @@ impl LotusWindow {
         &mut self,
         command: GlobalCommand,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if !command.descriptor(self, cx).enabled {
             return;
@@ -106,7 +106,7 @@ impl LotusWindow {
         command: SessionCommand,
         target: Option<&SessionTarget>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if !command.descriptor(self, target).enabled {
             return;
@@ -140,7 +140,7 @@ impl LotusWindow {
         command: SessionCommand,
         target: &SessionTarget,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.open_confirmation(&ConfirmationAction::Session(command), target, window, cx);
     }
@@ -151,7 +151,7 @@ impl LotusWindow {
         panel: Panel,
         command: D,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let (label, warning) = match &command {
             D::SaveState { .. } if panel == Panel::States => (
@@ -191,7 +191,7 @@ impl LotusWindow {
                 "The selected cheat will be removed from the guest's cheat list.",
             ),
             _ => {
-                self.debug_command(&Some(target.clone()), panel, command);
+                self.debug_command(&Some(target.clone()), panel, command, cx);
                 return;
             }
         };
@@ -213,7 +213,7 @@ impl LotusWindow {
         command: &ConfirmationAction,
         target: &SessionTarget,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let Some(summary) = target.resolve(&self.sessions) else {
             return;
@@ -275,7 +275,7 @@ impl LotusWindow {
         });
     }
 
-    pub(in crate::lotus_window) fn clear_popup_commands(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::lotus_window) fn clear_popup_commands(&mut self, cx: &mut Context<'_, Self>) {
         let registry = self.shared_commands.registry.clone();
         for id in self.shared_commands.popup_ids.drain(..) {
             registry.update(cx, |r, cx| r.remove(&id, cx));
@@ -285,8 +285,8 @@ impl LotusWindow {
     pub(in crate::lotus_window) fn popup_action(
         &mut self,
         descriptor: CommandDescriptor,
-        invoke: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
+        invoke: impl Fn(&mut Self, &mut Window, &mut Context<'_, Self>) + 'static,
+        cx: &mut Context<'_, Self>,
     ) -> MenuEntry {
         let id = descriptor.id.clone();
         let owner = cx.weak_entity();
@@ -313,7 +313,7 @@ impl LotusWindow {
         model: MenuModel,
         position: gpui::Point<gpui::Pixels>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.release_input();
         self.shared_commands.menu.update(cx, |menu, cx| {
@@ -326,7 +326,7 @@ impl LotusWindow {
         &mut self,
         event: &ClickEvent,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.clear_popup_commands(cx);
         let cards = self.cards.clone();
@@ -399,11 +399,11 @@ impl LotusWindow {
         );
     }
 
-    pub(in crate::lotus_window) fn open_inspector_utilities(
+    pub(in crate::lotus_window) fn open_inspector_utilities_at(
         &mut self,
-        event: &ClickEvent,
+        point: gpui::Point<gpui::Pixels>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.clear_popup_commands(cx);
         let target = self.inspection_target();
@@ -427,7 +427,7 @@ impl LotusWindow {
                 label: "Inspector Utilities".into(),
                 entries,
             },
-            event.position(),
+            point,
             window,
             cx,
         );
@@ -437,7 +437,7 @@ impl LotusWindow {
         &mut self,
         target: SessionTarget,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.clear_popup_commands(cx);
         let registry = self.shared_commands.registry.clone();
@@ -586,8 +586,12 @@ fn invoke_inspector(
                 view.show_panel(*panel, cx);
             }
         }
-        GlobalCommand::InspectorPrev => view.show_panel(view.inspection_panel.cycle(false), cx),
-        GlobalCommand::InspectorNext => view.show_panel(view.inspection_panel.cycle(true), cx),
+        GlobalCommand::InspectorPrev => {
+            view.show_panel(view.inspector.read(cx).tab().cycle(false), cx)
+        }
+        GlobalCommand::InspectorNext => {
+            view.show_panel(view.inspector.read(cx).tab().cycle(true), cx)
+        }
         _ => {}
     }
 }
@@ -694,7 +698,7 @@ fn dispatch_confirmed(
             command: debug,
             ..
         } => {
-            view.debug_command(&Some(target.clone()), *panel, (**debug).clone());
+            view.debug_command(&Some(target.clone()), *panel, (**debug).clone(), cx);
         }
         _ => {}
     }

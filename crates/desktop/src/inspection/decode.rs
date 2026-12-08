@@ -31,7 +31,7 @@ pub struct Inspection {
     pub lost: u64,
     pub error: Option<(io::ErrorKind, String)>,
     pub gpu: Option<GpuActivity>,
-    pub draws: Option<Arc<Vec<DrawHeader>>>,
+    pub draws: Option<Arc<[DrawHeader]>>,
     pub draw_artifact: Option<DrawArtifact>,
     pub(crate) draw_textures: Vec<DrawTexture>,
     pub(crate) breakpoints: Option<Arc<BreakpointList>>,
@@ -275,70 +275,66 @@ pub(crate) fn lane(event: &Value) -> &'static str {
     }
 }
 
+fn flatten(value: &Value, key: String, rows: &mut Vec<Row>, budget: &mut usize, depth: u32) {
+    if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
+        return;
+    }
+    if depth < 10 {
+        match value {
+            Value::Object(map) => {
+                for (name, value) in map {
+                    if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
+                        break;
+                    }
+                    flatten(
+                        value,
+                        format!("{key}.{}", clipped(name, 256)),
+                        rows,
+                        budget,
+                        depth + 1,
+                    );
+                }
+                return;
+            }
+            Value::Array(values) => {
+                for (i, value) in values.iter().enumerate() {
+                    if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
+                        break;
+                    }
+                    flatten(value, format!("{key}[{i}]"), rows, budget, depth + 1);
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+    let key = clipped(&key, 256);
+    let text = if key.contains("registers[") || key.ends_with(".cpsr") {
+        crate::lotus_window::hex_string(value)
+    } else if key.starts_with(".capture.resources[") && key.ends_with(".data_hex") {
+        value.as_str().map_or_else(
+            || "Unavailable".into(),
+            |hex| format!("{} encoded bytes", hex.len() / 2),
+        )
+    } else {
+        json_preview(value, 1024)
+    };
+    *budget -= key.len() + text.len();
+    rows.push(Row {
+        lane: "state",
+        key,
+        value: text,
+        action: None,
+    });
+}
+
 impl Inspection {
     pub fn from_value(value: &Value, panel: Panel) -> Self {
         let mut rows = Vec::new();
         let mut draw_headers = None;
         let mut budget = TEXT_BUDGET;
         let mut omitted = 0;
-        fn flatten(
-            value: &Value,
-            key: String,
-            rows: &mut Vec<Row>,
-            budget: &mut usize,
-            depth: u32,
-        ) {
-            if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
-                return;
-            }
-            if depth < 10 {
-                match value {
-                    Value::Object(map) => {
-                        for (name, value) in map {
-                            if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
-                                break;
-                            }
-                            flatten(
-                                value,
-                                format!("{key}.{}", clipped(name, 256)),
-                                rows,
-                                budget,
-                                depth + 1,
-                            );
-                        }
-                        return;
-                    }
-                    Value::Array(values) => {
-                        for (i, value) in values.iter().enumerate() {
-                            if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
-                                break;
-                            }
-                            flatten(value, format!("{key}[{i}]"), rows, budget, depth + 1);
-                        }
-                        return;
-                    }
-                    _ => {}
-                }
-            }
-            let key = clipped(&key, 256);
-            let text = if key.contains("registers[") || key.ends_with(".cpsr") {
-                crate::lotus_window::hex_string(value)
-            } else if key.starts_with(".capture.resources[") && key.ends_with(".data_hex") {
-                value.as_str().map_or_else(
-                    || "Unavailable".into(),
-                    |hex| format!("{} encoded bytes", hex.len() / 2),
-                )
-            } else {
-                json_preview(value, 1024)
-            };
-            *budget -= key.len() + text.len();
-            rows.push(Row {
-                lane: "state",
-                key,
-                value: text,
-                action: None,
-            });
-        }
+
         if panel == Panel::Cpu {
             if let Some(registers) = value["registers"].as_array() {
                 for (i, r) in registers.iter().enumerate() {
@@ -551,7 +547,7 @@ impl Inspection {
             } else {
                 None
             },
-            draws: draw_headers,
+            draws: draw_headers.map(|headers| Arc::from(headers.as_slice())),
             draw_artifact: None,
             draw_textures,
             breakpoints,

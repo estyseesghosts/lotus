@@ -6,8 +6,8 @@
 //! confirmation sheet as before.
 
 use gpui::{
-    div, px, AnyElement, Context, Div, EventEmitter, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window,
+    div, px, Context, Div, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window,
 };
 use lotus_protocol::capabilities::feature;
 use lotus_protocol::debug::DebugCommand as D;
@@ -53,6 +53,13 @@ pub(crate) fn rewind_fields(status: &Value, defaults: DebugDefaults) -> [String;
 }
 
 /// The rewind/movie form. Created once per target.
+/// Whether a rewind configure call enables or disables rewind.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RewindOp {
+    Enable,
+    Disable,
+}
+
 pub(crate) struct SnapshotForm {
     capacity: Input,
     budget: Input,
@@ -87,7 +94,8 @@ impl SnapshotForm {
         }
     }
 
-    fn configure(&self, enabled: bool, queue: bool, cx: &gpui::App) -> Result<D, String> {
+    fn configure(&self, op: RewindOp, queue_control: bool, cx: &gpui::App) -> Result<D, String> {
+        let enabled = op == RewindOp::Enable;
         let compression_level =
             crate::debugger_palette::parse_integer(self.level.text(cx).trim(), true)
                 .ok()
@@ -100,7 +108,7 @@ impl SnapshotForm {
             budget_mib: self.budget.number("Budget", cx)?,
             interval_frames: Some(self.interval.number("Interval", cx)?),
             compression_level: Some(compression_level),
-            compression_queue: queue
+            compression_queue: queue_control
                 .then(|| self.queue.number("Compression queue", cx))
                 .transpose()?,
         };
@@ -109,16 +117,51 @@ impl SnapshotForm {
     }
 }
 
+/// Boolean States-view facts packed into one flags word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StatesFlags(u8);
+
+impl StatesFlags {
+    pub(crate) const PAUSED: Self = Self(1 << 0);
+    pub(crate) const IDLE: Self = Self(1 << 1);
+    pub(crate) const QUEUE_CONTROL: Self = Self(1 << 2);
+
+    pub(crate) fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+
+    fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+}
+
+/// How far rewind support goes for the current target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RewindReadiness {
+    /// The reply carries no rewind object.
+    #[default]
+    Unsupported,
+    /// Rewind exists but holds no checkpoints.
+    Supported,
+    /// Checkpoints exist to rewind to.
+    Available,
+    /// Rewind is currently enabled.
+    Enabled,
+}
+
+impl RewindReadiness {
+    /// Checkpoints exist to rewind to (the old `rewind_available`).
+    pub(crate) fn is_available(self) -> bool {
+        matches!(self, Self::Available)
+    }
+}
+
 /// What the States view shows for the current target.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StatesView {
     pub(crate) target: Option<SessionTarget>,
-    pub(crate) paused: bool,
-    pub(crate) idle: bool,
-    pub(crate) queue_control: bool,
-    pub(crate) rewind_supported: bool,
-    pub(crate) rewind_available: bool,
-    pub(crate) rewind_enabled: bool,
+    pub(crate) flags: StatesFlags,
+    pub(crate) rewind: RewindReadiness,
     pub(crate) lines_top: Vec<String>,
     pub(crate) policy_note: String,
     pub(crate) rewind_error: Option<String>,
@@ -126,59 +169,17 @@ pub(crate) struct StatesView {
     pub(crate) movie_prepared: Option<String>,
     pub(crate) checkpoints: Vec<String>,
     pub(crate) checkpoints_error: Option<String>,
-    pub(crate) no_checkpoints: bool,
 }
 
 /// Resolve the States view from a reply and the summary. `paused` and `idle`
 /// come from telemetry; the rest from the reply JSON.
-pub(crate) fn states_view_model(
-    target: &SessionTarget,
-    summary: &lotus_session::supervisor::SessionSummary,
+fn policy_and_movie_lines(
+    view: &mut StatesView,
     data: Option<&Value>,
-) -> StatesView {
-    let telemetry = &summary.telemetry;
-    let paused = !telemetry.playing && telemetry.state == lotus_session::SessionState::Paused;
-    let idle = telemetry.state == lotus_session::SessionState::Idle;
-    let queue_control = telemetry
-        .worker_features
-        .contains(feature::REWIND_COMPRESSION_QUEUE);
-    let rewind = data.map(|data| &data["rewind"]).unwrap_or(&Value::Null);
-    let movie = data.map(|data| &data["movie"]).unwrap_or(&Value::Null);
-    let mut view = StatesView {
-        target: Some(target.clone()),
-        paused,
-        idle,
-        queue_control,
-        rewind_supported: rewind["enabled"].is_boolean(),
-        rewind_available: rewind["enabled"] == true
-            && rewind["snapshots"].as_u64().is_some_and(|depth| depth > 0),
-        rewind_enabled: rewind["enabled"] == true,
-        rewind_error: rewind["error"].as_str().map(str::to_owned),
-        policy_note: telemetry.policy_note.clone(),
-        ..StatesView::default()
-    };
-    if view.rewind_supported {
-        view.lines_top.push(format!(
-            "Rewind {} · {} of {} checkpoints · {} lost · {} bytes stored, {} awaiting compression",
-            if view.rewind_enabled {
-                "enabled"
-            } else {
-                "disabled"
-            },
-            rewind["snapshots"],
-            rewind["capacity"],
-            rewind["lost_snapshots"],
-            rewind["bytes"],
-            rewind["compression_pending_bytes"]
-        ));
-        view.lines_top.push(format!(
-            "Worker settings · {} MiB · every {} frames · zstd {} · queue {}",
-            rewind["budget_bytes"].as_u64().unwrap_or(0) >> 20,
-            rewind["interval_frames"],
-            rewind["compression_level"],
-            rewind["compression_queue"]
-        ));
-    }
+    _rewind: &Value,
+    movie: &Value,
+    idle: bool,
+) {
     if let Some(policy) = data.map(|data| &data["rewind_policy"]) {
         view.lines_top.push(format!(
             "Host rewind limit · {}",
@@ -216,6 +217,70 @@ pub(crate) fn states_view_model(
                 .map(|plan| format!("Prepared to {plan}. Open the guest content in this session."));
         }
     }
+}
+
+pub(crate) fn states_view_model(
+    target: &SessionTarget,
+    summary: &lotus_session::supervisor::SessionSummary,
+    data: Option<&Value>,
+) -> StatesView {
+    let telemetry = &summary.telemetry;
+    let paused = !telemetry.playing && telemetry.state == lotus_session::SessionState::Paused;
+    let idle = telemetry.state == lotus_session::SessionState::Idle;
+    let queue_control = telemetry
+        .worker_features
+        .contains(feature::REWIND_COMPRESSION_QUEUE);
+    let rewind = data.map(|data| &data["rewind"]).unwrap_or(&Value::Null);
+    let movie = data.map(|data| &data["movie"]).unwrap_or(&Value::Null);
+    let supported = rewind["enabled"].is_boolean();
+    let available =
+        rewind["enabled"] == true && rewind["snapshots"].as_u64().is_some_and(|depth| depth > 0);
+    let enabled = rewind["enabled"] == true;
+    let mut flags = StatesFlags::default();
+    if paused {
+        flags.insert(StatesFlags::PAUSED);
+    }
+    if idle {
+        flags.insert(StatesFlags::IDLE);
+    }
+    if queue_control {
+        flags.insert(StatesFlags::QUEUE_CONTROL);
+    }
+    let mut view = StatesView {
+        target: Some(target.clone()),
+        flags,
+        rewind: if available {
+            RewindReadiness::Available
+        } else if enabled {
+            RewindReadiness::Enabled
+        } else if supported {
+            RewindReadiness::Supported
+        } else {
+            RewindReadiness::Unsupported
+        },
+        rewind_error: rewind["error"].as_str().map(str::to_owned),
+        policy_note: telemetry.policy_note.clone(),
+        ..StatesView::default()
+    };
+    if supported {
+        view.lines_top.push(format!(
+            "Rewind {} · {} of {} checkpoints · {} lost · {} bytes stored, {} awaiting compression",
+            if enabled { "enabled" } else { "disabled" },
+            rewind["snapshots"],
+            rewind["capacity"],
+            rewind["lost_snapshots"],
+            rewind["bytes"],
+            rewind["compression_pending_bytes"]
+        ));
+        view.lines_top.push(format!(
+            "Worker settings · {} MiB · every {} frames · zstd {} · queue {}",
+            rewind["budget_bytes"].as_u64().unwrap_or(0) >> 20,
+            rewind["interval_frames"],
+            rewind["compression_level"],
+            rewind["compression_queue"]
+        ));
+    }
+    policy_and_movie_lines(&mut view, data, rewind, movie, idle);
     match data.and_then(|data| data["checkpoints"]["states"].as_array()) {
         Some(states) => {
             let mut names = states
@@ -225,7 +290,6 @@ pub(crate) fn states_view_model(
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
             names.sort_unstable();
-            view.no_checkpoints = names.is_empty();
             view.checkpoints = names;
         }
         None => {
@@ -238,6 +302,7 @@ pub(crate) fn states_view_model(
 }
 
 /// The States inspector panel.
+#[derive(Default)]
 pub(crate) struct SnapshotsPanel {
     input: PanelInput,
     view: StatesView,
@@ -249,20 +314,10 @@ pub(crate) struct SnapshotsPanel {
     status: Value,
     /// The reply error line for this snapshot, if any.
     snapshot_error: Option<String>,
+    bound_target: Option<SessionTarget>,
 }
 
 impl SnapshotsPanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            view: StatesView::default(),
-            form: None,
-            defaults: DebugDefaults::default(),
-            status: Value::Null,
-            snapshot_error: None,
-        }
-    }
-
     /// Push the current input and reply. `data` is the snapshot's data
     /// object; `snapshot_error` its error entry.
     pub(crate) fn set_snapshot(
@@ -271,8 +326,12 @@ impl SnapshotsPanel {
         summary: Option<&lotus_session::supervisor::SessionSummary>,
         data: Option<&Value>,
         snapshot_error: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
+        if self.bound_target != input.target {
+            self.bound_target = input.target.clone();
+            self.form = None;
+        }
         let target = input.target.clone();
         self.input = input;
         self.snapshot_error = snapshot_error;
@@ -303,7 +362,7 @@ impl SnapshotsPanel {
         label: &'static str,
         command: D,
         permitted: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
         let target = self.input.target.clone();
         let enabled = permitted && command.validate().is_ok();
@@ -313,8 +372,7 @@ impl SnapshotsPanel {
             crate::lotus_window::Tone::Plain,
             enabled,
         )
-        .on_click(cx.listener(move |panel, _, _, cx| {
-            let _ = panel;
+        .on_click(cx.listener(move |_panel, _, _, cx| {
             if enabled {
                 if let Some(target) = &target {
                     cx.emit(InspectorIntent::Debug {
@@ -328,31 +386,12 @@ impl SnapshotsPanel {
     }
 }
 
-impl Default for SnapshotsPanel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EventEmitter<InspectorIntent> for SnapshotsPanel {}
 
-impl Render for SnapshotsPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mut body = div()
-            .id("snapshots-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .gap_2()
-            .p_2()
-            .text_size(px(theme::palette(cx).small_size))
-            .overflow_y_scroll();
-        let Some(target) = self.view.target.clone() else {
-            return div()
-                .child("Select a session to inspect")
-                .into_any_element();
-        };
+impl SnapshotsPanel {
+    fn header(&self, body: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+        let mut body = body;
+        let target = self.view.target.clone().expect("header needs a target");
         body = body.child(format!("{} · epoch {}", target.id, target.epoch));
         if let Some(message) = &self.snapshot_error {
             body = body.child(message.clone());
@@ -372,11 +411,192 @@ impl Render for SnapshotsPanel {
         if let Some(prepared) = &self.view.movie_prepared {
             body = body.child(prepared.clone());
         }
+        body
+    }
+
+    fn rewind_section(
+        &self,
+        form: &SnapshotForm,
+        mut body: gpui::Stateful<Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        if self.view.rewind == RewindReadiness::Unsupported {
+            return body;
+        }
+        body = body.children([
+            form.capacity.render("Capacity (1–128)", cx),
+            form.budget.render("Worker budget (16–256 MiB)", cx),
+            form.interval.render("Interval (1–60 frames)", cx),
+            form.level.render("Compression level (−7 to 19)", cx),
+        ]);
+        if self.view.flags.contains(StatesFlags::QUEUE_CONTROL) {
+            body = body
+                .child(form.queue.render("Compression queue (0–4)", cx))
+                .child("Each queued checkpoint holds serialized data in RAM. Zero compresses on the emulation thread.");
+        } else {
+            body = body.child("This worker does not advertise compression queue control.");
+        }
+        for (id, label, op) in [
+            (
+                "rewind-configure",
+                "Enable or update rewind",
+                RewindOp::Enable,
+            ),
+            ("rewind-disable", "Disable rewind", RewindOp::Disable),
+        ] {
+            match form.configure(op, self.view.flags.contains(StatesFlags::QUEUE_CONTROL), cx) {
+                Ok(command) => {
+                    body = body.child(self.command_button(id, label, command, self.control(), cx));
+                }
+                Err(error) if op == RewindOp::Enable => body = body.child(error),
+                Err(_) => {}
+            }
+        }
+        body = body.child(form.core.render("ARM11 core (0–3)", cx));
+        match form.core.number("Core", cx) {
+            Ok(core) => {
+                body = body.child(self.command_button(
+                    "rewind-step",
+                    "Reverse step",
+                    D::ReverseStep { core },
+                    self.view.rewind.is_available()
+                        && self.control()
+                        && self.view.flags.contains(StatesFlags::PAUSED),
+                    cx,
+                ));
+            }
+            Err(error) => body = body.child(error),
+        }
+        body.child(self.command_button(
+            "rewind-continue",
+            "Reverse continue",
+            D::ReverseContinue,
+            self.view.rewind.is_available()
+                && self.control()
+                && self.view.flags.contains(StatesFlags::PAUSED),
+            cx,
+        ))
+    }
+
+    fn checkpoints_section(
+        &self,
+        target: &SessionTarget,
+        form: &SnapshotForm,
+        mut body: gpui::Stateful<Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        body = body.child(form.checkpoint.render("Checkpoint name", cx));
+        let name = form.checkpoint.text(cx).trim().into();
+        let save = D::SaveState { name };
+        body = body
+            .children(save.validate().err())
+            .child(self.command_button(
+                "checkpoint-save",
+                "Save state",
+                save,
+                self.control() && self.view.flags.contains(StatesFlags::PAUSED),
+                cx,
+            ));
+        if self.view.checkpoints.is_empty() {
+            body = body.child("No saved checkpoints.");
+        }
+        for (index, name) in self.view.checkpoints.iter().enumerate() {
+            let owner = target.clone();
+            let name = name.clone();
+            body = body.child(
+                div().flex().justify_between().child(name.clone()).child(
+                    crate::lotus_window::small_button_helper(
+                        format!("checkpoint-restore-{index}"),
+                        "Restore",
+                        crate::lotus_window::Tone::Plain,
+                        self.control() && self.view.flags.contains(StatesFlags::PAUSED),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(InspectorIntent::Debug {
+                            target: owner.clone(),
+                            panel: Panel::States,
+                            command: D::LoadState { name: name.clone() },
+                        });
+                    })),
+                ),
+            );
+        }
+        if let Some(message) = &self.view.checkpoints_error {
+            body = body.child(message.clone());
+        } else if !self.view.flags.contains(StatesFlags::PAUSED)
+            && self.view.checkpoints.is_empty()
+            && !self.view.checkpoints.is_empty()
+        {
+            body = body.child("Pause the guest to browse or restore checkpoints.");
+        }
+        body
+    }
+
+    fn movie_section(
+        &self,
+        form: &SnapshotForm,
+        mut body: gpui::Stateful<Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        body = body.child(form.movie.render("Movie name", cx))
+            .child("Prepare a movie before opening guest content. To replay a saved movie, reopen its primary card without content and prepare read-only playback.")
+            .child("Repeatable playback requires the recorded content, worker pin and deterministic profile.");
+        let name = form.movie.text(cx).trim().to_owned();
+        let record = D::MovieRecord { name: name.clone() };
+        let play = D::MoviePlay {
+            name,
+            read_only: true,
+        };
+        body = body.children(record.validate().err());
+        for (id, label, command, allowed) in [
+            (
+                "movie-record",
+                "Prepare recording",
+                record,
+                self.view.flags.contains(StatesFlags::IDLE),
+            ),
+            (
+                "movie-play",
+                "Prepare read-only replay",
+                play,
+                self.view.flags.contains(StatesFlags::IDLE),
+            ),
+            (
+                "movie-stop",
+                "Stop movie",
+                D::MovieStop,
+                self.view.target.is_some() && self.view.movie_mode.is_some(),
+            ),
+        ] {
+            body =
+                body.child(self.command_button(id, label, command, self.control() && allowed, cx));
+        }
+        body
+    }
+}
+
+impl Render for SnapshotsPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let body = div()
+            .id("snapshots-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .p_2()
+            .text_size(px(theme::palette(cx).small_size))
+            .overflow_y_scroll();
+        let Some(target) = self.view.target.clone() else {
+            return div()
+                .child("Select a session to inspect")
+                .into_any_element();
+        };
+        let body = self.header(body);
         if self.form.is_none() {
             let status = self.status.clone();
-            let defaults = self.defaults.clone();
-            let owner = target.clone();
-            body = body.child(
+            let defaults = self.defaults;
+            let body = body.child(
                 crate::lotus_window::small_button_helper(
                     "snapshots-edit",
                     "Open history controls",
@@ -385,7 +605,6 @@ impl Render for SnapshotsPanel {
                 )
                 .on_click(cx.listener(move |panel, _, window, cx| {
                     panel.form = Some(SnapshotForm::new(window, cx, &status, defaults));
-                    let _ = owner;
                     cx.notify();
                 })),
             );
@@ -398,126 +617,9 @@ impl Render for SnapshotsPanel {
                 .into_any_element();
         }
         let form = self.form.as_ref().expect("form checked above");
-        if self.view.rewind_supported {
-            body = body.children([
-                form.capacity.render("Capacity (1–128)", cx),
-                form.budget.render("Worker budget (16–256 MiB)", cx),
-                form.interval.render("Interval (1–60 frames)", cx),
-                form.level.render("Compression level (−7 to 19)", cx),
-            ]);
-            if self.view.queue_control {
-                body = body
-                    .child(form.queue.render("Compression queue (0–4)", cx))
-                    .child("Each queued checkpoint holds serialized data in RAM. Zero compresses on the emulation thread.");
-            } else {
-                body = body.child("This worker does not advertise compression queue control.");
-            }
-            for (id, label, enabled) in [
-                ("rewind-configure", "Enable or update rewind", true),
-                ("rewind-disable", "Disable rewind", false),
-            ] {
-                match form.configure(enabled, self.view.queue_control, cx) {
-                    Ok(command) => {
-                        body =
-                            body.child(self.command_button(id, label, command, self.control(), cx));
-                    }
-                    Err(error) if enabled => body = body.child(error),
-                    Err(_) => {}
-                }
-            }
-            body = body.child(form.core.render("ARM11 core (0–3)", cx));
-            match form.core.number("Core", cx) {
-                Ok(core) => {
-                    body = body.child(self.command_button(
-                        "rewind-step",
-                        "Reverse step",
-                        D::ReverseStep { core },
-                        self.view.rewind_available && self.control() && self.view.paused,
-                        cx,
-                    ));
-                }
-                Err(error) => body = body.child(error),
-            }
-            body = body.child(self.command_button(
-                "rewind-continue",
-                "Reverse continue",
-                D::ReverseContinue,
-                self.view.rewind_available && self.control() && self.view.paused,
-                cx,
-            ));
-        }
-        body = body.child(form.checkpoint.render("Checkpoint name", cx));
-        let name = form.checkpoint.text(cx).trim().into();
-        let save = D::SaveState { name };
-        body = body
-            .children(save.validate().err())
-            .child(self.command_button(
-                "checkpoint-save",
-                "Save state",
-                save,
-                self.control() && self.view.paused,
-                cx,
-            ));
-        if self.view.no_checkpoints {
-            body = body.child("No saved checkpoints.");
-        }
-        for (index, name) in self.view.checkpoints.iter().enumerate() {
-            let owner = target.clone();
-            let name = name.clone();
-            body = body.child(
-                div().flex().justify_between().child(name.clone()).child(
-                    crate::lotus_window::small_button_helper(
-                        format!("checkpoint-restore-{index}"),
-                        "Restore",
-                        crate::lotus_window::Tone::Plain,
-                        self.control() && self.view.paused,
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        if let Some(target) = Some(owner.clone()) {
-                            cx.emit(InspectorIntent::Debug {
-                                target,
-                                panel: Panel::States,
-                                command: D::LoadState { name: name.clone() },
-                            });
-                        }
-                    })),
-                ),
-            );
-        }
-        if let Some(message) = &self.view.checkpoints_error {
-            body = body.child(message.clone());
-        } else if !self.view.paused && self.view.checkpoints.is_empty() && !self.view.no_checkpoints
-        {
-            body = body.child("Pause the guest to browse or restore checkpoints.");
-        }
-        body = body.child(form.movie.render("Movie name", cx))
-            .child("Prepare a movie before opening guest content. To replay a saved movie, reopen its primary card without content and prepare read-only playback.")
-            .child("Repeatable playback requires the recorded content, worker pin and deterministic profile.");
-        let name = form.movie.text(cx).trim().to_owned();
-        let record = D::MovieRecord { name: name.clone() };
-        let play = D::MoviePlay {
-            name,
-            read_only: true,
-        };
-        body = body.children(record.validate().err());
-        for (id, label, command, allowed) in [
-            ("movie-record", "Prepare recording", record, self.view.idle),
-            (
-                "movie-play",
-                "Prepare read-only replay",
-                play,
-                self.view.idle,
-            ),
-            (
-                "movie-stop",
-                "Stop movie",
-                D::MovieStop,
-                self.view.target.is_some() && self.view.movie_mode.is_some(),
-            ),
-        ] {
-            body =
-                body.child(self.command_button(id, label, command, self.control() && allowed, cx));
-        }
+        let body = self.rewind_section(form, body, cx);
+        let body = self.checkpoints_section(&target, form, body, cx);
+        let body = self.movie_section(form, body, cx);
         div()
             .flex()
             .flex_col()
@@ -571,9 +673,13 @@ mod tests {
             &summary(lotus_session::SessionState::Paused, 2),
             Some(&data),
         );
-        assert!(view.rewind_supported, "rewind object present");
-        assert!(view.rewind_available, "3 checkpoints available");
-        assert!(view.paused, "a paused summary");
+        assert_eq!(
+            view.rewind,
+            RewindReadiness::Available,
+            "rewind object present"
+        );
+        assert!(view.rewind.is_available(), "3 checkpoints available");
+        assert!(view.flags.contains(StatesFlags::PAUSED), "a paused summary");
         assert_eq!(
             view.checkpoints,
             vec!["a".to_string(), "b".to_string()],
@@ -600,9 +706,17 @@ mod tests {
             &summary(lotus_session::SessionState::Idle, 1),
             Some(&data),
         );
-        assert!(view.rewind_supported, "the enabled flag is a boolean");
-        assert!(!view.rewind_available, "no depth means unavailable");
-        assert!(view.idle, "an idle summary");
+        assert_eq!(
+            view.rewind,
+            RewindReadiness::Supported,
+            "the enabled flag is a boolean"
+        );
+        assert_ne!(
+            view.rewind,
+            RewindReadiness::Available,
+            "no depth means unavailable"
+        );
+        assert!(view.flags.contains(StatesFlags::IDLE), "an idle summary");
         assert_eq!(
             view.movie_mode.as_deref(),
             Some("Movie Recording · \"m\" · 4/10 inputs · 1 dropped"),

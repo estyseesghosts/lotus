@@ -5,8 +5,8 @@
 //! its own beyond the last input.
 
 use gpui::{
-    div, px, AnyElement, Context, EventEmitter, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window,
+    div, px, Context, Div, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window,
 };
 use lotus_protocol::debug::DebugCommand as D;
 use serde_json::Value;
@@ -100,21 +100,15 @@ impl BuildsView {
 }
 
 /// The Builds inspector panel. Holds the pushed input and the last reply.
+#[derive(Default)]
 pub(crate) struct BuildsPanel {
     input: PanelInput,
     data: Option<Value>,
 }
 
 impl BuildsPanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            data: None,
-        }
-    }
-
     /// Push the current input. `cx.notify()`s when the view changes.
-    pub(crate) fn set_input(&mut self, input: PanelInput, cx: &mut Context<Self>) {
+    pub(crate) fn set_input(&mut self, input: PanelInput, cx: &mut Context<'_, Self>) {
         let changed = self.input.target != input.target
             || self.input.control != input.control
             || !std::sync::Arc::ptr_eq(&self.input.sessions, &input.sessions);
@@ -125,7 +119,7 @@ impl BuildsPanel {
     }
 
     /// Push the newest Builds reply. The caller keeps the retained snapshot.
-    pub(crate) fn set_data(&mut self, data: Option<Value>, cx: &mut Context<Self>) {
+    pub(crate) fn set_data(&mut self, data: Option<Value>, cx: &mut Context<'_, Self>) {
         if self.data != data {
             self.data = data;
             cx.notify();
@@ -137,7 +131,7 @@ impl BuildsPanel {
         id: String,
         label: &'static str,
         command: D,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
         let target = self.input.target.clone();
         let permitted = self.view().permits(&command, &self.input);
@@ -147,8 +141,7 @@ impl BuildsPanel {
             crate::lotus_window::Tone::Plain,
             permitted,
         )
-        .on_click(cx.listener(move |panel, _, _, cx| {
-            let _ = panel;
+        .on_click(cx.listener(move |_panel, _, _, cx| {
             if let Some(target) = &target {
                 cx.emit(InspectorIntent::Debug {
                     target: target.clone(),
@@ -168,8 +161,71 @@ impl BuildsPanel {
 
 impl EventEmitter<InspectorIntent> for BuildsPanel {}
 
+impl BuildsPanel {
+    fn job_row(&self, job: &JobRow, border: gpui::Rgba, cx: &mut Context<'_, Self>) -> Div {
+        let mut actions = div().flex().flex_wrap().gap_1().child(self.command_button(
+            format!("build-log-{}", job.id),
+            "Log",
+            D::BuildStatus {
+                job: Some(job.id),
+                log_from: 0,
+            },
+            cx,
+        ));
+        if job.state == "running" {
+            actions = actions.child(self.command_button(
+                format!("build-cancel-{}", job.id),
+                "Cancel",
+                D::BuildCancel { job: job.id },
+                cx,
+            ));
+        }
+        if job.state == "succeeded" {
+            if job.can_relaunch {
+                actions = actions.child(self.command_button(
+                    format!("build-relaunch-{}", job.id),
+                    "Relaunch",
+                    D::RelaunchBuild { job: job.id },
+                    cx,
+                ));
+            }
+            if let Some(newer) = job.compare_with {
+                actions = actions.child(self.command_button(
+                    format!("build-compare-{}", job.id),
+                    "Compare with next",
+                    D::CompareBuilds {
+                        a: job.id,
+                        b: newer,
+                    },
+                    cx,
+                ));
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_t_1()
+            .border_color(border)
+            .pt_2()
+            .child(format!(
+                "#{} {} / {}",
+                job.id,
+                job.profile,
+                if job.loaded {
+                    "loaded"
+                } else {
+                    job.state.as_str()
+                }
+            ))
+            .children(job.sha256.clone())
+            .children(job.reason.clone())
+            .child(actions)
+    }
+}
+
 impl Render for BuildsPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let colors = theme::palette(cx);
         let mut content = div()
             .id("build-jobs")
@@ -196,81 +252,16 @@ impl Render for BuildsPanel {
                         format!("build-{}", profile.name),
                         "Build",
                         D::Build {
-                            profile: profile.name.clone().into(),
+                            profile: profile.name.clone(),
                         },
                         cx,
                     )),
             );
         }
         for job in &view.jobs {
-            let mut actions = div().flex().flex_wrap().gap_1().child(self.command_button(
-                format!("build-log-{}", job.id),
-                "Log",
-                D::BuildStatus {
-                    job: Some(job.id),
-                    log_from: 0,
-                },
-                cx,
-            ));
-            if job.state == "running" {
-                actions = actions.child(self.command_button(
-                    format!("build-cancel-{}", job.id),
-                    "Cancel",
-                    D::BuildCancel { job: job.id },
-                    cx,
-                ));
-            }
-            if job.state == "succeeded" {
-                if job.can_relaunch {
-                    actions = actions.child(self.command_button(
-                        format!("build-relaunch-{}", job.id),
-                        "Relaunch",
-                        D::RelaunchBuild { job: job.id },
-                        cx,
-                    ));
-                }
-                if let Some(newer) = job.compare_with {
-                    actions = actions.child(self.command_button(
-                        format!("build-compare-{}", job.id),
-                        "Compare with next",
-                        D::CompareBuilds {
-                            a: job.id,
-                            b: newer,
-                        },
-                        cx,
-                    ));
-                }
-            }
-            content = content.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .pt_2()
-                    .child(format!(
-                        "#{} {} / {}",
-                        job.id,
-                        job.profile,
-                        if job.loaded {
-                            "loaded"
-                        } else {
-                            job.state.as_str()
-                        }
-                    ))
-                    .children(job.sha256.clone())
-                    .children(job.reason.clone())
-                    .child(actions),
-            );
+            content = content.child(self.job_row(job, colors.border, cx));
         }
         content.into_any_element()
-    }
-}
-
-impl Default for BuildsPanel {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -278,7 +269,7 @@ impl Default for BuildsPanel {
 mod tests {
     use super::*;
 
-    fn data(jobs: serde_json::Value) -> Value {
+    fn data(jobs: &Value) -> Value {
         serde_json::json!({
             "profiles": [{"name": "ci"}, {"name": "dev"}],
             "active_asset": "loaded.3dsx",
@@ -324,7 +315,7 @@ mod tests {
 
     #[test]
     fn a_job_without_an_id_is_dropped_and_missing_fields_read_empty() {
-        let view = builds_view_model(&data(serde_json::json!([
+        let view = builds_view_model(&data(&serde_json::json!([
             {"state": "queued"},
             {"job": 7},
         ])));
@@ -339,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_mutating_command_needs_control_and_a_read_does_not() {
-        use crate::inspector::ControlState;
+        use crate::inspector::panel_input::ControlState;
         let mut input = PanelInput::empty();
         let view = BuildsView::default();
         assert!(

@@ -2,18 +2,13 @@
 //! global scope it applies to; resolving an id back to a live session checks
 //! creation time and epoch so a stale projection cannot act on a replacement.
 
-use gpui::{Context, IntoElement, Window};
-use lotus_protocol::debug::DebugCommand as D;
+use gpui::{Context, Window};
 use silvestris::core::command::CommandId;
 
 use super::{GlobalCommand, SessionCommand};
-use crate::desktop_controller::{DebugRequest, DebugStatus};
-use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::LotusWindow;
-use crate::lotus_window::{small_button_helper, Tone};
 use lotus_session::supervisor::SessionKind;
-use serde_json::Value;
 
 impl SessionCommand {
     /// Stable keyboard-bound identity for the focused-session command (R1):
@@ -40,7 +35,7 @@ impl SessionCommand {
         descriptor
     }
 
-    pub fn id(self, target: Option<&SessionTarget>) -> CommandId {
+    pub(crate) fn id(self, target: Option<&SessionTarget>) -> CommandId {
         CommandId::new(match target {
             Some(t) => format!(
                 "session.{}.{}:{}:{}:{}",
@@ -56,66 +51,10 @@ impl SessionCommand {
 }
 
 impl LotusWindow {
-    pub(in crate::lotus_window) fn panel_history<'a>(
-        &'a self,
-        target: &'a SessionTarget,
-        panel: Panel,
-    ) -> impl Iterator<Item = &'a DebugRequest> {
-        self.debug_history
-            .iter()
-            .rev()
-            .filter(move |request| request.panel == panel && &request.target == target)
-    }
-
-    pub(in crate::lotus_window) fn reply_data(request: &DebugRequest) -> Option<&Value> {
-        match &request.status {
-            DebugStatus::Finished { view, .. } => view.data.as_deref(),
-            _ => None,
-        }
-    }
-
-    pub(in crate::lotus_window) fn inspector_action(
-        target: &SessionTarget,
-        panel: Panel,
-        id: &'static str,
-        label: &'static str,
-        command: D,
-        permitted: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let target = target.clone();
-        let enabled = permitted && command.validate().is_ok();
-        small_button_helper(id, label, Tone::Plain, enabled).on_click(cx.listener(
-            move |view, _, window, cx| {
-                if enabled
-                    && view.inspection_panel == panel
-                    && view.inspection_target().as_ref() == Some(&target)
-                {
-                    view.dispatch_inspector_command(&target, panel, command.clone(), window, cx);
-                    cx.notify();
-                }
-            },
-        ))
-    }
-
-    pub(in crate::lotus_window) fn inspector_control(
-        &self,
-        target: &SessionTarget,
-        panel: Panel,
-    ) -> bool {
-        self.control
-            && target
-                .resolve(&self.sessions)
-                .is_some_and(|summary| !summary.telemetry.desktop_debug_lease_blocked)
-            && !self
-                .panel_history(target, panel)
-                .any(|request| matches!(request.status, DebugStatus::Running))
-    }
-
     pub(in crate::lotus_window) fn sync_shared_commands(
         &mut self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let target = self.focused_summary().map(SessionTarget::from_summary);
         let registry = self.shared_commands.registry.clone();

@@ -223,13 +223,301 @@ pub(crate) fn chain_view_model(
     })
 }
 
+use gpui::{
+    div, px, AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled,
+};
+
+use super::inspector_intent::InspectorIntent;
+use super::memory_panel::MemoryPanel;
+use super::panel_input::EditGate;
+use crate::desktop_controller::Command;
+
+pub(super) fn search_body(
+    panel: &MemoryPanel,
+    form: &SearchForm,
+    cx: &mut Context<'_, MemoryPanel>,
+) -> Div {
+    if panel
+        .summary()
+        .is_some_and(|summary| summary.telemetry.backend_name == "AZAHAR")
+    {
+        return div().child("Memory scans and pointer chains require the CITnLO worker.");
+    }
+    let target = panel.input.target.clone().expect("search needs a target");
+    let history: Vec<_> = panel.input.history.iter().cloned().collect();
+    let scan = scan_view_model(&history, &target);
+    let chain = chain_view_model(&history, &target);
+    let running = panel.running();
+    let editable = panel.control()
+        && panel
+            .summary()
+            .is_some_and(|summary| !summary.telemetry.desktop_debug_lease_blocked);
+    let mut body = div()
+        .id("memory-search")
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .gap_1()
+        .overflow_y_scroll()
+        .child("Search little-endian values. Starting or narrowing a scan pauses the guest.")
+        .children([
+            form.address.render("Scan address", cx),
+            form.length.render("Length (up to 1 MiB)", cx),
+            form.width.render("Width (bytes)", cx),
+            form.value.render("Value / range minimum", cx),
+        ]);
+    let initial = form.scan(cx);
+    body = body
+        .children(initial.as_ref().err().cloned())
+        .child(scan_action(
+            panel,
+            "memory-new-scan",
+            "New scan",
+            initial.ok(),
+            None,
+            editable && !running,
+            cx,
+        ));
+    let gate = match (editable, running) {
+        (true, false) => EditGate::Allowed,
+        (true, true) => EditGate::Busy,
+        _ => EditGate::Denied,
+    };
+    body = scan_section(body, panel, form, scan.as_ref(), gate, running, cx);
+    body = chain_section(body, panel, form, chain.as_ref(), running, cx);
+    div().flex().flex_col().flex_1().min_h_0().child(body)
+}
+
+/// The current scan: failure line, or the narrowing controls and matches.
+fn scan_section(
+    mut body: gpui::Stateful<Div>,
+    panel: &MemoryPanel,
+    form: &SearchForm,
+    scan: Option<&ScanView>,
+    gate: EditGate,
+    running: bool,
+    cx: &mut Context<'_, MemoryPanel>,
+) -> gpui::Stateful<Div> {
+    let Some(scan) = scan else {
+        return body;
+    };
+    if let Some(error) = &scan.failed {
+        return body.child(error.clone());
+    }
+    if scan.width == 0 {
+        return body;
+    }
+    body = body
+        .child(format!(
+            "Scan {} · {} matches · page {} · {}",
+            scan.generation,
+            scan.total,
+            scan.offset / u64::from(PAGE) + 1,
+            if scan.paused {
+                "Paused safe point"
+            } else {
+                "Live safe-point sample"
+            }
+        ))
+        .child(form.upper.render("Range maximum", cx));
+    let mut filters = div().flex().flex_wrap().gap_1();
+    for (id, label, mode) in [
+        ("scan-exact", "Exact", ScanMode::Exact),
+        ("scan-changed", "Changed", ScanMode::Changed),
+        ("scan-unchanged", "Unchanged", ScanMode::Unchanged),
+        ("scan-range", "Range", ScanMode::Range),
+    ] {
+        let command = form.narrow(mode, scan.width, cx).ok();
+        filters = filters.child(scan_action(
+            panel,
+            id,
+            label,
+            command,
+            Some(scan.generation),
+            matches!(gate, EditGate::Allowed),
+            cx,
+        ));
+    }
+    body = body
+        .child(filters)
+        .children(form.narrow(ScanMode::Range, scan.width, cx).err());
+    for (id, label, next) in [
+        (
+            "scan-previous",
+            "Previous",
+            scan.offset.checked_sub(u64::from(PAGE)),
+        ),
+        (
+            "scan-next",
+            "Next",
+            scan.offset
+                .checked_add(u64::from(PAGE))
+                .filter(|n| *n < scan.total),
+        ),
+    ] {
+        body = body.child(scan_action(
+            panel,
+            id,
+            label,
+            next.map(|offset| D::ScanResults {
+                offset: u32::try_from(offset).unwrap_or(u32::MAX),
+                limit: PAGE,
+            }),
+            Some(scan.generation),
+            !running,
+            cx,
+        ));
+    }
+    if !scan.matches.is_empty() {
+        body = body.child(matches_view(panel, scan, cx));
+    }
+    body
+}
+
+/// The pointer-chain form and its resolved hops.
+fn chain_section(
+    mut body: gpui::Stateful<Div>,
+    panel: &MemoryPanel,
+    form: &SearchForm,
+    chain: Option<&ChainView>,
+    running: bool,
+    cx: &mut Context<'_, MemoryPanel>,
+) -> gpui::Stateful<Div> {
+    let pointer = form.chain(cx);
+    body = body
+        .child(form.base.render("Pointer address", cx))
+        .child(
+            form.offsets
+                .render("Signed offsets (space separated, up to 32)", cx),
+        )
+        .children(pointer.as_ref().err().cloned())
+        .child(scan_action(
+            panel,
+            "pointer-resolve",
+            "Resolve pointer chain",
+            pointer.ok(),
+            None,
+            !running,
+            cx,
+        ));
+    let Some(chain) = chain else {
+        return body;
+    };
+    if let Some(error) = &chain.failed {
+        return body.child(error.clone());
+    }
+    for hop in &chain.hops {
+        body = body.child(hop.clone());
+    }
+    body.child(chain.resolved.clone())
+}
+
+pub(super) fn scan_action(
+    panel: &MemoryPanel,
+    id: &'static str,
+    label: &'static str,
+    command: Option<D>,
+    generation: Option<u64>,
+    allowed: bool,
+    cx: &mut Context<'_, MemoryPanel>,
+) -> silvestris::controls::Button {
+    let target = panel.input.target.clone();
+    let enabled = command.is_some() && allowed;
+    crate::lotus_window::small_button_helper(id, label, crate::lotus_window::Tone::Plain, enabled)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            if enabled {
+                if let (Some(target), Some(command)) = (&target, &command) {
+                    match generation {
+                        Some(generation) => cx.emit(InspectorIntent::Controller(Command::ScanAt {
+                            target: target.clone(),
+                            command: command.clone(),
+                            generation,
+                        })),
+                        None => cx.emit(InspectorIntent::Debug {
+                            target: target.clone(),
+                            panel: Panel::Memory,
+                            command: command.clone(),
+                        }),
+                    }
+                }
+            }
+        }))
+}
+
+pub(super) fn matches_view(
+    panel: &MemoryPanel,
+    scan: &ScanView,
+    cx: &mut Context<'_, MemoryPanel>,
+) -> AnyElement {
+    let matches = std::rc::Rc::new(scan.matches.clone());
+    let weak = cx.entity().downgrade();
+    let target = panel.input.target.clone();
+    let matches_rc = matches.clone();
+    silvestris::controls::table::virtual_table(
+        "scan-matches",
+        matches_rc.len(),
+        move |range, _, cx| {
+            let matches = matches_rc.clone();
+            range
+                .map(|index| {
+                    let (address, value) = matches[index];
+                    let (weak, _target_a, target_b) =
+                        (weak.clone(), target.clone(), target.clone());
+                    let weak_watch = weak.clone();
+                    silvestris::controls::table::code_row(("scan-match", index), 30.0, cx)
+                        .child(div().child(format!("0x{address:08x} · 0x{value:x}")))
+                        .child(
+                            crate::lotus_window::small_button_helper(
+                                format!("scan-open-{index}"),
+                                "Open",
+                                crate::lotus_window::Tone::Plain,
+                                true,
+                            )
+                            .on_click(move |_, _, cx| {
+                                weak.update(cx, |panel, cx| {
+                                    panel.jump_to(Some(address), cx);
+                                })
+                                .ok();
+                            }),
+                        )
+                        .child(
+                            crate::lotus_window::small_button_helper(
+                                format!("scan-watch-{index}"),
+                                "Watch",
+                                crate::lotus_window::Tone::Plain,
+                                true,
+                            )
+                            .on_click(move |_, _, cx| {
+                                weak_watch
+                                    .update(cx, |_panel, cx| {
+                                        if let Some(target) = &target_b {
+                                            cx.emit(InspectorIntent::SetWatchpoint {
+                                                target: target.clone(),
+                                                address,
+                                            });
+                                        }
+                                    })
+                                    .ok();
+                            }),
+                        )
+                })
+                .collect()
+        },
+    )
+    .h(px((matches.len().clamp(1, 8) * 30) as f32))
+    .flex_none()
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::desktop_controller::DebugAction;
     use std::sync::Arc;
 
-    fn request(command: D, data: Value) -> DebugRequest {
+    fn request(command: D, data: &Value) -> DebugRequest {
         DebugRequest {
             id: 1,
             target: SessionTarget {
@@ -242,7 +530,7 @@ mod tests {
             operation: String::new(),
             status: DebugStatus::Finished {
                 view: Arc::new(crate::inspection::Inspection::from_value(
-                    &data,
+                    data,
                     Panel::Memory,
                 )),
                 image: None,
@@ -266,7 +554,7 @@ mod tests {
                 offset: 256,
                 limit: 256,
             },
-            serde_json::json!({
+            &serde_json::json!({
                 "scan_generation": 7, "total": 900, "width": 4, "paused": true,
                 "matches": [{"address": 4096, "value": 3}],
             }),
@@ -288,7 +576,7 @@ mod tests {
                 width: 4,
                 value: 0,
             },
-            serde_json::json!({}),
+            &serde_json::json!({}),
         );
         failed.status = DebugStatus::Failed {
             kind: std::io::ErrorKind::Other,
@@ -305,7 +593,7 @@ mod tests {
                 base: 16,
                 offsets: vec![0],
             },
-            serde_json::json!({
+            &serde_json::json!({
                 "hops": [{"address": 16, "pointer": 32, "offset": 0}],
                 "address": 32,
             }),

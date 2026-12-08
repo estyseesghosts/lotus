@@ -12,7 +12,7 @@ use crate::lotus_window::LotusWindow;
 use crate::lotus_window::{ScreenLayout, Zoom};
 
 /// Inspector rail/cycle descriptors share one checked-state rule.
-fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow) -> CommandDescriptor {
+fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow, cx: &App) -> CommandDescriptor {
     match command {
         GlobalCommand::InspectorView(n) => {
             let panel = Panel::RAIL
@@ -23,15 +23,17 @@ fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow) -> CommandDe
                 command.id(),
                 panel.label(),
                 "inspector-view",
-                view.inspection_panel == panel,
+                view.inspector.read(cx).tab() == panel,
             )
         }
-        GlobalCommand::InspectorPrev => {
-            CommandDescriptor::action(command.id(), view.inspection_panel.cycle(false).label())
-        }
-        GlobalCommand::InspectorNext => {
-            CommandDescriptor::action(command.id(), view.inspection_panel.cycle(true).label())
-        }
+        GlobalCommand::InspectorPrev => CommandDescriptor::action(
+            command.id(),
+            view.inspector.read(cx).tab().cycle(false).label(),
+        ),
+        GlobalCommand::InspectorNext => CommandDescriptor::action(
+            command.id(),
+            view.inspector.read(cx).tab().cycle(true).label(),
+        ),
         _ => CommandDescriptor::action(command.id(), command.id()),
     }
 }
@@ -128,7 +130,7 @@ impl GlobalCommand {
         Self::FocusPrevious,
         Self::FocusConsole,
     ];
-    pub fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Sidebar => "view.sidebar",
             Self::Inspector => "view.inspector",
@@ -268,7 +270,7 @@ impl GlobalCommand {
                 view.focused_screens() == layout,
             ),
             Self::InspectorView(_) | Self::InspectorPrev | Self::InspectorNext => {
-                inspector_descriptor(self, view)
+                inspector_descriptor(self, view, cx)
             }
             Self::SplitColumns => split_descriptor(self, view, "Columns"),
             Self::SplitRows => split_descriptor(self, view, "Rows"),

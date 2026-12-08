@@ -107,13 +107,20 @@ pub(crate) fn palette_block(
     })
 }
 
+/// Which surface the palette shows: the command list or one command's form.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaletteSurface {
+    Browsing,
+    Form,
+}
+
 /// The debugger command palette panel.
 pub(crate) struct CommandPalette {
     input: PanelInput,
     search: Entity<TextField>,
     raw_json: Entity<TextField>,
     raw: bool,
-    browsing: bool,
+    surface: PaletteSurface,
     selected: Option<&'static Operation>,
     fields: Vec<Argument>,
     prepared: Result<Prepared, String>,
@@ -121,11 +128,11 @@ pub(crate) struct CommandPalette {
     _search_subscription: Subscription,
     _raw_subscription: Subscription,
     bound_target: Option<SessionTarget>,
-    assets: std::sync::Arc<Vec<String>>,
+    assets: std::sync::Arc<[String]>,
 }
 
 impl CommandPalette {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let search = field(window, cx, "Search commands", "Search commands", true);
         let raw_json = field(
             window,
@@ -146,7 +153,7 @@ impl CommandPalette {
             search,
             raw_json,
             raw: false,
-            browsing: true,
+            surface: PaletteSurface::Browsing,
             selected: None,
             fields: Vec::new(),
             prepared: Err("Choose a command".into()),
@@ -162,21 +169,26 @@ impl CommandPalette {
     pub(crate) fn set_input_with_assets(
         &mut self,
         input: PanelInput,
-        assets: std::sync::Arc<Vec<String>>,
-        cx: &mut Context<Self>,
+        assets: std::sync::Arc<[String]>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.assets = assets;
         self.set_input(input, cx);
     }
 
     /// Push the current update.
-    pub(crate) fn set_input(&mut self, input: PanelInput, cx: &mut Context<Self>) {
-        let first = self.bound_target.is_none();
-        self.bound_target = input.target.clone();
-        self.input = input;
-        if first {
-            cx.notify();
+    pub(crate) fn set_input(&mut self, input: PanelInput, cx: &mut Context<'_, Self>) {
+        if self.bound_target != input.target {
+            self.bound_target = input.target.clone();
+            self.selected = None;
+            self.fields.clear();
+            self.surface = PaletteSurface::Browsing;
+            self.raw = false;
+            self.preview = false;
+            self.prepared = Err("Choose a command".into());
         }
+        self.input = input;
+        cx.notify();
     }
 
     fn summary(&self) -> Option<lotus_session::supervisor::SessionSummary> {
@@ -187,12 +199,12 @@ impl CommandPalette {
     fn select(
         &mut self,
         operation: &'static Operation,
-        target: &SessionTarget,
+        _target: &SessionTarget,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.selected = Some(operation);
-        self.browsing = false;
+        self.surface = PaletteSurface::Form;
         self.fields = operation
             .fields
             .iter()
@@ -217,7 +229,6 @@ impl CommandPalette {
                 }
             })
             .collect();
-        let _ = target;
         self.prepare(cx);
     }
 
@@ -266,7 +277,7 @@ impl CommandPalette {
         )
     }
 
-    fn run(&self, cx: &mut Context<Self>) {
+    fn run(&self, cx: &mut Context<'_, Self>) {
         if let (Some(target), Ok(prepared)) = (&self.input.target, &self.prepared) {
             if self.blocked(prepared).is_none() {
                 cx.emit(InspectorIntent::Debug {
@@ -335,7 +346,7 @@ impl CommandPalette {
         &mut self,
         operation: &'static Operation,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let target = self.input.target.clone().expect("palette bound");
         self.select(operation, &target, window, cx);
@@ -345,7 +356,7 @@ impl CommandPalette {
 impl EventEmitter<InspectorIntent> for CommandPalette {}
 
 impl Render for CommandPalette {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let Some(target) = self.input.target.clone() else {
             return div()
                 .child("Select a session to inspect")
@@ -354,7 +365,7 @@ impl Render for CommandPalette {
         let Some(summary) = self.summary() else {
             return div().into_any_element();
         };
-        let palette = theme::palette(cx);
+        let _palette = theme::palette(cx);
         let control = if !self.input.control.permits_mutation() {
             "Host read-only"
         } else if summary.telemetry.desktop_debug_lease_blocked {
@@ -362,10 +373,147 @@ impl Render for CommandPalette {
         } else {
             "Host control enabled"
         };
-        let mut form = div()
+        let mut form = self.palette_header(&target, &summary, control, cx);
+        if self.raw {
+            form = form.child(div().flex_none().child(self.raw_json.clone()));
+        } else if self.surface == PaletteSurface::Browsing {
+            return form
+                .child(
+                    div()
+                        .id("palette-search-input")
+                        .debug_selector(|| "palette-search-input".to_string())
+                        .flex_none()
+                        .child(self.search.clone()),
+                )
+                .child(self.render_search(cx))
+                .into_any_element();
+        } else if let Some(op) = self.selected {
+            form = form.child(self.render_arguments(op, cx));
+        }
+        self.palette_footer(form, cx)
+    }
+}
+
+impl CommandPalette {
+    fn palette_footer(
+        &self,
+        mut form: gpui::Stateful<Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let palette = theme::palette(cx);
+        let ready = &self.prepared;
+        let blocked = ready
+            .as_ref()
+            .ok()
+            .and_then(|prepared| self.blocked(prepared));
+        let external = !self.raw && self.selected.is_some_and(|op| op.route == "external only");
+        let status = blocked
+            .clone()
+            .or_else(|| ready.as_ref().err().filter(|_| !external).cloned());
+        form = form.when_some(status, |form, message| {
+            form.child(
+                div()
+                    .text_size(px(palette.small_size))
+                    .text_color(palette.text_secondary)
+                    .child(message.clone()),
+            )
+        });
+        form = self.prepared_notes(form, cx);
+        form.child(
+            div()
+                .flex()
+                .gap_2()
+                .when(!self.raw && ready.is_ok(), |row| {
+                    row.child(
+                        crate::lotus_window::small_button_helper(
+                            "palette-preview",
+                            if self.preview {
+                                "Hide JSON"
+                            } else {
+                                "Preview JSON"
+                            },
+                            crate::lotus_window::Tone::Plain,
+                            true,
+                        )
+                        .on_click(cx.listener(move |panel, _, _, cx| {
+                            panel.preview = !panel.preview;
+                            cx.notify();
+                        })),
+                    )
+                })
+                .child(
+                    crate::lotus_window::small_button_helper(
+                        "palette-run",
+                        "Run command",
+                        crate::lotus_window::Tone::Primary,
+                        ready.is_ok() && blocked.is_none(),
+                    )
+                    .on_click(cx.listener(move |panel, _, _, cx| {
+                        panel.run(cx);
+                        cx.notify();
+                    })),
+                ),
+        )
+        .into_any_element()
+    }
+}
+
+impl CommandPalette {
+    fn prepared_notes(
+        &self,
+        mut form: gpui::Stateful<Div>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        let palette = theme::palette(cx);
+        let ready = &self.prepared;
+        if let Ok(prepared) = ready {
+            if lotus_session::supervisor::debug_requires_control(&prepared.command) {
+                let message = if prepared.command.mutates() {
+                    "Requires control. Running this command can change guest or session state."
+                } else {
+                    "Requires control of this host service."
+                };
+                form = form.child(
+                    div()
+                        .text_size(px(palette.small_size))
+                        .text_color(palette.warning)
+                        .child(message),
+                );
+            }
+            if let Some(feature) = prepared.command.required_feature() {
+                form = form.child(
+                    div()
+                        .text_size(px(palette.small_size))
+                        .child(format!("Worker feature · {feature}")),
+                );
+            }
+            if self.preview || self.raw {
+                form = form.child(
+                    div()
+                        .id("palette-json-preview")
+                        .max_h(crate::ui_scale::ui_px(96.0, cx))
+                        .overflow_scroll()
+                        .font_family(palette.mono)
+                        .text_size(px(palette.mono_size))
+                        .child(prepared.json.clone()),
+                );
+            }
+        }
+        form
+    }
+
+    fn palette_header(
+        &self,
+        target: &SessionTarget,
+        summary: &lotus_session::supervisor::SessionSummary,
+        control: &'static str,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        let palette = theme::palette(cx);
+        div()
             .id(if self.raw {
                 "palette-raw-form"
-            } else if self.browsing {
+            } else if self.surface == PaletteSurface::Browsing {
                 "palette-command-search"
             } else {
                 "palette-command-form"
@@ -411,114 +559,98 @@ impl Render for CommandPalette {
                         cx.notify();
                     })),
                 ),
-            );
-        if self.raw {
-            form = form.child(div().flex_none().child(self.raw_json.clone()));
-        } else if self.browsing {
-            return form
-                .child(
-                    div()
-                        .id("palette-search-input")
-                        .debug_selector(|| "palette-search-input".to_string())
-                        .flex_none()
-                        .child(self.search.clone()),
-                )
-                .child(self.render_search(cx))
-                .into_any_element();
-        } else if let Some(op) = self.selected {
-            form = form.child(self.render_arguments(op, cx));
-        }
-        let ready = &self.prepared;
-        let blocked = ready
-            .as_ref()
-            .ok()
-            .and_then(|prepared| self.blocked(prepared));
-        let external = !self.raw && self.selected.is_some_and(|op| op.route == "external only");
-        let status = blocked
-            .clone()
-            .or_else(|| ready.as_ref().err().filter(|_| !external).cloned());
-        form = form.when_some(status, |form, message| {
-            form.child(
-                div()
-                    .text_size(px(palette.small_size))
-                    .text_color(palette.text_secondary)
-                    .child(message.clone()),
             )
-        });
-        if let Ok(prepared) = ready {
-            if lotus_session::supervisor::debug_requires_control(&prepared.command) {
-                let message = if prepared.command.mutates() {
-                    "Requires control. Running this command can change guest or session state."
+    }
+
+    fn argument_row(
+        &self,
+        op: &'static Operation,
+        index: usize,
+        spec: &Field,
+        field: &Argument,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let palette = theme::palette(cx);
+
+        let label = format!(
+            "{}{}",
+            spec.name.replace('_', " "),
+            if spec.required { "" } else { " (optional)" }
+        );
+        let mut row = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_size(px(palette.small_size))
+            .child(label.clone());
+        if !spec.description.is_empty() {
+            row = row.child(
+                div()
+                    .text_color(palette.text_secondary)
+                    .child(spec.description.clone()),
+            );
+        }
+        match field {
+            Argument::Text { entity, .. } if spec.name == "asset" => {
+                let assets = self.assets.clone();
+                if assets.is_empty() {
+                    row = row.child("No approved assets are available");
                 } else {
-                    "Requires control of this host service."
+                    let input = entity.clone();
+                    let selected = assets.iter().position(|a| a == input.read(cx).text());
+                    row = row.child(
+                        PopUpButton::new(
+                            ("palette-asset", index),
+                            "Approved asset",
+                            assets.iter().cloned().map(SharedString::from).collect(),
+                        )
+                        .selected(selected)
+                        .on_choose(cx.listener(
+                            move |_, index: &usize, _, cx| {
+                                if let Some(asset) = assets.get(*index) {
+                                    input.update(cx, |input, cx| input.set_text(asset.clone(), cx));
+                                }
+                            },
+                        )),
+                    );
+                }
+            }
+            Argument::Text { entity, .. } => row = row.child(entity.clone()),
+            Argument::Choice(selected) => {
+                let initial = if spec.required {
+                    "Choose a value"
+                } else {
+                    "Unset"
                 };
-                form = form.child(
-                    div()
-                        .text_size(px(palette.small_size))
-                        .text_color(palette.warning)
-                        .child(message),
-                );
-            }
-            if let Some(feature) = prepared.command.required_feature() {
-                form = form.child(
-                    div()
-                        .text_size(px(palette.small_size))
-                        .child(format!("Worker feature · {feature}")),
-                );
-            }
-            if self.preview || self.raw {
-                form = form.child(
-                    div()
-                        .id("palette-json-preview")
-                        .max_h(crate::ui_scale::ui_px(96.0, cx))
-                        .overflow_scroll()
-                        .font_family(palette.mono)
-                        .text_size(px(palette.mono_size))
-                        .child(prepared.json.clone()),
+                row = row.child(
+                    PopUpButton::new(
+                        ("palette-option", index),
+                        label,
+                        std::iter::once(initial.into())
+                            .chain(choices(spec).iter().map(SharedString::from))
+                            .collect(),
+                    )
+                    .selected(Some(*selected))
+                    .on_choose(cx.listener(
+                        move |panel, choice: &usize, _, cx| {
+                            if panel.selected.is_some_and(|active| active.name == op.name) {
+                                if let Some(Argument::Choice(selected)) =
+                                    panel.fields.get_mut(index)
+                                {
+                                    *selected = *choice;
+                                    panel.prepare(cx);
+                                    cx.notify();
+                                }
+                            }
+                        },
+                    )),
                 );
             }
         }
-        form.child(
-            div()
-                .flex()
-                .gap_2()
-                .when(!self.raw && ready.is_ok(), |row| {
-                    row.child(
-                        crate::lotus_window::small_button_helper(
-                            "palette-preview",
-                            if self.preview {
-                                "Hide JSON"
-                            } else {
-                                "Preview JSON"
-                            },
-                            crate::lotus_window::Tone::Plain,
-                            true,
-                        )
-                        .on_click(cx.listener(move |panel, _, _, cx| {
-                            panel.preview = !panel.preview;
-                            cx.notify();
-                        })),
-                    )
-                })
-                .child(
-                    crate::lotus_window::small_button_helper(
-                        "palette-run",
-                        "Run command",
-                        crate::lotus_window::Tone::Primary,
-                        ready.is_ok() && blocked.is_none(),
-                    )
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        panel.run(cx);
-                        cx.notify();
-                    })),
-                ),
-        )
-        .into_any_element()
+        row
     }
-}
 
-impl CommandPalette {
-    fn render_search(&self, cx: &mut Context<Self>) -> Div {
+    fn render_search(&self, cx: &mut Context<'_, Self>) -> Div {
         let query = self.search.read(cx).text().to_ascii_lowercase();
         let palette = theme::palette(cx);
         let mut list = div().flex().flex_col().items_start().gap_1();
@@ -550,7 +682,7 @@ impl CommandPalette {
         list
     }
 
-    fn render_arguments(&self, op: &'static Operation, cx: &mut Context<Self>) -> Div {
+    fn render_arguments(&self, op: &'static Operation, cx: &mut Context<'_, Self>) -> Div {
         let palette = theme::palette(cx);
         let mut form = div()
             .flex()
@@ -574,7 +706,7 @@ impl CommandPalette {
                             true,
                         )
                         .on_click(cx.listener(move |panel, _, _, cx| {
-                            panel.browsing = true;
+                            panel.surface = PaletteSurface::Browsing;
                             cx.notify();
                         })),
                     ),
@@ -596,84 +728,7 @@ impl CommandPalette {
             return form.child(div().text_size(px(palette.small_size)).child(op.note));
         }
         for (index, (spec, field)) in op.fields.iter().zip(&self.fields).enumerate() {
-            let label = format!(
-                "{}{}",
-                spec.name.replace('_', " "),
-                if spec.required { "" } else { " (optional)" }
-            );
-            let mut row = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_size(px(palette.small_size))
-                .child(label.clone());
-            if !spec.description.is_empty() {
-                row = row.child(
-                    div()
-                        .text_color(palette.text_secondary)
-                        .child(spec.description.clone()),
-                );
-            }
-            match field {
-                Argument::Text { entity, .. } if spec.name == "asset" => {
-                    let assets = self.assets.clone();
-                    if assets.is_empty() {
-                        row = row.child("No approved assets are available");
-                    } else {
-                        let input = entity.clone();
-                        let selected = assets.iter().position(|a| a == input.read(cx).text());
-                        row = row.child(
-                            PopUpButton::new(
-                                ("palette-asset", index),
-                                "Approved asset",
-                                assets.iter().cloned().map(SharedString::from).collect(),
-                            )
-                            .selected(selected)
-                            .on_choose(cx.listener(
-                                move |_, index: &usize, _, cx| {
-                                    if let Some(asset) = assets.get(*index) {
-                                        input.update(cx, |input, cx| {
-                                            input.set_text(asset.clone(), cx)
-                                        });
-                                    }
-                                },
-                            )),
-                        );
-                    }
-                }
-                Argument::Text { entity, .. } => row = row.child(entity.clone()),
-                Argument::Choice(selected) => {
-                    let initial = if spec.required {
-                        "Choose a value"
-                    } else {
-                        "Unset"
-                    };
-                    row = row.child(
-                        PopUpButton::new(
-                            ("palette-option", index),
-                            label,
-                            std::iter::once(initial.into())
-                                .chain(choices(spec).iter().map(SharedString::from))
-                                .collect(),
-                        )
-                        .selected(Some(*selected))
-                        .on_choose(cx.listener(
-                            move |panel, choice: &usize, _, cx| {
-                                if panel.selected.is_some_and(|active| active.name == op.name) {
-                                    if let Some(Argument::Choice(selected)) =
-                                        panel.fields.get_mut(index)
-                                    {
-                                        *selected = *choice;
-                                        panel.prepare(cx);
-                                        cx.notify();
-                                    }
-                                }
-                            },
-                        )),
-                    );
-                }
-            }
-            form = form.child(row);
+            form = form.child(self.argument_row(op, index, spec, field, cx));
         }
         form
     }

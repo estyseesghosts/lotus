@@ -3,18 +3,24 @@
 //! row table; this panel owns the controls above them and the two forms.
 
 use gpui::{
-    div, px, AnyElement, Context, Div, EventEmitter, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window,
+    div, px, Context, Div, EventEmitter, IntoElement, ParentElement, Render, Styled, Window,
 };
 use lotus_protocol::debug::{DebugCommand as D, SourceStepMode};
 
 use super::inspector_intent::InspectorIntent;
-use super::panel_input::PanelInput;
+use super::panel_input::{EditGate, PanelInput};
 use crate::desktop_controller::DebugStatus;
 use crate::inspection::{self, Panel, SessionTarget};
 use crate::theme;
 
 /// The open CPU form.
+/// Which CPU form the submit button belongs to (its label differs).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormKind {
+    Address,
+    Register,
+}
+
 pub(crate) enum CpuForm {
     Address {
         input: super::Input,
@@ -58,13 +64,12 @@ fn register_name(index: u32) -> String {
 /// Why CPU execution controls are blocked, in check order.
 pub(crate) fn cpu_edit_block(
     summary: Option<&lotus_session::supervisor::SessionSummary>,
-    controlled: bool,
-    running: bool,
+    gate: EditGate,
 ) -> Option<&'static str> {
     let Some(summary) = summary else {
         return Some("Session or guest changed");
     };
-    if !controlled {
+    if matches!(gate, EditGate::Denied) {
         Some("Control is disabled for this host")
     } else if summary.telemetry.desktop_debug_lease_blocked {
         Some("A different client holds the debugger lease")
@@ -74,7 +79,7 @@ pub(crate) fn cpu_edit_block(
         || summary.telemetry.state != lotus_session::SessionState::Paused
     {
         Some("Pause the guest to use CPU execution controls or edit registers")
-    } else if running {
+    } else if matches!(gate, EditGate::Busy) {
         Some("Waiting for the CPU command")
     } else {
         None
@@ -82,25 +87,17 @@ pub(crate) fn cpu_edit_block(
 }
 
 /// The CPU inspector panel.
+#[derive(Default)]
 pub(crate) struct CpuPanel {
     input: PanelInput,
     snapshot: Option<inspection::InspectionSnapshot>,
     query: inspection::CpuQuery,
     offset: u64,
     form: Option<CpuForm>,
+    bound_target: Option<SessionTarget>,
 }
 
 impl CpuPanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            snapshot: None,
-            query: inspection::CpuQuery::default(),
-            offset: 0,
-            form: None,
-        }
-    }
-
     /// Push the current update.
     pub(crate) fn set_snapshot(
         &mut self,
@@ -108,8 +105,12 @@ impl CpuPanel {
         snapshot: Option<inspection::InspectionSnapshot>,
         query: inspection::CpuQuery,
         offset: u64,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
+        if self.bound_target != input.target {
+            self.bound_target = input.target.clone();
+            self.form = None;
+        }
         self.input = input;
         self.snapshot = snapshot;
         self.query = query;
@@ -124,7 +125,7 @@ impl CpuPanel {
         register: u32,
         text: &str,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.query.core != core || self.edit_block().is_some() {
             return;
@@ -156,8 +157,7 @@ impl CpuPanel {
     fn edit_block(&self) -> Option<&'static str> {
         cpu_edit_block(
             self.summary().as_ref(),
-            self.input.control.permits_mutation(),
-            self.running(),
+            self.input.control.gate(self.running()),
         )
     }
 
@@ -167,19 +167,16 @@ impl CpuPanel {
             .filter(|snap| snap.offset.is_some() && snap.view.error.is_none())
     }
 
-    fn select_query(&self, query: inspection::CpuQuery, cx: &mut Context<Self>) {
+    fn select_query(&self, query: inspection::CpuQuery, cx: &mut Context<'_, Self>) {
         if let Some(target) = &self.input.target {
-            let selection = crate::inspection::InspectionSelection::with_offset(
-                Panel::Cpu,
-                target,
-                self.offset,
-            )
-            .with_cpu(target, query);
+            let selection =
+                inspection::InspectionSelection::with_offset(Panel::Cpu, target, self.offset)
+                    .with_cpu(target, query);
             cx.emit(InspectorIntent::SelectInspection(selection));
         }
     }
 
-    fn debug(&self, command: D, cx: &mut Context<Self>) {
+    fn debug(&self, command: D, cx: &mut Context<'_, Self>) {
         if let Some(target) = &self.input.target {
             cx.emit(InspectorIntent::Debug {
                 target: target.clone(),
@@ -212,35 +209,155 @@ impl CpuPanel {
     }
 }
 
-impl Default for CpuPanel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EventEmitter<InspectorIntent> for CpuPanel {}
 
-impl Render for CpuPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(target) = self.input.target.clone() else {
-            return div()
-                .child("Select a session to inspect")
-                .into_any_element();
-        };
-        let cpu_view = self.cpu_view().cloned();
-        let core_count = cpu_view
-            .as_ref()
-            .and_then(|snap| snap.view.arm11_cores)
-            .unwrap_or(4);
-        let thumb = cpu_view.as_ref().and_then(|snap| {
-            snap.view
-                .rows
-                .iter()
-                .find(|row| row.key == "CPSR")
-                .map(|row| row.value.ends_with(" · Thumb"))
-        });
-        let query = self.query;
-        let mut controls = div()
+impl CpuPanel {
+    fn navigation_row(
+        &self,
+        mut controls: Div,
+        query: inspection::CpuQuery,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        if let Some((address, thumb)) = query.address {
+            let span = 64.min(4096 - address % 4096);
+            let mut navigation = div().flex().flex_wrap().gap_1();
+            for (id, label, destination) in [
+                ("cpu-previous", "Previous", address.checked_sub(64)),
+                ("cpu-next", "Next", address.checked_add(span)),
+            ] {
+                navigation = navigation.child(
+                    crate::lotus_window::small_button_helper(
+                        id,
+                        label,
+                        crate::lotus_window::Tone::Plain,
+                        destination.is_some(),
+                    )
+                    .on_click(cx.listener(move |panel, _, _, cx| {
+                        if let Some(destination) = destination {
+                            let mut next = panel.query;
+                            next.address = Some((destination, thumb));
+                            panel.select_query(next, cx);
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+            controls = controls.child(navigation);
+        }
+        controls
+    }
+
+    fn actions_row(
+        &self,
+        mut controls: Div,
+        target: &SessionTarget,
+        cpu_view: &Option<inspection::InspectionSnapshot>,
+        thumb: Option<bool>,
+        query: inspection::CpuQuery,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let blocked = self.edit_block();
+        let executable = cpu_view.is_some() && blocked.is_none();
+        let (commands, note) = step_commands(cpu_view, executable, thumb, query);
+        if note {
+            controls =
+                controls.child("Run to address requires the core's current instruction mode");
+        }
+        let mut actions = div().flex().flex_wrap().gap_1();
+        for (label, command, enabled) in commands {
+            let query_at_render = query;
+            actions = actions.child(
+                crate::lotus_window::small_button_helper(
+                    format!("debug-{label}"),
+                    label,
+                    crate::lotus_window::Tone::Plain,
+                    enabled,
+                )
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    if enabled
+                        && panel.query == query_at_render
+                        && (!command.mutates() || panel.edit_block().is_none())
+                    {
+                        panel.debug(command.clone(), cx);
+                    }
+                })),
+            );
+        }
+        if let Some(button) = self.open_memory_button(target, cpu_view, query, cx) {
+            actions = actions.child(button);
+        }
+        controls.child(actions).children(blocked.map(str::to_owned))
+    }
+
+    /// "Open in Memory" for the query address, else the current PC (r15).
+    fn open_memory_button(
+        &self,
+        target: &SessionTarget,
+        cpu_view: &Option<inspection::InspectionSnapshot>,
+        query: inspection::CpuQuery,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<silvestris::controls::Button> {
+        let address = query.address.map(|(address, _)| address).or_else(|| {
+            cpu_view.as_ref().and_then(|snap| {
+                snap.view
+                    .rows
+                    .iter()
+                    .find(|row| row.key == "r15")
+                    .and_then(|row| u32::from_str_radix(&row.value, 16).ok())
+            })
+        })?;
+        let target = target.clone();
+        Some(
+            crate::lotus_window::small_button_helper(
+                "cpu-open-memory",
+                "Open in Memory",
+                crate::lotus_window::Tone::Plain,
+                true,
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(InspectorIntent::JumpToMemory {
+                    target: target.clone(),
+                    address,
+                });
+            })),
+        )
+    }
+    fn core_popup(
+        &self,
+        core_count: u32,
+        query: inspection::CpuQuery,
+        cx: &mut Context<'_, Self>,
+    ) -> silvestris::controls::PopUpButton {
+        silvestris::controls::PopUpButton::new(
+            "cpu-core",
+            "CPU core",
+            (0..core_count)
+                .map(|i| format!("ARM11 {i}").into())
+                .collect(),
+        )
+        .size(silvestris::controls::ControlSize::Small)
+        .selected(Some(query.core as usize))
+        .on_choose(cx.listener(move |panel, index: &usize, _, cx| {
+            if *index < core_count as usize {
+                let mut next = panel.query;
+                next.core = *index as u32;
+                if matches!(panel.form, Some(CpuForm::Register { .. })) {
+                    panel.form = None;
+                }
+                panel.select_query(next, cx);
+                cx.notify();
+            }
+        }))
+    }
+
+    fn header_row(
+        &self,
+        core_count: u32,
+        thumb: Option<bool>,
+        query: inspection::CpuQuery,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let seg = div()
             .flex()
             .flex_col()
             .flex_none()
@@ -253,30 +370,7 @@ impl Render for CpuPanel {
                     .flex_wrap()
                     .items_center()
                     .gap_1()
-                    .child(
-                        silvestris::controls::PopUpButton::new(
-                            "cpu-core",
-                            "CPU core",
-                            (0..core_count)
-                                .map(|i| format!("ARM11 {i}").into())
-                                .collect(),
-                        )
-                        .size(silvestris::controls::ControlSize::Small)
-                        .selected(Some(query.core as usize))
-                        .on_choose(cx.listener(
-                            move |panel, index: &usize, _, cx| {
-                                if *index < core_count as usize {
-                                    let mut next = panel.query;
-                                    next.core = *index as u32;
-                                    if matches!(panel.form, Some(CpuForm::Register { .. })) {
-                                        panel.form = None;
-                                    }
-                                    panel.select_query(next, cx);
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                    )
+                    .child(self.core_popup(core_count, query, cx))
                     .child(
                         crate::lotus_window::small_button_helper(
                             "cpu-open-address",
@@ -320,32 +414,83 @@ impl Render for CpuPanel {
                     format!("0x{address:08x} · {}", if thumb { "Thumb" } else { "ARM" })
                 },
             ));
-        if let Some((address, thumb)) = query.address {
-            let span = 64.min(4096 - address % 4096);
-            let mut navigation = div().flex().flex_wrap().gap_1();
-            for (id, label, destination) in [
-                ("cpu-previous", "Previous", address.checked_sub(64)),
-                ("cpu-next", "Next", address.checked_add(span)),
-            ] {
-                navigation = navigation.child(
-                    crate::lotus_window::small_button_helper(
-                        id,
-                        label,
-                        crate::lotus_window::Tone::Plain,
-                        destination.is_some(),
-                    )
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        if let Some(destination) = destination {
-                            let mut next = panel.query;
-                            next.address = Some((destination, thumb));
-                            panel.select_query(next, cx);
-                            cx.notify();
-                        }
-                    })),
-                );
-            }
-            controls = controls.child(navigation);
-        }
+        seg
+    }
+}
+
+/// The step-family commands for the actions row, plus whether the query
+/// address's instruction mode disagrees with the core's current mode.
+fn step_commands(
+    cpu_view: &Option<inspection::InspectionSnapshot>,
+    executable: bool,
+    thumb: Option<bool>,
+    query: inspection::CpuQuery,
+) -> (Vec<(&'static str, D, bool)>, bool) {
+    let core = query.core;
+    let mut commands = vec![
+        (
+            "Backtrace",
+            D::Backtrace { core, limit: 32 },
+            cpu_view.is_some(),
+        ),
+        ("Step", D::Step { core, count: 1 }, executable),
+        ("Over", D::StepOver { core }, executable),
+        ("Out", D::StepOut { core }, executable),
+        ("Back", D::ReverseStep { core }, executable),
+    ];
+    // Source-line steps (#77) need a bound ELF, which the ELF symbol row shows.
+    let symbols = cpu_view
+        .as_ref()
+        .is_some_and(|snap| snap.view.rows.iter().any(|row| row.key == "ELF symbol"));
+    for (label, mode) in [
+        ("Step line", SourceStepMode::Into),
+        ("Over line", SourceStepMode::Over),
+        ("Out line", SourceStepMode::Out),
+    ] {
+        commands.push((
+            label,
+            D::SourceStep {
+                core,
+                mode,
+                max_instructions: 10_000,
+            },
+            executable && symbols,
+        ));
+    }
+    let mut mismatched = false;
+    if let Some((address, address_thumb)) = query.address {
+        commands.push((
+            "Run to address",
+            D::RunTo { core, address },
+            executable && thumb == Some(address_thumb),
+        ));
+        mismatched = thumb.is_some_and(|current| current != address_thumb);
+    }
+    (commands, mismatched)
+}
+
+impl Render for CpuPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let Some(target) = self.input.target.clone() else {
+            return div()
+                .child("Select a session to inspect")
+                .into_any_element();
+        };
+        let cpu_view = self.cpu_view().cloned();
+        let core_count = cpu_view
+            .as_ref()
+            .and_then(|snap| snap.view.arm11_cores)
+            .unwrap_or(4);
+        let thumb = cpu_view.as_ref().and_then(|snap| {
+            snap.view
+                .rows
+                .iter()
+                .find(|row| row.key == "CPSR")
+                .map(|row| row.value.ends_with(" · Thumb"))
+        });
+        let query = self.query;
+        let mut controls = self.header_row(core_count, thumb, query, cx);
+        controls = self.navigation_row(controls, query, cx);
         if self.form.is_some() {
             let form = self.form.take().expect("form checked");
             controls = controls.child(self.render_form(&form, cx));
@@ -363,134 +508,26 @@ impl Render for CpuPanel {
             session_state.as_deref().unwrap_or("Unavailable"),
             target.epoch
         ));
-        let blocked = self.edit_block();
-        let executable = cpu_view.is_some() && blocked.is_none();
-        let core = query.core;
-        let mut commands = vec![
-            (
-                "Backtrace",
-                D::Backtrace { core, limit: 32 },
-                cpu_view.is_some(),
-            ),
-            ("Step", D::Step { core, count: 1 }, executable),
-            ("Over", D::StepOver { core }, executable),
-            ("Out", D::StepOut { core }, executable),
-            ("Back", D::ReverseStep { core }, executable),
-        ];
-        // Source-line steps (#77) need a bound ELF, which the ELF symbol row shows.
-        let symbols = cpu_view
-            .as_ref()
-            .is_some_and(|snap| snap.view.rows.iter().any(|row| row.key == "ELF symbol"));
-        for (label, mode) in [
-            ("Step line", SourceStepMode::Into),
-            ("Over line", SourceStepMode::Over),
-            ("Out line", SourceStepMode::Out),
-        ] {
-            commands.push((
-                label,
-                D::SourceStep {
-                    core,
-                    mode,
-                    max_instructions: 10_000,
-                },
-                executable && symbols,
-            ));
-        }
-        if let Some((address, address_thumb)) = query.address {
-            commands.push((
-                "Run to address",
-                D::RunTo { core, address },
-                executable && thumb == Some(address_thumb),
-            ));
-            if thumb.is_some_and(|current| current != address_thumb) {
-                controls =
-                    controls.child("Run to address requires the core's current instruction mode");
-            }
-        }
-        let mut actions = div().flex().flex_wrap().gap_1();
-        for (label, command, enabled) in commands {
-            let query_at_render = query;
-            actions = actions.child(
-                crate::lotus_window::small_button_helper(
-                    format!("debug-{label}"),
-                    label,
-                    crate::lotus_window::Tone::Plain,
-                    enabled,
-                )
-                .on_click(cx.listener(move |panel, _, _, cx| {
-                    if enabled
-                        && panel.query == query_at_render
-                        && (!command.mutates() || panel.edit_block().is_none())
-                    {
-                        panel.debug(command.clone(), cx);
-                    }
-                })),
-            );
-        }
-        let memory_address = query.address.map(|(address, _)| address).or_else(|| {
-            cpu_view.as_ref().and_then(|snap| {
-                snap.view
-                    .rows
-                    .iter()
-                    .find(|row| row.key == "r15")
-                    .and_then(|row| u32::from_str_radix(&row.value, 16).ok())
-            })
-        });
-        if let Some(address) = memory_address {
-            let target = target.clone();
-            actions = actions.child(
-                crate::lotus_window::small_button_helper(
-                    "cpu-open-memory",
-                    "Open in Memory",
-                    crate::lotus_window::Tone::Plain,
-                    true,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(InspectorIntent::JumpToMemory {
-                        target: target.clone(),
-                        address,
-                    });
-                })),
-            );
-        }
-        controls
-            .child(actions)
-            .children(blocked.map(str::to_owned))
-            .into_any_element()
+        let controls = self.actions_row(controls, &target, &cpu_view, thumb, query, cx);
+        controls.into_any_element()
     }
 }
 
 impl CpuPanel {
-    fn render_form(&mut self, form: &CpuForm, cx: &mut Context<Self>) -> Div {
+    fn render_form(&mut self, form: &CpuForm, cx: &mut Context<'_, Self>) -> Div {
         let palette = theme::palette(cx);
         let mut body = div().flex().flex_col().gap_2().px_2().pb_2();
         let mut command = None;
         let mut jump = None;
         let validation = match form {
             CpuForm::Address { input, thumb } => {
-                body = body.child(input.render("Guest address", cx)).child(
-                    silvestris::controls::PopUpButton::new(
-                        "cpu-address-mode",
-                        "Instruction mode",
-                        vec!["ARM".into(), "Thumb".into()],
-                    )
-                    .size(silvestris::controls::ControlSize::Small)
-                    .selected(Some(usize::from(*thumb)))
-                    .on_choose(cx.listener(
-                        move |panel, index: &usize, _, cx| {
-                            if let Some(CpuForm::Address { thumb, .. }) = &mut panel.form {
-                                *thumb = *index == 1;
-                                cx.notify();
-                            }
-                        },
-                    )),
-                );
-                match input.number::<u32>("Address", cx) {
-                    Ok(address) if address.is_multiple_of(if *thumb { 2 } else { 4 }) => {
-                        jump = Some((address, *thumb));
+                let (next_body, outcome) = self.address_fields(body, input, *thumb, cx);
+                body = next_body;
+                match outcome {
+                    Ok(location) => {
+                        jump = Some(location);
                         None
                     }
-                    Ok(_) => Some("Align the address to the selected instruction mode".into()),
                     Err(error) => Some(error),
                 }
             }
@@ -523,52 +560,97 @@ impl CpuPanel {
                     .child(error.clone()),
             );
         }
-        let is_address_form = matches!(form, CpuForm::Address { .. });
-        body.child(
-            div()
-                .flex()
-                .gap_1()
-                .child(
-                    crate::lotus_window::small_button_helper(
-                        "cpu-form-submit",
-                        if jump.is_some() || (command.is_none() && is_address_form) {
-                            "Go"
-                        } else {
-                            "Write register"
-                        },
-                        crate::lotus_window::Tone::Plain,
-                        validation.is_none(),
-                    )
-                    .on_click(cx.listener(move |panel, _, _, cx| {
-                        if let Some(location) = jump {
-                            let mut next = panel.query;
-                            next.address = Some(location);
-                            panel.form = None;
-                            panel.select_query(next, cx);
-                        } else if let Some(command) =
-                            command.as_ref().filter(|_| panel.edit_block().is_none())
-                        {
-                            panel.form = None;
-                            panel.debug(command.clone(), cx);
-                        } else {
-                            return;
-                        }
-                        cx.notify();
-                    })),
+        let kind = if matches!(form, CpuForm::Address { .. }) {
+            FormKind::Address
+        } else {
+            FormKind::Register
+        };
+        body.child(self.form_buttons(jump, command, kind, validation.is_none(), cx))
+    }
+
+    fn address_fields(
+        &self,
+        body: Div,
+        input: &super::Input,
+        thumb: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> (Div, Result<(u32, bool), String>) {
+        let body = body.child(input.render("Guest address", cx)).child(
+            silvestris::controls::PopUpButton::new(
+                "cpu-address-mode",
+                "Instruction mode",
+                vec!["ARM".into(), "Thumb".into()],
+            )
+            .size(silvestris::controls::ControlSize::Small)
+            .selected(Some(usize::from(thumb)))
+            .on_choose(cx.listener(move |panel, index: &usize, _, cx| {
+                if let Some(CpuForm::Address { thumb, .. }) = &mut panel.form {
+                    *thumb = *index == 1;
+                    cx.notify();
+                }
+            })),
+        );
+        let outcome = match input.number::<u32>("Address", cx) {
+            Ok(address) if address.is_multiple_of(if thumb { 2 } else { 4 }) => {
+                Ok((address, thumb))
+            }
+            Ok(_) => Err("Align the address to the selected instruction mode".into()),
+            Err(error) => Err(error),
+        };
+        (body, outcome)
+    }
+
+    fn form_buttons(
+        &self,
+        jump: Option<(u32, bool)>,
+        command: Option<D>,
+        kind: FormKind,
+        valid: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .gap_1()
+            .child(
+                crate::lotus_window::small_button_helper(
+                    "cpu-form-submit",
+                    if jump.is_some() || (command.is_none() && kind == FormKind::Address) {
+                        "Go"
+                    } else {
+                        "Write register"
+                    },
+                    crate::lotus_window::Tone::Plain,
+                    valid,
                 )
-                .child(
-                    crate::lotus_window::small_button_helper(
-                        "cpu-form-cancel",
-                        "Cancel",
-                        crate::lotus_window::Tone::Plain,
-                        true,
-                    )
-                    .on_click(cx.listener(move |panel, _, _, cx| {
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    if let Some(location) = jump {
+                        let mut next = panel.query;
+                        next.address = Some(location);
                         panel.form = None;
-                        cx.notify();
-                    })),
-                ),
-        )
+                        panel.select_query(next, cx);
+                    } else if let Some(command) =
+                        command.as_ref().filter(|_| panel.edit_block().is_none())
+                    {
+                        panel.form = None;
+                        panel.debug(command.clone(), cx);
+                    } else {
+                        return;
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                crate::lotus_window::small_button_helper(
+                    "cpu-form-cancel",
+                    "Cancel",
+                    crate::lotus_window::Tone::Plain,
+                    true,
+                )
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    panel.form = None;
+                    cx.notify();
+                })),
+            )
     }
 }
 
@@ -599,30 +681,30 @@ mod tests {
     #[test]
     fn block_reasons_follow_check_order() {
         assert_eq!(
-            cpu_edit_block(None, true, false),
+            cpu_edit_block(None, EditGate::Allowed),
             Some("Session or guest changed")
         );
         let citnlo = summary("CITnLO", false);
         assert_eq!(
-            cpu_edit_block(Some(&citnlo), false, false),
+            cpu_edit_block(Some(&citnlo), EditGate::Denied),
             Some("Control is disabled for this host")
         );
         let azahar = summary("AZAHAR", false);
         assert_eq!(
-            cpu_edit_block(Some(&azahar), true, false),
+            cpu_edit_block(Some(&azahar), EditGate::Allowed),
             Some("CPU execution controls and register edits require CITnLO")
         );
         let running = summary("CITnLO", true);
         assert_eq!(
-            cpu_edit_block(Some(&running), true, false),
+            cpu_edit_block(Some(&running), EditGate::Allowed),
             Some("Pause the guest to use CPU execution controls or edit registers")
         );
         assert_eq!(
-            cpu_edit_block(Some(&citnlo), true, true),
+            cpu_edit_block(Some(&citnlo), EditGate::Busy),
             Some("Waiting for the CPU command")
         );
         assert_eq!(
-            cpu_edit_block(Some(&citnlo), true, false),
+            cpu_edit_block(Some(&citnlo), EditGate::Allowed),
             None,
             "a paused controlled CITnLO session may step"
         );

@@ -1,9 +1,9 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
 use super::{
-    div, gauges, layout, px, session_tree, shared_status, shared_toolbar, small_button_helper,
-    theme, tile_message, AnyElement, Context, Div, LotusWindow, Metrics, Pane, PaneState, Plan,
-    SessionSummary, Stateful, Tone, Window,
+    div, gauges, layout, px, session_tree, shared_status, shared_toolbar, theme, tile_message,
+    AnyElement, Context, Div, LotusWindow, Metrics, Pane, PaneState, Plan, SessionSummary,
+    SharedString, Stateful, Tone, Window,
 };
 use gpui::App;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
@@ -30,13 +30,36 @@ fn plan_spans(plan: &shared::ShellPlan) -> Plan {
     }
 }
 
+pub(super) fn workspace_button(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    tone: Tone,
+    enabled: bool,
+) -> silvestris::controls::Button {
+    small_button_helper(id, label, tone, enabled).size(silvestris::controls::ControlSize::Regular)
+}
+
+/// Inspector context command: shorter than toolbar buttons.
+pub(crate) fn small_button_helper(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    tone: Tone,
+    enabled: bool,
+) -> silvestris::controls::Button {
+    silvestris::controls::Button::new(id.into(), label)
+        .size(silvestris::controls::ControlSize::Small)
+        .default_button(matches!(tone, Tone::Primary))
+        .destructive(matches!(tone, Tone::Danger))
+        .disabled(!enabled)
+}
+
 impl LotusWindow {
     // Handbook 05/13 and #127/#133: the frame owns one window-wide unified
     // toolbar; shell measurement receives only the remaining content bounds.
     pub(super) fn render_shared_window(
         &self,
         _window: &Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let title = self
             .presented_summary()
@@ -62,10 +85,10 @@ impl LotusWindow {
     }
 
     /// A failed `desktop.json` write that the user has not dismissed.
-    fn preferences_error(&self, cx: &App) -> Option<gpui::SharedString> {
+    fn preferences_error(&self, cx: &App) -> Option<SharedString> {
         let prefs = self.preferences.read(cx);
         prefs.error_visible().then(|| {
-            gpui::SharedString::from(format!(
+            SharedString::from(format!(
                 "Could not save desktop.json: {}",
                 prefs.last_error().unwrap_or_default()
             ))
@@ -74,8 +97,8 @@ impl LotusWindow {
 
     fn render_preferences_error(
         &self,
-        message: gpui::SharedString,
-        cx: &mut Context<Self>,
+        message: SharedString,
+        cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let theme = theme::palette(cx);
         div()
@@ -144,7 +167,7 @@ impl LotusWindow {
         self.preferences.read(cx).ui().theme_id()
     }
 
-    pub(crate) fn set_ui_theme(&mut self, id: silvestris::ThemeId, cx: &mut Context<Self>) {
+    pub(crate) fn set_ui_theme(&mut self, id: silvestris::ThemeId, cx: &mut Context<'_, Self>) {
         self.preferences.update(cx, |prefs, cx| {
             prefs.mutate(cx, |store| {
                 store.ui.theme_family = id.family;
@@ -158,7 +181,7 @@ impl LotusWindow {
     /// Persist a scale the framework applied outside the Settings section
     /// (View menu, keyboard chord). The pending document is replaced, so an
     /// earlier value cannot be written after this one.
-    pub(super) fn adopt_runtime_scale(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn adopt_runtime_scale(&mut self, cx: &mut Context<'_, Self>) {
         let current = silvestris::scaling::preferences(cx);
         if self.preferences.read(cx).ui().scale == current {
             return;
@@ -178,7 +201,7 @@ impl LotusWindow {
     pub(crate) fn set_window_control_side(
         &mut self,
         side: silvestris::core::presentation::WindowControlSide,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         let changed = self.preferences.update(cx, |prefs, cx| {
             prefs.mutate(cx, |store| {
@@ -250,7 +273,7 @@ impl LotusWindow {
         }))
     }
 
-    pub(super) fn render_shared_shell(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_shared_shell(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let theme = theme::palette(cx);
         let owner = cx.entity();
         Shell::measured(
@@ -369,6 +392,7 @@ pub(super) fn status_value(index: usize, gauge: gauges::Gauge, cx: &App) -> Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inspection;
     use crate::lotus_window::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
     use image::{Frame, RgbaImage};
@@ -513,10 +537,10 @@ mod tests {
         cx.executor()
             .advance_clock(silvestris::persist_queue::SETTLE + Duration::from_millis(20));
         draw(cx);
-        let saved: serde_json::Value =
+        let saved: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("Ctrl+B must save desktop.json"))
                 .expect("desktop.json is JSON");
-        assert_eq!(saved["sessions_open"], serde_json::Value::Bool(false));
+        assert_eq!(saved["sessions_open"], Value::Bool(false));
 
         cx.simulate_keystrokes("ctrl-i");
         draw(cx);
@@ -529,10 +553,10 @@ mod tests {
         cx.executor()
             .advance_clock(silvestris::persist_queue::SETTLE + Duration::from_millis(20));
         draw(cx);
-        let saved: serde_json::Value =
+        let saved: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("Ctrl+I must save desktop.json"))
                 .expect("desktop.json is JSON");
-        assert_eq!(saved["inspector_open"], serde_json::Value::Bool(true));
+        assert_eq!(saved["inspector_open"], Value::Bool(true));
 
         let before = cx.update(|_, cx| cx.windows().len());
         cx.simulate_keystrokes("ctrl-,");
@@ -979,7 +1003,7 @@ mod tests {
         assert!(cx.debug_bounds("telemetry-details-panel").is_none());
         let disclosure = cx.debug_bounds("telemetry-details").unwrap();
         assert!(disclosure.right() <= workspace.right());
-        cx.simulate_click(disclosure.center(), gpui::Modifiers::default());
+        cx.simulate_click(disclosure.center(), Modifiers::default());
         draw(cx);
         let details = cx.debug_bounds("telemetry-details-panel").unwrap();
         assert_eq!(details.size.height, px(TELEMETRY_DETAILS_HEIGHT));
@@ -1016,6 +1040,7 @@ mod tests {
             view.sync_shared_sources(cx);
             view
         });
+        cx.update(|_, cx| push_inspector_of(&view, cx));
         cx.simulate_resize(size(px(1400.), px(900.)));
         draw(cx);
         let closed = cx.debug_bounds("shell-workspace").unwrap();
@@ -1047,23 +1072,50 @@ mod tests {
         cx: &mut VisualTestContext,
     ) -> (SessionTarget, SessionTarget, u64) {
         cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
+            view.update(cx, |view, _| {
                 view.selection.publish_inspected("b");
+            })
+        });
+        cx.update(|_, cx| push_inspector_of(view, cx));
+        let result = cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
                 let b = view.inspection_target().expect("target b");
-                view.choose_inspection(Panel::Timeline);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
+                }
                 let cursor = u64::from(u32::MAX) + 20;
-                view.change_inspection_page(&b, Panel::Timeline, 0, Some(cursor));
-                view.choose_inspection(Panel::Logs);
-                view.choose_inspection(Panel::Timeline);
-                view.choose_inspection(Panel::Gpu);
-                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 });
-                view.choose_inspection(Panel::Timeline);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.change_inspection_page(&b, Panel::Timeline, 0, Some(cursor), cx)
+                    });
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Logs, cx));
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Gpu, cx));
+                }
+                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 }, cx);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
+                }
                 view.toggle_tile_inspector("a".into(), cx);
                 view.selection.publish_inspected("a");
                 let a = view.inspection_target().expect("target a");
                 (a, b, cursor)
             })
-        })
+        });
+        cx.update(|_, cx| push_inspector_of(view, cx));
+        result
     }
 
     #[test]
@@ -1117,7 +1169,7 @@ mod tests {
         let utility = cx
             .debug_bounds("inspector-utility")
             .expect("inspector utility button");
-        cx.simulate_click(utility.center(), gpui::Modifiers::default());
+        cx.simulate_click(utility.center(), Modifiers::default());
         draw(cx);
         cx.update(|_, cx| {
             assert!(
@@ -1183,38 +1235,77 @@ mod tests {
         let (view, cx, _closed) = open_mounted_shell();
         open_tile_inspector_b(&view, cx);
         cx.update(|_, cx| {
-            view.update(cx, |view, cx| {
+            view.update(cx, |view, _| {
                 view.selection.publish_inspected("b"); // controller acknowledges the request
+            })
+        });
+        cx.update(|_, cx| push_inspector_of(&view, cx));
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
                 let target = view.inspection_target();
                 let b = target.clone().unwrap();
-                view.choose_inspection(Panel::Timeline);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
+                }
                 let cursor = u64::from(u32::MAX) + 20;
-                view.change_inspection_page(&b, Panel::Timeline, 0, Some(cursor));
-                view.choose_inspection(Panel::Logs);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.change_inspection_page(&b, Panel::Timeline, 0, Some(cursor), cx)
+                    });
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Logs, cx));
+                }
                 assert_eq!(
-                    view.inspection_offset(Some(&b), Panel::Logs),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(&b), Panel::Logs),
                     0,
                     "Logs has its own offset for B"
                 );
-                view.choose_inspection(Panel::Timeline);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
+                }
                 assert_eq!(
-                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(&b), Panel::Timeline),
                     cursor,
                     "Timeline offset survives a Logs visit"
                 );
-                view.choose_inspection(Panel::Gpu);
-                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 });
-                assert_eq!(view.inspection_panel, Panel::Gpu, "GPU panel chosen");
-                view.choose_inspection(Panel::Timeline);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Gpu, cx));
+                }
+                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 }, cx);
+                assert_eq!(
+                    view.inspector.read(cx).tab(),
+                    Panel::Gpu,
+                    "GPU panel chosen"
+                );
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
+                }
                 view.toggle_tile_inspector("a".into(), cx);
                 view.selection.publish_inspected("a");
                 let a = view.inspection_target().unwrap();
                 assert!(
-                    view.inspector_state.panel(&a, Panel::Gpu).is_none(),
+                    view.inspector
+                        .read(cx)
+                        .inspector_state()
+                        .panel(&a, Panel::Gpu)
+                        .is_none(),
                     "A has no GPU panel state from B's request"
                 );
                 assert_eq!(
-                    view.inspection_offset(Some(&a), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(&a), Panel::Timeline),
                     0,
                     "A's Timeline offset starts at zero"
                 );
@@ -1229,24 +1320,46 @@ mod tests {
         let (a, b, cursor) = replay_offset_journey(&view, cx);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.change_inspection_page(&a, Panel::Timeline, 0, Some(128));
-                view.change_inspection_page(&b, Panel::Timeline, cursor, None);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.change_inspection_page(&a, Panel::Timeline, 0, Some(128), cx)
+                    });
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.change_inspection_page(&b, Panel::Timeline, cursor, None, cx)
+                    });
+                }
                 view.toggle_tile_inspector("b".into(), cx);
                 view.selection.publish_inspected("b");
                 assert_eq!(
-                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(&b), Panel::Timeline),
                     cursor,
                     "B's cursor survives the tile switch back"
                 );
                 Arc::make_mut(&mut view.sessions)[1].telemetry.frames += 1;
-                view.inspector_state.retain(&view.sessions);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, _| {
+                        let sessions = pane.input_sessions().to_vec();
+                        pane.inspector_state_mut().retain(&sessions)
+                    });
+                }
                 assert_eq!(
-                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(&b), Panel::Timeline),
                     cursor,
                     "B's cursor survives a frame bump"
                 );
                 assert_eq!(
-                    view.inspector_state
+                    view.inspector
+                        .read(cx)
+                        .inspector_state()
                         .panel(&b, Panel::Gpu)
                         .unwrap()
                         .selected_draw,
@@ -1257,18 +1370,35 @@ mod tests {
         });
     }
 
-    #[test]
-    fn surface_image_is_retained_replaced_and_evicted_by_epoch() {
-        let (view, cx, _closed) = open_mounted_shell();
-        open_tile_inspector_b(&view, cx);
-        let (a, b, cursor) = replay_offset_journey(&view, cx);
+    /// Journey phase: page A/B offsets, install B's result surface, and
+    /// confirm an ordinary poll retains it.
+    fn surface_retention_journey(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut VisualTestContext,
+        a: &SessionTarget,
+        b: &SessionTarget,
+        cursor: u64,
+    ) {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.change_inspection_page(&a, Panel::Timeline, 0, Some(128));
-                view.change_inspection_page(&b, Panel::Timeline, cursor, None);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.change_inspection_page(a, Panel::Timeline, 0, Some(128), cx)
+                    });
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.change_inspection_page(b, Panel::Timeline, cursor, None, cx)
+                    });
+                }
                 view.toggle_tile_inspector("b".into(), cx);
                 view.selection.publish_inspected("b");
-                view.choose_inspection(Panel::Cpu);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Cpu, cx));
+                }
                 let snapshot = InspectionSnapshot {
                     target: Some(b.clone()),
                     panel: Panel::Result,
@@ -1279,16 +1409,44 @@ mod tests {
                         Panel::Result,
                     )),
                 };
-                view.set_inspection(Some(snapshot.clone()), cx);
-                view.surface_target = Some(b.clone());
-                view.surface_image = Some(Arc::new(RenderImage::new(vec![Frame::new(
-                    RgbaImage::new(1, 1),
-                )])));
-                view.set_inspection(Some(snapshot), cx);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.set_inspection(Some(snapshot.clone()), cx)
+                    });
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, _| {
+                        pane.set_surface_for_test(
+                            b.clone(),
+                            Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::new(1, 1))])),
+                        )
+                    });
+                }
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.set_inspection(Some(snapshot), cx));
+                }
                 assert!(
-                    view.surface_image.is_some(),
+                    view.inspector.read(cx).has_surface(),
                     "ordinary poll retains the same result image"
                 );
+            })
+        });
+    }
+
+    /// Replacement phase: a different result drops the surface, then B's
+    /// epoch bump evicts its panel state, offset, inspection and image
+    /// while A's offset survives.
+    fn surface_replacement_evicts_epoch(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut VisualTestContext,
+        a: &SessionTarget,
+        b: &SessionTarget,
+    ) {
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
                 let replacement = InspectionSnapshot {
                     target: Some(b.clone()),
                     panel: Panel::Result,
@@ -1299,47 +1457,99 @@ mod tests {
                         Panel::Result,
                     )),
                 };
-                view.set_inspection(Some(replacement), cx);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.set_inspection(Some(replacement), cx));
+                }
                 assert!(
-                    view.surface_image.is_none(),
+                    !view.inspector.read(cx).has_surface(),
                     "a different command result cannot inherit the image"
                 );
-                view.surface_target = Some(b.clone());
-                view.surface_image = Some(Arc::new(RenderImage::new(vec![Frame::new(
-                    RgbaImage::new(1, 1),
-                )])));
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, _| {
+                        pane.set_surface_for_test(
+                            b.clone(),
+                            Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::new(1, 1))])),
+                        )
+                    });
+                }
                 Arc::make_mut(&mut view.sessions)[1].telemetry.epoch += 1;
-                view.retain_current_inspection(cx);
-                view.inspector_state.retain(&view.sessions);
+                {
+                    let pane = view.inspector.clone();
+                    let sessions = view.sessions.clone();
+                    pane.update(cx, |pane, cx| {
+                        pane.inspector_state_mut().retain(&sessions);
+                        pane.retain_current_inspection(cx);
+                    });
+                }
                 let new_b = view.inspection_target().unwrap();
                 assert!(
-                    view.inspector_state.panel(&b, Panel::Gpu).is_none(),
+                    view.inspector
+                        .read(cx)
+                        .inspector_state()
+                        .panel(b, Panel::Gpu)
+                        .is_none(),
                     "old epoch GPU state evicted"
                 );
                 assert!(
-                    view.inspector_state.panel(&new_b, Panel::Gpu).is_none(),
+                    view.inspector
+                        .read(cx)
+                        .inspector_state()
+                        .panel(&new_b, Panel::Gpu)
+                        .is_none(),
                     "new epoch starts without GPU state"
                 );
                 assert_eq!(
-                    view.inspection_offset(Some(&b), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(b), Panel::Timeline),
                     0,
                     "old epoch offset evicted"
                 );
                 assert_eq!(
-                    view.inspection_offset(Some(&new_b), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(&new_b), Panel::Timeline),
                     0,
                     "new epoch offset starts at zero"
                 );
                 assert_eq!(
-                    view.inspection_offset(Some(&a), Panel::Timeline),
+                    view.inspector
+                        .read(cx)
+                        .inspection_offset(Some(a), Panel::Timeline),
                     128,
                     "A's offset survives B's epoch change"
                 );
-                assert!(view.inspection.is_none(), "old epoch inspection dropped");
-                assert!(view.surface_image.is_none(), "old epoch image is evicted");
-                view.debug_command(&Some(b.clone()), Panel::Result, D::Registers { core: 0 });
+                assert!(
+                    view.inspector.read(cx).snapshot().is_none(),
+                    "old epoch inspection dropped"
+                );
+                assert!(
+                    !view.inspector.read(cx).has_surface(),
+                    "old epoch image is evicted"
+                );
+            })
+        });
+    }
+
+    #[test]
+    fn surface_image_is_retained_replaced_and_evicted_by_epoch() {
+        let (view, cx, _closed) = open_mounted_shell();
+        open_tile_inspector_b(&view, cx);
+        let (a, b, cursor) = replay_offset_journey(&view, cx);
+        surface_retention_journey(&view, cx, &a, &b, cursor);
+        surface_replacement_evicts_epoch(&view, cx, &a, &b);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.debug_command(
+                    &Some(b.clone()),
+                    Panel::Result,
+                    D::Registers { core: 0 },
+                    cx,
+                );
                 assert_eq!(
-                    view.inspection_panel,
+                    view.inspector.read(cx).tab(),
                     Panel::Cpu,
                     "old epoch action rejected"
                 );
@@ -1348,9 +1558,10 @@ mod tests {
                     &view.inspection_target(),
                     Panel::Cpu,
                     D::Registers { core: 0 },
+                    cx,
                 );
                 assert_eq!(
-                    view.inspection_panel,
+                    view.inspector.read(cx).tab(),
                     Panel::Cpu,
                     "contextual read keeps its panel"
                 );
@@ -1359,9 +1570,10 @@ mod tests {
                     &view.inspection_target(),
                     Panel::Result,
                     D::Registers { core: 0 },
+                    cx,
                 );
                 assert_eq!(
-                    view.inspection_panel,
+                    view.inspector.read(cx).tab(),
                     Panel::Result,
                     "current target can act"
                 );
@@ -1375,7 +1587,10 @@ mod tests {
         open_tile_inspector_b(&view, cx);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.choose_inspection(Panel::Cpu);
+                {
+                    let pane = view.inspector.clone();
+                    pane.update(cx, |pane, cx| pane.choose(Panel::Cpu, cx));
+                }
                 view.preferences.update(cx, |prefs, cx| {
                     prefs.mutate(cx, |store| store.ui.inspector_pinned = true)
                 });
@@ -1478,7 +1693,7 @@ mod tests {
                 view.selection.selected().to_string(),
                 view.selection.inspected().to_string(),
                 view.workspace.clone(),
-                view.inspection_panel,
+                view.inspector.read(cx).tab(),
                 view.shared_sources.read(cx).state().rows().to_vec(),
                 view.preferences.read(cx).values().clone(),
             )
@@ -1511,7 +1726,7 @@ mod tests {
                         view.selection.selected().to_string(),
                         view.selection.inspected().to_string(),
                         view.workspace.clone(),
-                        view.inspection_panel,
+                        view.inspector.read(cx).tab(),
                         view.shared_sources.read(cx).state().rows().to_vec(),
                         view.preferences.read(cx).values().clone()
                     ),

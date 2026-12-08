@@ -10,11 +10,12 @@ use gpui::{
     div, px, AnyElement, Context, Div, Entity, EventEmitter, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
 };
-use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand as D};
+use lotus_protocol::debug::{BreakpointKind, Condition};
 use silvestris::controls::{ControlSize, PopUpButton, TextField};
 
+use super::breakpoints_form::{Edit, Form};
 use super::inspector_intent::InspectorIntent;
-use super::panel_input::PanelInput;
+use super::panel_input::{EditGate, PanelInput};
 use crate::desktop_controller::DebugStatus;
 use crate::inspection::{BreakpointEntry, BreakpointList, Panel, SessionTarget};
 use crate::theme;
@@ -46,19 +47,18 @@ pub(crate) struct BreakpointLocation {
 /// Why breakpoint commands are blocked now, in check order.
 pub(crate) fn breakpoint_block(
     summary: Option<&lotus_session::supervisor::SessionSummary>,
-    controlled: bool,
-    running: bool,
+    gate: EditGate,
 ) -> Option<&'static str> {
     let Some(summary) = summary else {
         return Some("Session or guest changed");
     };
-    if !controlled {
+    if matches!(gate, EditGate::Denied) {
         Some("Control is disabled for this host")
     } else if summary.telemetry.desktop_debug_lease_blocked {
         Some("A different client holds the debugger lease")
     } else if !summary.telemetry.state.is_active() {
         Some("The worker is inactive")
-    } else if running {
+    } else if matches!(gate, EditGate::Busy) {
         Some("Waiting for the breakpoint command")
     } else {
         None
@@ -81,6 +81,7 @@ impl Input {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn field_entity(&self) -> Entity<TextField> {
         self.field.clone()
     }
@@ -110,124 +111,6 @@ impl Input {
     }
 }
 
-enum Form {
-    Add {
-        kind: BreakpointKind,
-        address: Input,
-        length: Input,
-    },
-    Edit(Box<Edit>),
-    Remove {
-        id: u64,
-    },
-}
-
-struct Edit {
-    id: u64,
-    condition_kind: usize,
-    process: Input,
-    hit_after: Input,
-    reference: Input,
-    value: Input,
-    mask_or_width: Input,
-    log: Input,
-}
-
-impl Form {
-    fn command(&self, list: &BreakpointList, cx: &gpui::App) -> Result<D, String> {
-        let command = match self {
-            Self::Add {
-                kind,
-                address,
-                length,
-            } => Self::add_command(*kind, address, length, list, cx)?,
-            Self::Edit(edit) => Self::edit_command(edit, cx)?,
-            Self::Remove { id } => D::BreakpointRemove { id: *id },
-        };
-        if let D::BreakpointConfigure { id, .. } | D::BreakpointRemove { id } = &command {
-            if !list.breakpoints.iter().any(|entry| entry.id == *id) {
-                return Err("This breakpoint is no longer listed".into());
-            }
-        }
-        command.validate().map_err(str::to_owned)?;
-        Ok(command)
-    }
-
-    fn add_command(
-        kind: BreakpointKind,
-        address: &Input,
-        length: &Input,
-        list: &BreakpointList,
-        cx: &gpui::App,
-    ) -> Result<D, String> {
-        if kind != BreakpointKind::Execute && list.watchpoints.is_none() {
-            return Err("The worker does not report watchpoint support".into());
-        }
-        if list
-            .maximum
-            .is_some_and(|max| list.breakpoints.len() >= max)
-        {
-            return Err("The worker's breakpoint list is full".into());
-        }
-        let address: u32 = address.number("Address", cx)?;
-        let length = length.number("Length", cx)?;
-        if kind == BreakpointKind::Execute {
-            if !matches!(length, 2 | 4) || !address.is_multiple_of(length) {
-                return Err(
-                    "Use a 2-byte aligned Thumb address or a 4-byte aligned ARM address".into(),
-                );
-            }
-        } else if u64::from(address) + u64::from(length) >= 1 << 32 {
-            return Err("Watchpoint crosses the guest address boundary".into());
-        }
-        Ok(D::BreakpointSet {
-            address,
-            kind,
-            length,
-        })
-    }
-
-    fn edit_command(edit: &Edit, cx: &gpui::App) -> Result<D, String> {
-        let condition = match edit.condition_kind {
-            0 => None,
-            1 => Some(Condition::RegisterEquals {
-                register: edit.reference.number("Register", cx)?,
-                value: edit.value.number("Value", cx)?,
-                mask: if edit.mask_or_width.text(cx).trim().is_empty() {
-                    u32::MAX
-                } else {
-                    edit.mask_or_width.number("Mask", cx)?
-                },
-            }),
-            _ => {
-                let width: u32 = edit.mask_or_width.number("Width", cx)?;
-                let value: u64 = edit.value.number("Value", cx)?;
-                if matches!(width, 1 | 2 | 4) && value >= (1_u64 << (8 * width)) {
-                    return Err("Value does not fit the selected width".into());
-                }
-                Some(Condition::MemoryEquals {
-                    address: edit.reference.number("Memory address", cx)?,
-                    width,
-                    value,
-                })
-            }
-        };
-        let log = edit.log.text(cx);
-        if log.len() > 512 {
-            return Err("Log text exceeds 512 bytes".into());
-        }
-        Ok(D::BreakpointConfigure {
-            id: edit.id,
-            process: (!edit.process.text(cx).trim().is_empty())
-                .then(|| edit.process.number("Process ID", cx))
-                .transpose()?,
-            hit_after: edit.hit_after.number("Hit threshold", cx)?,
-            condition,
-            log: (!log.is_empty()).then(|| log.to_owned()),
-        })
-    }
-}
-
 /// The fields of an open edit form, for the mounted tests.
 #[cfg(test)]
 pub(crate) struct EditFields {
@@ -239,6 +122,7 @@ pub(crate) struct EditFields {
 }
 
 /// The Breakpoints inspector panel.
+#[derive(Default)]
 pub(crate) struct BreakpointsPanel {
     input: PanelInput,
     list: Option<BreakpointList>,
@@ -250,25 +134,13 @@ pub(crate) struct BreakpointsPanel {
 }
 
 impl BreakpointsPanel {
-    pub(crate) fn new() -> Self {
-        Self {
-            input: PanelInput::empty(),
-            list: None,
-            snapshot_error: None,
-            selected: None,
-            location: None,
-            form: None,
-            bound_target: None,
-        }
-    }
-
     /// Push the current update. State bound to another target is dropped.
     pub(crate) fn set_snapshot(
         &mut self,
         input: PanelInput,
         list: Option<BreakpointList>,
         snapshot_error: Option<String>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.bound_target != input.target {
             self.bound_target = input.target.clone();
@@ -287,7 +159,7 @@ impl BreakpointsPanel {
         &mut self,
         target: &SessionTarget,
         location: BreakpointLocation,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.input.target.as_ref() != Some(target) {
             return;
@@ -318,8 +190,7 @@ impl BreakpointsPanel {
     fn blocked(&self) -> Option<&'static str> {
         breakpoint_block(
             self.summary().as_ref(),
-            self.input.control.permits_mutation(),
-            self.running(),
+            self.input.control.gate(self.running()),
         )
     }
 
@@ -349,7 +220,7 @@ impl BreakpointsPanel {
         id: Option<u64>,
         remove: bool,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.blocked().is_some() {
             return;
@@ -432,7 +303,7 @@ impl BreakpointsPanel {
         cx.notify();
     }
 
-    fn apply_form(&mut self, cx: &mut Context<Self>) {
+    fn apply_form(&mut self, cx: &mut Context<'_, Self>) {
         if self.blocked().is_some() {
             return;
         }
@@ -463,11 +334,6 @@ impl BreakpointsPanel {
     }
 
     #[cfg(test)]
-    pub(crate) fn form_is_open(&self) -> bool {
-        self.form.is_some()
-    }
-
-    #[cfg(test)]
     pub(crate) fn edit_fields(&self) -> Option<EditFields> {
         let Form::Edit(edit) = self.form.as_ref()? else {
             return None;
@@ -482,16 +348,10 @@ impl BreakpointsPanel {
     }
 }
 
-impl Default for BreakpointsPanel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EventEmitter<InspectorIntent> for BreakpointsPanel {}
 
 impl Render for BreakpointsPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         if self.form.is_some() {
             // Take the form out so listeners can mutate the panel.
             let form = self.form.take().expect("form checked");
@@ -515,12 +375,13 @@ impl Render for BreakpointsPanel {
 }
 
 impl BreakpointsPanel {
-    fn render_manager(&mut self, list: &BreakpointList, cx: &mut Context<Self>) -> AnyElement {
-        let palette = theme::palette(cx);
-        let blocked = self.blocked();
-        let full = list
-            .maximum
-            .is_some_and(|max| list.breakpoints.len() >= max);
+    fn manager_toolbar(
+        &self,
+        _list: &BreakpointList,
+        blocked: Option<&'static str>,
+        full: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let mut toolbar = div().flex().items_center().flex_wrap().gap_1().child(
             crate::lotus_window::small_button_helper(
                 "breakpoint-add",
@@ -567,44 +428,15 @@ impl BreakpointsPanel {
                 );
             }
         }
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .text_size(px(palette.small_size))
-            .child(toolbar)
-            .child(format!(
-                "{} breakpoints{}",
-                list.breakpoints.len(),
-                list.maximum
-                    .map_or_else(String::new, |max| format!(" · capacity {max}"))
-            ))
-            .when_some(blocked, |body, message| body.child(message))
-            .when_some(list.execution_mode.as_ref(), |body, mode| {
-                body.child(format!("Worker execution · {}", mode.replace('_', " ")))
-            })
-            .child(match list.watchpoints.as_deref() {
-                Some("instruction_step_when_armed") => {
-                    "Watchpoints use instruction stepping while armed"
-                }
-                Some(_) => "Watchpoints available",
-                None => "Watchpoint support unavailable",
-            });
-        if self.selected_entry().is_none() {
-            if let Some(location) = self.location {
-                let label = if location.kind == BreakpointKind::Execute {
-                    "execute breakpoint"
-                } else {
-                    "watchpoint"
-                };
-                body = body.child(format!("No {label} at 0x{:08x}", location.address));
-            }
-        }
-        if let Some(entry) = self.selected_entry() {
-            body = body.child(breakpoint_details(entry));
-        }
+        toolbar
+    }
+
+    fn manager_rows(
+        &self,
+        list: &BreakpointList,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        let palette = theme::palette(cx);
         let mut rows = div()
             .id("breakpoint-rows")
             .flex_1()
@@ -643,6 +475,55 @@ impl BreakpointsPanel {
                     })),
             );
         }
+        rows
+    }
+
+    fn render_manager(&mut self, list: &BreakpointList, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = theme::palette(cx);
+        let blocked = self.blocked();
+        let full = list
+            .maximum
+            .is_some_and(|max| list.breakpoints.len() >= max);
+        let toolbar = self.manager_toolbar(list, blocked, full, cx);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .text_size(px(palette.small_size))
+            .child(toolbar)
+            .child(format!(
+                "{} breakpoints{}",
+                list.breakpoints.len(),
+                list.maximum
+                    .map_or_else(String::new, |max| format!(" · capacity {max}"))
+            ))
+            .when_some(blocked, |body, message| body.child(message))
+            .when_some(list.execution_mode.as_ref(), |body, mode| {
+                body.child(format!("Worker execution · {}", mode.replace('_', " ")))
+            })
+            .child(match list.watchpoints.as_deref() {
+                Some("instruction_step_when_armed") => {
+                    "Watchpoints use instruction stepping while armed"
+                }
+                Some(_) => "Watchpoints available",
+                None => "Watchpoint support unavailable",
+            });
+        if self.selected_entry().is_none() {
+            if let Some(location) = self.location {
+                let label = if location.kind == BreakpointKind::Execute {
+                    "execute breakpoint"
+                } else {
+                    "watchpoint"
+                };
+                body = body.child(format!("No {label} at 0x{:08x}", location.address));
+            }
+        }
+        if let Some(entry) = self.selected_entry() {
+            body = body.child(breakpoint_details(entry));
+        }
+        let rows = self.manager_rows(list, cx);
         div()
             .flex()
             .flex_col()
@@ -653,139 +534,131 @@ impl BreakpointsPanel {
             .into_any_element()
     }
 
-    fn render_form(&mut self, form: &Form, cx: &mut Context<Self>) -> AnyElement {
-        let palette = theme::palette(cx);
-        let list = self.list.clone().unwrap_or_else(|| BreakpointList {
-            breakpoints: Vec::new(),
-            execution_mode: None,
-            watchpoints: None,
-            maximum: None,
-        });
-        let blocked = self.blocked();
-        let mut body = div()
-            .id("breakpoint-form")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .text_size(px(palette.ui_size));
-        let submit = match form {
-            Form::Add {
-                kind,
-                address,
-                length,
-            } => {
-                let kinds = if list.watchpoints.is_some() {
-                    &KINDS[..]
-                } else {
-                    &KINDS[..1]
-                };
-                body = body
-                    .child(
-                        PopUpButton::new(
-                            "breakpoint-kind",
-                            "Breakpoint kind",
-                            kinds.iter().map(|kind| kind_name(*kind).into()).collect(),
-                        )
-                        .size(ControlSize::Small)
-                        .selected(kinds.iter().position(|value| value == kind))
-                        .on_choose(cx.listener(
-                            move |panel, index: &usize, _, cx| {
-                                if let Some(Form::Add { kind, .. }) = panel.form.as_mut() {
-                                    if let Some(value) = KINDS.get(*index) {
-                                        *kind = *value;
-                                        cx.notify();
-                                    }
-                                }
-                            },
-                        )),
-                    )
-                    .child(address.render("Virtual address", cx))
-                    .child(length.render(
-                        if *kind == BreakpointKind::Execute {
-                            "Instruction width (2 or 4 bytes)"
-                        } else {
-                            "Watch length (1–65,536 bytes)"
-                        },
-                        cx,
-                    ))
-                    .when(
-                        *kind != BreakpointKind::Execute
-                            && list.watchpoints.as_deref() == Some("instruction_step_when_armed"),
-                        |body| {
-                            body.child("The worker instruction-steps while a watchpoint is armed.")
-                        },
-                    );
-                "Create"
-            }
-            Form::Edit(edit) => {
-                let known = list
-                    .breakpoints
-                    .iter()
-                    .find(|entry| entry.id == edit.id)
-                    .and_then(|entry| entry.host_configuration.as_ref())
-                    .is_some();
-                body = body
-                    .child(format!("Configure breakpoint #{}", edit.id))
-                    .when(!known, |body| body.child("Previous settings unavailable. Apply replaces the entire configuration."))
-                    .child(edit.process.render("Process ID (blank for any)", cx))
-                    .child(edit.hit_after.render("Hit threshold (0 for every hit)", cx))
-                    .child(
-                        PopUpButton::new(
-                            "breakpoint-condition",
-                            "Condition",
-                            ["Always", "Register equals", "Memory equals"].map(SharedString::from).to_vec(),
-                        )
-                        .size(ControlSize::Small)
-                        .selected(Some(edit.condition_kind))
-                        .on_choose(cx.listener(move |panel, index: &usize, _, cx| {
-                            if let Some(Form::Edit(edit)) = panel.form.as_mut() {
-                                if edit.condition_kind != *index && *index < 3 {
-                                    edit.condition_kind = *index;
-                                    for input in [&edit.reference, &edit.value, &edit.mask_or_width] {
-                                        input.field.update(cx, |field, cx| field.set_text(String::new(), cx));
-                                    }
-                                    cx.notify();
-                                }
-                            }
-                        })),
-                    );
-                if edit.condition_kind != 0 {
-                    let register = edit.condition_kind == 1;
-                    body = body
-                        .child(edit.reference.render(
-                            if register {
-                                "Register index (0–16)"
-                            } else {
-                                "Memory address"
-                            },
-                            cx,
-                        ))
-                        .child(edit.value.render("Expected value", cx))
-                        .child(edit.mask_or_width.render(
-                            if register {
-                                "Mask (blank for all bits)"
-                            } else {
-                                "Width (1, 2, 4 or 8 bytes)"
-                            },
-                            cx,
-                        ));
-                }
-                body = body.child(edit.log.render("Log text (blank to stop on a match)", cx));
-                "Apply"
-            }
-            Form::Remove { id } => {
-                body = body.child(format!("Remove breakpoint #{id}?"));
-                "Remove"
-            }
+    fn add_fields(
+        &self,
+        mut body: gpui::Stateful<Div>,
+        kind: BreakpointKind,
+        address: &Input,
+        length: &Input,
+        list: &BreakpointList,
+        cx: &mut Context<'_, Self>,
+    ) -> (gpui::Stateful<Div>, &'static str) {
+        let kinds = if list.watchpoints.is_some() {
+            &KINDS[..]
+        } else {
+            &KINDS[..1]
         };
-        let command = form.command(&list, cx);
-        let allowed = blocked.is_none() && command.is_ok();
-        let footer = div()
+        body = body
+            .child(
+                PopUpButton::new(
+                    "breakpoint-kind",
+                    "Breakpoint kind",
+                    kinds.iter().map(|kind| kind_name(*kind).into()).collect(),
+                )
+                .size(ControlSize::Small)
+                .selected(kinds.iter().position(|value| *value == kind))
+                .on_choose(cx.listener(move |panel, index: &usize, _, cx| {
+                    if let Some(Form::Add {
+                        kind: form_kind, ..
+                    }) = panel.form.as_mut()
+                    {
+                        if let Some(value) = KINDS.get(*index) {
+                            *form_kind = *value;
+                            cx.notify();
+                        }
+                    }
+                })),
+            )
+            .child(address.render("Virtual address", cx))
+            .child(length.render(
+                if kind == BreakpointKind::Execute {
+                    "Instruction width (2 or 4 bytes)"
+                } else {
+                    "Watch length (1–65,536 bytes)"
+                },
+                cx,
+            ))
+            .when(
+                kind != BreakpointKind::Execute
+                    && list.watchpoints.as_deref() == Some("instruction_step_when_armed"),
+                |body| body.child("The worker instruction-steps while a watchpoint is armed."),
+            );
+        (body, "Create")
+    }
+
+    fn edit_form_fields(
+        &self,
+        edit: &Edit,
+        mut body: gpui::Stateful<Div>,
+        list: &BreakpointList,
+        cx: &mut Context<'_, Self>,
+    ) -> (gpui::Stateful<Div>, &'static str) {
+        let known = list
+            .breakpoints
+            .iter()
+            .find(|entry| entry.id == edit.id)
+            .and_then(|entry| entry.host_configuration.as_ref())
+            .is_some();
+        body = body
+            .child(format!("Configure breakpoint #{}", edit.id))
+            .when(!known, |body| {
+                body.child(
+                    "Previous settings unavailable. Apply replaces the entire configuration.",
+                )
+            })
+            .child(edit.process.render("Process ID (blank for any)", cx))
+            .child(edit.hit_after.render("Hit threshold (0 for every hit)", cx))
+            .child(
+                PopUpButton::new(
+                    "breakpoint-condition",
+                    "Condition",
+                    ["Always", "Register equals", "Memory equals"]
+                        .map(SharedString::from)
+                        .to_vec(),
+                )
+                .size(ControlSize::Small)
+                .selected(Some(edit.condition_kind))
+                .on_choose(cx.listener(move |panel, index: &usize, _, cx| {
+                    if let Some(Form::Edit(edit)) = panel.form.as_mut() {
+                        if edit.condition_kind != *index && *index < 3 {
+                            edit.condition_kind = *index;
+                            for input in [&edit.reference, &edit.value, &edit.mask_or_width] {
+                                input
+                                    .field
+                                    .update(cx, |field, cx| field.set_text(String::new(), cx));
+                            }
+                            cx.notify();
+                        }
+                    }
+                })),
+            );
+        if edit.condition_kind != 0 {
+            let register = edit.condition_kind == 1;
+            body = body
+                .child(edit.reference.render(
+                    if register {
+                        "Register index (0–16)"
+                    } else {
+                        "Memory address"
+                    },
+                    cx,
+                ))
+                .child(edit.value.render("Expected value", cx))
+                .child(edit.mask_or_width.render(
+                    if register {
+                        "Mask (blank for all bits)"
+                    } else {
+                        "Width (1, 2, 4 or 8 bytes)"
+                    },
+                    cx,
+                ));
+        }
+        body = body.child(edit.log.render("Log text (blank to stop on a match)", cx));
+        (body, "Apply")
+    }
+
+    fn form_footer(&self, submit: &'static str, allowed: bool, cx: &mut Context<'_, Self>) -> Div {
+        div()
             .px_2()
             .py_2()
             .flex()
@@ -815,7 +688,41 @@ impl BreakpointsPanel {
                     allowed,
                 )
                 .on_click(cx.listener(move |panel, _, _, cx| panel.apply_form(cx))),
-            );
+            )
+    }
+
+    fn render_form(&mut self, form: &Form, cx: &mut Context<'_, Self>) -> AnyElement {
+        let palette = theme::palette(cx);
+        let list = self.list.clone().unwrap_or_else(|| BreakpointList {
+            breakpoints: Vec::new(),
+            execution_mode: None,
+            watchpoints: None,
+            maximum: None,
+        });
+        let blocked = self.blocked();
+        let body = div()
+            .id("breakpoint-form")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .text_size(px(palette.ui_size));
+        let (body, submit) = match form {
+            Form::Add {
+                kind,
+                address,
+                length,
+            } => self.add_fields(body, *kind, address, length, &list, cx),
+            Form::Edit(edit) => self.edit_form_fields(edit, body, &list, cx),
+            Form::Remove { id } => (body.child(format!("Remove breakpoint #{id}?")), "Remove"),
+        };
+        let command = form.command(&list, cx);
+        let allowed = blocked.is_none() && command.is_ok();
+        let footer = self.form_footer(submit, allowed, cx);
         div()
             .flex()
             .flex_col()
@@ -879,7 +786,7 @@ fn breakpoint_details(entry: &BreakpointEntry) -> Div {
 mod tests {
     use super::*;
 
-    fn summary(controlled: bool, playing: bool) -> lotus_session::supervisor::SessionSummary {
+    fn summary(playing: bool) -> lotus_session::supervisor::SessionSummary {
         let mut telemetry = lotus_session::telemetry::Telemetry::new();
         telemetry.state = if playing {
             lotus_session::SessionState::Running
@@ -887,7 +794,6 @@ mod tests {
             lotus_session::SessionState::Paused
         };
         telemetry.playing = playing;
-        let _ = controlled;
         lotus_session::supervisor::SessionSummary {
             info: lotus_session::supervisor::SessionInfo {
                 id: "fixture".into(),
@@ -902,19 +808,19 @@ mod tests {
     #[test]
     fn block_reasons_follow_check_order() {
         assert_eq!(
-            breakpoint_block(None, true, false),
+            breakpoint_block(None, EditGate::Allowed),
             Some("Session or guest changed")
         );
         assert_eq!(
-            breakpoint_block(Some(&summary(false, false)), false, false),
+            breakpoint_block(Some(&summary(false)), EditGate::Denied),
             Some("Control is disabled for this host")
         );
         assert_eq!(
-            breakpoint_block(Some(&summary(true, false)), true, true),
+            breakpoint_block(Some(&summary(false)), EditGate::Busy),
             Some("Waiting for the breakpoint command")
         );
         assert_eq!(
-            breakpoint_block(Some(&summary(true, false)), true, false),
+            breakpoint_block(Some(&summary(false)), EditGate::Allowed),
             None,
             "a controlled session may set breakpoints"
         );
@@ -923,7 +829,7 @@ mod tests {
     #[test]
     fn a_watchpoint_location_matches_a_covering_entry() {
         let list = BreakpointList {
-            breakpoints: vec![crate::inspection::BreakpointEntry {
+            breakpoints: vec![BreakpointEntry {
                 id: 5,
                 address: 0x1000,
                 length: 4,
@@ -942,7 +848,7 @@ mod tests {
                 length: 1,
                 kind: BreakpointKind::Access,
             }),
-            ..BreakpointsPanel::new()
+            ..BreakpointsPanel::default()
         };
         let entry = panel.selected_entry().expect("covering watchpoint");
         assert_eq!(entry.id, 5, "an access at +2 lands in the write watchpoint");
@@ -951,7 +857,7 @@ mod tests {
     #[test]
     fn an_execute_location_needs_exact_address_and_kind() {
         let list = BreakpointList {
-            breakpoints: vec![crate::inspection::BreakpointEntry {
+            breakpoints: vec![BreakpointEntry {
                 id: 5,
                 address: 0x1000,
                 length: 4,
@@ -970,7 +876,7 @@ mod tests {
                 length: 4,
                 kind: BreakpointKind::Execute,
             }),
-            ..BreakpointsPanel::new()
+            ..BreakpointsPanel::default()
         };
         assert!(
             panel.selected_entry().is_none(),

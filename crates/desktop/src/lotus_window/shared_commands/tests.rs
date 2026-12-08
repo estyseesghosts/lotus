@@ -203,7 +203,7 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
     draw(cx);
     cx.update(|_, cx| {
         assert_eq!(
-            view.read(cx).inspection_panel,
+            crate::lotus_window::preview::inspection_panel_of(view.read(cx), cx),
             Panel::Commands,
             "Debugger did not open the existing Commands panel"
         );
