@@ -6,10 +6,11 @@ use super::{
     SharedString, Stateful, Tone, Window,
 };
 use gpui::App;
+use lotus_session::supervisor::SessionKind;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
 use silvestris::shell::{Shell, ShellContent};
 
-use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
+use gpui::{ClickEvent, InteractiveElement, IntoElement, ParentElement, Styled};
 
 pub(super) const TELEMETRY_DETAILS_HEIGHT: f32 = 64.0;
 
@@ -54,6 +55,41 @@ pub(crate) fn small_button_helper(
 }
 
 impl LotusWindow {
+    /// Lotus's own empty workspace: the framework never invents a session.
+    pub(super) fn render_empty_workspace(&mut self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let mut state = silvestris::controls::Notice::new("No sessions",
+            "A primary session keeps a persistent SD card. A secondary is a disposable copy, discarded when it stops.".to_string(),
+        );
+        if self.control {
+            let fresh = session_tree::next_card_name(&self.host.cards);
+            let primary = self.host.cards.first().cloned().unwrap_or(fresh);
+            state = state.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .mt_2()
+                    .child(
+                        workspace_button("empty-primary", "New primary", Tone::Primary, true)
+                            .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
+                                view.create(
+                                    SessionKind::Primary {
+                                        card: primary.clone(),
+                                    },
+                                    None,
+                                );
+                            })),
+                    )
+                    .child(
+                        workspace_button("empty-secondary", "New secondary", Tone::Plain, true)
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
+                                view.create(SessionKind::Secondary { parent: None }, None);
+                            })),
+                    ),
+            );
+        }
+        state.into_any_element()
+    }
+
     // Handbook 05/13 and #127/#133: the frame owns one window-wide unified
     // toolbar; shell measurement receives only the remaining content bounds.
     pub(super) fn render_shared_window(
@@ -991,7 +1027,8 @@ mod tests {
         );
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.end_drag(cx);
+                view.overlay_drag = false;
+                view.drag.take();
                 view.preferences = crate::desktop_preferences::install(None, cx);
             })
         });

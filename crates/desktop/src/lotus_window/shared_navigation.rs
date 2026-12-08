@@ -3,8 +3,6 @@
 //! actions live in `crate::navigation_pane`; this file keeps only
 //! the window popup machinery and the mounted navigation tests.
 
-use std::sync::Arc;
-
 use gpui::{AppContext, Context, Window};
 
 use super::LotusWindow;
@@ -198,6 +196,7 @@ impl LotusWindow {
     }
     /// Push the current host facts into the navigation pane.
     pub(super) fn push_navigation_input(&mut self, cx: &mut Context<'_, Self>) {
+        self.refresh_host(self.host.cards.clone());
         let ws = self.workspace.clone();
         let (revision, sidebar_hover) = {
             let pane = ws.read(cx);
@@ -217,10 +216,10 @@ impl LotusWindow {
             .filter_map(|s| ws.read(cx).tile_with(s).map(|op| (s.info.id.clone(), op)))
             .collect();
         let input = crate::navigation_pane::NavigationInput {
-            sessions: Arc::from(self.sessions.as_slice()),
-            cards: Arc::from(self.cards.as_slice()),
-            controllers: self.controllers.clone(),
-            control: self.control,
+            sessions: self.host.sessions.clone(),
+            cards: self.host.cards.clone(),
+            controllers: self.host.controllers.clone(),
+            control: self.host.control,
             revision,
             drag_views,
             tile_ops,
@@ -255,6 +254,14 @@ impl LotusWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Replace the host snapshot's card list (test seeding).
+    fn set_cards(view: &mut LotusWindow, cards: Arc<[String]>) {
+        view.host = Arc::new(host_view::HostView {
+            cards,
+            ..(*view.host).clone()
+        });
+    }
     use crate::lotus_window::*;
     use gpui::{point, px, size, Modifiers, TestAppContext, VisualTestContext};
     use lotus_session::workspace::Axis;
@@ -324,7 +331,7 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.cards = Arc::new(vec!["dev".into()]);
+            set_cards(&mut view, Arc::from(vec!["dev".into()]));
             view.sessions = Arc::new(vec![summary(
                 "a",
                 SessionKind::Primary { card: "dev".into() },
@@ -654,7 +661,7 @@ mod tests {
                 });
             });
             view.control = true;
-            view.cards = Arc::new(vec!["dev".into(), "saved".into()]);
+            set_cards(&mut view, Arc::from(vec!["dev".into(), "saved".into()]));
             view.sessions = Arc::new(vec![
                 summary("primary", SessionKind::Primary { card: "dev".into() }),
                 summary(
@@ -882,7 +889,7 @@ mod tests {
                     store.values.sessions_width = 264.;
                 });
             });
-            view.cards = Arc::new(vec!["dev".into()]);
+            set_cards(&mut view, Arc::from(vec!["dev".into()]));
             view.sessions = Arc::new(vec![
                 summary("primary", SessionKind::Primary { card: "dev".into() }),
                 summary(
@@ -1012,7 +1019,7 @@ mod tests {
             let mut running = summary("a", SessionKind::Primary { card: "dev".into() });
             running.telemetry.state = SessionState::Running;
             let mut view = test_preview(window, cx);
-            view.cards = Arc::new(vec!["dev".into()]);
+            set_cards(&mut view, Arc::from(vec!["dev".into()]));
             view.sessions = Arc::new(vec![running]);
             view.navigation
                 .update(cx, |pane, _| pane.set_selected("a".into()));

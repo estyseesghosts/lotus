@@ -504,17 +504,18 @@ pub(crate) fn panel_input_of(view: &LotusWindow, cx: &gpui::App) -> crate::inspe
 #[cfg(test)]
 pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {
     view.update(cx, |view, cx| {
+        view.refresh_host(view.host.cards.clone());
         let pane = view.inspector.read(cx);
         let input = crate::inspector::InspectorInput {
             target: view.inspection_target(cx),
             effective: view.shared_inspector_target(cx),
             inspected: view.selection.inspected().to_owned(),
-            sessions: std::sync::Arc::from(view.sessions.as_slice()),
-            control: view.control,
+            sessions: view.host.sessions.clone(),
+            control: view.host.control,
             registers: pane.registers().clone(),
             history: pane.history().clone(),
             background: pane.snapshot().cloned(),
-            assets: std::sync::Arc::from(view.assets.as_slice()),
+            assets: view.host.assets.clone(),
             gdb_status: std::collections::BTreeMap::new(),
             gdb_feedback: std::collections::BTreeMap::new(),
             controller: view.controller.clone(),

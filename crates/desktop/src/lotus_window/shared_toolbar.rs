@@ -483,8 +483,7 @@ mod tests {
         );
     }
 
-    type DetachedSlot =
-        Arc<std::sync::Mutex<Option<crate::desktop_controller::DetachedController>>>;
+    type DetachedSlot = Arc<std::sync::Mutex<Option<desktop_controller::DetachedController>>>;
 
     /// One fixture session in a single workspace, on a detached controller
     /// whose ends escape into `slot` for ack publishes.

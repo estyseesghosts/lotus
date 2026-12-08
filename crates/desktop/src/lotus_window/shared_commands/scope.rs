@@ -24,7 +24,7 @@ impl SessionCommand {
         view: &LotusWindow,
         cx: &gpui::App,
     ) -> silvestris::core::command::CommandDescriptor {
-        let target = view.focused_target(cx);
+        let target = view.workspace.read(cx).focused_target();
         let mut descriptor = self.descriptor(view, target.as_ref());
         descriptor.id = self.focused_id();
         if matches!(self, Self::Run | Self::Step) {
@@ -57,7 +57,7 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let target = self.focused_target(cx);
+        let target = self.workspace.read(cx).focused_target();
         let registry = self.shared_commands.registry.clone();
         if self.shared_commands.target != target || self.shared_commands.session_ids.is_empty() {
             // menus.md: the consumer invalidates an open menu whose target was
@@ -137,7 +137,7 @@ impl LotusWindow {
         command: SessionCommand,
         cx: &gpui::App,
     ) -> CommandId {
-        command.id(self.focused_target(cx).as_ref())
+        command.id(self.workspace.read(cx).focused_target().as_ref())
     }
 
     pub(in crate::lotus_window) fn card_is_mounted(&self, name: &str) -> bool {

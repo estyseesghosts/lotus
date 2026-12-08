@@ -9,4 +9,11 @@ exceptions = [
         reason = "The framework ViewProvider cannot borrow WorkspacePane while it renders (silvestris:crates/silvestris-tiling/src/provider.rs:82), so the console map stays Rc<RefCell<ConsoleViews>> shared between pane and provider on the UI thread.",
         gsg = "avoid-rc-and-arc",
     },
+    {
+        rule = "GSG",
+        file = "crates/desktop/src/lotus_window/host_view.rs",
+        item = "HostView",
+        reason = "One Arc<HostView> per poll is shared read-only by the workspace, navigation and inspector pane inputs instead of cloning the session/card/asset lists per child.",
+        gsg = "avoid-rc-and-arc",
+    },
 ]

@@ -208,7 +208,7 @@
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 150
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 215
+"S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 209
 "S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 96
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
 "S03 crates/desktop/src/presence.rs run" = 86
@@ -269,7 +269,7 @@
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 900
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 1927
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 1913
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -633,7 +633,7 @@
 "clippy::print_stdout crates/input/src/bin/lotus-pads.rs" = 4
 "clippy::print_stdout crates/session/tests/native_process.rs" = 1
 "clippy::rc_buffer crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::rc_buffer crates/desktop/src/lotus_window.rs" = 6
+"clippy::rc_buffer crates/desktop/src/lotus_window.rs" = 4
 "clippy::string_add crates/desktop/src/settings_window/shared.rs" = 2
 "clippy::string_add crates/desktop/tests/responsive_controller.rs" = 1
 "clippy::string_add crates/gdb/src/lib.rs" = 6
@@ -810,7 +810,6 @@
 "unused_qualifications crates/desktop/src/desktop_preferences.rs" = 9
 "unused_qualifications crates/desktop/src/input_routing.rs" = 2
 "unused_qualifications crates/desktop/src/inspection/trace.rs" = 2
-"unused_qualifications crates/desktop/src/lotus_window.rs" = 1
 "unused_qualifications crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 2
 "unused_qualifications crates/desktop/src/settings_window/shared.rs" = 2
 "unused_qualifications crates/desktop/src/shared_host.rs" = 1

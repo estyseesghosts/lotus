@@ -28,7 +28,7 @@ use lotus_session::workspace::{self, Layout};
 use serde_json::Value;
 
 use crate::desktop_controller::{
-    Command, ControllerHandle, DesktopController, McpLink, McpMode, OpenTarget,
+    self, Command, ControllerHandle, DesktopController, McpLink, McpMode, OpenTarget,
 };
 use crate::desktop_preferences::DesktopPreferences;
 use crate::gauges;
@@ -42,6 +42,7 @@ use crate::workspace_pane::pairing;
 #[cfg(test)]
 use crate::workspace_pane::{guest_key, GuestKeyEdge, TileView};
 use lotus_protocol::debug::DebugCommand as D;
+use preview::spawn_wake_loop;
 
 /// A modal Open result can arrive after a reset, stop or session replacement.
 /// Re-resolve the intended target by id/creation/epoch and require that its
@@ -61,10 +62,11 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
 mod breakpoint_tests;
 #[cfg(test)]
 mod file_panel_acceptance;
+mod host_view;
 mod modal;
 #[cfg(test)]
 mod palette_tests;
-mod preview;
+pub(crate) mod preview;
 mod selection;
 
 #[cfg(test)]
@@ -73,7 +75,7 @@ pub(crate) use preview::{
     gpu_form_first_handle, gpu_form_first_text, gpu_form_last_handle, gpu_form_last_text,
     held_keys_of, panel_input_of, preferences_of, push_inspector_of, registry_of, seed_live_two,
     seed_one_session, seed_two_sessions_view, sessions_of, set_control, set_controller,
-    show_panel_of, spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
+    show_panel_of, test_preview, test_preview_detached, touch_at, workspace_of,
 };
 pub(crate) mod shared_commands;
 mod shared_navigation;
@@ -227,8 +229,9 @@ pub struct LotusWindow {
     startup_error: String,
     /// Last activation counter consumed from `Update` (E3).
     activation_seen: u64,
+    /// Latest poll's host snapshot, shared read-only with child inputs.
+    host: Arc<host_view::HostView>,
     sessions: Arc<Vec<SessionSummary>>,
-    cards: Arc<Vec<String>>,
     assets: Arc<Vec<String>>,
     max_sessions: usize,
     control: bool,
@@ -317,7 +320,8 @@ impl LotusWindow {
             if !window.is_window_active() {
                 view.workspace
                     .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-                view.end_drag(cx);
+                view.overlay_drag = false;
+                view.drag.take();
                 cx.notify();
             }
         })
@@ -348,7 +352,7 @@ impl LotusWindow {
             None => (None, String::new()),
         };
         if let Some(controller) = &controller {
-            preview::spawn_wake_loop(controller, cx);
+            spawn_wake_loop(controller, cx);
         }
         let preferences = crate::desktop_preferences::ensure(cx);
         // A background write failure or a later successful retry repaints the
@@ -384,10 +388,9 @@ impl LotusWindow {
         // entity; when a View command or chord changed the framework value,
         // record it. The handle is kept so two windows do not observe each
         // other's adoptions without bound.
-        let scale_observation = {
-            let registry = shared_commands.registry.clone();
-            Some(cx.observe(&registry, |view, _, cx| view.adopt_runtime_scale(cx)))
-        };
+        let scale_observation = Some(cx.observe(&shared_commands.registry, |view, _, cx| {
+            view.adopt_runtime_scale(cx)
+        }));
         let (inspector_entity, inspector_events, inspector_reveal) =
             Self::make_inspector(&preferences, &inspector_panel, window, cx);
         let workspace_entity = cx.new(|_| crate::workspace_pane::WorkspacePane::new());
@@ -412,8 +415,8 @@ impl LotusWindow {
             error: startup_error.clone(),
             startup_error,
             activation_seen: 0,
+            host: Arc::default(),
             sessions: Arc::default(),
-            cards: Arc::default(),
             assets: Arc::default(),
             max_sessions: 0,
             control: false,
@@ -438,41 +441,6 @@ impl LotusWindow {
             drag: None,
             gauges_expanded: false,
         }
-    }
-
-    /// Lotus's own empty workspace: the framework never invents a session.
-    fn render_empty_workspace(&mut self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let mut state = silvestris::controls::Notice::new("No sessions",
-            "A primary session keeps a persistent SD card. A secondary is a disposable copy, discarded when it stops.".to_string(),
-        );
-        if self.control {
-            let fresh = session_tree::next_card_name(&self.cards);
-            let primary = self.cards.first().cloned().unwrap_or(fresh);
-            state = state.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .mt_2()
-                    .child(
-                        workspace_button("empty-primary", "New primary", Tone::Primary, true)
-                            .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                                view.create(
-                                    SessionKind::Primary {
-                                        card: primary.clone(),
-                                    },
-                                    None,
-                                );
-                            })),
-                    )
-                    .child(
-                        workspace_button("empty-secondary", "New secondary", Tone::Plain, true)
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
-                                view.create(SessionKind::Secondary { parent: None }, None);
-                            })),
-                    ),
-            );
-        }
-        state.into_any_element()
     }
 
     fn publish_presence(&self, cx: &App) {
@@ -642,11 +610,6 @@ impl LotusWindow {
         self.set_pane(drag.pane, state, cx);
     }
 
-    fn end_drag(&mut self, _cx: &mut Context<'_, Self>) {
-        self.overlay_drag = false;
-        self.drag.take();
-    }
-
     /// A pane edge that resizes on drag. Lives inside the pane so the centre
     /// column's hitboxes (including the touch screen) never overlap it.
     /// Mount the inspector pane entity at the measured width; the docked
@@ -764,7 +727,7 @@ impl LotusWindow {
                 self.activation_seen = update.activation;
                 activate_requested = true;
             }
-            let cards_changed = !Arc::ptr_eq(&self.cards, &update.cards);
+            let cards_changed = self.host.cards[..] != update.cards[..];
             let workspace_changed = self.workspace.read(cx).acknowledged() != &update.workspace;
             let sessions_changed = !Arc::ptr_eq(&self.sessions, &update.sessions);
             let structure_changed = sessions_changed
@@ -821,10 +784,10 @@ impl LotusWindow {
                     });
             }
             self.sessions = update.sessions.clone();
-            self.cards = update.cards.clone();
             self.assets = update.assets.clone();
             self.max_sessions = update.max_sessions;
             self.control = update.control;
+            self.refresh_host(Arc::from(update.cards.as_slice()));
             self.mcp = update.mcp;
             self.pending = update.pending;
             self.waiting.clone_from(&update.waiting);
@@ -918,13 +881,7 @@ impl LotusWindow {
         );
 
         self.push_workspace_input(cx);
-        let outcome = self.workspace.update(cx, |pane, cx| {
-            pane.apply_snapshot(&workspace_snapshot, workspace_rejection.as_ref(), cx)
-        });
-        if let Some(message) = outcome.error {
-            self.error = message;
-            changed = true;
-        }
+        changed |= self.apply_workspace_snapshot(&workspace_snapshot, &workspace_rejection, cx);
 
         changed |= self
             .workspace
@@ -960,14 +917,9 @@ impl LotusWindow {
 
     /// What the single renderer shows: the focused tile, or the selection before the
     /// first committed workspace arrives.
-    /// The console that owns keyboard input and global commands, resolved.
-    fn focused_target(&self, cx: &App) -> Option<SessionTarget> {
-        self.workspace.read(cx).focused_target()
-    }
-
     /// The focused console's summary, cloned from the root session list.
     fn focused_summary(&self, cx: &App) -> Option<SessionSummary> {
-        let target = self.focused_target(cx)?;
+        let target = self.workspace.read(cx).focused_target()?;
         self.sessions
             .iter()
             .find(|s| s.info.id == target.id)
@@ -994,7 +946,9 @@ impl LotusWindow {
     }
 
     fn presented_summary(&self, cx: &App) -> Option<&SessionSummary> {
-        self.focused_target(cx)
+        self.workspace
+            .read(cx)
+            .focused_target()
             .as_ref()
             .and_then(|target| self.sessions.iter().find(|s| s.info.id == target.id))
             .or_else(|| self.selected_summary(cx))
@@ -1376,14 +1330,45 @@ impl LotusWindow {
             .map(SessionTarget::from_summary)
     }
 
+    /// Rebuild the shared host snapshot from the root facts.
+    fn refresh_host(&mut self, cards: Arc<[String]>) {
+        self.host = Arc::new(host_view::HostView {
+            sessions: Arc::from(self.sessions.as_slice()),
+            cards,
+            assets: Arc::from(self.assets.as_slice()),
+            control: self.control,
+            controllers: self.controllers.clone(),
+        });
+    }
+
+    /// Apply the published workspace snapshot; returns whether the
+    /// error bar changed.
+    fn apply_workspace_snapshot(
+        &mut self,
+        snapshot: &workspace::Snapshot,
+        rejection: &Option<desktop_controller::WorkspaceRejection>,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let outcome = self.workspace.update(cx, |pane, cx| {
+            pane.apply_snapshot(snapshot, rejection.as_ref(), cx)
+        });
+        match outcome.error {
+            Some(message) => {
+                self.error = message;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Push the current host facts into the workspace pane. Poll calls
     /// this per update; render staging calls it too so detached previews
     /// (which seed root fields directly) stage consoles identically.
     fn push_workspace_input(&mut self, cx: &mut Context<'_, Self>) {
         let input = crate::workspace_pane::WorkspaceInput {
             controller: self.controller.clone(),
-            sessions: Arc::from(self.sessions.as_slice()),
-            controllers: self.controllers.clone(),
+            sessions: self.host.sessions.clone(),
+            controllers: self.host.controllers.clone(),
             selected: self.navigation.read(cx).selected().to_string(),
             inspected: self.selection.inspected().to_string(),
             inspecting_tile: self.selection.inspect_tile().map(str::to_string),
@@ -1395,22 +1380,22 @@ impl LotusWindow {
     fn push_inspector_snapshot(
         &mut self,
         registers: Option<(SessionTarget, Arc<Value>)>,
-        history: Arc<std::collections::VecDeque<crate::desktop_controller::DebugRequest>>,
+        history: Arc<std::collections::VecDeque<desktop_controller::DebugRequest>>,
         background: Option<InspectionSnapshot>,
         gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
-        gdb_feedback: BTreeMap<SessionTarget, crate::desktop_controller::GdbFeedback>,
+        gdb_feedback: BTreeMap<SessionTarget, desktop_controller::GdbFeedback>,
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let input = crate::inspector::InspectorInput {
             target: self.inspection_target(cx),
             effective: self.shared_inspector_target(cx),
             inspected: self.selection.inspected().to_owned(),
-            sessions: Arc::from(self.sessions.as_slice()),
-            control: self.control,
+            sessions: self.host.sessions.clone(),
+            control: self.host.control,
             registers,
             history,
             background,
-            assets: Arc::from(self.assets.as_slice()),
+            assets: self.host.assets.clone(),
             gdb_status,
             gdb_feedback,
             controller: self.controller.clone(),
@@ -1767,6 +1752,7 @@ impl LotusWindow {
     fn stage_workspace(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let empty = matches!(self.workspace.read(cx).acknowledged().layout, Layout::Empty)
             .then(|| self.render_empty_workspace(cx));
+        self.refresh_host(self.host.cards.clone());
         self.push_workspace_input(cx);
         self.workspace.update(cx, |pane, cx| {
             pane.tiled_workspace(window, cx);
@@ -1829,14 +1815,16 @@ impl Render for LotusWindow {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.end_drag(cx);
+                    view.overlay_drag = false;
+                    view.drag.take();
                     cx.notify();
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    view.end_drag(cx);
+                    view.overlay_drag = false;
+                    view.drag.take();
                     cx.notify();
                 }),
             )
@@ -1944,7 +1932,6 @@ fn section_label(theme: theme::Palette, text: &'static str, cx: &App) -> impl In
         .child(text)
 }
 
-use shared_shell::workspace_button;
 pub(crate) use shared_shell::{small_button_helper, status_value};
 
 /// Small text tooltip; GPUI tooltips are views.

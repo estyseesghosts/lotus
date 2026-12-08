@@ -340,7 +340,7 @@ impl LotusWindow {
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_popup_commands(cx);
-        let cards = self.cards.clone();
+        let cards = self.host.cards.clone();
         let mut entries = vec![MenuEntry::Heading("Persistent Card".into())];
         for (index, card) in cards.iter().enumerate() {
             if self.card_is_mounted(card) {
@@ -350,7 +350,10 @@ impl LotusWindow {
             entries.push(self.popup_action(
                 CommandDescriptor::action(&format!("new.open.{index}"), card),
                 move |view, _, _| {
-                    if view.control && view.cards.contains(&name) && !view.card_is_mounted(&name) {
+                    if view.control
+                        && view.host.cards.contains(&name)
+                        && !view.card_is_mounted(&name)
+                    {
                         view.create(SessionKind::Primary { card: name.clone() }, None);
                     }
                 },
@@ -361,7 +364,10 @@ impl LotusWindow {
         entries.push(self.popup_action(
             CommandDescriptor::action("new.card", &format!("New Card ({fresh})")),
             move |view, _, _| {
-                if view.control && !view.cards.contains(&fresh) && !view.card_is_mounted(&fresh) {
+                if view.control
+                    && !view.host.cards.contains(&fresh)
+                    && !view.card_is_mounted(&fresh)
+                {
                     view.create(
                         SessionKind::Primary {
                             card: fresh.clone(),
@@ -387,7 +393,7 @@ impl LotusWindow {
             entries.push(self.popup_action(
                 CommandDescriptor::action(&format!("new.copy.{index}"), &format!("Copy of {card}")),
                 move |view, _, _| {
-                    if view.control && view.cards.contains(&card) {
+                    if view.control && view.host.cards.contains(&card) {
                         view.create(
                             SessionKind::Secondary {
                                 parent: Some(card.clone()),

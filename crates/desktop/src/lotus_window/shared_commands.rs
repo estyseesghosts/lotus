@@ -78,7 +78,7 @@ impl SharedCommands {
                             }),
                         move |_, window, cx| {
                             drop(owner.update(cx, |view, cx| {
-                                if let Some(target) = view.focused_target(cx) {
+                                if let Some(target) = view.workspace.read(cx).focused_target() {
                                     view.invoke_session(command, Some(&target), window, cx);
                                 }
                             }));
