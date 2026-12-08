@@ -789,7 +789,8 @@ pub(crate) fn sync_shared_commands(
             .collect();
         if view.shared_commands.native_menu_state != state {
             view.shared_commands.native_menu_state = state;
-            let mut menus = silvestris::menu::native_menus(&view.command_menus(cx), descriptors);
+            let mut menus =
+                silvestris::menu::native_menus(&super::command_menus(view, cx), descriptors);
             menus.insert(2, silvestris::menu::native_edit_menu());
             cx.set_menus(menus);
         }

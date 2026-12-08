@@ -352,78 +352,76 @@ impl SessionCommand {
     }
 }
 
-impl LotusWindow {
-    pub(in crate::lotus_window) fn command_menus(&self, cx: &App) -> Vec<MenuModel> {
-        let session = |command| MenuEntry::Command(super::session_command_id(self, command, cx));
-        let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
-        let mut view_entries = vec![
-            global(GlobalCommand::Sidebar),
-            global(GlobalCommand::Inspector),
-            MenuEntry::Submenu {
-                label: "Zoom".into(),
-                entries: [Zoom::Fit, Zoom::Native, Zoom::Double]
-                    .map(|value| global(GlobalCommand::Zoom(value)))
-                    .into(),
-            },
-            MenuEntry::Submenu {
-                label: "Screens".into(),
-                entries: [ScreenLayout::Stacked, ScreenLayout::SideBySide]
-                    .map(|value| global(GlobalCommand::Screens(value)))
-                    .into(),
-            },
-        ];
-        // The framework's scale commands live in the same registry the rest
-        // of View uses, so menu and keyboard edits reach one handler.
-        view_entries.push(MenuEntry::Separator);
-        view_entries.extend(silvestris::scale_commands::menu_entries());
-        vec![
-            MenuModel {
-                label: "Lotus".into(),
-                entries: vec![global(GlobalCommand::Settings), global(GlobalCommand::Quit)],
-            },
-            MenuModel {
-                label: "File".into(),
-                entries: vec![global(GlobalCommand::Open), session(SessionCommand::Load)],
-            },
-            MenuModel {
-                label: "View".into(),
-                entries: view_entries,
-            },
-            MenuModel {
-                label: "Session".into(),
-                entries: vec![
-                    session(SessionCommand::Run),
-                    session(SessionCommand::Step),
-                    MenuEntry::Separator,
-                    session(SessionCommand::Reset),
-                    session(SessionCommand::Stop),
-                ],
-            },
-            MenuModel {
-                label: "Debug".into(),
-                entries: vec![
-                    global(GlobalCommand::DebuggerCommands),
-                    global(GlobalCommand::Gdb),
-                    #[cfg(windows)]
-                    global(GlobalCommand::Investigations),
-                    #[cfg(windows)]
-                    global(GlobalCommand::RegressionHistory),
-                    #[cfg(windows)]
-                    global(GlobalCommand::RecordTest),
-                    global(GlobalCommand::OpenTrace),
-                ],
-            },
-            MenuModel {
-                label: "Window".into(),
-                entries: vec![
-                    global(GlobalCommand::Minimize),
-                    global(GlobalCommand::ZoomWindow),
-                ],
-            },
-            MenuModel {
-                label: "Help".into(),
-                entries: vec![global(GlobalCommand::Keyboard)],
-            },
-        ]
-    }
+pub(crate) fn command_menus(view: &LotusWindow, cx: &App) -> Vec<MenuModel> {
+    let session = |command| MenuEntry::Command(super::session_command_id(view, command, cx));
+    let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
+    let mut view_entries = vec![
+        global(GlobalCommand::Sidebar),
+        global(GlobalCommand::Inspector),
+        MenuEntry::Submenu {
+            label: "Zoom".into(),
+            entries: [Zoom::Fit, Zoom::Native, Zoom::Double]
+                .map(|value| global(GlobalCommand::Zoom(value)))
+                .into(),
+        },
+        MenuEntry::Submenu {
+            label: "Screens".into(),
+            entries: [ScreenLayout::Stacked, ScreenLayout::SideBySide]
+                .map(|value| global(GlobalCommand::Screens(value)))
+                .into(),
+        },
+    ];
+    // The framework's scale commands live in the same registry the rest
+    // of View uses, so menu and keyboard edits reach one handler.
+    view_entries.push(MenuEntry::Separator);
+    view_entries.extend(silvestris::scale_commands::menu_entries());
+    vec![
+        MenuModel {
+            label: "Lotus".into(),
+            entries: vec![global(GlobalCommand::Settings), global(GlobalCommand::Quit)],
+        },
+        MenuModel {
+            label: "File".into(),
+            entries: vec![global(GlobalCommand::Open), session(SessionCommand::Load)],
+        },
+        MenuModel {
+            label: "View".into(),
+            entries: view_entries,
+        },
+        MenuModel {
+            label: "Session".into(),
+            entries: vec![
+                session(SessionCommand::Run),
+                session(SessionCommand::Step),
+                MenuEntry::Separator,
+                session(SessionCommand::Reset),
+                session(SessionCommand::Stop),
+            ],
+        },
+        MenuModel {
+            label: "Debug".into(),
+            entries: vec![
+                global(GlobalCommand::DebuggerCommands),
+                global(GlobalCommand::Gdb),
+                #[cfg(windows)]
+                global(GlobalCommand::Investigations),
+                #[cfg(windows)]
+                global(GlobalCommand::RegressionHistory),
+                #[cfg(windows)]
+                global(GlobalCommand::RecordTest),
+                global(GlobalCommand::OpenTrace),
+            ],
+        },
+        MenuModel {
+            label: "Window".into(),
+            entries: vec![
+                global(GlobalCommand::Minimize),
+                global(GlobalCommand::ZoomWindow),
+            ],
+        },
+        MenuModel {
+            label: "Help".into(),
+            entries: vec![global(GlobalCommand::Keyboard)],
+        },
+    ]
 }

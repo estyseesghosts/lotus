@@ -150,8 +150,7 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
     let global = |command: GlobalCommand| CommandId::from(command.id());
     let actions = MenuModel {
         label: "Actions".into(),
-        entries: view
-            .command_menus(cx)
+        entries: super::shared_commands::command_menus(view, cx)
             .into_iter()
             .map(|menu| MenuEntry::Submenu {
                 label: menu.label,

@@ -364,7 +364,7 @@ fn scale_enabled(
 #[test]
 fn view_menu_lists_every_scale_command() {
     let (view, cx, registry) = open_view_scale();
-    let menus = cx.update(|_, cx| view.read(cx).command_menus(cx));
+    let menus = cx.update(|_, cx| super::command_menus(view.read(cx), cx));
     let view_menu = menus
         .iter()
         .find(|menu| menu.label == "View")

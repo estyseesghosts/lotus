@@ -27,7 +27,6 @@
 "S01 crates/desktop/src/desktop_controller/preview.rs Loops" = 1
 "S01 crates/desktop/src/desktop_controller/update.rs Update" = 1
 "S01 crates/desktop/src/inspection/trace.rs Inspection" = 1
-"S01 crates/desktop/src/lotus_window/shared_commands/descriptors.rs LotusWindow" = 1
 "S01 crates/desktop/src/lotus_window/shared_commands/scope.rs SessionCommand" = 1
 "S01 crates/desktop/src/settings_window/appearance.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/assets.rs SettingsWindow" = 1
@@ -190,7 +189,7 @@
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
 "S03 crates/desktop/src/lotus_window/shared_shell.rs render_shared_shell" = 88
-"S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 112
+"S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 111
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
 "S03 crates/desktop/src/regression_window.rs RegressionWindow::render" = 161
