@@ -17,7 +17,6 @@ use super::inspector_intent::InspectorIntent;
 use super::panel_input::PanelInput;
 use crate::desktop_controller::DebugStatus;
 use crate::inspection::{BreakpointEntry, BreakpointList, Panel, SessionTarget};
-use crate::lotus_window::command_palette;
 use crate::theme;
 
 const KINDS: [BreakpointKind; 4] = [
@@ -74,7 +73,7 @@ pub(crate) struct Input {
 
 impl Input {
     pub(crate) fn new(window: &mut Window, cx: &mut gpui::App, label: &str, text: String) -> Self {
-        let field = command_palette::field(window, cx, label, "", false);
+        let field = super::field(window, cx, label, "", false);
         field.update(cx, |field, cx| field.set_text(text, cx));
         Self {
             field,

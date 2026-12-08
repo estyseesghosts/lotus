@@ -668,7 +668,7 @@ mod tests {
         let (fx, cx) = open_breakpoint_fixture();
         open_breakpoint_manager(&fx, cx);
         let replacement = reset_expires_forms(&fx, cx);
-        command_palette::exercise_guest_tools(&fx.entity, cx, &replacement);
+        crate::lotus_window::palette_tests::exercise_guest_tools(&fx.entity, cx, &replacement);
         let target = fx.target.clone();
         cx.update(|_, cx| {
             fx.entity

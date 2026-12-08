@@ -83,12 +83,8 @@ impl LotusWindow {
                     ),
             );
         let commands = Self::panel_commands(current);
-        if current == Panel::Commands {
-            panel = panel.children(
-                target
-                    .as_ref()
-                    .and_then(|target| self.render_command_palette(target, cx)),
-            );
+        if current == Panel::Commands && target.is_some() {
+            panel = panel.child(self.palette_panel.clone());
         }
         if current == Panel::Gdb {
             panel = panel.child(self.gdb_panel_entity.clone());

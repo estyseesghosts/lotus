@@ -132,13 +132,8 @@ impl GdbPanel {
             return;
         }
         if let Some(target) = self.input.target.clone() {
-            let field = crate::lotus_window::command_palette::field(
-                window,
-                cx,
-                "Loopback port",
-                "0 (automatic)",
-                false,
-            );
+            let field =
+                crate::inspector::field(window, cx, "Loopback port", "0 (automatic)", false);
             let subscription = cx.subscribe(&field, |_, _, _, cx| cx.notify());
             self.port = Some(Port {
                 target,

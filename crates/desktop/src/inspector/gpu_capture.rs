@@ -277,17 +277,10 @@ impl GpuPanel {
             .summary()
             .and_then(|summary| summary.telemetry.gpu_capture.clone())
             .filter(|accepted| accepted.epoch == target.epoch);
-        let first =
-            crate::lotus_window::command_palette::field(window, cx, "First draw ID", "Any", false);
-        let last =
-            crate::lotus_window::command_palette::field(window, cx, "Last draw ID", "Any", false);
-        let budget = crate::lotus_window::command_palette::field(
-            window,
-            cx,
-            "Snapshot budget",
-            "8 (worker default)",
-            false,
-        );
+        let first = crate::inspector::field(window, cx, "First draw ID", "Any", false);
+        let last = crate::inspector::field(window, cx, "Last draw ID", "Any", false);
+        let budget =
+            crate::inspector::field(window, cx, "Snapshot budget", "8 (worker default)", false);
         if let Some(accepted) = &accepted {
             if let Some([low, high]) = accepted.draw_range {
                 first.update(cx, |field, cx| field.set_text(low.to_string(), cx));

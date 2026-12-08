@@ -63,7 +63,6 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
 
 #[cfg(test)]
 mod breakpoint_tests;
-pub(crate) mod command_palette;
 mod console;
 mod console_policy;
 #[cfg(test)]
@@ -71,6 +70,8 @@ mod file_panel_acceptance;
 mod input;
 mod inspector;
 mod modal;
+#[cfg(test)]
+mod palette_tests;
 mod preview;
 mod selection;
 
@@ -250,7 +251,8 @@ pub struct LotusWindow {
     /// Held so dropping this window also drops the registry observation that
     /// records a View-menu or keyboard scale change.
     _scale_observation: Option<gpui::Subscription>,
-    command_palettes: BTreeMap<SessionTarget, command_palette::CommandPalette>,
+    palette_panel: gpui::Entity<crate::inspector::CommandPalette>,
+    _palette_panel_events: Option<gpui::Subscription>,
 
     gpu_capture: gpui::Entity<crate::inspector::GpuPanel>,
     _gpu_panel_events: Option<gpui::Subscription>,
@@ -492,6 +494,11 @@ impl LotusWindow {
         let gpu_panel_entity = cx.new(|_| crate::inspector::GpuPanel::default());
         let breakpoints_panel_entity = cx.new(|_| crate::inspector::BreakpointsPanel::default());
         let cpu_panel_entity = cx.new(|_| crate::inspector::CpuPanel::default());
+        let palette_panel_entity = cx.new(|cx| crate::inspector::CommandPalette::new(window, cx));
+        let palette_panel_events =
+            Some(cx.subscribe(&palette_panel_entity, |view, _, intent, cx| {
+                view.apply_inspector_intent(intent, cx);
+            }));
         let cpu_panel_events = Some(cx.subscribe(&cpu_panel_entity, |view, _, intent, cx| {
             view.apply_inspector_intent(intent, cx);
         }));
@@ -531,7 +538,8 @@ impl LotusWindow {
             shared_sources,
             shared_commands,
             _scale_observation: scale_observation,
-            command_palettes: BTreeMap::new(),
+            palette_panel: palette_panel_entity,
+            _palette_panel_events: palette_panel_events,
             gpu_capture: gpu_panel_entity,
             _gpu_panel_events: gpu_panel_events,
             builds_panel: builds_panel_entity,
@@ -1824,8 +1832,6 @@ impl LotusWindow {
         self.retain_current_inspection(cx);
         if targets_changed {
             self.inspector_state.retain(&self.sessions);
-            self.command_palettes
-                .retain(|target, _| target.resolve(&self.sessions).is_some());
         }
         self.sync_inspection_selection();
         if let Some(surface) = surface.filter(|surface| {
@@ -3111,7 +3117,13 @@ impl Render for LotusWindow {
             self.tile_over_sidebar = false;
         }
         self.sync_shared_commands(window, cx);
-        self.ensure_command_palette(window, cx);
+        if self.inspection_panel == Panel::Commands {
+            let input = self.panel_input();
+            let assets = self.assets.clone();
+            self.palette_panel.update(cx, |panel, cx| {
+                panel.set_input_with_assets(input, assets, cx);
+            });
+        }
         // port field is ensured by the panel render
         let content = self.render_shared_window(window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
