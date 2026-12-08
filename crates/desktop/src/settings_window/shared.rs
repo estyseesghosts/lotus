@@ -685,7 +685,10 @@ mod tests {
     use super::super::*;
     use super::*;
     use crate::lotus_window::test_preview;
+    use gpui::Render;
     use gpui::{Focusable, TestAppContext};
+    use lotus_session::supervisor::{SettingsTarget, Supervisor};
+    use lotus_session::telemetry::Actor;
 
     /// Containment is the contract. Fractional scaling rounds the two right
     /// edges independently, so allow half a logical pixel of slack.
