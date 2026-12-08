@@ -39,7 +39,7 @@ pub(super) struct SharedCommands {
 }
 
 impl SharedCommands {
-    pub fn new(window: &mut Window, cx: &mut Context<LotusWindow>, shared_host: bool) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<'_, LotusWindow>, shared_host: bool) -> Self {
         let registry = cx.new(|_| CommandRegistry::default());
         for command in GlobalCommand::ALL {
             let owner = cx.weak_entity();
@@ -78,9 +78,7 @@ impl SharedCommands {
                             }),
                         move |_, window, cx| {
                             drop(owner.update(cx, |view, cx| {
-                                if let Some(target) =
-                                    view.focused_summary().map(SessionTarget::from_summary)
-                                {
+                                if let Some(target) = view.focused_target(cx) {
                                     view.invoke_session(command, Some(&target), window, cx);
                                 }
                             }));

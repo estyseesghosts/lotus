@@ -42,6 +42,7 @@ mod toolbar_artwork;
 pub mod ui_framework;
 pub(crate) mod ui_metrics;
 mod ui_scale;
+pub(crate) mod workspace_pane;
 
 #[cfg(windows)]
 pub(crate) mod local_mcp;

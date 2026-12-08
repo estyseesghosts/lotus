@@ -22,8 +22,9 @@ impl SessionCommand {
     pub(in crate::lotus_window) fn focused_descriptor(
         self,
         view: &LotusWindow,
+        cx: &gpui::App,
     ) -> silvestris::core::command::CommandDescriptor {
-        let target = view.focused_summary().map(SessionTarget::from_summary);
+        let target = view.focused_target(cx);
         let mut descriptor = self.descriptor(view, target.as_ref());
         descriptor.id = self.focused_id();
         if matches!(self, Self::Run | Self::Step) {
@@ -56,7 +57,7 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let target = self.focused_summary().map(SessionTarget::from_summary);
+        let target = self.focused_target(cx);
         let registry = self.shared_commands.registry.clone();
         if self.shared_commands.target != target || self.shared_commands.session_ids.is_empty() {
             // menus.md: the consumer invalidates an open menu whose target was
@@ -108,7 +109,7 @@ impl LotusWindow {
             });
         }
         for command in [SessionCommand::Run, SessionCommand::Step] {
-            let descriptor = command.focused_descriptor(self);
+            let descriptor = command.focused_descriptor(self, cx);
             registry.update(cx, |r, cx| {
                 r.publish(descriptor, cx)
                     .expect("registered focused session UI command")
@@ -123,18 +124,20 @@ impl LotusWindow {
                 .collect();
             if self.shared_commands.native_menu_state != state {
                 self.shared_commands.native_menu_state = state;
-                let mut menus = silvestris::menu::native_menus(&self.command_menus(), descriptors);
+                let mut menus =
+                    silvestris::menu::native_menus(&self.command_menus(cx), descriptors);
                 menus.insert(2, silvestris::menu::native_edit_menu());
                 cx.set_menus(menus);
             }
         }
     }
 
-    pub(in crate::lotus_window) fn session_command_id(&self, command: SessionCommand) -> CommandId {
-        command.id(self
-            .focused_summary()
-            .map(SessionTarget::from_summary)
-            .as_ref())
+    pub(in crate::lotus_window) fn session_command_id(
+        &self,
+        command: SessionCommand,
+        cx: &gpui::App,
+    ) -> CommandId {
+        command.id(self.focused_target(cx).as_ref())
     }
 
     pub(in crate::lotus_window) fn card_is_mounted(&self, name: &str) -> bool {

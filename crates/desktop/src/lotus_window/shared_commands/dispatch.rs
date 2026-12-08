@@ -34,7 +34,8 @@ impl LotusWindow {
         if !command.descriptor(self, cx).enabled {
             return;
         }
-        self.release_input();
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         match command {
             GlobalCommand::Sidebar => self.toggle_pane(Pane::Sessions, window, cx),
             GlobalCommand::Inspector => self.toggle_pane(Pane::Inspector, window, cx),
@@ -44,9 +45,9 @@ impl LotusWindow {
             GlobalCommand::Quit => request_quit(cx),
             GlobalCommand::Open => {
                 let target = self
-                    .focused_summary()
+                    .focused_summary(cx)
                     .filter(|s| s.telemetry.state.is_active())
-                    .map(|s| OpenTarget::existing(SessionTarget::from_summary(s)))
+                    .map(|s| OpenTarget::existing(SessionTarget::from_summary(&s)))
                     .unwrap_or_default();
                 self.open_file(window, target, cx);
             }
@@ -68,10 +69,15 @@ impl LotusWindow {
                 let y = cx.theme().metrics.titlebar_height + cx.theme().metrics.toolbar_height;
                 self.open_popup_at(model, gpui::point(px(10.0), px(y)), window, cx);
             }
-            GlobalCommand::ZoomNext => self.zoom = self.zoom.next(),
-            GlobalCommand::ScreensNext => self.set_focused_screens(self.focused_screens().other()),
-            GlobalCommand::Zoom(zoom) => self.zoom = zoom,
-            GlobalCommand::Screens(layout) => self.set_focused_screens(layout),
+            GlobalCommand::ZoomNext => {
+                let next = self.workspace.read(cx).zoom().next();
+                self.workspace.update(cx, |pane, _| pane.set_zoom(next));
+            }
+            GlobalCommand::ScreensNext => {
+                self.set_focused_screens(self.focused_screens(cx).other(), cx)
+            }
+            GlobalCommand::Zoom(zoom) => self.workspace.update(cx, |pane, _| pane.set_zoom(zoom)),
+            GlobalCommand::Screens(layout) => self.set_focused_screens(layout, cx),
             GlobalCommand::InspectorView(_)
             | GlobalCommand::InspectorPrev
             | GlobalCommand::InspectorNext => invoke_inspector(self, command, cx),
@@ -81,20 +87,22 @@ impl LotusWindow {
             | GlobalCommand::SplitUntileUnfocused
             | GlobalCommand::SplitShrink
             | GlobalCommand::SplitGrow
-            | GlobalCommand::SplitEqualize => invoke_split(self, command),
+            | GlobalCommand::SplitEqualize => invoke_split(self, command, cx),
             GlobalCommand::FocusNext => {
                 match silvestris::modal::active(window, cx) {
                     Some(session) => silvestris::modal::cycle_focus(&session, true, window, cx),
                     None => window.focus_next(cx),
                 }
-                self.release_input();
+                self.workspace
+                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             }
             GlobalCommand::FocusPrevious => {
                 match silvestris::modal::active(window, cx) {
                     Some(session) => silvestris::modal::cycle_focus(&session, false, window, cx),
                     None => window.focus_prev(cx),
                 }
-                self.release_input();
+                self.workspace
+                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             }
             GlobalCommand::FocusConsole => focus_console(self, window, cx),
         }
@@ -119,7 +127,8 @@ impl LotusWindow {
         };
         let id = summary.info.id.clone();
         let playing = summary.telemetry.playing;
-        self.release_input();
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         match command {
             SessionCommand::Run => self.send(if playing {
                 Command::Pause(id)
@@ -227,7 +236,8 @@ impl LotusWindow {
         else {
             return;
         };
-        self.release_input();
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         let owner = cx.weak_entity();
         let captured = target.clone();
         let command = command.clone();
@@ -315,7 +325,8 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.release_input();
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         self.shared_commands.menu.update(cx, |menu, cx| {
             menu.set_model(model, window, cx);
             menu.open(position, window, cx);
@@ -406,7 +417,7 @@ impl LotusWindow {
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_popup_commands(cx);
-        let target = self.inspection_target();
+        let target = self.inspection_target(cx);
         let can_debug = self.control && target.is_some();
         let mut entries = vec![
             MenuEntry::Command(GlobalCommand::DebuggerCommands.id().into()),
@@ -608,7 +619,7 @@ fn invoke_windows(
             view.release_input();
             if let Some(controller) = &view.controller {
                 let host = controller.host().clone();
-                let target = view.inspection_target().map(|target| {
+                let target = view.inspection_target(cx).map(|target| {
                     lotus_session::investigation::SessionReference {
                         session: target.id,
                         created_unix_ms: target.created_unix_ms,
@@ -632,7 +643,8 @@ fn invoke_windows(
         GlobalCommand::RecordTest => {
             view.release_input();
             // The window keeps this session; later selection changes do not move it.
-            if let (Some(controller), Some(target)) = (&view.controller, view.inspection_target()) {
+            if let (Some(controller), Some(target)) = (&view.controller, view.inspection_target(cx))
+            {
                 let host = controller.host().clone();
                 let runtime = controller.runtime().clone();
                 cx.defer(move |cx| crate::record_test_window::open(cx, host, runtime, target.id));
@@ -707,13 +719,14 @@ fn dispatch_confirmed(
 
 /// Split keyboard operations (D3): commit against the invoked revision so
 /// a newer layout is never overwritten by a stale key.
-fn invoke_split(view: &mut LotusWindow, command: GlobalCommand) {
+fn invoke_split(view: &mut LotusWindow, command: GlobalCommand, cx: &gpui::App) {
+    let ack = view.workspace.read(cx).acknowledged().clone();
     let lotus_session::workspace::Layout::Split {
         first,
         second,
         ratio,
         ..
-    } = &view.workspace.layout
+    } = &ack.layout
     else {
         return;
     };
@@ -733,7 +746,7 @@ fn invoke_split(view: &mut LotusWindow, command: GlobalCommand) {
         },
         GlobalCommand::SplitSwap => Operation::Swap,
         GlobalCommand::SplitUntileUnfocused => Operation::Untile {
-            keep: Some(match view.workspace.focused_viewport {
+            keep: Some(match ack.focused_viewport {
                 lotus_session::workspace::Viewport::First => first,
                 lotus_session::workspace::Viewport::Second => second,
             }),
@@ -749,7 +762,7 @@ fn invoke_split(view: &mut LotusWindow, command: GlobalCommand) {
         },
         _ => return,
     };
-    view.send(Command::WorkspaceAt(operation, view.workspace.revision));
+    view.send(Command::WorkspaceAt(operation, ack.revision));
 }
 
 /// Cancel any active drag, then focus the focused console's tile (D3).
@@ -759,11 +772,14 @@ fn focus_console(view: &mut LotusWindow, window: &mut Window, cx: &mut Context<'
     if cx.stop_active_drag(window) {
         cx.notify();
     }
-    let Some(id) = view.targeting().focused else {
+    let Some(id) = view.workspace.read(cx).focused_id() else {
         return;
     };
-    let view_id = view.workspace_bridge.ids_mut().view(&id);
-    if let Some(console) = view.consoles.borrow().get(view_id) {
+    let console = view.workspace.update(cx, |pane, _| {
+        let view_id = crate::workspace_pane::allocate_view_id(pane, &id);
+        pane.console_entity(view_id)
+    });
+    if let Some(console) = console {
         let handle = console.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
     }

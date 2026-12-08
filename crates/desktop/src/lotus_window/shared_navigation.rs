@@ -95,7 +95,7 @@ impl RowAction {
 }
 
 impl LotusWindow {
-    pub(super) fn make_shared_sources(cx: &mut Context<Self>) -> gpui::Entity<SourceList> {
+    pub(super) fn make_shared_sources(cx: &mut Context<'_, Self>) -> gpui::Entity<SourceList> {
         let sources = cx.new(|cx| SourceList::new(Vec::new(), cx).expect("empty source list"));
         let icons = cx.weak_entity();
         let accessories = cx.weak_entity();
@@ -142,7 +142,7 @@ impl LotusWindow {
                     .selection(row, &view.sessions)
                     .map(|s| s.info.id.clone())
                 {
-                    view.select(id);
+                    view.select(id, cx);
                     cx.notify();
                 }
             }
@@ -151,7 +151,7 @@ impl LotusWindow {
         sources
     }
 
-    pub(super) fn sync_shared_sources(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_shared_sources(&mut self, cx: &mut Context<'_, Self>) {
         let navigation = Navigation::project(&self.cards, &self.sessions);
         let branches = navigation.expandable_rows();
         let first: Vec<_> = branches
@@ -160,7 +160,7 @@ impl LotusWindow {
             .collect();
         self.source_branches = branches;
         let context = (
-            self.workspace.revision,
+            self.workspace.read(cx).acknowledged().revision,
             self.control,
             self.selection.selected().to_string(),
         );
@@ -263,31 +263,90 @@ impl LotusWindow {
             .into_any_element()
     }
 
+    /// Open the session row's right-click action menu at `position`.
+    fn open_source_row_menu(
+        &mut self,
+        id: &str,
+        actions: &[RowAction],
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        cx.stop_propagation();
+        self.clear_popup_commands(cx);
+        let mut entries = Vec::new();
+        for action in actions {
+            let invoke = action.action.clone();
+            let mut descriptor = silvestris::core::command::CommandDescriptor::action(
+                &format!("source.{}.{}", id, action.key),
+                action.label,
+            );
+            if matches!(invoke, SourceAction::Stop(_)) {
+                descriptor = descriptor.destructive();
+            }
+            entries.push(self.popup_action(
+                descriptor,
+                move |view, window, cx| {
+                    view.apply_source_action(&invoke, window, cx);
+                },
+                cx,
+            ));
+        }
+        self.open_popup_at(
+            silvestris::core::command::MenuModel {
+                label: "Session".into(),
+                entries,
+            },
+            position,
+            window,
+            cx,
+        )
+    }
+
     fn decorate_source_row(
         &self,
         row: &SourceRow,
         element: AnyElement,
-        cx: &Context<Self>,
+        cx: &Context<'_, Self>,
     ) -> AnyElement {
         let id = row.id.clone();
-        let actions = self.source_actions(row);
+        let actions = self.source_actions(row, cx);
         let drag = self
             .source_session(&row.id)
             .and_then(|target| target.resolve(&self.sessions))
             .filter(|summary| summary.info.asset.is_some() && summary.telemetry.state.is_active())
-            .and_then(|summary| self.console_drag(&summary.info.id, false, cx));
+            .and_then(|summary| {
+                crate::workspace_pane::console_drag(
+                    self.workspace.read(cx),
+                    &summary.info.id,
+                    false,
+                    cx,
+                )
+            });
         div()
             .id(SharedString::from(format!("source-drag-{id}")))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _: &gpui::MouseDownEvent, _, cx| {
-                    view.begin_console_gesture(crate::workspace_bridge::GestureKind::Row, cx);
+                    view.workspace.update(cx, |pane, cx| {
+                        crate::workspace_pane::begin_console_gesture(
+                            pane,
+                            crate::workspace_bridge::GestureKind::Row,
+                            cx,
+                        )
+                    });
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| {
-                    view.finish_console_gesture(crate::workspace_bridge::GestureKind::Row, cx);
+                    view.workspace.update(cx, |pane, cx| {
+                        crate::workspace_pane::finish_console_gesture(
+                            pane,
+                            crate::workspace_bridge::GestureKind::Row,
+                            cx,
+                        )
+                    });
                 }),
             )
             .child(element)
@@ -296,35 +355,7 @@ impl LotusWindow {
                     MouseButton::Right,
                     cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        view.clear_popup_commands(cx);
-                        let mut entries = Vec::new();
-                        for action in &actions {
-                            let invoke = action.action.clone();
-                            let mut descriptor =
-                                silvestris::core::command::CommandDescriptor::action(
-                                    &format!("source.{}.{}", id, action.key),
-                                    action.label,
-                                );
-                            if matches!(invoke, SourceAction::Stop(_)) {
-                                descriptor = descriptor.destructive();
-                            }
-                            entries.push(view.popup_action(
-                                descriptor,
-                                move |view, window, cx| {
-                                    view.apply_source_action(&invoke, window, cx);
-                                },
-                                cx,
-                            ));
-                        }
-                        view.open_popup_at(
-                            silvestris::core::command::MenuModel {
-                                label: "Session".into(),
-                                entries,
-                            },
-                            event.position,
-                            window,
-                            cx,
-                        );
+                        view.open_source_row_menu(&id, &actions, event.position, window, cx);
                     }),
                 )
             })
@@ -336,7 +367,7 @@ impl LotusWindow {
             .into_any_element()
     }
 
-    fn source_actions(&self, row: &SourceRow) -> Vec<RowAction> {
+    fn source_actions(&self, row: &SourceRow, cx: &App) -> Vec<RowAction> {
         let Some(target) = self.navigation.targets.get(&row.id) else {
             return Vec::new();
         };
@@ -388,14 +419,14 @@ impl LotusWindow {
                 ));
             }
         }
-        if let Some(operation) = self.tile_with(summary) {
+        if let Some(operation) = self.workspace.read(cx).tile_with(summary) {
             actions.push(RowAction::new(
                 "tile",
                 "Show Beside the Current View",
                 CommandGlyph::Geist(GeistCommandIcon::ScreenLayout),
                 SourceAction::Tile {
                     expected: expected.clone(),
-                    revision: self.workspace.revision,
+                    revision: self.workspace.read(cx).acknowledged().revision,
                     operation,
                 },
             ));
@@ -420,7 +451,7 @@ impl LotusWindow {
         &mut self,
         action: &SourceAction,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         match action {
             SourceAction::Settings(card)
@@ -459,7 +490,7 @@ impl LotusWindow {
                 revision,
                 operation,
             } if expected.resolve(&self.sessions).is_some()
-                && self.workspace.revision == *revision =>
+                && self.workspace.read(cx).acknowledged().revision == *revision =>
             {
                 self.send(Command::WorkspaceAt(operation.clone(), *revision));
             }
@@ -495,7 +526,7 @@ impl LotusWindow {
             .into_any_element()
     }
 
-    fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<Self>) -> AnyElement {
+    fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<'_, Self>) -> AnyElement {
         use silvestris::ActiveTheme;
 
         let theme = theme::palette(cx);
@@ -512,7 +543,7 @@ impl LotusWindow {
                 self.source_session(&row.id)
                     .and_then(|target| self.paired_controller_badge(&target.id, theme)),
             );
-        for action in self.source_actions(row) {
+        for action in self.source_actions(row, cx) {
             let selector = format!("source-{}-{}", action.key, row.id);
             let id = SharedString::from(selector.clone());
             let invoke = action.action.clone();
@@ -560,6 +591,7 @@ mod tests {
     use super::*;
     use crate::lotus_window::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
+    use lotus_session::SessionState;
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
     fn summary(id: &str, kind: SessionKind) -> SessionSummary {
         let mut telemetry = Telemetry::new();
@@ -621,8 +653,8 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.cards = std::sync::Arc::new(vec!["dev".into()]);
-            view.sessions = std::sync::Arc::new(vec![summary(
+            view.cards = Arc::new(vec!["dev".into()]);
+            view.sessions = Arc::new(vec![summary(
                 "a",
                 SessionKind::Primary { card: "dev".into() },
             )]);
@@ -636,19 +668,22 @@ mod tests {
         });
         let card_actions = cx.update(|_, cx| {
             view.read(cx)
-                .source_actions(&super::SourceRow {
-                    id: "card:dev".into(),
-                    label: "dev".into(),
-                    depth: 0,
-                    parent: None,
-                    disabled: false,
-                    selectable: true,
-                    branch: true,
-                    expanded: true,
-                    section: false,
-                    icon: Some("card".into()),
-                    badge: None,
-                })
+                .source_actions(
+                    &SourceRow {
+                        id: "card:dev".into(),
+                        label: "dev".into(),
+                        depth: 0,
+                        parent: None,
+                        disabled: false,
+                        selectable: true,
+                        branch: true,
+                        expanded: true,
+                        section: false,
+                        icon: Some("card".into()),
+                        badge: None,
+                    },
+                    cx,
+                )
                 .iter()
                 .map(|action| (action.key, action.label))
                 .collect::<Vec<_>>()
@@ -681,7 +716,7 @@ mod tests {
     fn source_wait(
         view: &gpui::Entity<LotusWindow>,
         cx: &mut VisualTestContext,
-        predicate: &dyn Fn(&LotusWindow) -> bool,
+        predicate: &dyn Fn(&LotusWindow, &App) -> bool,
     ) {
         use std::time::{Duration, Instant};
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -690,7 +725,7 @@ mod tests {
                 view.update(cx, |view, cx| {
                     view.poll(cx);
                     cx.notify();
-                    predicate(view)
+                    predicate(view, cx)
                 })
             });
             if ready {
@@ -740,7 +775,9 @@ mod tests {
             controller.host().clone()
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
-        source_wait(&view, cx, &|view: &LotusWindow| view.sessions.len() == 1);
+        source_wait(&view, cx, &|view: &LotusWindow, _cx: &App| {
+            view.sessions.len() == 1
+        });
         cx.update(|_, cx| {
             view.read(cx)
                 .controller
@@ -755,8 +792,15 @@ mod tests {
                 })
                 .unwrap();
         });
-        source_wait(&view, cx, &|view: &LotusWindow| {
-            view.sessions.len() == 2 && !view.workspace.layout.visible().is_empty()
+        source_wait(&view, cx, &|view: &LotusWindow, cx: &App| {
+            view.sessions.len() == 2
+                && !view
+                    .workspace
+                    .read(cx)
+                    .acknowledged()
+                    .layout
+                    .visible()
+                    .is_empty()
         });
         let (primary, copy) = cx.update(|_, cx| {
             let view = view.read(cx);
@@ -781,8 +825,8 @@ mod tests {
             )
             .unwrap();
         let single_revision = single.revision;
-        source_wait(&view, cx, &|view: &LotusWindow| {
-            view.workspace.revision == single_revision
+        source_wait(&view, cx, &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().revision == single_revision
         });
         (
             SourceDragFixture {
@@ -824,7 +868,13 @@ mod tests {
         let (fx, cx) = open_source_drag();
         drag_copy_to_right_edge(&fx, cx);
         cx.update(|_, cx| {
-            let tiled = fx.view.read(cx).tiled.clone().expect("mounted workspace");
+            let tiled = fx
+                .view
+                .read(cx)
+                .workspace
+                .read(cx)
+                .tiled_entity()
+                .expect("mounted workspace");
             let tiled = tiled.read(cx);
             let preview = tiled.drop_preview().expect("the edge shows a preview");
             match preview.zone {
@@ -852,8 +902,9 @@ mod tests {
         cx.simulate_mouse_up(right, MouseButton::Left, mods);
         let primary = fx.primary.clone();
         let copy = fx.copy.clone();
-        source_wait(&fx.view, cx, &|view: &LotusWindow| {
-            view.workspace.layout.visible() == [primary.as_str(), copy.as_str()]
+        source_wait(&fx.view, cx, &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().layout.visible()
+                == [primary.as_str(), copy.as_str()]
         });
         let tiled = fx.host.workspace().snapshot;
         assert_eq!(
@@ -865,7 +916,7 @@ mod tests {
             matches!(
                 tiled.layout,
                 Layout::Split {
-                    axis: Axis::Horizontal,
+                    axis: lotus_session::workspace::Axis::Horizontal,
                     ..
                 }
             ),
@@ -882,23 +933,24 @@ mod tests {
         cx.simulate_mouse_up(right, MouseButton::Left, mods);
         let primary = fx.primary.clone();
         let copy = fx.copy.clone();
-        source_wait(&fx.view, cx, &|view: &LotusWindow| {
-            view.workspace.layout.visible() == [primary.as_str(), copy.as_str()]
+        source_wait(&fx.view, cx, &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().layout.visible()
+                == [primary.as_str(), copy.as_str()]
         });
         let tiled = fx.host.workspace().snapshot;
         let vertical = fx
             .host
             .update_workspace(
                 &Operation::SetAxis {
-                    axis: Axis::Vertical,
+                    axis: lotus_session::workspace::Axis::Vertical,
                 },
                 Some(tiled.revision),
                 Actor::Mcp,
             )
             .unwrap();
         let vertical_clone = vertical.clone();
-        source_wait(&fx.view, cx, &|view: &LotusWindow| {
-            view.workspace == vertical_clone
+        source_wait(&fx.view, cx, &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged() == &vertical_clone
         });
         assert_eq!(
             fx.host.workspace().snapshot,
@@ -991,7 +1043,7 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert!(
-                view.read(cx).input.held_keys().is_empty(),
+                view.read(cx).workspace.read(cx).held_keys().is_empty(),
                 "navigation focus cannot press guest buttons"
             )
         });
@@ -1106,10 +1158,11 @@ mod tests {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.selection.select("primary"); // controller/MCP-owned snapshot change
-                view.input.press("sentinel");
+                view.workspace
+                    .update(cx, |pane, _| pane.press_guest_key("sentinel"));
                 view.sync_shared_sources(cx);
                 assert!(
-                    view.input.is_held("sentinel"),
+                    view.workspace.read(cx).input_is_held("sentinel"),
                     "model sync must not call the selection action"
                 );
             })

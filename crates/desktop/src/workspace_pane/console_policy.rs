@@ -11,23 +11,25 @@ use silvestris_tiling_model::{
     ViewInstanceId, ViewMinimums, Workspace, WorkspaceId,
 };
 
-use super::{fit_scale, gauge_edge, workspace, Axis, Metrics, ScreenLayout};
+use lotus_session::workspace::{self, Axis};
+
+use crate::lotus_window::{fit_scale, gauge_edge, Metrics, ScreenLayout};
 
 /// Outer size, screen arrangement and fit scale of one console.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TilePlan {
-    pub(super) width: f32,
-    pub(super) height: f32,
-    pub(super) screens: ScreenLayout,
-    pub(super) scale: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) screens: ScreenLayout,
+    pub(crate) scale: f32,
 }
 
 /// What the split policy chose for both consoles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SplitPlan {
     /// First tile above the second rather than left of it.
-    pub(super) vertical: bool,
-    pub(super) tiles: [TilePlan; 2],
+    pub(crate) vertical: bool,
+    pub(crate) tiles: [TilePlan; 2],
 }
 
 /// An `Auto` choice changes only once the alternative is this much larger, so

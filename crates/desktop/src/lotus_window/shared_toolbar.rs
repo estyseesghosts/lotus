@@ -134,9 +134,9 @@ impl ToolbarSlot {
 
 /// Run and Pause share one command id; the descriptor's label is the source of
 /// truth, and the toolbar label must agree with it on the same frame.
-fn run_label(view: &LotusWindow) -> &'static str {
+fn run_label(view: &LotusWindow, cx: &gpui::App) -> &'static str {
     if view
-        .focused_summary()
+        .focused_summary(cx)
         .is_some_and(|summary| summary.telemetry.playing)
     {
         "Pause"
@@ -146,13 +146,13 @@ fn run_label(view: &LotusWindow) -> &'static str {
 }
 
 /// Build the standard toolbar for one main window.
-pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
+pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
     let registry: Entity<CommandRegistry> = view.shared_commands.registry.clone();
     let global = |command: GlobalCommand| CommandId::from(command.id());
     let actions = MenuModel {
         label: "Actions".into(),
         entries: view
-            .command_menus()
+            .command_menus(cx)
             .into_iter()
             .map(|menu| MenuEntry::Submenu {
                 label: menu.label,
@@ -161,7 +161,7 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
             .collect(),
     };
     let playing = view
-        .focused_summary()
+        .focused_summary(cx)
         .is_some_and(|summary| summary.telemetry.playing);
     let mut groups: Vec<Vec<ToolbarItem>> = ToolbarGroup::ALL.iter().map(|_| Vec::new()).collect();
     for slot in ToolbarSlot::ALL {
@@ -174,8 +174,8 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
             ),
             ToolbarSlot::Run => ToolbarItem::pictorial_command(
                 slot.id(),
-                run_label(view),
-                view.session_command_id(SessionCommand::Run),
+                run_label(view, cx),
+                view.session_command_id(SessionCommand::Run, cx),
                 if playing {
                     art::dual(PictorialImage::Pause, GeistCommandIcon::Pause)
                 } else {
@@ -185,13 +185,13 @@ pub(super) fn toolbar(view: &LotusWindow) -> Toolbar {
             ToolbarSlot::Stop => ToolbarItem::pictorial_command(
                 slot.id(),
                 slot.label(),
-                view.session_command_id(SessionCommand::Stop),
+                view.session_command_id(SessionCommand::Stop, cx),
                 art::dual(PictorialImage::Stop, GeistCommandIcon::Stop),
             ),
             ToolbarSlot::Step => ToolbarItem::pictorial_command(
                 slot.id(),
                 slot.label(),
-                view.session_command_id(SessionCommand::Step),
+                view.session_command_id(SessionCommand::Step, cx),
                 art::dual(PictorialImage::FastForward, GeistCommandIcon::StepForward),
             ),
             ToolbarSlot::Open => ToolbarItem::pictorial_command(
@@ -358,7 +358,7 @@ mod tests {
                 };
                 view.selection.select(&summary.info.id);
                 view.selection.publish_inspected(&summary.info.id);
-                view.sessions = std::sync::Arc::new(vec![summary]);
+                view.sessions = Arc::new(vec![summary]);
                 let mut workspace = Workspace::default();
                 workspace
                     .apply(
@@ -369,7 +369,9 @@ mod tests {
                         |_| true,
                     )
                     .expect("single");
-                view.workspace = workspace.snapshot();
+                let seeded = workspace.snapshot();
+                view.workspace
+                    .update(cx, |pane, _| pane.seed_snapshot(seeded));
                 view
             });
             cx.simulate_resize(size(px(1280.), px(880.)));
@@ -516,7 +518,9 @@ mod tests {
                 |_| true,
             )
             .expect("single");
-        view.workspace = workspace.snapshot();
+        let seeded = workspace.snapshot();
+        view.workspace
+            .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view
     }
 
@@ -527,7 +531,7 @@ mod tests {
         use lotus_session::workspace::{Layout, ScreenLayout};
         let (sessions, workspace) = cx.update(|_, cx| {
             let view = view.read(cx);
-            let mut workspace = view.workspace.clone();
+            let mut workspace = view.workspace.read(cx).acknowledged().clone();
             let flipped = |current: &mut ScreenLayout| {
                 *current = match current {
                     ScreenLayout::Stacked | ScreenLayout::Auto => ScreenLayout::SideBySide,
@@ -674,7 +678,7 @@ mod tests {
             } else {
                 None
             };
-            let layout_before = cx.update(|_, cx| view.read(cx).focused_screens());
+            let layout_before = cx.update(|_, cx| view.read(cx).focused_screens(cx));
 
             open_overflow_at(cx, &format!("{theme:?} at 720px"));
             let submenu_index = hidden
@@ -701,7 +705,7 @@ mod tests {
                 ),
                 None => {
                     ack_screens(&view, &detached_slot, cx);
-                    let after = cx.update(|_, cx| view.read(cx).focused_screens());
+                    let after = cx.update(|_, cx| view.read(cx).focused_screens(cx));
                     assert_eq!(
                         after,
                         layout_before.other(),
@@ -771,7 +775,7 @@ mod tests {
             cx.simulate_resize(size(px(720.), px(560.)));
             draw(cx);
             let width = shrink_until_screens_hidden(theme, cx);
-            let before = cx.update(|_, cx| view.read(cx).focused_screens());
+            let before = cx.update(|_, cx| view.read(cx).focused_screens(cx));
             open_overflow_at(cx, &format!("{theme:?} at {width}px"));
             let hidden = hidden_groups(cx);
             let submenu_index = hidden
@@ -791,7 +795,7 @@ mod tests {
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
             ack_screens(&view, &detached_slot, cx);
-            let after = cx.update(|_, cx| view.read(cx).focused_screens());
+            let after = cx.update(|_, cx| view.read(cx).focused_screens(cx));
             assert_eq!(
                 after,
                 before.other(),
@@ -876,7 +880,7 @@ mod tests {
 
         // With a console focused, a game key reaches guest input (D4).
         press(cx);
-        cx.update(|_, cx| assert!(view.read(cx).input.is_held("z")));
+        cx.update(|_, cx| assert!(view.read(cx).workspace.read(cx).input_is_held("z")));
         cx.simulate_event(gpui::KeyUpEvent {
             keystroke: gpui::Keystroke::parse("z").expect("z keystroke"),
         });
@@ -889,7 +893,7 @@ mod tests {
         press(cx);
         cx.update(|_, cx| {
             assert!(
-                view.read(cx).input.held_keys().is_empty(),
+                view.read(cx).workspace.read(cx).held_keys().is_empty(),
                 "focused toolbar control delivered a reserved guest key"
             );
         });
@@ -1015,7 +1019,7 @@ mod tests {
             cx.debug_bounds("menu-panel-1").is_none(),
             "Enter opened a second menu"
         );
-        cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
+        cx.update(|_, cx| assert!(view.read(cx).workspace.read(cx).held_keys().is_empty()));
 
         let first = cx.debug_bounds("menu-panel-0").expect("first menu bounds");
         let actions = cx.debug_bounds("shared-actions").expect("Actions control");
@@ -1057,7 +1061,7 @@ mod tests {
             cx.debug_bounds("menu-panel-1").is_none(),
             "Space opened a second menu"
         );
-        cx.update(|_, cx| assert!(view.read(cx).input.held_keys().is_empty()));
+        cx.update(|_, cx| assert!(view.read(cx).workspace.read(cx).held_keys().is_empty()));
         cx.simulate_keystrokes("escape");
     }
 }

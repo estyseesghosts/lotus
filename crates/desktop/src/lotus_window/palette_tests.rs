@@ -280,7 +280,7 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let old_target = cx.update(|_, cx| view.read(cx).inspection_target().unwrap());
+        let old_target = cx.update(|_, cx| view.read(cx).inspection_target(cx).unwrap());
         (view, cx, old_target)
     }
 
@@ -425,7 +425,7 @@ pub(crate) mod tests {
                 "prepared read is not blocked"
             );
             assert!(
-                view.input.held_keys().is_empty(),
+                view.workspace.read(cx).held_keys().is_empty(),
                 "typing must not reach guest input"
             );
         });
@@ -553,7 +553,7 @@ pub(crate) mod tests {
                     .update(cx, |panel, cx| {
                         panel.set_input_with_assets(input, assets, cx)
                     });
-                let current = view.inspection_target().unwrap();
+                let current = view.inspection_target(cx).unwrap();
                 assert!(current != old_target, "the epoch moved");
                 assert!(
                     view.inspector

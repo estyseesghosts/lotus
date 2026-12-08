@@ -9,7 +9,8 @@ use silvestris::core::command::MenuModel;
 use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
 use crate::lotus_window::LotusWindow;
-use crate::lotus_window::{ScreenLayout, Zoom};
+use crate::lotus_window::ScreenLayout;
+use crate::workspace_pane::Zoom;
 
 /// Inspector rail/cycle descriptors share one checked-state rule.
 fn inspector_descriptor(command: GlobalCommand, view: &LotusWindow, cx: &App) -> CommandDescriptor {
@@ -43,8 +44,9 @@ fn split_descriptor(
     command: GlobalCommand,
     view: &LotusWindow,
     label: &'static str,
+    cx: &App,
 ) -> CommandDescriptor {
-    CommandDescriptor::action(command.id(), label).enabled(view.split() && view.control)
+    CommandDescriptor::action(command.id(), label).enabled(view.split(cx) && view.control)
 }
 
 #[derive(Clone, Copy)]
@@ -238,7 +240,7 @@ impl GlobalCommand {
                 .enabled(started),
             Self::DebuggerCommands => CommandDescriptor::action(self.id(), "Debugger Commands")
                 .needs_input()
-                .enabled(started && view.inspection_target().is_some()),
+                .enabled(started && view.inspection_target(cx).is_some()),
             #[cfg(windows)]
             Self::Investigations => CommandDescriptor::action(self.id(), "Investigations")
                 .needs_input()
@@ -250,35 +252,40 @@ impl GlobalCommand {
             #[cfg(windows)]
             Self::RecordTest => CommandDescriptor::action(self.id(), "Record Test")
                 .needs_input()
-                .enabled(started && view.inspection_target().is_some()),
+                .enabled(started && view.inspection_target(cx).is_some()),
             Self::Gdb => CommandDescriptor::action(self.id(), "GDB")
-                .enabled(started && view.inspection_target().is_some()),
+                .enabled(started && view.inspection_target(cx).is_some()),
             Self::Minimize => CommandDescriptor::action(self.id(), "Minimize Window"),
             Self::ZoomWindow => CommandDescriptor::action(self.id(), "Zoom Window"),
             Self::Keyboard => CommandDescriptor::action(self.id(), "Keyboard Shortcuts"),
-            Self::ZoomNext => CommandDescriptor::action(self.id(), view.zoom.label()),
+            Self::ZoomNext => {
+                CommandDescriptor::action(self.id(), view.workspace.read(cx).zoom().label())
+            }
             Self::ScreensNext => {
-                CommandDescriptor::action(self.id(), view.focused_screens().label())
+                CommandDescriptor::action(self.id(), view.focused_screens(cx).label())
             }
-            Self::Zoom(zoom) => {
-                CommandDescriptor::radio(self.id(), zoom.label(), "zoom", view.zoom == zoom)
-            }
+            Self::Zoom(zoom) => CommandDescriptor::radio(
+                self.id(),
+                zoom.label(),
+                "zoom",
+                view.workspace.read(cx).zoom() == zoom,
+            ),
             Self::Screens(layout) => CommandDescriptor::radio(
                 self.id(),
                 layout.label(),
                 "screens",
-                view.focused_screens() == layout,
+                view.focused_screens(cx) == layout,
             ),
             Self::InspectorView(_) | Self::InspectorPrev | Self::InspectorNext => {
                 inspector_descriptor(self, view, cx)
             }
-            Self::SplitColumns => split_descriptor(self, view, "Columns"),
-            Self::SplitRows => split_descriptor(self, view, "Rows"),
-            Self::SplitSwap => split_descriptor(self, view, "Swap Tiles"),
-            Self::SplitUntileUnfocused => split_descriptor(self, view, "Untile Unfocused"),
-            Self::SplitShrink => split_descriptor(self, view, "Shrink Split"),
-            Self::SplitGrow => split_descriptor(self, view, "Grow Split"),
-            Self::SplitEqualize => split_descriptor(self, view, "Equalize Split"),
+            Self::SplitColumns => split_descriptor(self, view, "Columns", cx),
+            Self::SplitRows => split_descriptor(self, view, "Rows", cx),
+            Self::SplitSwap => split_descriptor(self, view, "Swap Tiles", cx),
+            Self::SplitUntileUnfocused => split_descriptor(self, view, "Untile Unfocused", cx),
+            Self::SplitShrink => split_descriptor(self, view, "Shrink Split", cx),
+            Self::SplitGrow => split_descriptor(self, view, "Grow Split", cx),
+            Self::SplitEqualize => split_descriptor(self, view, "Equalize Split", cx),
             Self::FocusNext => CommandDescriptor::action(self.id(), "Next Control"),
             Self::FocusPrevious => CommandDescriptor::action(self.id(), "Previous Control"),
             Self::FocusConsole => CommandDescriptor::action(self.id(), "Focus Console"),
@@ -354,8 +361,8 @@ impl SessionCommand {
 }
 
 impl LotusWindow {
-    pub(in crate::lotus_window) fn command_menus(&self) -> Vec<MenuModel> {
-        let session = |command| MenuEntry::Command(self.session_command_id(command));
+    pub(in crate::lotus_window) fn command_menus(&self, cx: &App) -> Vec<MenuModel> {
+        let session = |command| MenuEntry::Command(self.session_command_id(command, cx));
         let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
         let mut view_entries = vec![
             global(GlobalCommand::Sidebar),

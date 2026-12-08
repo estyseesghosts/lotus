@@ -194,7 +194,9 @@ fn walk_file(
     let Some(file) = files.get(path) else {
         return Ok(());
     };
-    tree.files.insert(path.to_path_buf());
+    if !tree.files.insert(path.to_path_buf()) {
+        return Ok(());
+    }
     let mut info = ModuleInfo {
         path: module_path.clone(),
         file: path.to_path_buf(),

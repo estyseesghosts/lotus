@@ -116,7 +116,10 @@ fn collect_cfg_test_mods(items: &[Item], parent: &Path, set: &mut BTreeSet<PathB
 pub(crate) fn resolve_mod_file(parent: &Path, name: &str) -> Option<PathBuf> {
     let directory = parent.parent()?;
     let flat = directory.join(format!("{name}.rs"));
-    if flat.is_file() {
+    // An inception parent (`foo.rs` declaring `mod foo;`) resolves to
+    // itself here; stop rather than recurse forever. The child file is
+    // still discovered by the filesystem walk.
+    if flat.is_file() && flat != parent {
         return Some(flat);
     }
     let nested = directory.join(name).join("mod.rs");

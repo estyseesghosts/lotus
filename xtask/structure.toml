@@ -6,7 +6,7 @@
 # the Settings guest-binding capture.
 files = [
     "crates/desktop/src/keymap.rs",
-    "crates/desktop/src/lotus_window/console.rs",
+    "crates/desktop/src/workspace_pane/console_view.rs",
     "crates/desktop/src/settings_window/bindings.rs",
 ]
 
@@ -69,8 +69,8 @@ entries = [
 files = [
     "crates/session/src/workspace.rs",
     "crates/desktop/src/workspace_bridge.rs",
-    "crates/desktop/src/lotus_window/console_policy.rs",
-    "crates/desktop/src/lotus_window/targeting.rs",
+    "crates/desktop/src/workspace_pane/console_policy.rs",
+    "crates/desktop/src/workspace_pane/targeting.rs",
     "crates/desktop/src/shared_host/request_policy.rs",
     "crates/session/src/root_lock.rs",
     "crates/session/src/host_resolve.rs",

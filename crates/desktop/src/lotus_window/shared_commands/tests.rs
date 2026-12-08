@@ -29,16 +29,6 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// Commands target the focused console of a committed workspace.
-fn focus_single(view: &mut LotusWindow, id: &str) {
-    use lotus_session::workspace::{Operation, Workspace};
-    let mut workspace = Workspace::default();
-    workspace
-        .apply(&Operation::Single { session: id.into() }, None, |_| true)
-        .expect("single");
-    view.workspace = workspace.snapshot();
-}
-
 #[test]
 fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
     for theme in silvestris::ThemeId::ALL {
@@ -50,7 +40,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
             let mut view = test_preview(window, cx);
             view.sessions = Arc::new(vec![session("a", 1)]);
             view.selection.select("a");
-            focus_single(&mut view, "a");
+            crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
             view.control = true;
             view
         });
@@ -60,7 +50,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
             let view = view.read(cx);
             (
                 view.shared_commands.registry.clone(),
-                view.session_command_id(SessionCommand::Run),
+                view.session_command_id(SessionCommand::Run, cx),
             )
         });
         // The toolbar Run button and the menu row read one descriptor.
@@ -98,7 +88,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
                 silvestris::command::dispatch(&registry, None, &stale, window, cx),
                 Invocation::Missing
             );
-            let fresh = view.read(cx).session_command_id(SessionCommand::Run);
+            let fresh = view.read(cx).session_command_id(SessionCommand::Run, cx);
             assert_ne!(fresh, stale);
             assert!(registry.read(cx).descriptors().get(&fresh).unwrap().enabled);
         });
@@ -112,7 +102,7 @@ fn destructive_commands_use_a_keyboard_modal_sheet() {
     let open_sheet = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             let state = view.read(cx);
-            let reset = state.session_command_id(SessionCommand::Reset);
+            let reset = state.session_command_id(SessionCommand::Reset, cx);
             let registry = state.shared_commands.registry.clone();
             assert_eq!(
                 silvestris::command::dispatch(&registry, None, &reset, window, cx),
@@ -146,7 +136,7 @@ fn destructive_commands_use_a_keyboard_modal_sheet() {
     draw(cx);
     cx.update(|_, cx| {
         let state = view.read(cx);
-        assert!(state.input.held_keys().is_empty());
+        assert!(state.workspace.read(cx).held_keys().is_empty());
         assert!(!state.preferences.read(cx).values().inspector_open);
     });
     assert!(cx.debug_bounds("silvestris-alert").is_some());
@@ -172,7 +162,7 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
         view.selection.publish_inspected("a");
-        focus_single(&mut view, "a");
+        crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view
     });
@@ -183,9 +173,9 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
         let state = view.read(cx);
         (
             state.shared_commands.registry.clone(),
-            state.session_command_id(SessionCommand::Stop),
+            state.session_command_id(SessionCommand::Stop, cx),
             GlobalCommand::DebuggerCommands.id().into(),
-            state.session_command_id(SessionCommand::Run),
+            state.session_command_id(SessionCommand::Run, cx),
         )
     });
     cx.update(|_, cx| {
@@ -229,7 +219,7 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
     draw(cx);
     cx.update(|_, cx| {
         let state = view.read(cx);
-        assert_eq!(state.session_command_id(SessionCommand::Run), run);
+        assert_eq!(state.session_command_id(SessionCommand::Run, cx), run);
         assert_eq!(
             registry.read(cx).descriptors().get(&run).unwrap().label,
             "Pause"
@@ -250,7 +240,7 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
-        focus_single(&mut view, "a");
+        crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view.assets = Arc::new(vec!["one.3ds".into(), "two.3ds".into()]);
         view
@@ -262,7 +252,7 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
         (
             view.shared_commands.registry.clone(),
             view.shared_commands.menu.clone(),
-            view.session_command_id(SessionCommand::Load),
+            view.session_command_id(SessionCommand::Load, cx),
         )
     });
     cx.update(|window, cx| {
@@ -368,7 +358,7 @@ fn scale_enabled(
 #[test]
 fn view_menu_lists_every_scale_command() {
     let (view, cx, registry) = open_view_scale();
-    let menus = cx.update(|_, cx| view.read(cx).command_menus());
+    let menus = cx.update(|_, cx| view.read(cx).command_menus(cx));
     let view_menu = menus
         .iter()
         .find(|menu| menu.label == "View")
@@ -561,14 +551,14 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1), session("b", 1)]);
         view.selection.select("a");
-        focus_single(&mut view, "a");
+        crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view
     });
     draw(cx);
     cx.update(|window, cx| {
         let state = view.read(cx);
-        let reset = state.session_command_id(SessionCommand::Reset);
+        let reset = state.session_command_id(SessionCommand::Reset, cx);
         let registry = state.shared_commands.registry.clone();
         assert_eq!(
             silvestris::command::dispatch(&registry, None, &reset, window, cx),
@@ -623,7 +613,7 @@ fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
-        focus_single(&mut view, "a");
+        crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view
     });
@@ -668,7 +658,7 @@ fn detached_stop_window() -> (
         *stored.lock().expect("detached slot") = Some(detached);
         view.sessions = Arc::new(vec![session("a", 1)]);
         view.selection.select("a");
-        focus_single(&mut view, "a");
+        crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view
     });
@@ -688,7 +678,7 @@ fn confirmation_sheet_blocks_commands_until_answered() {
     let (view, cx, detached) = detached_stop_window();
     let open_sheet = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
-            let stop = view.read(cx).session_command_id(SessionCommand::Stop);
+            let stop = view.read(cx).session_command_id(SessionCommand::Stop, cx);
             let registry = view.read(cx).shared_commands.registry.clone();
             assert_eq!(
                 silvestris::command::dispatch(&registry, None, &stop, window, cx),
@@ -763,7 +753,7 @@ fn confirmation_sheet_blocks_commands_until_answered() {
 fn closing_window_with_sheet_open_cancels_without_dispatch() {
     let (view, cx, detached) = detached_stop_window();
     cx.update(|window, cx| {
-        let stop = view.read(cx).session_command_id(SessionCommand::Stop);
+        let stop = view.read(cx).session_command_id(SessionCommand::Stop, cx);
         let registry = view.read(cx).shared_commands.registry.clone();
         assert_eq!(
             silvestris::command::dispatch(&registry, None, &stop, window, cx),

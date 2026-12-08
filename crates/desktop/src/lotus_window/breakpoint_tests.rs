@@ -121,7 +121,7 @@ mod tests {
             });
         });
         bp_wait(&entity, cx, "paused disassembly", &|view, cx| {
-            view.inspection_target().is_some_and(|target| {
+            view.inspection_target(cx).is_some_and(|target| {
                 target.resolve(&view.sessions).is_some_and(|summary| {
                     !summary.telemetry.playing
                         && inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
@@ -150,7 +150,7 @@ mod tests {
                         .flatten()
                 })
                 .unwrap();
-            (view.inspection_target().unwrap(), address)
+            (view.inspection_target(cx).unwrap(), address)
         });
         (
             BreakpointFixture {
@@ -330,12 +330,12 @@ mod tests {
             cx,
             "reset expires the open form",
             &|view, cx| {
-                view.inspection_target()
+                view.inspection_target(cx)
                     .is_some_and(|current| current != old_target)
                     && breakpoint_panel_cleared(view, cx, &old_target)
             },
         );
-        cx.update(|_, cx| fx.entity.read(cx).inspection_target().unwrap())
+        cx.update(|_, cx| fx.entity.read(cx).inspection_target(cx).unwrap())
     }
 
     #[test]

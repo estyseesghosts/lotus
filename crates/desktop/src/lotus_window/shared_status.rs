@@ -6,7 +6,7 @@ use gpui::{Context, Window};
 use silvestris::bottom_bar::{BottomBar, BottomBarItem, BottomBarStatus};
 
 /// Build the compact status strip for one main window.
-pub(super) fn status(view: &LotusWindow, cx: &mut Context<LotusWindow>) -> BottomBar {
+pub(super) fn status(view: &LotusWindow, cx: &mut Context<'_, LotusWindow>) -> BottomBar {
     let mcp = match view.mcp {
         McpLink::Attached => "MCP attached",
         McpLink::Shared => "Shared MCP ready",
@@ -22,9 +22,10 @@ pub(super) fn status(view: &LotusWindow, cx: &mut Context<LotusWindow>) -> Botto
     };
     let palette = theme::palette(cx);
     let session = view
-        .focused_summary()
+        .focused_summary(cx)
         .filter(|summary| summary.info.asset.is_some());
     let figures: Vec<String> = session
+        .as_ref()
         .map(|summary| {
             gauges::gauges(palette, &summary.telemetry)
                 .into_iter()

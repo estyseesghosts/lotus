@@ -51,67 +51,57 @@ verbatim.
 
 ## H2: `WorkspacePane`
 
-`WorkspacePane` (`crates/desktop/src/workspace_pane/workspace_pane.rs`,
-planned) is an `Entity`. It owns the mounted tiled workspace, the console
-entities, guest input and the workspace gesture state.
+`WorkspacePane` (`crates/desktop/src/workspace_pane/workspace_pane.rs`;
+parent `workspace_pane.rs` holds child mods and re-exports) is an
+`Entity`. It owns the mounted tiled workspace, the console entities,
+guest input and the workspace gesture state. Measured after H2:
+7 fields; method clusters live as free functions in sibling modules
+(`sync.rs`, `gestures.rs`, `publish.rs`, `routing.rs`) so the inherent
+impl stays at the 30-method cap. `LotusWindow` drops 52 fields / 129
+methods to 38 / 101 at this step (report counts include test-only
+accessors); H3-H5 take it to the 16/30 targets.
 
-State:
+State: `bridge` (the `workspace_bridge` authority), `mounted`
+(widget + subscription + stale/cancel flags), `console_set`
+(`Rc<RefCell<ConsoleViews>>`, tiles, measured visibility,
+sidebar-hover flag), `gesture` (split-held plan, rejection sequence,
+last resolved sent), `zoom`, `guest` (`GuestInput`), and the pushed
+`WorkspaceInput`.
 
-- `binding: WorkspaceBinding` — the acknowledged snapshot and proposal
-  bookkeeping (today `workspace_bridge`);
-- `tiled: Option<Entity<TiledWorkspace>>` and its `_events` subscription;
-- `tiled_stale: bool`;
-- `consoles: Rc<RefCell<ConsoleViews>>` — see the exception below;
-- `tiles: BTreeMap<String, TileView>`;
-- `split_held: Cell<Option<SplitPlan>>`;
-- `tile_over_sidebar: bool`;
-- `console_visibility: BTreeMap<ViewInstanceId, bool>`;
-- `visibility_measured: bool`;
-- `cancel_active_drag: bool`;
-- `workspace_rejection_seen: u64`;
-- `resolved_sent: Cell<Option<Resolved>>`;
-- `zoom: Zoom`;
-- `input: GuestInput` (`workspace_pane/guest_input.rs`, planned; today
-  `lotus_window/input.rs`).
+Invariants unchanged from the plan: install-then-reconcile-then-stop-drag
+on acknowledgement; revision-only application (F1); visibility events
+filtered by stable `ViewInstanceId`; guest input belongs to the console
+it was pressed on; framework drag state is never mutated with a commit
+pending.
 
-Invariants, one sentence each:
+Inputs: `WorkspaceInput { controller, sessions, controllers, control,
+selected, inspected, inspecting_tile, inspector_open }`, pushed by the
+root from poll (and again at render staging so detached previews stage
+identically), plus `apply_snapshot`/`apply_previews` for the published
+workspace and frames.
 
-- A newer acknowledgement is installed first, then the widget is
-  reconciled, then the active gesture is stopped (`lotus_window.rs:1697-1720`).
-- A snapshot with a lower or equal revision than the acknowledged one never
-  applies (F1).
-- A visibility event from a projection older than the current one is
-  filtered by `ViewInstanceId`.
-- Guest input belongs to exactly one console: the one it was pressed on.
-- The framework's drag state is never mutated while an external commit is
-  pending.
+Outputs: `WorkspaceIntent` (`workspace_pane/workspace_intent.rs`):
+`Controller(Command)`, `VisibleSessions(Vec<String>)`,
+`ToggleTileInspector(String)`, `ReportError(String)`,
+`FocusedConsoleChanged(Option<String>)`. Guest-input publishing stays
+direct through the pushed controller handle (the D4 key path cannot
+round-trip an intent per keystroke). The planned `PreviewVisible`
+variant is omitted: preview visibility is a window-visibility fact the
+root already publishes to the controller, and the pane has no
+independent knowledge to contribute.
 
-Inputs: `Arc<HostView>`, `Update` (narrow fields: activation, workspace
-proposal), the controller handle's narrow senders (`Command`, visible
-sessions), and `&mut Context<Self>` for entities.
+Exception, `exceptions.toml`, GSG §Avoid `Rc` and `Arc`: `ConsoleViews`
+stays `Rc<RefCell<_>>` because the framework's `ViewProvider` cannot
+borrow the pane while it renders
+(`silvestris:crates/silvestris-tiling/src/provider.rs:82`).
 
-Outputs: `WorkspaceIntent` (`workspace_pane/workspace_intent.rs`, planned):
-
-- `Controller(Command)`;
-- `VisibleSessions(Vec<String>)`;
-- `PreviewVisible(bool)`;
-- `ToggleTileInspector(String)`;
-- `ReportError(String)`;
-- `FocusedConsoleChanged(Option<String>)`.
-
-Exception, `exceptions.toml`, GSG §Avoid `Rc` and `Arc`: the framework's
-`ViewProvider` cannot borrow the pane while it renders
-(`silvestris:crates/silvestris-tiling/src/provider.rs:82`), so
-`ConsoleViews` stays `Rc<RefCell<_>>` on one thread.
-
-Takes over: the `WorkspacePane` rows of the root table and the methods
-`tiled_workspace`, the workspace event handler, `drag_view`, `console_drag`,
-`drop_console_on_sidebar`, `prepare_console_views`, `sync_consoles`,
-`stash_empty_workspace`, `reconcile_tiled`, `refresh_auto_axis`,
-`publish_render_observations`, `report_resolved`, `screens_of`,
-`focused_screens`, `set_focused_screens`, `keyboard_target`,
-`publish_input`, `release_input`, `button`, `touch_at`, `tile_with`,
-`tile_gauges`.
+Takes over: the `WorkspacePane` rows of the root table (the duplicate
+`LotusWindow::workspace` snapshot is deleted; callers read
+`acknowledged()`), `lotus_window/input.rs` (renamed `GuestInput` in
+`guest_input.rs`), and `console.rs`/`console_policy.rs`/`targeting.rs`
+moved under `workspace_pane/` (`ConsoleView` split to
+`console_view.rs`). `ConsoleView.parent` is now
+`WeakEntity<WorkspacePane>`.
 
 ## H1: inspector panels and `InspectorPane`
 

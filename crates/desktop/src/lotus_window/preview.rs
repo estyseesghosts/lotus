@@ -120,11 +120,25 @@ pub(crate) fn set_control(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App, 
 }
 
 #[cfg(test)]
+/// Seed a single-session committed workspace focused on `id`.
+#[cfg(test)]
+pub(crate) fn focus_single_workspace(view: &mut LotusWindow, cx: &mut gpui::App, id: &str) {
+    use lotus_session::workspace::{Operation, Workspace};
+    let mut workspace = Workspace::default();
+    workspace
+        .apply(&Operation::Single { session: id.into() }, None, |_| true)
+        .expect("single");
+    let seeded = workspace.snapshot();
+    view.workspace
+        .update(cx, |pane, _| pane.seed_snapshot(seeded));
+}
+
+#[cfg(test)]
 pub(crate) fn workspace_of(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> lotus_session::workspace::Snapshot {
-    view.read(cx).workspace.clone()
+    view.read(cx).workspace.read(cx).acknowledged().clone()
 }
 
 #[cfg(test)]
@@ -183,8 +197,9 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
                 |_| true,
             )
             .expect("focus second");
-        view.workspace = workspace.snapshot();
-        view.workspace_bridge.acknowledge(view.workspace.clone());
+        let seeded = workspace.snapshot();
+        view.workspace
+            .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.selection.select("a");
         view.control = true;
         // Reconcile the tiled widget onto the seeded projection now. The
@@ -207,10 +222,11 @@ pub(crate) fn focus_console(
 ) {
     use gpui::Focusable as _;
     view.update(cx, |view, cx| {
-        let id = view.workspace_bridge.ids_mut().view(session);
-        if let Some(console) = view.consoles.borrow().get(id) {
-            let handle = console.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+        if let Some(id) = crate::workspace_pane::view_id(view.workspace.read(cx), session) {
+            if let Some(console) = view.workspace.read(cx).console_entity(id) {
+                let handle = console.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
         }
     });
 }
@@ -223,7 +239,11 @@ pub(crate) fn touch_at(
     session: &str,
     coordinate: Option<(u16, u16)>,
 ) {
-    view.update(cx, |view, _| view.touch_at(session, coordinate));
+    view.update(cx, |view, cx| {
+        view.workspace.update(cx, |pane, _| {
+            crate::workspace_pane::touch_at(pane, session, coordinate)
+        })
+    });
 }
 
 /// Tile the first two live sessions A|B (B focused, A selected) and
@@ -265,9 +285,9 @@ pub(crate) fn seed_live_two(
                 |_| true,
             )
             .expect("focus second");
-        view.workspace = workspace.snapshot();
-        view.workspace_bridge.acknowledge(view.workspace.clone());
-        view.tiled_stale = true;
+        let seeded = workspace.snapshot();
+        view.workspace
+            .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.poll(cx);
         view.selection.select(&a);
         ids = (a, b);
@@ -311,14 +331,14 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
                 |_| true,
             )
             .expect("single");
-        view.workspace = workspace.snapshot();
-        view.workspace_bridge.acknowledge(view.workspace.clone());
+        let seeded = workspace.snapshot();
+        view.workspace
+            .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.selection.select("a");
         view.control = true;
         // Poll reconciles the tiled widget; it reads the detached snapshot
         // (empty sessions, no control), so restore the seeded facts after.
         let seeded_sessions = view.sessions.clone();
-        view.tiled_stale = true;
         view.poll(cx);
         view.sessions = seeded_sessions;
         view.control = true;
@@ -483,8 +503,8 @@ pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui:
     view.update(cx, |view, cx| {
         let pane = view.inspector.read(cx);
         let input = crate::inspector::InspectorInput {
-            target: view.inspection_target(),
-            effective: view.shared_inspector_target().map(str::to_owned),
+            target: view.inspection_target(cx),
+            effective: view.shared_inspector_target(cx).map(str::to_owned),
             inspected: view.selection.inspected().to_owned(),
             sessions: std::sync::Arc::from(view.sessions.as_slice()),
             control: view.control,
@@ -507,5 +527,5 @@ pub(crate) fn held_keys_of(
     view: &gpui::Entity<LotusWindow>,
     cx: &gpui::App,
 ) -> std::collections::BTreeSet<String> {
-    view.read(cx).input.held_keys().clone()
+    view.read(cx).workspace.read(cx).held_keys().clone()
 }

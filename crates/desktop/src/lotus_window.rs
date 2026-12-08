@@ -19,12 +19,11 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     div, px, AnyElement, App, AppContext, ClickEvent, Context, Div, DragMoveEvent, FocusHandle,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, RenderImage, Rgba, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, Window,
+    ParentElement, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window,
 };
 use lotus_session::supervisor::{HostConfig, SessionKind, SessionSummary};
-use lotus_session::workspace::{self, Axis, Layout, Operation, Snapshot, Viewport};
-use lotus_session::SessionState;
+use lotus_session::workspace::{self, Layout, Operation};
 use serde_json::Value;
 
 use crate::desktop_controller::{
@@ -35,13 +34,12 @@ use crate::gauges;
 use crate::icons::{icon, Icon};
 use crate::inspection::{InspectionSelection, InspectionSnapshot, Panel, SessionTarget};
 use crate::layout::{self, Drag, Pane, PaneState, Plan};
-use crate::lotus_window::console_policy::SplitPlan;
-use crate::screen_geometry::TouchTransform;
 use crate::session_tree;
 use crate::theme;
-use crate::ui_metrics::PreviewIdentity;
 #[cfg(test)]
-use input::{guest_key, GuestKeyEdge};
+use crate::workspace_pane::pairing;
+#[cfg(test)]
+use crate::workspace_pane::{guest_key, GuestKeyEdge, TileView};
 use lotus_protocol::debug::DebugCommand as D;
 
 /// A modal Open result can arrive after a reset, stop or session replacement.
@@ -60,11 +58,8 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
 
 #[cfg(test)]
 mod breakpoint_tests;
-mod console;
-mod console_policy;
 #[cfg(test)]
 mod file_panel_acceptance;
-mod input;
 mod modal;
 #[cfg(test)]
 mod palette_tests;
@@ -73,18 +68,17 @@ mod selection;
 
 #[cfg(test)]
 pub(crate) use preview::{
-    control_of, debug_request_of, error_text, focus_console, gpu_form_first_handle,
-    gpu_form_first_text, gpu_form_last_handle, gpu_form_last_text, held_keys_of, panel_input_of,
-    preferences_of, push_inspector_of, registry_of, seed_live_two, seed_one_session,
-    seed_two_sessions_view, sessions_of, set_control, set_controller, show_panel_of,
-    spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
+    control_of, debug_request_of, error_text, focus_console, focus_single_workspace,
+    gpu_form_first_handle, gpu_form_first_text, gpu_form_last_handle, gpu_form_last_text,
+    held_keys_of, panel_input_of, preferences_of, push_inspector_of, registry_of, seed_live_two,
+    seed_one_session, seed_two_sessions_view, sessions_of, set_control, set_controller,
+    show_panel_of, spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
 };
 mod shared_commands;
 mod shared_navigation;
 mod shared_shell;
 mod shared_status;
 mod shared_toolbar;
-mod targeting;
 
 const SCREEN_GAP: f32 = 12.0;
 const CONTENT_PADDING: f32 = 24.0;
@@ -106,30 +100,30 @@ const DIVIDER_WIDTH: f32 = 6.0;
 /// Silvestris and are not multiplied again here. Guest frame sizes, DPI and
 /// measured pointer bounds stay in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Metrics {
-    screen_gap: f32,
-    content_padding: f32,
-    tile_header: f32,
-    tile_gap: f32,
-    gauge_column: f32,
-    gauge_row: f32,
-    gauge_gap: f32,
-    telemetry_details: f32,
-    split_grip: f32,
+pub(crate) struct Metrics {
+    pub(crate) screen_gap: f32,
+    pub(crate) content_padding: f32,
+    pub(crate) tile_header: f32,
+    pub(crate) tile_gap: f32,
+    pub(crate) gauge_column: f32,
+    pub(crate) gauge_row: f32,
+    pub(crate) gauge_gap: f32,
+    pub(crate) telemetry_details: f32,
+    pub(crate) split_grip: f32,
     /// Authored small gap in compact rows (8 px baseline).
-    gap: f32,
+    pub(crate) gap: f32,
     /// Each expanded telemetry value's column (120 px baseline).
-    detail_column: f32,
-    text_regular: f32,
-    text_small: f32,
-    text_mini: f32,
-    text_meta: f32,
-    text_mono: f32,
+    pub(crate) detail_column: f32,
+    pub(crate) text_regular: f32,
+    pub(crate) text_small: f32,
+    pub(crate) text_mini: f32,
+    pub(crate) text_meta: f32,
+    pub(crate) text_mono: f32,
 }
 
 impl Metrics {
     #[cfg(test)]
-    fn baseline() -> Self {
+    pub(crate) fn baseline() -> Self {
         Self {
             screen_gap: SCREEN_GAP,
             content_padding: CONTENT_PADDING,
@@ -150,7 +144,7 @@ impl Metrics {
         }
     }
 
-    fn resolve(cx: &App) -> Self {
+    pub(crate) fn resolve(cx: &App) -> Self {
         use silvestris::ActiveTheme;
         let scale = silvestris::scaling::effective(cx);
         let type_ = &cx.theme().type_;
@@ -176,31 +170,7 @@ impl Metrics {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Zoom {
-    Fit,
-    Native,
-    Double,
-}
-
-impl Zoom {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Fit => "Fit",
-            Self::Native => "1×",
-            Self::Double => "2×",
-        }
-    }
-    fn next(self) -> Self {
-        match self {
-            Self::Fit => Self::Native,
-            Self::Native => Self::Double,
-            Self::Double => Self::Fit,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScreenLayout {
+pub(crate) enum ScreenLayout {
     Stacked,
     SideBySide,
 }
@@ -212,13 +182,13 @@ impl ScreenLayout {
             Self::SideBySide => "Side by side",
         }
     }
-    fn icon(self) -> Icon {
+    pub(crate) fn icon(self) -> Icon {
         match self {
             Self::Stacked => Icon::Stacked,
             Self::SideBySide => Icon::SideBySide,
         }
     }
-    fn other(self) -> Self {
+    pub(crate) fn other(self) -> Self {
         match self {
             Self::Stacked => Self::SideBySide,
             Self::SideBySide => Self::Stacked,
@@ -250,15 +220,9 @@ pub struct LotusWindow {
     navigation: crate::navigation::Navigation,
     source_branches: std::collections::BTreeSet<String>,
     source_context: (u64, bool, String),
-    /// Public-revision authority for the tiled workspace and its gestures.
-    workspace_bridge: crate::workspace_bridge::WorkspaceBridge,
-    /// The one framework workspace mounted for empty, single and split states.
-    tiled: Option<gpui::Entity<silvestris::tiling::TiledWorkspace>>,
-    _tiled_events: Option<gpui::Subscription>,
-    /// A newer acknowledgement has not yet reached the mounted widget.
-    tiled_stale: bool,
-    /// Console entities by stable view. Only placed sessions have one.
-    consoles: std::rc::Rc<std::cell::RefCell<console::ConsoleViews>>,
+    /// The tiled workspace pane: bridge, consoles, tiles and guest input.
+    workspace: gpui::Entity<crate::workspace_pane::WorkspacePane>,
+    _workspace_events: Option<gpui::Subscription>,
     controller: Option<ControllerHandle>,
     startup_error: String,
     /// Last activation counter consumed from `Update` (E3).
@@ -270,32 +234,10 @@ pub struct LotusWindow {
     control: bool,
     /// Sidebar selection, inspector target and floating inspector owner.
     selection: selection::Selection,
-    /// What the window shows, as last published by the shared workspace (lotus#67).
-    workspace: Snapshot,
-    /// Displayed screens of each shown session (lotus#65).
-    tiles: BTreeMap<String, TileView>,
     /// Width of that floating inspector. Not saved: the single-view inspector width in
     /// preferences is never changed by a split.
     overlay_width: f32,
     overlay_drag: bool,
-    /// Last split plan, so `Auto` holds its choice near a crossover (lotus#69).
-    split_held: Cell<Option<SplitPlan>>,
-    /// A placed framework drag is over the sidebar; release untiles it.
-    tile_over_sidebar: bool,
-    /// Views the mounted workspace last reported as actually drawn. Tracked by
-    /// stable view identity so a visibility event from an older projection can
-    /// be filtered against the current one.
-    console_visibility: BTreeMap<silvestris::tiling::model::ViewInstanceId, bool>,
-    /// At least one layout has reported visibility, so the controller may stop
-    /// falling back to the logical workspace for its first capture.
-    visibility_measured: bool,
-    /// An external commit arrived during direct manipulation; the next render
-    /// stops the framework drag before it can release against the old tree.
-    cancel_active_drag: bool,
-    /// Last workspace rejection already applied to the bridge.
-    workspace_rejection_seen: u64,
-    /// Last resolved layout handed to the supervisor, to report only changes.
-    resolved_sent: Cell<Option<workspace::Resolved>>,
     error: String,
     dismissed_error: String,
     mcp: McpLink,
@@ -308,8 +250,6 @@ pub struct LotusWindow {
     /// Handle to this window, so a child intent that needs a `&mut Window`
     /// (the trace picker) reaches it without a `WeakEntity<LotusWindow>`.
     window_handle: gpui::AnyWindowHandle,
-    /// Held game keys and the pointer touch stream; see [`input::InputState`].
-    input: input::InputState,
     /// The application's one `desktop.json` owner. Every window reads and
     /// mutates this entity instead of holding a private store clone.
     preferences: gpui::Entity<DesktopPreferences>,
@@ -319,7 +259,6 @@ pub struct LotusWindow {
     recent: Pane,
     drag: Option<Drag>,
     gauges_expanded: bool,
-    zoom: Zoom,
 }
 
 impl LotusWindow {
@@ -376,7 +315,8 @@ impl LotusWindow {
                 controller.ui.activation(window.is_window_active());
             }
             if !window.is_window_active() {
-                view.release_input();
+                view.workspace
+                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
                 view.end_drag(cx);
                 cx.notify();
             }
@@ -387,7 +327,9 @@ impl LotusWindow {
                 controller.set_preview_visible(visibility.is_visible());
             }
             if visibility.is_visible() {
-                view.publish_visible_sessions();
+                view.workspace.update(cx, |pane, cx| {
+                    crate::workspace_pane::publish_visible_sessions(pane, cx)
+                });
                 view.poll(cx);
                 cx.notify();
             }
@@ -448,6 +390,10 @@ impl LotusWindow {
         };
         let (inspector_entity, inspector_events, inspector_reveal) =
             Self::make_inspector(&preferences, &inspector_panel, window, cx);
+        let workspace_entity = cx.new(|_| crate::workspace_pane::WorkspacePane::new());
+        let workspace_events = Some(cx.subscribe(&workspace_entity, |view, _, intent, cx| {
+            view.apply_workspace_intent(intent, cx);
+        }));
         Self {
             shared_plan: Cell::new(None),
             shared_plan_key: Cell::new(None),
@@ -460,11 +406,8 @@ impl LotusWindow {
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
-            workspace_bridge: crate::workspace_bridge::WorkspaceBridge::default(),
-            tiled: None,
-            _tiled_events: None,
-            tiled_stale: false,
-            consoles: std::rc::Rc::new(std::cell::RefCell::new(console::ConsoleViews::default())),
+            workspace: workspace_entity,
+            _workspace_events: workspace_events,
             controller,
             // A failed start has no controller to publish over; show its cause
             // in the same banner slot controller errors use.
@@ -477,17 +420,8 @@ impl LotusWindow {
             max_sessions: 0,
             control: false,
             selection: selection::Selection::default(),
-            workspace: Snapshot::default(),
-            tiles: BTreeMap::new(),
             overlay_width: layout::INSPECTOR_DEFAULT,
             overlay_drag: false,
-            split_held: Cell::new(None),
-            tile_over_sidebar: false,
-            console_visibility: BTreeMap::new(),
-            visibility_measured: false,
-            cancel_active_drag: false,
-            workspace_rejection_seen: 0,
-            resolved_sent: Cell::new(None),
             dismissed_error: String::new(),
             mcp: McpLink::Off,
             pending: 0,
@@ -496,7 +430,6 @@ impl LotusWindow {
             controllers: crate::input_routing::Controllers::default(),
             focus,
             window_handle: window.window_handle(),
-            input: input::InputState::default(),
             recent: if values.inspector_open {
                 Pane::Inspector
             } else {
@@ -506,36 +439,7 @@ impl LotusWindow {
             modals: modal::Modals::new(open_panel_state, trace_panel_state),
             drag: None,
             gauges_expanded: false,
-            zoom: Zoom::Fit,
         }
-    }
-
-    /// The one framework workspace, created on first draw. Its controller is a
-    /// projection of the acknowledged public snapshot, never a second authority.
-    pub(super) fn tiled_workspace(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> gpui::Entity<silvestris::tiling::TiledWorkspace> {
-        if let Some(tiled) = &self.tiled {
-            return tiled.clone();
-        }
-        let controller = self.workspace_bridge.controller().unwrap_or_else(|_| {
-            crate::workspace_bridge::project(
-                &Snapshot::default(),
-                &mut crate::workspace_bridge::ViewIds::default(),
-                Axis::Horizontal,
-            )
-            .expect("the empty projection is valid")
-        });
-        let provider = console::ConsoleProvider::new(cx.weak_entity(), self.consoles.clone());
-        let tiled =
-            cx.new(|cx| silvestris::tiling::TiledWorkspace::new(controller, provider, window, cx));
-        self._tiled_events = Some(cx.subscribe(&tiled, |view, tiled, event, cx| {
-            view.console_workspace_event(&tiled, event, cx);
-        }));
-        self.tiled = Some(tiled.clone());
-        tiled
     }
 
     /// Lotus's own empty workspace: the framework never invents a session.
@@ -573,682 +477,6 @@ impl LotusWindow {
         state.into_any_element()
     }
 
-    /// Install the newest acknowledgement into the mounted framework workspace.
-    /// `TiledWorkspace::set_controller` can move focus, so this runs after layout
-    /// input has been read and restores any focus that was outside the workspace.
-    fn reconcile_tiled(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(tiled) = self.tiled.clone() else {
-            return;
-        };
-        if self.cancel_active_drag {
-            self.cancel_active_drag = false;
-            cx.stop_active_drag(window);
-        }
-        let mut bridge = std::mem::take(&mut self.workspace_bridge);
-        let result = tiled.update(cx, |workspace, cx| bridge.reconcile(workspace, window, cx));
-        self.workspace_bridge = bridge;
-        if let Err(error) = result {
-            // A malformed acknowledgement is not a reason to hide the last
-            // good layout. The next valid revision replaces it.
-            tracing::error!(
-                revision = self.workspace.revision,
-                ?error,
-                "workspace projection rejected; keeping the previous projection"
-            );
-            self.error = "workspace projection rejected".to_string();
-        }
-    }
-
-    fn console_workspace_event(
-        &mut self,
-        _tiled: &gpui::Entity<silvestris::tiling::TiledWorkspace>,
-        event: &silvestris::tiling::WorkspaceEvent,
-        cx: &mut Context<'_, Self>,
-    ) {
-        match event {
-            silvestris::tiling::WorkspaceEvent::Changed(_) => {}
-            silvestris::tiling::WorkspaceEvent::Visibility { view, visible } => {
-                // The widget reports what a layout actually drew. A stale event
-                // from an older projection is filtered when publishing, because
-                // only views still in the committed layout contribute.
-                self.console_visibility.insert(*view, *visible);
-                self.visibility_measured = true;
-                self.consoles.borrow_mut().set_visible(*view, *visible);
-                if !visible {
-                    // A pointer held on a pane that stopped being drawn must
-                    // not keep sending touch to an invisible console.
-                    let hidden = self
-                        .workspace_bridge
-                        .ids()
-                        .session(*view)
-                        .map(str::to_string);
-                    if let Some(hidden) = hidden {
-                        if self.input.forget_touch_session(&hidden) {
-                            self.publish_input();
-                        }
-                    }
-                }
-                self.publish_visible_sessions();
-                return;
-            }
-            _ => return,
-        }
-        let Some(tiled) = self.tiled.clone() else {
-            return;
-        };
-        let screens: BTreeMap<String, workspace::ScreenLayout> = self
-            .workspace
-            .layout
-            .visible()
-            .into_iter()
-            .filter_map(|session| {
-                self.workspace
-                    .layout
-                    .screens_of(session)
-                    .map(|screens| (session.to_string(), screens))
-            })
-            .collect();
-        let gesture = self.workspace_bridge.interactions().active().cloned();
-        let proposal = tiled.read(cx).controller();
-        let proposal = match self.workspace_bridge.propose(proposal, &screens, gesture) {
-            Ok(proposal) => proposal,
-            Err(_) => return,
-        };
-        self.send(Command::WorkspaceAt(proposal.operation, proposal.base));
-    }
-
-    /// Send the workspace's measured visible set to the capture scheduler. Every
-    /// view is filtered through the current committed layout, so a visibility
-    /// event left over from a newer workspace projection cannot revive a pane
-    /// that is no longer placed.
-    fn publish_visible_sessions(&self) {
-        let Some(controller) = &self.controller else {
-            return;
-        };
-        let sessions: Vec<String> = self
-            .workspace
-            .layout
-            .visible()
-            .into_iter()
-            .filter(|session| {
-                let Some(view) = self.workspace_bridge.ids().existing(session) else {
-                    return !self.visibility_measured;
-                };
-                self.console_visibility.get(&view).copied().unwrap_or(false)
-            })
-            .map(str::to_string)
-            .collect();
-        // Before the first measured layout, keep the controller's logical
-        // fallback: the first capture must not wait for an existing frame.
-        if self.visibility_measured || sessions.len() != self.workspace.layout.visible().len() {
-            controller.set_visible_sessions(sessions);
-        }
-    }
-
-    /// Borrow the public view id of a session for framework drags.
-    pub(super) fn drag_view(
-        &self,
-        session: &str,
-    ) -> Option<silvestris::tiling::model::ViewInstanceId> {
-        self.workspace_bridge.ids().existing(session)
-    }
-
-    /// A framework drag for a sidebar row (unplaced) or a console header
-    /// (placed). The placed variant names the widget's own revision; the
-    /// public revision remains in the interaction sidecar.
-    pub(super) fn console_drag(
-        &self,
-        session: &str,
-        placed: bool,
-        cx: &App,
-    ) -> Option<silvestris::tiling::TileDrag> {
-        let view = self.drag_view(session)?;
-        let title = SharedString::from(format!(
-            "{} {}",
-            self.session_name(session),
-            session_tree::short_id(session)
-        ));
-        let mut drag = silvestris::tiling::TileDrag::candidate(view, title);
-        if placed {
-            let revision = self.tiled.as_ref().map_or(0, |tiled| {
-                tiled.read(cx).controller().workspace().revision().0
-            });
-            drag.source = Some((
-                workspace::WORKSPACE_ID,
-                silvestris::tiling::model::Revision(revision),
-            ));
-        }
-        Some(drag)
-    }
-
-    /// A placed console returned to the sidebar by dragging its header there.
-    pub(super) fn drop_console_on_sidebar(
-        &mut self,
-        drag: &silvestris::tiling::TileDrag,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.tile_over_sidebar = false;
-        if drag.source.is_none() {
-            return;
-        }
-        let Some(session) = self
-            .workspace_bridge
-            .ids()
-            .session(drag.view)
-            .map(str::to_string)
-        else {
-            return;
-        };
-        let Some(viewport) = self.viewport_of(&session) else {
-            return;
-        };
-        let revision = self.workspace_bridge.acknowledged().revision;
-        let Ok(gesture) = self.workspace_bridge.interactions_mut().finish(revision) else {
-            return;
-        };
-        if gesture.kind != crate::workspace_bridge::GestureKind::Header {
-            return;
-        }
-        let keep = match (viewport, &self.workspace.layout) {
-            (Viewport::First, Layout::Split { second, .. }) => Some(second.clone()),
-            (Viewport::Second, Layout::Split { first, .. }) => Some(first.clone()),
-            _ => return,
-        };
-        self.send(Command::WorkspaceAt(
-            Operation::Untile { keep },
-            gesture.revision,
-        ));
-        cx.notify();
-    }
-
-    /// Allocate stable view ids before the source rows are built. A row drag is
-    /// only meaningful if the workspace can name the view it carries.
-    pub(super) fn prepare_console_views(&mut self, _cx: &App) {
-        let sessions: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|summary| summary.telemetry.state.is_active())
-            .map(|summary| summary.info.id.clone())
-            .collect();
-        self.workspace_bridge
-            .ids_mut()
-            .views(sessions.iter().map(String::as_str));
-    }
-
-    /// Presentation input for one console. Cheap to build: handles are shared,
-    /// labels and gauge values are the only owned data.
-    fn console_data(&self, session: &str, cx: &App) -> console::ConsoleData {
-        let summary = self.sessions.iter().find(|row| row.info.id == session);
-        let state = match summary.map(|row| &row.telemetry.state) {
-            Some(SessionState::Running) => console::ConsoleState::Running,
-            Some(SessionState::Paused) => console::ConsoleState::Paused,
-            Some(SessionState::Crashed) => console::ConsoleState::Crashed,
-            Some(SessionState::Stopped | SessionState::Created | SessionState::Idle) | None => {
-                console::ConsoleState::Ended
-            }
-        };
-        let (first_viewport, in_split, split_axis) = match &self.workspace.layout {
-            Layout::Split { first, axis, .. } => (first == session, true, *axis),
-            Layout::Single { .. } => (true, false, Axis::Horizontal),
-            Layout::Empty => (false, false, Axis::Horizontal),
-        };
-        let view = self.workspace_bridge.ids().existing(session);
-        let tile = self.tiles.get(session);
-        let measured_axis = self.workspace_bridge.measured_axis();
-        console::ConsoleData {
-            session: session.to_string(),
-            title: SharedString::from(summary.map_or_else(
-                || session.to_string(),
-                |row| {
-                    format!(
-                        "{} {}",
-                        self.session_name(&row.info.id),
-                        session_tree::short_id(&row.info.id)
-                    )
-                },
-            )),
-            images: tile.map_or_else(Vec::new, |tile| tile.images.clone()),
-            screens: self
-                .workspace
-                .layout
-                .screens_of(session)
-                .unwrap_or_default(),
-            zoom: match self.zoom {
-                Zoom::Fit => console::ConsoleZoom::Fit,
-                Zoom::Native => console::ConsoleZoom::Native,
-                Zoom::Double => console::ConsoleZoom::Double,
-            },
-            state,
-            focused: self.workspace.focused_session() == Some(session),
-            first_viewport,
-            in_split,
-            split_axis,
-            inspecting: self.selection.is_inspecting(session)
-                && self.preferences.read(cx).values().inspector_open,
-            layout_revision: self.workspace.revision,
-            epoch: tile.map_or(0, |tile| tile.epoch),
-            preview: tile.and_then(|tile| tile.preview),
-            drag: view.and_then(|_| self.console_drag(session, true, cx)),
-            empty: match summary {
-                Some(row) if row.telemetry.state == SessionState::Crashed => {
-                    let known = row
-                        .telemetry
-                        .failure
-                        .as_ref()
-                        .is_some_and(|failure| failure["renderer"] == true);
-                    console::ConsoleEmpty::Crashed {
-                        message: row.telemetry.last_error.clone(),
-                        known,
-                    }
-                }
-                Some(row) if row.info.asset.is_none() => console::ConsoleEmpty::NoContent,
-                _ => console::ConsoleEmpty::None,
-            },
-            measured_axis,
-            gauges: self.tile_gauges(session, theme::palette(cx)),
-        }
-    }
-
-    /// The compact gauge strip of one session, in its own console only.
-    fn tile_gauges(&self, session: &str, theme: theme::Palette) -> Vec<gauges::Gauge> {
-        let summary = self.sessions.iter().find(|row| row.info.id == session);
-        let mut items = Vec::new();
-        match summary {
-            None => items.push(gauges::Gauge {
-                label: "STATE",
-                value: "ended".into(),
-                colour: theme.text_muted,
-                detail: "the session is no longer registered".into(),
-            }),
-            Some(summary) => {
-                items.push(gauges::Gauge {
-                    label: "STATE",
-                    value: state_name(summary).into(),
-                    colour: state_colour(theme, summary),
-                    detail: session_tree::session_label(&summary.info).to_string(),
-                });
-                let [fps, speed, frame, rest @ ..] = gauges::gauges(theme, &summary.telemetry);
-                let more = rest
-                    .iter()
-                    .map(|gauge| format!("{}: {} · {}", gauge.label, gauge.value, gauge.detail))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                items.extend([
-                    fps,
-                    speed,
-                    gauges::Gauge {
-                        detail: format!("{}\n{more}", frame.detail),
-                        ..frame
-                    },
-                ]);
-            }
-        }
-        let paired = pairing(&self.controllers, session);
-        if paired.is_empty() {
-            items.push(gauges::Gauge {
-                label: "PAD",
-                value: "none".into(),
-                colour: theme.text_muted,
-                detail: "No controller is assigned to this session".into(),
-            });
-        }
-        let target = self.session_name(session);
-        for pad in paired {
-            items.push(gauges::Gauge {
-                label: "PAD",
-                value: pad.name.clone(),
-                colour: if pad.connected {
-                    theme.success
-                } else {
-                    theme.warning
-                },
-                detail: match &pad.device {
-                    Some(device) => format!("{} · {device} → {target}", pad.name),
-                    None => format!(
-                        "{} → {target}: disconnected; the assignment returns when it reconnects",
-                        pad.name
-                    ),
-                },
-            });
-        }
-        items
-    }
-
-    /// Push current frames, focus, gauges and screen arrangements into console
-    /// entities, and stage input for views the provider has not created yet.
-    /// The provider must not borrow this window during render, so everything it
-    /// needs is prepared here.
-    fn sync_consoles(&mut self, cx: &mut Context<'_, Self>) {
-        let visible: Vec<String> = self
-            .workspace
-            .layout
-            .visible()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        let staged: Vec<_> = visible
-            .iter()
-            .filter_map(|session| {
-                let view = self.workspace_bridge.ids().existing(session)?;
-                Some((view, self.console_data(session, cx)))
-            })
-            .collect();
-        let mut views = self.consoles.borrow_mut();
-        for (view, data) in &staged {
-            views.stage(*view, data.clone());
-        }
-        drop(views);
-        let entities: Vec<_> = staged
-            .iter()
-            .filter_map(|(view, data)| Some((self.consoles.borrow().get(*view)?, data.clone())))
-            .collect();
-        for (view, data) in entities {
-            view.update(cx, |view, cx| {
-                // The parent still owns the canonical handles; dropping the
-                // console's old clone is not an atlas release.
-                drop(view.present(data, cx));
-            });
-        }
-        let keep: Vec<_> = visible
-            .iter()
-            .filter_map(|session| self.workspace_bridge.ids().existing(session))
-            .collect();
-        self.consoles.borrow_mut().retain(|view| {
-            let retained = keep.contains(&view);
-            if !retained {
-                self.console_visibility.remove(&view);
-            }
-            retained
-        });
-    }
-
-    /// Choose the orientation drawn for a public `Auto` axis from the workspace
-    /// bounds the framework actually laid out. The public snapshot keeps
-    /// `Auto`; this only changes the projection.
-    fn refresh_auto_axis(&mut self, cx: &App) {
-        let Layout::Split {
-            axis: Axis::Auto,
-            ratio,
-            screens,
-            ..
-        } = self.workspace.layout
-        else {
-            return;
-        };
-        let Some(tiled) = self.tiled.as_ref() else {
-            return;
-        };
-        let Some(Ok(geometry)) = tiled.read(cx).geometry() else {
-            return;
-        };
-        let area = geometry
-            .dividers
-            .first()
-            .map(|divider| divider.area)
-            .or_else(|| {
-                geometry
-                    .groups
-                    .iter()
-                    .map(|group| group.bounds)
-                    .reduce(|a, b| {
-                        let x = a.x.min(b.x);
-                        let y = a.y.min(b.y);
-                        let right = a.right().max(b.right());
-                        let bottom = a.bottom().max(b.bottom());
-                        silvestris::tiling::model::Rect::new(x, y, right - x, bottom - y)
-                    })
-            });
-        let Some(area) = area else {
-            return;
-        };
-        let plan = console_policy::split_plan(
-            area.width,
-            area.height,
-            Axis::Auto,
-            ratio,
-            screens,
-            self.split_held.get(),
-            Metrics::resolve(cx),
-        );
-        self.split_held.set(Some(plan));
-        let measured = if plan.vertical {
-            Axis::Vertical
-        } else {
-            Axis::Horizontal
-        };
-        if self.workspace_bridge.measured_axis() != measured {
-            self.workspace_bridge.set_measured_axis(measured);
-            self.tiled_stale = true;
-        }
-    }
-
-    /// Publish what each console actually painted. Records come from the
-    /// console element boundary, are filtered to the committed revision and
-    /// current visibility, and are read once per poll: painting never notifies.
-    fn publish_render_observations(&mut self, cx: &App) {
-        let Some(controller) = &self.controller else {
-            return;
-        };
-        let revision = self.workspace.revision;
-        let visible: Vec<String> = self
-            .workspace
-            .layout
-            .visible()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        let observations: Vec<console::PaintObservation> = {
-            let views = self.consoles.borrow();
-            views
-                .observations()
-                .filter(|observation| {
-                    observation.layout_revision == revision
-                        && self
-                            .tiles
-                            .get(&observation.session)
-                            .is_none_or(|tile| observation.epoch >= tile.epoch)
-                        && visible.contains(&observation.session)
-                        && self
-                            .workspace_bridge
-                            .ids()
-                            .existing(&observation.session)
-                            .is_none_or(|view| {
-                                self.console_visibility.get(&view).copied().unwrap_or(true)
-                            })
-                })
-                .cloned()
-                .collect()
-        };
-        let by_session: BTreeMap<String, console::PaintObservation> = observations
-            .into_iter()
-            .map(|observation| (observation.session.clone(), observation))
-            .collect();
-        let tiles: Vec<crate::ui_metrics::RenderedTile> = visible
-            .iter()
-            .filter_map(|session| {
-                let observation = by_session.get(session)?;
-                let summary = self.sessions.iter().find(|row| row.info.id == *session);
-                Some(crate::ui_metrics::RenderedTile {
-                    session: session.clone(),
-                    summary_epoch: summary.map_or(0, |row| row.telemetry.epoch),
-                    observed_epoch: observation.epoch,
-                    guest_frames: summary.map_or(0, |row| row.telemetry.frames),
-                    preview: observation.preview,
-                    committed_layout_revision: observation.layout_revision,
-                    requested_screens: screens_name(observation.requested_screens).to_string(),
-                    painted_screens: Some(screens_name(observation.painted_screens).to_string()),
-                    scale: observation.scale,
-                    measured: Some(observation.bounds),
-                    painted: observation.painted,
-                    paints: observation.paints,
-                })
-            })
-            .collect();
-        controller.ui.rendered(revision, tiles);
-
-        // Resolved reports the same bounds the consoles painted for a split.
-        if let Layout::Split { first, second, .. } = &self.workspace.layout {
-            let screens = |session: &str| {
-                by_session
-                    .get(session)
-                    .map(|observation| observation.painted_screens)
-            };
-            let scale =
-                |session: &str| by_session.get(session).map(|observation| observation.scale);
-            if let (
-                Some(first_screens),
-                Some(second_screens),
-                Some(first_scale),
-                Some(second_scale),
-            ) = (screens(first), screens(second), scale(first), scale(second))
-            {
-                let axis = self
-                    .tiled
-                    .as_ref()
-                    .and_then(|tiled| {
-                        tiled
-                            .read(cx)
-                            .controller()
-                            .workspace()
-                            .splits()
-                            .next()
-                            .map(|split| split.axis())
-                    })
-                    .map_or(Axis::Horizontal, |axis| match axis {
-                        silvestris::tiling::model::SplitAxis::Columns => Axis::Horizontal,
-                        silvestris::tiling::model::SplitAxis::Rows => Axis::Vertical,
-                    });
-                self.report_resolved(workspace::Resolved {
-                    revision,
-                    axis,
-                    screens: [first_screens, second_screens],
-                    scale: [first_scale, second_scale],
-                });
-            }
-        }
-    }
-
-    /// Stash Lotus's empty workspace for the provider, which cannot borrow this
-    /// window while the widget renders.
-    fn stash_empty_workspace(&mut self, cx: &mut Context<'_, Self>) {
-        if matches!(self.workspace.layout, Layout::Empty) && self.tiled.is_some() {
-            let empty = self.render_empty_workspace(cx);
-            self.consoles.borrow_mut().stash_empty(empty);
-        }
-    }
-
-    fn viewport_of(&self, session: &str) -> Option<Viewport> {
-        match &self.workspace.layout {
-            Layout::Single { session: shown, .. } if shown == session => Some(Viewport::First),
-            Layout::Split { first, second, .. } if first == session => Some(Viewport::First),
-            Layout::Split { second, .. } if second == session => Some(Viewport::Second),
-            _ => None,
-        }
-    }
-
-    pub(super) fn set_console_screens(
-        &mut self,
-        session: &str,
-        screens: workspace::ScreenLayout,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(viewport) = self.viewport_of(session) else {
-            return;
-        };
-        self.send(Command::WorkspaceAt(
-            Operation::SetScreenLayout { viewport, screens },
-            self.workspace.revision,
-        ));
-        cx.notify();
-    }
-
-    pub(super) fn set_console_axis(&mut self, axis: Axis, cx: &mut Context<'_, Self>) {
-        // Keyboard and header actions carry the revision they were invoked at.
-        self.send(Command::WorkspaceAt(
-            Operation::SetAxis { axis },
-            self.workspace.revision,
-        ));
-        cx.notify();
-    }
-
-    pub(super) fn untile_console(&mut self, session: &str, cx: &mut Context<'_, Self>) {
-        let keep = match &self.workspace.layout {
-            Layout::Split { first, second, .. } if first == session => Some(second.clone()),
-            Layout::Split { first, second, .. } if second == session => Some(first.clone()),
-            _ => None,
-        };
-        self.send(Command::WorkspaceAt(
-            Operation::Untile { keep },
-            self.workspace.revision,
-        ));
-        cx.notify();
-    }
-
-    pub(super) fn touch_console(
-        &mut self,
-        session: &str,
-        point: Option<(u16, u16)>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        // A slot the widget committed locally but the supervisor has not
-        // acknowledged is not an input target.
-        if !self.workspace_bridge.accepts_input(session) {
-            return;
-        }
-        self.touch_at(session, point);
-        cx.notify();
-    }
-
-    pub(super) fn drag_console_touch(
-        &mut self,
-        _session: &str,
-        point: Option<(u16, u16)>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if let Some(session) = self.input.touch_session().map(str::to_string) {
-            self.touch_at(&session, point);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn release_console_touch(&mut self, cx: &mut Context<'_, Self>) {
-        self.release_touch();
-        cx.notify();
-    }
-
-    pub(super) fn begin_console_gesture(
-        &mut self,
-        kind: crate::workspace_bridge::GestureKind,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let revision = self.workspace_bridge.acknowledged().revision;
-        let _ = self
-            .workspace_bridge
-            .interactions_mut()
-            .begin(kind, revision);
-        cx.notify();
-    }
-
-    /// End a gesture that produced no widget commit, such as a click on a
-    /// header. A proposal already handed to the supervisor keeps its sidecar
-    /// until the acknowledgement clears it.
-    pub(super) fn finish_console_gesture(
-        &mut self,
-        kind: crate::workspace_bridge::GestureKind,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.workspace_bridge.pending().is_none()
-            && self
-                .workspace_bridge
-                .interactions()
-                .active()
-                .is_some_and(|gesture| gesture.kind == kind)
-        {
-            self.workspace_bridge.interactions_mut().cancel();
-        }
-        cx.notify();
-    }
-
     fn publish_presence(&self, cx: &App) {
         if let Some(controller) = &self.controller {
             controller
@@ -1276,7 +504,8 @@ impl LotusWindow {
     fn set_pane(&mut self, pane: Pane, state: PaneState, cx: &mut Context<'_, Self>) {
         if pane == Pane::Inspector {
             if state.open {
-                self.release_input();
+                self.workspace
+                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             }
             if !state.open && self.selection.close_inspect_tile() {
                 self.send(Command::Inspect(None));
@@ -1308,8 +537,11 @@ impl LotusWindow {
         }
     }
 
-    fn split(&self) -> bool {
-        matches!(self.workspace.layout, Layout::Split { .. })
+    fn split(&self, cx: &App) -> bool {
+        matches!(
+            self.workspace.read(cx).acknowledged().layout,
+            Layout::Split { .. }
+        )
     }
 
     /// Open (or, if already open for it, close) the floating inspector of a tile's
@@ -1363,7 +595,7 @@ impl LotusWindow {
     fn drag_overlay(&mut self, x: f32, window: &Window, cx: &App) {
         let plan = self.shared_layout(window, cx);
         let viewport = f32::from(window.viewport_size().width);
-        let width = if self.overlay_left() {
+        let width = if self.overlay_left(cx) {
             x - plan.sessions_width()
         } else {
             viewport - x
@@ -1374,11 +606,11 @@ impl LotusWindow {
 
     /// The floating inspector covers the side of its own tile: left for the first tile of
     /// a left/right split, right otherwise.
-    fn overlay_left(&self) -> bool {
-        match &self.workspace.layout {
+    fn overlay_left(&self, cx: &App) -> bool {
+        match &self.workspace.read(cx).acknowledged().layout {
             Layout::Split { first, .. } => {
                 self.selection.is_inspecting(first)
-                    && self.split_held.get().is_some_and(|plan| !plan.vertical)
+                    && self.workspace.read(cx).held_vertical() == Some(false)
             }
             _ => false,
         }
@@ -1464,7 +696,8 @@ impl LotusWindow {
                 MouseButton::Left,
                 cx.listener(move |view, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    view.release_input();
+                    view.workspace
+                        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
                     view.drag = Some(Drag {
                         pane,
                         // The saved width, not the drawn span, so a drag that
@@ -1509,7 +742,6 @@ impl LotusWindow {
             self.controllers = controllers;
             self.shared_sources.update(cx, |_, cx| cx.notify());
         }
-        let target = self.keyboard_target();
         let (
             previews,
             selected,
@@ -1521,6 +753,8 @@ impl LotusWindow {
             registers,
             history,
             background,
+            workspace_snapshot,
+            workspace_rejection,
         ) = {
             let mut update = ui.lock_update(&latest);
             // Activation arrives as a transport counter (E3); reopen
@@ -1530,7 +764,7 @@ impl LotusWindow {
                 activate_requested = true;
             }
             let cards_changed = !Arc::ptr_eq(&self.cards, &update.cards);
-            let workspace_changed = self.workspace != update.workspace;
+            let workspace_changed = self.workspace.read(cx).acknowledged() != &update.workspace;
             let sessions_changed = !Arc::ptr_eq(&self.sessions, &update.sessions);
             let structure_changed = sessions_changed
                 && (self.sessions.len() != update.sessions.len()
@@ -1569,7 +803,7 @@ impl LotusWindow {
                 || self.error != update.error
                 || !self.inspector.read(cx).history_is(&update.debug_requests);
             if sessions_changed && !structure_changed {
-                let shown = self.workspace.layout.visible();
+                let shown = self.workspace.read(cx).acknowledged().layout.visible();
                 changed |= self
                     .sessions
                     .iter()
@@ -1577,8 +811,8 @@ impl LotusWindow {
                     .any(|(old, new)| {
                         let id = old.info.id.as_str();
                         let displayed = shown.contains(&id)
-                            || (!self.split() && id == self.selection.selected());
-                        let details = self.split() || self.gauges_expanded;
+                            || (!self.split(cx) && id == self.selection.selected());
+                        let details = self.split(cx) || self.gauges_expanded;
                         displayed
                             && (!gauges::same_primary_gauges(&old.telemetry, &new.telemetry)
                                 || details
@@ -1595,30 +829,6 @@ impl LotusWindow {
             self.waiting.clone_from(&update.waiting);
             self.artifacts.clone_from(&update.artifacts);
 
-            // The public snapshot is the only workspace authority. A widget
-            // gesture stays a local projection until this acknowledgement.
-            let admission = self.workspace_bridge.acknowledge(update.workspace.clone());
-            self.workspace
-                .clone_from(self.workspace_bridge.acknowledged());
-            if matches!(admission, crate::workspace_bridge::Admission::Applied) {
-                self.tiled_stale = true;
-                self.cancel_active_drag = true;
-            }
-            // A refused WorkspaceAt means the widget committed a tree the
-            // supervisor would not accept. Drop that proposal, clear the
-            // gesture and put the acknowledged projection back.
-            if let Some(rejection) = &update.workspace_rejection {
-                if rejection.sequence > self.workspace_rejection_seen {
-                    self.workspace_rejection_seen = rejection.sequence;
-                    self.error = rejection.message.clone();
-                    if self.workspace_bridge.reject().is_ok() {
-                        self.workspace
-                            .clone_from(self.workspace_bridge.acknowledged());
-                        self.tiled_stale = true;
-                        self.cancel_active_drag = true;
-                    }
-                }
-            }
             if update.inspected != self.selection.inspected() {
                 self.selection.publish_inspected(&update.inspected);
             }
@@ -1626,9 +836,11 @@ impl LotusWindow {
             // still in the queue keeps the local value until it is applied.
             if update.inspect_tile.is_none() && self.selection.inspect_tile().is_some() {
                 let requested = self.selection.inspect_tile().map(str::to_string);
-                let shown = self.workspace.layout.visible();
-                if !matches!(self.workspace.layout, Layout::Split { .. })
-                    || !requested.is_some_and(|tile| shown.contains(&tile.as_str()))
+                let shown = self.workspace.read(cx).acknowledged().layout.visible();
+                if !matches!(
+                    self.workspace.read(cx).acknowledged().layout,
+                    Layout::Split { .. }
+                ) || !requested.is_some_and(|tile| shown.contains(&tile.as_str()))
                 {
                     self.selection.set_inspect_tile(None);
                     changed = true;
@@ -1676,13 +888,16 @@ impl LotusWindow {
                 update.registers.clone(),
                 update.debug_requests.clone(),
                 update.inspection.clone(),
+                update.workspace.clone(),
+                update.workspace_rejection.clone(),
             )
         };
         if activate_requested {
             silvestris::lifecycle::reopen(cx);
         }
         if save_preferences {
-            if let Layout::Split { axis, ratio, .. } = self.workspace.layout {
+            if let Layout::Split { axis, ratio, .. } = self.workspace.read(cx).acknowledged().layout
+            {
                 self.preferences.update(cx, |prefs, cx| {
                     prefs.mutate(cx, |store| {
                         store.values.split_axis = axis;
@@ -1701,86 +916,28 @@ impl LotusWindow {
             cx,
         );
 
-        // Keyboard follows the selection outside a split and the focused tile inside one;
-        // what it held is released when it moves.
-        if self.keyboard_target() != target {
-            self.release_input();
-        }
-        let visible: Vec<String> = self
-            .workspace
-            .layout
-            .visible()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        // A hidden console keeps its last frame: a paused worker sends no new
-        // capture, so returning to it must not wait for one. Only sessions that
-        // left the workspace lose their images.
-        let gone: Vec<String> = self
-            .tiles
-            .keys()
-            .filter(|session| !self.sessions.iter().any(|s| s.info.id == **session))
-            .cloned()
-            .collect();
-        for session in gone {
-            if let Some(tile) = self.tiles.remove(&session) {
-                drop_images(tile.images, cx);
-            }
-        }
-        for session in &visible {
-            self.tiles.entry(session.clone()).or_default();
-        }
-        for summary in self.sessions.iter() {
-            let Some(tile) = self.tiles.get_mut(&summary.info.id) else {
-                continue;
-            };
-            if summary.telemetry.state == SessionState::Crashed
-                || tile.epoch < summary.telemetry.epoch
-            {
-                drop_images(std::mem::take(&mut tile.images), cx);
-                tile.epoch = summary.telemetry.epoch;
-                tile.preview = None;
-                if let Some(view) = self.workspace_bridge.ids().existing(&summary.info.id) {
-                    self.consoles.borrow_mut().clear_observation(view);
-                }
-            }
-        }
-        for (session, preview) in previews {
-            let Some(tile) = self.tiles.get_mut(&session) else {
-                continue;
-            };
-            let Some(frame) = preview.frames.first() else {
-                continue;
-            };
-            let epoch = frame.lease.epoch;
-            if epoch < tile.epoch
-                || self.sessions.iter().any(|summary| {
-                    summary.info.id == session && summary.telemetry.state == SessionState::Crashed
-                })
-            {
-                continue;
-            }
-            let identity = PreviewIdentity {
-                epoch,
-                sequence: preview.sequence,
-                worker_sequence: frame.lease.sequence,
-            };
-            let Some(images) = crate::preview_image::make_pair(preview.frames) else {
-                continue;
-            };
-            drop_images(std::mem::replace(&mut tile.images, images), cx);
-            tile.epoch = epoch;
-            tile.preview = Some(identity);
+        self.push_workspace_input(cx);
+        let outcome = self.workspace.update(cx, |pane, cx| {
+            pane.apply_snapshot(&workspace_snapshot, workspace_rejection.as_ref(), cx)
+        });
+        if let Some(message) = outcome.error {
+            self.error = message;
             changed = true;
-            ui.preview_installed(identity.sequence);
         }
+
+        changed |= self
+            .workspace
+            .update(cx, |pane, cx| pane.apply_previews(previews, cx));
         if navigation_changed || self.source_context.2 != self.selection.selected() {
             self.sync_shared_sources(cx);
         }
-        if !self.tiled_stale {
-            self.refresh_auto_axis(cx);
+        if !self.workspace.read(cx).is_stale() {
+            self.workspace
+                .update(cx, |pane, cx| pane.refresh_auto_axis(cx));
         }
-        self.publish_render_observations(cx);
+        self.workspace.update(cx, |pane, cx| {
+            crate::workspace_pane::publish_render_observations(pane, cx)
+        });
         ui.poll_completed();
         if changed && preview_visible {
             cx.notify();
@@ -1802,61 +959,51 @@ impl LotusWindow {
             .find(|summary| summary.info.id == self.selection.selected())
     }
 
-    /// One read-only resolution of presentation focus, selection, row and inspector.
-    fn targeting(&self) -> targeting::Targeting {
-        targeting::Targeting::resolve(
-            &self.workspace,
-            &self.sessions,
-            self.selection.selected(),
-            self.selection.inspected(),
-            None,
-        )
-    }
-
-    /// The console that owns keyboard input and global commands.
-    fn focused_summary(&self) -> Option<&SessionSummary> {
-        self.targeting().focused_summary(&self.sessions)
-    }
-
     /// What the single renderer shows: the focused tile, or the selection before the
     /// first committed workspace arrives.
-    fn presented_summary(&self) -> Option<&SessionSummary> {
-        self.focused_summary().or_else(|| self.selected_summary())
+    /// The console that owns keyboard input and global commands, resolved.
+    fn focused_target(&self, cx: &App) -> Option<SessionTarget> {
+        self.workspace.read(cx).focused_target()
     }
 
-    /// The committed screen arrangement for one console.
-    fn screens_of(&self, session: &str) -> ScreenLayout {
-        match self.workspace.layout.screens_of(session) {
+    /// The focused console's summary, cloned from the root session list.
+    fn focused_summary(&self, cx: &App) -> Option<SessionSummary> {
+        let target = self.focused_target(cx)?;
+        self.sessions
+            .iter()
+            .find(|s| s.info.id == target.id)
+            .cloned()
+    }
+
+    /// The Screens control reflects the focused console's committed layout.
+    fn focused_screens(&self, cx: &App) -> ScreenLayout {
+        match crate::workspace_pane::focused_screens(self.workspace.read(cx)) {
             Some(workspace::ScreenLayout::SideBySide) => ScreenLayout::SideBySide,
             _ => ScreenLayout::Stacked,
         }
     }
 
-    /// The Screens control reflects the focused console's committed layout.
-    fn focused_screens(&self) -> ScreenLayout {
-        self.workspace
-            .focused_session()
-            .map_or(ScreenLayout::Stacked, |id| self.screens_of(id))
-    }
-
-    /// Commit a screen arrangement for the focused viewport; each console keeps its own.
-    fn set_focused_screens(&mut self, screens: ScreenLayout) {
-        let Some(_) = self.workspace.focused_session() else {
-            return;
-        };
-        let viewport = self.workspace.focused_viewport;
+    /// Commit a screen arrangement for the focused viewport.
+    fn set_focused_screens(&mut self, screens: ScreenLayout, cx: &mut Context<'_, Self>) {
         let screens = match screens {
             ScreenLayout::Stacked => workspace::ScreenLayout::Stacked,
             ScreenLayout::SideBySide => workspace::ScreenLayout::SideBySide,
         };
-        self.send(Command::Workspace(Operation::SetScreenLayout {
-            viewport,
-            screens,
-        }));
+        self.workspace.update(cx, |pane, cx| {
+            crate::workspace_pane::set_focused_screens(pane, screens, cx)
+        });
     }
 
-    fn select(&mut self, id: String) {
-        self.release_input();
+    fn presented_summary(&self, cx: &App) -> Option<&SessionSummary> {
+        self.focused_target(cx)
+            .as_ref()
+            .and_then(|target| self.sessions.iter().find(|s| s.info.id == target.id))
+            .or_else(|| self.selected_summary())
+    }
+
+    fn select(&mut self, id: String, cx: &mut Context<'_, Self>) {
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         self.selection.select(&id);
         self.send(Command::Select(id));
     }
@@ -1871,7 +1018,8 @@ impl LotusWindow {
         if !self.control || self.controller.is_none() {
             return;
         }
-        self.release_input();
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
         let owner = cx.entity().downgrade();
         let (provider, state_store) = self.modals.open_panel(owner.clone());
         let directory = modal::open_directory(&provider);
@@ -1908,62 +1056,6 @@ impl LotusWindow {
                 });
             })
             .run_modal(window, cx);
-    }
-
-    /// The session keyboard input drives: the focused tile of a split or the single view,
-    /// which an MCP `single` may set apart from the selection (#112); the selection only
-    /// while nothing is shown. Selecting in the sidebar never moves it off a tile.
-    fn keyboard_target(&self) -> Option<String> {
-        self.targeting().keyboard
-    }
-
-    /// Keyboard goes to [`Self::keyboard_target`] and pointer touch to the tile it started
-    /// on; controllers keep their own assignment, so nothing here releases them.
-    fn publish_input(&mut self) {
-        self.publish_input_to(None);
-    }
-
-    /// Publish held keys to `target` (the console that received the event),
-    /// or to the keyboard target when `None`.
-    fn publish_input_to(&mut self, target: Option<&str>) {
-        let Some(controller) = &self.controller else {
-            return;
-        };
-        let keyboard = target
-            .map(str::to_string)
-            .or_else(|| self.keyboard_target());
-        let pointer = self
-            .input
-            .touch_session()
-            .map(str::to_string)
-            .filter(|id| self.sessions.iter().any(|s| s.info.id == *id))
-            .or_else(|| keyboard.clone());
-        let input = controller.input();
-        input.keyboard_keys(keyboard.as_deref(), self.input.held_keys().clone());
-        input.pointer(pointer.as_deref(), self.input.touching());
-    }
-
-    fn release_input(&mut self) {
-        self.input.release_all();
-        self.publish_input();
-    }
-
-    /// Touch already inverted through the drawn bottom screen. `None` means the
-    /// pointer missed the console body; a held touch is lifted.
-    fn touch_at(&mut self, session: &str, coordinate: Option<(u16, u16)>) {
-        if self.input.retarget_touch(session) == input::TouchTarget::Moved {
-            // Release on the old target and name the new target with no
-            // contact first (F3); the router turns the target change
-            // into the old target's release.
-            self.publish_input();
-        }
-        self.input.set_touch(coordinate);
-        self.publish_input();
-    }
-
-    fn release_touch(&mut self) {
-        self.input.release_touch();
-        self.publish_input();
     }
 
     // ---- sidebar -------------------------------------------------------------
@@ -2108,34 +1200,6 @@ impl LotusWindow {
         self.preferences.read(cx).writable()
     }
 
-    /// The `tile` that shows a running, loaded, hidden `summary` next to what is shown: beside
-    /// the single session, or in place of the unfocused tile of a split. `None` when it is
-    /// already shown or there is nothing to tile with.
-    fn tile_with(&self, summary: &SessionSummary) -> Option<Operation> {
-        let id = &summary.info.id;
-        if summary.info.asset.is_none()
-            || !summary.telemetry.state.is_active()
-            || self.workspace.layout.visible().contains(&id.as_str())
-        {
-            return None;
-        }
-        let (first, second) = match &self.workspace.layout {
-            Layout::Single { session, .. } => (session.clone(), id.clone()),
-            Layout::Split { first, second, .. } => match self.workspace.focused_viewport {
-                Viewport::First => (first.clone(), id.clone()),
-                Viewport::Second => (id.clone(), second.clone()),
-            },
-            Layout::Empty => return None,
-        };
-        Some(Operation::Tile {
-            first,
-            second,
-            axis: None,
-            ratio: None,
-            screens: None,
-        })
-    }
-
     /// The sidebar as a drop target: a tile dragged here leaves the split, still running.
     fn render_drop_sidebar(
         &self,
@@ -2155,18 +1219,21 @@ impl LotusWindow {
                 |view, event: &DragMoveEvent<silvestris::tiling::TileDrag>, _, cx| {
                     let hover = event.bounds.contains(&event.event.position)
                         && event.drag(cx).source.is_some();
-                    if view.tile_over_sidebar != hover {
-                        view.tile_over_sidebar = hover;
+                    if view.workspace.read(cx).tile_over_sidebar() != hover {
+                        view.workspace
+                            .update(cx, |pane, _| pane.set_tile_over_sidebar(hover));
                         cx.notify();
                     }
                 },
             ))
             .on_drop(
                 cx.listener(|view, drag: &silvestris::tiling::TileDrag, _, cx| {
-                    view.drop_console_on_sidebar(drag, cx);
+                    view.workspace.update(cx, |pane, cx| {
+                        crate::workspace_pane::drop_console_on_sidebar(pane, drag, cx)
+                    });
                 }),
             );
-        let highlight = self.tile_over_sidebar;
+        let highlight = self.workspace.read(cx).tile_over_sidebar();
         root.when(highlight, |sidebar| {
             sidebar.child(
                 div()
@@ -2324,9 +1391,9 @@ impl LotusWindow {
         listing: &crate::input_routing::Controllers,
         selected: &Option<String>,
         occupant: Option<lotus_input::DeviceId>,
-        theme: crate::theme::Palette,
+        theme: theme::Palette,
         cx: &mut Context<'_, Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> Stateful<Div> {
         let device = pad.id;
         let identified = listing.identified == Some(device);
         let target = match &pad.session {
@@ -2390,29 +1457,30 @@ impl LotusWindow {
         row
     }
 
-    fn report_resolved(&self, resolved: workspace::Resolved) {
-        if self.resolved_sent.get() == Some(resolved) {
-            return;
-        }
-        if let Some(controller) = &self.controller {
-            if controller
-                .commands
-                .try_send(Command::WorkspaceResolved(resolved))
-                .is_ok()
-            {
-                self.resolved_sent.set(Some(resolved));
-            }
-        }
-    }
-
-    fn inspection_target(&self) -> Option<SessionTarget> {
-        if self.shared_inspector_target() != Some(self.selection.inspected()) {
+    fn inspection_target(&self, cx: &App) -> Option<SessionTarget> {
+        if self.shared_inspector_target(cx) != Some(self.selection.inspected()) {
             return None;
         }
         self.sessions
             .iter()
             .find(|s| s.info.id == self.selection.inspected())
             .map(SessionTarget::from_summary)
+    }
+
+    /// Push the current host facts into the workspace pane. Poll calls
+    /// this per update; render staging calls it too so detached previews
+    /// (which seed root fields directly) stage consoles identically.
+    fn push_workspace_input(&mut self, cx: &mut Context<'_, Self>) {
+        let input = crate::workspace_pane::WorkspaceInput {
+            controller: self.controller.clone(),
+            sessions: Arc::from(self.sessions.as_slice()),
+            controllers: self.controllers.clone(),
+            selected: self.selection.selected().to_string(),
+            inspected: self.selection.inspected().to_string(),
+            inspecting_tile: self.selection.inspect_tile().map(str::to_string),
+            inspector_open: self.preferences.read(cx).values().inspector_open,
+        };
+        self.workspace.update(cx, |pane, _| pane.set_input(input));
     }
 
     fn push_inspector_snapshot(
@@ -2425,8 +1493,8 @@ impl LotusWindow {
         cx: &mut Context<'_, Self>,
     ) -> bool {
         let input = crate::inspector::InspectorInput {
-            target: self.inspection_target(),
-            effective: self.shared_inspector_target().map(str::to_owned),
+            target: self.inspection_target(cx),
+            effective: self.shared_inspector_target(cx).map(str::to_owned),
             inspected: self.selection.inspected().to_owned(),
             sessions: Arc::from(self.sessions.as_slice()),
             control: self.control,
@@ -2444,7 +1512,7 @@ impl LotusWindow {
 
     /// Create the inspector pane and subscribe to its two intents.
     fn make_inspector(
-        preferences: &gpui::Entity<crate::desktop_preferences::DesktopPreferences>,
+        preferences: &gpui::Entity<DesktopPreferences>,
         inspector_panel: &str,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
@@ -2469,6 +1537,35 @@ impl LotusWindow {
             view.reveal_inspector(*panel, cx);
         });
         (entity, events, reveal)
+    }
+
+    /// Apply one workspace-pane intent.
+    fn apply_workspace_intent(
+        &mut self,
+        intent: &crate::workspace_pane::WorkspaceIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use crate::workspace_pane::WorkspaceIntent;
+        match intent {
+            WorkspaceIntent::Controller(command) => self.send(command.clone()),
+            WorkspaceIntent::VisibleSessions(sessions) => {
+                if let Some(controller) = &self.controller {
+                    controller.set_visible_sessions(sessions.clone());
+                }
+            }
+            WorkspaceIntent::ToggleTileInspector(session) => {
+                self.toggle_tile_inspector(session.clone(), cx)
+            }
+            WorkspaceIntent::ReportError(message) => {
+                self.error.clone_from(message);
+                cx.notify();
+            }
+            WorkspaceIntent::FocusedConsoleChanged(focused) => {
+                if self.workspace.read(cx).keyboard_target().as_deref() == focused.as_deref() {
+                    cx.notify();
+                }
+            }
+        }
     }
 
     /// Apply one inspector-panel intent. Each variant maps onto the window
@@ -2563,7 +1660,7 @@ impl LotusWindow {
     ) {
         let Some(target) = target.as_ref().filter(|target| {
             target.resolve(&self.sessions).is_some()
-                && self.inspection_target().as_ref() == Some(*target)
+                && self.inspection_target(cx).as_ref() == Some(*target)
         }) else {
             return;
         };
@@ -2627,10 +1724,10 @@ impl LotusWindow {
     /// Open the inspector pane for a view the pane has chosen (H4 moves
     /// the split/overlay decision to ShellLayout).
     fn reveal_inspector(&mut self, _panel: Panel, cx: &mut Context<'_, Self>) {
-        if self.split() {
+        if self.split(cx) {
             // The focused tile's floating inspector; the docked pane state stays as saved.
             if self.selection.inspect_tile().is_none() {
-                if let Some(session) = self.keyboard_target() {
+                if let Some(session) = self.workspace.read(cx).keyboard_target() {
                     self.toggle_tile_inspector(session, cx);
                 }
             }
@@ -2697,10 +1794,12 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let tiled = self.tiled_workspace(window, cx);
+        let tiled = self
+            .workspace
+            .update(cx, |pane, cx| pane.tiled_workspace(window, cx));
         // A single console keeps the shell's expandable telemetry panel; a split
         // gives each console its own gauge edge instead.
-        let split = matches!(self.workspace.layout, Layout::Split { .. });
+        let split = self.split(cx);
         let loaded = self
             .selected_summary()
             .filter(|summary| summary.info.asset.is_some() && !split)
@@ -2726,19 +1825,25 @@ impl LotusWindow {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _: &MouseDownEvent, _, cx| {
-                            view.begin_console_gesture(
-                                crate::workspace_bridge::GestureKind::Divider,
-                                cx,
-                            );
+                            view.workspace.update(cx, |pane, cx| {
+                                crate::workspace_pane::begin_console_gesture(
+                                    pane,
+                                    crate::workspace_bridge::GestureKind::Divider,
+                                    cx,
+                                )
+                            });
                         }),
                     )
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|view, _, _, cx| {
-                            view.finish_console_gesture(
-                                crate::workspace_bridge::GestureKind::Divider,
-                                cx,
-                            );
+                            view.workspace.update(cx, |pane, cx| {
+                                crate::workspace_pane::finish_console_gesture(
+                                    pane,
+                                    crate::workspace_bridge::GestureKind::Divider,
+                                    cx,
+                                )
+                            });
                         }),
                     )
                     .child(tiled),
@@ -2746,27 +1851,35 @@ impl LotusWindow {
             .children(gauges)
             .into_any_element()
     }
-}
 
+    /// Stage presentation inside the workspace pane before a reconcile
+    /// can create console entities: the provider may not borrow the
+    /// window to ask. The shared workspace reports from console paint
+    /// observations in `poll`; a stale drag gesture clears here.
+    fn stage_workspace(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let empty = matches!(self.workspace.read(cx).acknowledged().layout, Layout::Empty)
+            .then(|| self.render_empty_workspace(cx));
+        self.push_workspace_input(cx);
+        self.workspace.update(cx, |pane, cx| {
+            pane.tiled_workspace(window, cx);
+            crate::workspace_pane::prepare_console_views(pane, cx);
+            crate::workspace_pane::sync_consoles(pane, cx);
+            if let Some(empty) = empty {
+                pane.stash_empty_workspace(empty);
+            }
+            pane.reconcile_if_stale(window, cx);
+        });
+        if !cx.has_active_drag() {
+            // A drag released outside every drop target, or cancelled.
+            self.workspace
+                .update(cx, |pane, _| pane.clear_sidebar_drag());
+        }
+    }
+}
 impl Render for LotusWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
-        let _ = self.tiled_workspace(window, cx);
-        // Stage presentation before a reconcile can create console
-        // entities: the provider may not borrow this window to ask.
-        self.prepare_console_views(cx);
-        self.sync_consoles(cx);
-        self.stash_empty_workspace(cx);
-        if self.tiled_stale && self.tiled.is_some() {
-            self.tiled_stale = false;
-            self.reconcile_tiled(window, cx);
-        }
-        // The shared workspace reports from console paint observations in
-        // `poll`; the window clears a stale drag gesture here.
-        if !cx.has_active_drag() {
-            // A drag released outside every drop target, or cancelled.
-            self.tile_over_sidebar = false;
-        }
+        self.stage_workspace(window, cx);
         self.sync_shared_commands(window, cx);
         let content = self.render_shared_window(window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
@@ -2832,25 +1945,12 @@ impl Render for LotusWindow {
 }
 
 /// Screens of one shown session.
-#[derive(Default)]
-struct TileView {
-    images: Vec<Arc<RenderImage>>,
-    epoch: u64,
-    preview: Option<PreviewIdentity>,
-}
-
 /// Replaced frames leave the sprite atlas immediately so streaming stays bounded.
-fn drop_images(images: Vec<Arc<RenderImage>>, cx: &mut Context<'_, LotusWindow>) {
-    for old in images {
-        cx.drop_image(old, None);
-    }
-}
-
 fn tile_message(_: theme::Palette, text: &'static str) -> AnyElement {
     silvestris::controls::Notice::new(text, "").into_any_element()
 }
 
-fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
+pub(crate) fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
     metrics.gauge_gap
         + if vertical {
             metrics.gauge_row
@@ -2859,7 +1959,7 @@ fn gauge_edge(vertical: bool, metrics: Metrics) -> f32 {
         }
 }
 
-fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) -> f32 {
+pub(crate) fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) -> f32 {
     // Zero and non-finite content has no drawable or touchable console. Positive
     // space is never floored: a small console may clip rather than lie about
     // the pixels it covers.
@@ -2889,44 +1989,12 @@ fn fit_scale(layout: ScreenLayout, width: f32, height: f32, metrics: Metrics) ->
 }
 
 /// A controller shown in a tile's gauges.
-#[derive(Debug, Clone, PartialEq)]
-struct Paired {
-    name: String,
-    /// `None` when disconnected: the router remembers the assignment (lotus#62).
-    device: Option<String>,
-    connected: bool,
-}
-
-/// Controllers assigned to `session`, from the router's assignment state only: never
-/// inferred from pad order, tile order or keyboard focus.
-fn pairing(controllers: &crate::input_routing::Controllers, session: &str) -> Vec<Paired> {
-    let connected = controllers
-        .pads
-        .iter()
-        .filter(|pad| pad.session.as_deref() == Some(session))
-        .map(|pad| Paired {
-            name: pad.name.clone(),
-            device: Some(pad.id.to_string()),
-            connected: true,
-        });
-    let remembered = controllers
-        .remembered
-        .iter()
-        .filter(|pad| pad.session == session)
-        .map(|pad| Paired {
-            name: pad.name.clone(),
-            device: None,
-            connected: false,
-        });
-    connected.chain(remembered).collect()
-}
-
-fn state_name(summary: &SessionSummary) -> &'static str {
+pub(crate) fn state_name(summary: &SessionSummary) -> &'static str {
     session_tree::session_status(summary)
 }
 
 /// The wire spelling of a committed or painted screen arrangement.
-fn screens_name(screens: workspace::ScreenLayout) -> &'static str {
+pub(crate) fn screens_name(screens: workspace::ScreenLayout) -> &'static str {
     match screens {
         workspace::ScreenLayout::Auto => "auto",
         workspace::ScreenLayout::Stacked => "stacked",
@@ -2934,7 +2002,7 @@ fn screens_name(screens: workspace::ScreenLayout) -> &'static str {
     }
 }
 
-fn state_colour(theme: theme::Palette, summary: &SessionSummary) -> Rgba {
+pub(crate) fn state_colour(theme: theme::Palette, summary: &SessionSummary) -> Rgba {
     match state_name(summary) {
         "running" => theme.success,
         "paused" => theme.warning,
@@ -2965,13 +2033,13 @@ fn section_label(theme: theme::Palette, text: &'static str, cx: &App) -> impl In
         .child(text)
 }
 
-pub(crate) use shared_shell::small_button_helper;
 use shared_shell::workspace_button;
+pub(crate) use shared_shell::{small_button_helper, status_value};
 
 /// Small text tooltip; GPUI tooltips are views.
 pub(crate) use silvestris::controls::tooltip::attach as with_tooltip;
 
-fn icon_button(
+pub(crate) fn icon_button(
     id: impl Into<SharedString>,
     glyph: Icon,
     description: impl Into<SharedString>,
@@ -2983,7 +2051,7 @@ fn icon_button(
         .tooltip(description)
 }
 
-fn screen_frame(theme: theme::Palette, width: f32, height: f32) -> Div {
+pub(crate) fn screen_frame(theme: theme::Palette, width: f32, height: f32) -> Div {
     div()
         .relative()
         .flex_none()
@@ -3019,6 +2087,10 @@ pub(crate) fn mcp_line(link: McpLink) -> &'static str {
 mod tests {
     use super::*;
     use crate::inspection;
+    use crate::ui_metrics::PreviewIdentity;
+    use crate::workspace_pane::SplitPlan;
+    use lotus_session::workspace::{Axis, Layout, Snapshot, Viewport};
+    use lotus_session::SessionState;
 
     // The geometry tests assert the baseline contract; the scale-aware
     // variants are exercised through `Metrics::resolve` and the mounted tests.
@@ -3030,7 +2102,7 @@ mod tests {
         screens: [workspace::ScreenLayout; 2],
         held: Option<SplitPlan>,
     ) -> SplitPlan {
-        console_policy::split_plan(
+        crate::workspace_pane::split_plan(
             width,
             height,
             axis,
@@ -3065,8 +2137,8 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(|window, cx| {
-            let mut view = test_preview(window, cx);
-            view.workspace = Snapshot {
+            let view = test_preview(window, cx);
+            let seeded = Snapshot {
                 revision: 7,
                 layout: Layout::Split {
                     first: "a".into(),
@@ -3077,27 +2149,34 @@ mod tests {
                 },
                 focused_viewport: Viewport::First,
             };
-            view.workspace_bridge.acknowledge(view.workspace.clone());
+            view.workspace
+                .update(cx, |pane, _| pane.seed_snapshot(seeded));
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));
         let sent = cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                let view_id = view.workspace_bridge.ids_mut().view("a");
+                let view_id = view.workspace.update(cx, |pane, _| {
+                    crate::workspace_pane::allocate_view_id(pane, "a")
+                });
                 let mut drag =
                     silvestris::tiling::TileDrag::candidate(view_id, SharedString::from("a"));
                 // Unplaced drag: no source, must be a no-op.
-                view.drop_console_on_sidebar(&drag, cx);
+                view.workspace.update(cx, |pane, cx| {
+                    crate::workspace_pane::drop_console_on_sidebar(pane, &drag, cx)
+                });
                 let stub = view.pending;
                 drag.source = Some((
                     workspace::WORKSPACE_ID,
                     silvestris::tiling::model::Revision(7),
                 ));
-                view.workspace_bridge
-                    .interactions_mut()
-                    .begin(crate::workspace_bridge::GestureKind::Header, 7)
-                    .expect("begin header gesture");
-                view.drop_console_on_sidebar(&drag, cx);
+                view.workspace.update(cx, |pane, _| {
+                    pane.begin_gesture(crate::workspace_bridge::GestureKind::Header, 7)
+                        .expect("begin header gesture");
+                });
+                view.workspace.update(cx, |pane, cx| {
+                    crate::workspace_pane::drop_console_on_sidebar(pane, &drag, cx)
+                });
                 (stub, view.pending)
             })
         });
@@ -3110,7 +2189,7 @@ mod tests {
             "drop path leaves pending count unchanged without a controller"
         );
         assert!(
-            !cx.update(|_, cx| view.read(cx).tile_over_sidebar),
+            !cx.update(|_, cx| view.read(cx).workspace.read(cx).tile_over_sidebar()),
             "sidebar hover clears after drop"
         );
     }
@@ -3151,7 +2230,7 @@ mod tests {
                 "an explicit 13 px font stays 13 logical pixels at font 100%"
             );
 
-            let transform = TouchTransform {
+            let transform = crate::screen_geometry::TouchTransform {
                 left: metrics.content_padding,
                 top: metrics.content_padding + metrics.tile_header,
                 width: 320.0,
@@ -3286,7 +2365,7 @@ mod tests {
         cx.simulate_click(first.center(), gpui::Modifiers::default());
         cx.update(|_, cx| {
             let view = entity.read(cx);
-            let target = view.inspection_target().unwrap();
+            let target = view.inspection_target(cx).unwrap();
             assert_eq!(
                 view.inspector
                     .read(cx)
@@ -3330,7 +2409,7 @@ mod tests {
                 });
             }
             view.sessions = Arc::new(sessions);
-            view.workspace = Snapshot {
+            let seeded = Snapshot {
                 revision: 1,
                 layout: Layout::Split {
                     first: "a".into(),
@@ -3341,7 +2420,8 @@ mod tests {
                 },
                 focused_viewport: Viewport::First,
             };
-            view.workspace_bridge.acknowledge(view.workspace.clone());
+            view.workspace
+                .update(cx, |pane, _| pane.seed_snapshot(seeded));
             view
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
@@ -3354,7 +2434,7 @@ mod tests {
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
             cx.run_until_parked();
         }
-        let focused = cx.update(|_, cx| view.read(cx).tile_over_sidebar);
+        let focused = cx.update(|_, cx| view.read(cx).workspace.read(cx).tile_over_sidebar());
         assert!(
             clicked,
             "second tile header exists for the click (tile_over_sidebar={focused})"
@@ -3689,7 +2769,9 @@ mod tests {
                     |_| true,
                 )
                 .expect("focus");
-            view.workspace = workspace.snapshot();
+            let seeded = workspace.snapshot();
+            view.workspace
+                .update(cx, |pane, _| pane.seed_snapshot(seeded));
             // Distinct synthetic pixels prove which tile's images the stage uses.
             for (id, epoch, fill) in [("a", 5, 0x11), ("b", 9, 0x77)] {
                 let images = crate::preview_image::make_pair(vec![
@@ -3697,18 +2779,20 @@ mod tests {
                     frame("bottom", 320, fill, epoch, 1),
                 ])
                 .expect("pair");
-                view.tiles.insert(
-                    id.into(),
-                    TileView {
-                        images,
-                        epoch,
-                        preview: Some(PreviewIdentity {
+                view.workspace.update(cx, |pane, _| {
+                    pane.insert_tile(
+                        id.into(),
+                        TileView {
+                            images,
                             epoch,
-                            sequence: 1,
-                            worker_sequence: 1,
-                        }),
-                    },
-                );
+                            preview: Some(PreviewIdentity {
+                                epoch,
+                                sequence: 1,
+                                worker_sequence: 1,
+                            }),
+                        },
+                    )
+                });
             }
             view
         });
@@ -3727,14 +2811,14 @@ mod tests {
             cx.update(|_, cx| {
                 let view = view.read(cx);
                 (
-                    view.targeting().focused.clone(),
-                    view.keyboard_target(),
-                    view.presented_summary()
+                    view.workspace.read(cx).focused_id(),
+                    view.workspace.read(cx).keyboard_target(),
+                    view.presented_summary(cx)
                         .map(|summary| summary.info.id.clone()),
                     view.selection.selected().to_string(),
-                    view.inspection_target().map(|target| target.id),
-                    view.targeting().displayed,
-                    view.focused_screens(),
+                    view.inspection_target(cx).map(|target| target.id),
+                    view.workspace.read(cx).displayed(),
+                    view.focused_screens(cx),
                 )
             });
         assert_eq!(focused.as_deref(), Some("b"), "focused tile is B");
@@ -3765,7 +2849,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             // Global Run reads the paused focused console although A is playing.
-            let run = view.session_command_id(SessionCommand::Run);
+            let run = view.session_command_id(SessionCommand::Run, cx);
             let descriptor = view
                 .shared_commands
                 .registry
@@ -3801,10 +2885,10 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             // The stage carries B's pixels; A's distinct frame is not shown.
-            let shown = view.tiles.get("b").expect("B tile").images[0]
+            let shown = view.workspace.read(cx).tile("b").expect("B tile").images[0]
                 .as_bytes(0)
                 .expect("top pixels");
-            let other = view.tiles.get("a").expect("A tile").images[0]
+            let other = view.workspace.read(cx).tile("a").expect("A tile").images[0]
                 .as_bytes(0)
                 .expect("top pixels");
             assert_eq!(shown[0], 0x77, "stage shows B's top pixel");
@@ -3836,23 +2920,116 @@ mod tests {
                 view.send(Command::Pause(b.to_string()));
             })
         });
-        tiled_wait(view, cx, "A playing and B paused", &|view: &LotusWindow| {
-            let state = |id: &str| {
-                view.sessions
-                    .iter()
-                    .find(|s| s.info.id == id)
-                    .map(|s| (s.telemetry.state, s.telemetry.playing))
-            };
-            state(a) == Some((SessionState::Running, true))
-                && state(b) == Some((SessionState::Paused, false))
+        tiled_wait(
+            view,
+            cx,
+            "A playing and B paused",
+            &|view: &LotusWindow, _cx: &App| {
+                let state = |id: &str| {
+                    view.sessions
+                        .iter()
+                        .find(|s| s.info.id == id)
+                        .map(|s| (s.telemetry.state, s.telemetry.playing))
+                };
+                state(a) == Some((SessionState::Running, true))
+                    && state(b) == Some((SessionState::Paused, false))
+            },
+        );
+    }
+
+    /// Seed the MCP-single journey: two sessions, B shown side by side,
+    /// then MCP `single(B)` presenting B with A still selected.
+    fn seed_mcp_single_b(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (String, String, u64) {
+        use gpui::{px, size};
+        use lotus_session::telemetry::Actor;
+        use lotus_session::workspace::Operation;
+
+        cx.simulate_resize(size(px(1280.), px(880.)));
+        tiled_wait(
+            view,
+            cx,
+            "two sessions",
+            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.pending == 0,
+        );
+        let (a, b) = cx.update(|_, cx| {
+            let view = view.read(cx);
+            let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
+            (ids[0].clone(), ids[1].clone())
         });
+        // A playing, B paused: a stale Run label would be visible.
+        play_a_pause_b(view, cx, &a, &b);
+        // B's arrangement differs from A's so the radio has something to follow.
+        cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(b.clone()))));
+        tiled_wait(view, cx, "B shown", &|view: &LotusWindow, cx: &App| {
+            view.selection.selected() == b
+                && view.workspace.read(cx).acknowledged().layout.visible() == [b.as_str()]
+        });
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.send(Command::Workspace(Operation::SetScreenLayout {
+                    viewport: Viewport::First,
+                    screens: workspace::ScreenLayout::SideBySide,
+                }));
+            })
+        });
+        tiled_wait(
+            view,
+            cx,
+            "B side by side",
+            &|view: &LotusWindow, cx: &App| view.focused_screens(cx) == ScreenLayout::SideBySide,
+        );
+        cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(a.clone()))));
+        tiled_wait(
+            view,
+            cx,
+            "A shown again",
+            &|view: &LotusWindow, cx: &App| {
+                view.selection.selected() == a
+                    && view.workspace.read(cx).acknowledged().layout.visible() == [a.as_str()]
+            },
+        );
+        // MCP single(B) with A still selected.
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                let controller = view.controller.as_ref().expect("controller");
+                let revision = controller.host().workspace().snapshot.revision;
+                controller
+                    .host()
+                    .update_workspace(
+                        &Operation::Single { session: b.clone() },
+                        Some(revision),
+                        Actor::Mcp,
+                    )
+                    .expect("single(B)");
+            })
+        });
+        tiled_wait(view, cx, "B presented", &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().layout.visible() == [b.as_str()]
+        });
+        let b_wait = b.clone();
+        tiled_wait(view, cx, "B preview", &|view: &LotusWindow, cx: &App| {
+            view.workspace
+                .read(cx)
+                .tile(&b_wait)
+                .is_some_and(|tile| tile.preview.is_some())
+        });
+        let b_epoch = cx.update(|_, cx| {
+            view.read(cx)
+                .sessions
+                .iter()
+                .find(|s| s.info.id == b)
+                .map(|s| s.telemetry.epoch)
+                .expect("B summary")
+        });
+        (a, b, b_epoch)
     }
 
     fn open_mcp_single() -> (McpSingleFixture, &'static mut gpui::VisualTestContext) {
-        use gpui::{px, size, TestAppContext};
+        use gpui::TestAppContext;
         use lotus_session::supervisor::SessionKind;
-        use lotus_session::telemetry::Actor;
-        use lotus_session::workspace::Operation;
 
         let test_host = crate::test_host::TestHost::new();
         let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
@@ -3877,69 +3054,7 @@ mod tests {
             }
             view
         });
-        cx.simulate_resize(size(px(1280.), px(880.)));
-        tiled_wait(&view, cx, "two sessions", &|view: &LotusWindow| {
-            view.sessions.len() == 2 && view.pending == 0
-        });
-        let (a, b) = cx.update(|_, cx| {
-            let view = view.read(cx);
-            let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
-            (ids[0].clone(), ids[1].clone())
-        });
-        // A playing, B paused: a stale Run label would be visible.
-        play_a_pause_b(&view, cx, &a, &b);
-        // B's arrangement differs from A's so the radio has something to follow.
-        cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(b.clone()))));
-        tiled_wait(&view, cx, "B shown", &|view: &LotusWindow| {
-            view.selection.selected() == b && view.workspace.layout.visible() == [b.as_str()]
-        });
-        cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.send(Command::Workspace(Operation::SetScreenLayout {
-                    viewport: Viewport::First,
-                    screens: workspace::ScreenLayout::SideBySide,
-                }));
-            })
-        });
-        tiled_wait(&view, cx, "B side by side", &|view: &LotusWindow| {
-            view.focused_screens() == ScreenLayout::SideBySide
-        });
-        cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(a.clone()))));
-        tiled_wait(&view, cx, "A shown again", &|view: &LotusWindow| {
-            view.selection.selected() == a && view.workspace.layout.visible() == [a.as_str()]
-        });
-        // MCP single(B) with A still selected.
-        cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                let controller = view.controller.as_ref().expect("controller");
-                let revision = controller.host().workspace().snapshot.revision;
-                controller
-                    .host()
-                    .update_workspace(
-                        &Operation::Single { session: b.clone() },
-                        Some(revision),
-                        Actor::Mcp,
-                    )
-                    .expect("single(B)");
-            })
-        });
-        tiled_wait(&view, cx, "B presented", &|view: &LotusWindow| {
-            view.workspace.layout.visible() == [b.as_str()]
-        });
-        let b_wait = b.clone();
-        tiled_wait(&view, cx, "B preview", &|view: &LotusWindow| {
-            view.tiles
-                .get(&b_wait)
-                .is_some_and(|tile| tile.preview.is_some())
-        });
-        let b_epoch = cx.update(|_, cx| {
-            view.read(cx)
-                .sessions
-                .iter()
-                .find(|s| s.info.id == b)
-                .map(|s| s.telemetry.epoch)
-                .expect("B summary")
-        });
+        let (a, b, b_epoch) = seed_mcp_single_b(&view, cx);
         (
             McpSingleFixture {
                 _test_host: test_host,
@@ -3967,10 +3082,10 @@ mod tests {
                     .descriptors()
                     .get(&GlobalCommand::Screens(ScreenLayout::SideBySide).id().into())
                     .is_some_and(|d| d.checked);
-                let presented = view.presented_summary().expect("presented B");
+                let presented = view.presented_summary(cx).expect("presented B");
                 (
-                    view.targeting().focused.clone(),
-                    view.keyboard_target(),
+                    view.workspace.read(cx).focused_id(),
+                    view.workspace.read(cx).keyboard_target(),
                     presented.telemetry.epoch,
                     presented.telemetry.state,
                     view.selection.selected().to_string(),
@@ -4003,20 +3118,21 @@ mod tests {
         let (fx, cx) = open_mcp_single();
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let run = view.session_command_id(SessionCommand::Run);
+            let run = view.session_command_id(SessionCommand::Run, cx);
             let descriptors = view.shared_commands.registry.read(cx);
             let run = descriptors.descriptors().get(&run).expect("run descriptor");
             assert!(run.enabled, "Run enabled for presented paused B");
             assert_eq!(run.label, "Run", "A playing leaked into B's label");
-            let tile = view.tiles.get(&fx.b).expect("B tile");
+            let tile = view.workspace.read(cx).tile(&fx.b).expect("B tile");
             assert_eq!(
                 tile.preview.as_ref().map(|preview| preview.epoch),
                 Some(fx.b_epoch),
                 "B tile preview epoch is B's epoch"
             );
             let pixel = |id: &str| {
-                view.tiles
-                    .get(id)
+                view.workspace
+                    .read(cx)
+                    .tile(id)
                     .and_then(|tile| tile.images.first())
                     .and_then(|image| image.as_bytes(0))
                     .map(|bytes| bytes[0])
@@ -4048,7 +3164,7 @@ mod tests {
         });
         assert_eq!(
             rendered["revision"],
-            cx.update(|_, cx| fx.view.read(cx).workspace.revision),
+            cx.update(|_, cx| fx.view.read(cx).workspace.read(cx).acknowledged().revision),
             "render record revision is the presented revision"
         );
         let rows = rendered["tiles"].as_array().expect("painted tiles");
@@ -4079,7 +3195,7 @@ mod tests {
         view: &gpui::Entity<LotusWindow>,
         cx: &mut gpui::VisualTestContext,
         what: &str,
-        ready: &dyn Fn(&LotusWindow) -> bool,
+        ready: &dyn Fn(&LotusWindow, &App) -> bool,
     ) {
         use std::time::{Duration, Instant};
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -4093,7 +3209,7 @@ mod tests {
                         "deadline waiting for {what}: {:?}",
                         view.error
                     );
-                    ready(view)
+                    ready(view, cx)
                 })
             });
             // A poll only publishes state; the paint observation appears
@@ -4116,9 +3232,10 @@ mod tests {
         });
     }
 
-    fn preview_sequence(view: &LotusWindow, session: &str) -> u64 {
-        view.tiles
-            .get(session)
+    fn preview_sequence(view: &LotusWindow, cx: &App, session: &str) -> u64 {
+        view.workspace
+            .read(cx)
+            .tile(session)
             .and_then(|tile| tile.preview)
             .map(|preview| preview.sequence)
             .unwrap_or(0)
@@ -4152,9 +3269,12 @@ mod tests {
             view
         });
         cx.simulate_resize(size(px(1280.), px(880.)));
-        tiled_wait(&view, cx, "two sessions", &|view: &LotusWindow| {
-            view.sessions.len() == 2 && view.pending == 0
-        });
+        tiled_wait(
+            &view,
+            cx,
+            "two sessions",
+            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.pending == 0,
+        );
         let (a, b) = cx.update(|_, cx| {
             let view = view.read(cx);
             let ids: Vec<String> = view.sessions.iter().map(|s| s.info.id.clone()).collect();
@@ -4166,11 +3286,16 @@ mod tests {
                 view.send(Command::Play(b.clone()));
             })
         });
-        tiled_wait(&view, cx, "both playing", &|view: &LotusWindow| {
-            view.sessions
-                .iter()
-                .all(|s| s.telemetry.state == SessionState::Running)
-        });
+        tiled_wait(
+            &view,
+            cx,
+            "both playing",
+            &|view: &LotusWindow, _cx: &App| {
+                view.sessions
+                    .iter()
+                    .all(|s| s.telemetry.state == SessionState::Running)
+            },
+        );
         let host = cx.update(|_, cx| {
             view.read(cx)
                 .controller
@@ -4183,8 +3308,8 @@ mod tests {
             .update_workspace(&Operation::Single { session: a.clone() }, None, Actor::Mcp)
             .expect("single");
         let single_revision = single.revision;
-        tiled_wait(&view, cx, "single", &|view: &LotusWindow| {
-            view.workspace.revision == single_revision
+        tiled_wait(&view, cx, "single", &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().revision == single_revision
         });
         (
             TiledFixture {
@@ -4216,14 +3341,19 @@ mod tests {
         );
         let tiled = tiled.expect("horizontal tile");
         let revision = tiled.revision;
-        tiled_wait(&fx.view, cx, "horizontal tile", &|view: &LotusWindow| {
-            view.workspace.revision == revision
-        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "horizontal tile",
+            &|view: &LotusWindow, cx: &App| {
+                view.workspace.read(cx).acknowledged().revision == revision
+            },
+        );
         tiled_wait(
             &fx.view,
             cx,
             "both consoles painted",
-            &|view: &LotusWindow| view.consoles.borrow().observations().count() == 2,
+            &|view: &LotusWindow, cx: &App| view.workspace.read(cx).observation_count() == 2,
         );
         revision
     }
@@ -4241,8 +3371,8 @@ mod tests {
             .update_workspace(&Operation::SetAxis { axis }, Some(revision), Actor::Mcp)
             .expect(what);
         let next_revision = next.revision;
-        tiled_wait(&fx.view, cx, what, &|view: &LotusWindow| {
-            view.workspace.revision == next_revision
+        tiled_wait(&fx.view, cx, what, &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().revision == next_revision
         });
         tiled_draw_and_poll(&fx.view, cx);
         next_revision
@@ -4255,8 +3385,8 @@ mod tests {
             .update_workspace(&Operation::Swap, Some(revision), Actor::Mcp)
             .expect("swap");
         let swapped_revision = swapped.revision;
-        tiled_wait(&fx.view, cx, "swap", &|view: &LotusWindow| {
-            view.workspace.revision == swapped_revision
+        tiled_wait(&fx.view, cx, "swap", &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().revision == swapped_revision
         });
         tiled_draw_and_poll(&fx.view, cx);
         swapped_revision
@@ -4275,11 +3405,16 @@ mod tests {
         use gpui::{px, size};
         cx.simulate_resize(size(px(300.), px(300.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        tiled_wait(&fx.view, cx, "focus fallback", &|view: &LotusWindow| {
-            view.controller
-                .as_ref()
-                .is_some_and(|controller| controller.visible_sessions().0.len() == 1)
-        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "focus fallback",
+            &|view: &LotusWindow, _cx: &App| {
+                view.controller
+                    .as_ref()
+                    .is_some_and(|controller| controller.visible_sessions().0.len() == 1)
+            },
+        );
     }
 
     fn grow_to_full(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) {
@@ -4290,13 +3425,11 @@ mod tests {
             &fx.view,
             cx,
             "both consoles recovered",
-            &|view: &LotusWindow| {
-                let revision = view.workspace.revision;
-                view.consoles
-                    .borrow()
-                    .observations()
-                    .filter(|row| row.layout_revision == revision)
-                    .count()
+            &|view: &LotusWindow, cx: &App| {
+                let revision = view.workspace.read(cx).acknowledged().revision;
+                view.workspace
+                    .read(cx)
+                    .observation_count_at_revision(revision)
                     == 2
             },
         );
@@ -4307,22 +3440,22 @@ mod tests {
         cx: &mut gpui::VisualTestContext,
     ) -> (Option<String>, String) {
         cx.update(|_, cx| {
-            fx.view.update(cx, |view, _| {
+            fx.view.update(cx, |view, cx| {
                 // A pointer held on the second console must be released when
                 // that pane stops being drawn; a key held on the focused one
                 // must survive, because its worker is still shown.
-                guest_key(view, &fx.a, "z", GuestKeyEdge::Press { held: false });
-                assert!(view.input.is_held("z"), "key z held on focused console");
-                view.touch_at(&fx.b, Some((10, 10)));
-                assert_eq!(
-                    view.input.touch_session(),
-                    Some(fx.b.as_str()),
-                    "touch held on second console"
-                );
-                (
-                    view.keyboard_target(),
-                    view.selection.inspected().to_string(),
-                )
+                let keyboard = view.workspace.update(cx, |pane, _| {
+                    guest_key(pane, &fx.a, "z", GuestKeyEdge::Press { held: false });
+                    assert!(pane.input_is_held("z"), "key z held on focused console");
+                    crate::workspace_pane::touch_at(pane, &fx.b, Some((10, 10)));
+                    assert_eq!(
+                        pane.touch_session(),
+                        Some(fx.b.as_str()),
+                        "touch held on second console"
+                    );
+                    pane.keyboard_target()
+                });
+                (keyboard, view.selection.inspected().to_string())
             })
         })
     }
@@ -4333,7 +3466,11 @@ mod tests {
     ) -> (silvestris::tiling::model::SplitAxis, f32, usize) {
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let tiled = view.tiled.clone().expect("mounted workspace");
+            let tiled = view
+                .workspace
+                .read(cx)
+                .tiled_entity()
+                .expect("mounted workspace");
             let controller = tiled.read(cx).controller();
             let split = controller.workspace().splits().next().expect("a split");
             let groups = controller.workspace().groups().count();
@@ -4349,12 +3486,10 @@ mod tests {
         cx.update(|_, cx| {
             fx.view
                 .read(cx)
-                .consoles
-                .borrow()
-                .observations()
-                .find(|row| row.session == session)
+                .workspace
+                .read(cx)
+                .painted_screens_for(session)
                 .expect("painted console")
-                .painted_screens
         })
     }
 
@@ -4417,14 +3552,10 @@ mod tests {
             &fx.view,
             cx,
             "both previews installed",
-            &|view: &LotusWindow| {
-                view.tiles
-                    .get(&fx.a)
-                    .is_some_and(|tile| tile.preview.is_some())
-                    && view
-                        .tiles
-                        .get(&fx.b)
-                        .is_some_and(|tile| tile.preview.is_some())
+            &|view: &LotusWindow, cx: &App| {
+                let pane = view.workspace.read(cx);
+                pane.tile(&fx.a).is_some_and(|tile| tile.preview.is_some())
+                    && pane.tile(&fx.b).is_some_and(|tile| tile.preview.is_some())
             },
         );
         tiled_draw_and_poll(&fx.view, cx);
@@ -4480,9 +3611,12 @@ mod tests {
         let (fx, cx) = open_tiled_fixture();
         let tiled = tile_horizontal(&fx, cx);
         tiled_draw_and_poll(&fx.view, cx);
-        tiled_wait(&fx.view, cx, "measured report", &|_| {
-            fx.host.workspace().resolved.is_some()
-        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "measured report",
+            &|_: &LotusWindow, _: &App| fx.host.workspace().resolved.is_some(),
+        );
         // The measured report matches the public split and per-console screens.
         let status = fx.host.workspace();
         let resolved = status.resolved.expect("a measured split");
@@ -4503,7 +3637,11 @@ mod tests {
         set_axis_at(&fx, cx, Axis::Vertical, tiled, "vertical");
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let tiled = view.tiled.clone().expect("mounted workspace");
+            let tiled = view
+                .workspace
+                .read(cx)
+                .tiled_entity()
+                .expect("mounted workspace");
             let axis = tiled
                 .read(cx)
                 .controller()
@@ -4517,12 +3655,7 @@ mod tests {
                 silvestris::tiling::model::SplitAxis::Rows,
                 "vertical means rows"
             );
-            let observations: Vec<_> = view
-                .consoles
-                .borrow()
-                .observations()
-                .map(|row| (row.session.clone(), row.painted_screens))
-                .collect();
+            let observations: Vec<_> = view.workspace.read(cx).observations_summary();
             assert!(
                 observations.contains(&(fx.a.clone(), SessionScreens::Stacked)),
                 "session a keeps Stacked after the axis change"
@@ -4543,7 +3676,11 @@ mod tests {
         swap_at(&fx, cx, vertical);
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let tiled = view.tiled.clone().expect("mounted workspace");
+            let tiled = view
+                .workspace
+                .read(cx)
+                .tiled_entity()
+                .expect("mounted workspace");
             let controller = tiled.read(cx).controller();
             let workspace = controller.workspace();
             let groups: Vec<Vec<String>> = workspace
@@ -4552,9 +3689,7 @@ mod tests {
                     group
                         .tabs()
                         .iter()
-                        .filter_map(|id| {
-                            view.workspace_bridge.ids().session(*id).map(str::to_string)
-                        })
+                        .filter_map(|id| view.workspace.read(cx).session_for_view_id(*id))
                         .collect()
                 })
                 .collect();
@@ -4586,7 +3721,7 @@ mod tests {
             let view = fx.view.read(cx);
             assert!(
                 matches!(
-                    view.workspace.layout,
+                    view.workspace.read(cx).acknowledged().layout,
                     Layout::Split {
                         axis: Axis::Auto,
                         ..
@@ -4595,13 +3730,13 @@ mod tests {
                 "public layout stays Auto"
             );
             assert_ne!(
-                view.workspace_bridge.measured_axis(),
+                view.workspace.read(cx).measured_axis(),
                 Axis::Auto,
                 "Auto is drawn as a concrete orientation"
             );
             assert_eq!(
                 fx.host.workspace().snapshot.layout,
-                view.workspace.layout,
+                view.workspace.read(cx).acknowledged().layout,
                 "measuring Auto never changes the public arrangement"
             );
         });
@@ -4615,7 +3750,11 @@ mod tests {
         shrink_to_focused(&fx, cx);
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let tiled = view.tiled.clone().expect("mounted workspace");
+            let tiled = view
+                .workspace
+                .read(cx)
+                .tiled_entity()
+                .expect("mounted workspace");
             let geometry = tiled
                 .read(cx)
                 .geometry()
@@ -4636,7 +3775,7 @@ mod tests {
             "public layout keeps the split while shrunk"
         );
         assert_eq!(
-            cx.update(|_, cx| fx.view.read(cx).keyboard_target()),
+            cx.update(|_, cx| fx.view.read(cx).workspace.read(cx).keyboard_target()),
             focused_before,
             "a hidden pane is still placed and keeps focus"
         );
@@ -4644,26 +3783,28 @@ mod tests {
         // the focused console is still aimed at the worker that accepted it.
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
+            let pane = view.workspace.read(cx);
             assert!(
-                view.input.touch_session().is_none(),
-                "held touch released: touch={:?} vis={:?} hidden={:?}",
-                view.input.touch_session(),
-                view.console_visibility,
-                view.workspace.layout
+                pane.touch_session().is_none(),
+                "held touch released: touch={:?} hidden={:?}",
+                pane.touch_session(),
+                pane.acknowledged().layout
             );
-            assert!(view.input.touching().is_none(), "no touch contact held");
+            assert!(pane.touching().is_none(), "no touch contact held");
             assert!(
-                view.input.is_held("z"),
+                pane.input_is_held("z"),
                 "the hidden sibling dropped the key"
             );
         });
         cx.update(|_, cx| {
-            fx.view.update(cx, |view, _| {
-                guest_key(view, &fx.a, "z", GuestKeyEdge::Release);
-                assert!(
-                    !view.input.is_held("z"),
-                    "key z released on focused console"
-                );
+            fx.view.update(cx, |view, cx| {
+                view.workspace.update(cx, |pane, _| {
+                    guest_key(pane, &fx.a, "z", GuestKeyEdge::Release);
+                    assert!(
+                        !pane.input_is_held("z"),
+                        "key z released on focused console"
+                    );
+                })
             })
         });
     }
@@ -4678,7 +3819,10 @@ mod tests {
         tiled_draw_and_poll(&fx.view, cx);
         let hidden_sequences = cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            (preview_sequence(view, &fx.a), preview_sequence(view, &fx.b))
+            (
+                preview_sequence(view, cx, &fx.a),
+                preview_sequence(view, cx, &fx.b),
+            )
         });
         // While hidden, the second console stops receiving captures; the
         // visible one keeps advancing.
@@ -4688,7 +3832,10 @@ mod tests {
         }
         let (visible_after, hidden_after) = cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            (preview_sequence(view, &fx.a), preview_sequence(view, &fx.b))
+            (
+                preview_sequence(view, cx, &fx.a),
+                preview_sequence(view, cx, &fx.b),
+            )
         });
         assert!(
             visible_after > hidden_sequences.0,
@@ -4705,15 +3852,15 @@ mod tests {
             &fx.view,
             cx,
             "visible previews restored",
-            &|view: &LotusWindow| {
-                preview_sequence(view, &a_clone) > visible_after
-                    && preview_sequence(view, &b_clone) > hidden_after
+            &|view: &LotusWindow, cx: &App| {
+                preview_sequence(view, cx, &a_clone) > visible_after
+                    && preview_sequence(view, cx, &b_clone) > hidden_after
             },
         );
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
             assert_eq!(
-                view.keyboard_target(),
+                view.workspace.read(cx).keyboard_target(),
                 focused_before,
                 "keyboard target restored after grow"
             );
@@ -4761,7 +3908,7 @@ mod tests {
             &fx.view,
             cx,
             "replacement session",
-            &|view: &LotusWindow| view.sessions.len() == 2 && view.pending == 0,
+            &|view: &LotusWindow, _: &App| view.sessions.len() == 2 && view.pending == 0,
         );
         let c = cx.update(|_, cx| {
             fx.view
@@ -4798,24 +3945,27 @@ mod tests {
             )
             .expect("retile replacement");
         let retiled_revision = retiled.revision;
-        tiled_wait(&fx.view, cx, "replacement split", &|view: &LotusWindow| {
-            view.workspace.revision == retiled_revision
-        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "replacement split",
+            &|view: &LotusWindow, cx: &App| {
+                view.workspace.read(cx).acknowledged().revision == retiled_revision
+            },
+        );
         let a_wait = fx.a.clone();
         let c_wait = c.clone();
         tiled_wait(
             &fx.view,
             cx,
             "replacement paints and previews",
-            &|view: &LotusWindow| {
-                preview_sequence(view, &a_wait) > 0
-                    && preview_sequence(view, &c_wait) > 0
+            &|view: &LotusWindow, cx: &App| {
+                preview_sequence(view, cx, &a_wait) > 0
+                    && preview_sequence(view, cx, &c_wait) > 0
                     && view
-                        .consoles
-                        .borrow()
-                        .observations()
-                        .filter(|row| row.layout_revision == retiled_revision)
-                        .count()
+                        .workspace
+                        .read(cx)
+                        .observation_count_at_revision(retiled_revision)
                         == 2
             },
         );
@@ -4842,18 +3992,23 @@ mod tests {
             "2500 capture",
         )
         .expect("stall");
-        tiled_wait(&fx.view, cx, "stalled capture in flight", &|_| {
-            fx.host.frontend_metrics()["pending"]
-                .as_array()
-                .is_some_and(|rows| {
-                    rows.iter().any(|row| {
-                        row["kind"] == "preview"
-                            && row["session"] == fx.a.as_str()
-                            && row["age_ms"].as_f64().unwrap_or(0.0) > 500.0
+        tiled_wait(
+            &fx.view,
+            cx,
+            "stalled capture in flight",
+            &|_: &LotusWindow, _: &App| {
+                fx.host.frontend_metrics()["pending"]
+                    .as_array()
+                    .is_some_and(|rows| {
+                        rows.iter().any(|row| {
+                            row["kind"] == "preview"
+                                && row["session"] == fx.a.as_str()
+                                && row["age_ms"].as_f64().unwrap_or(0.0) > 500.0
+                        })
                     })
-                })
-        });
-        let stalled_sequence = cx.update(|_, cx| preview_sequence(fx.view.read(cx), &fx.a));
+            },
+        );
+        let stalled_sequence = cx.update(|_, cx| preview_sequence(fx.view.read(cx), cx, &fx.a));
         let stale_before = fx.host.frontend_metrics()["stale_dropped"]
             .as_u64()
             .unwrap_or(0);
@@ -4865,24 +4020,31 @@ mod tests {
             &fx.view,
             cx,
             "stopped session leaves the split",
-            &|view: &LotusWindow| {
-                let visible = view.workspace.layout.visible();
+            &|view: &LotusWindow, cx: &App| {
+                let visible = view.workspace.read(cx).acknowledged().layout.visible();
                 view.sessions.len() == 1 && visible.len() == 1 && visible[0] == fx.a
             },
         );
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        tiled_wait(&fx.view, cx, "late stalled frame discarded", &|_| {
-            fx.host.frontend_metrics()["stale_dropped"]
-                .as_u64()
-                .unwrap_or(0)
-                > stale_before
-        });
+        tiled_wait(
+            &fx.view,
+            cx,
+            "late stalled frame discarded",
+            &|_: &LotusWindow, _: &App| {
+                fx.host.frontend_metrics()["stale_dropped"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > stale_before
+            },
+        );
         let a_for_wait = fx.a.clone();
         tiled_wait(
             &fx.view,
             cx,
             "surviving preview resumes",
-            &|view: &LotusWindow| preview_sequence(view, &a_for_wait) > stalled_sequence,
+            &|view: &LotusWindow, cx: &App| {
+                preview_sequence(view, cx, &a_for_wait) > stalled_sequence
+            },
         );
         rejoin_replacement(&fx, cx, a_pid, b_pid);
     }
@@ -4912,14 +4074,14 @@ mod tests {
             )
             .expect("untile");
         let untiled_revision = untiled.revision;
-        tiled_wait(&fx.view, cx, "untile", &|view: &LotusWindow| {
-            view.workspace.revision == untiled_revision
+        tiled_wait(&fx.view, cx, "untile", &|view: &LotusWindow, cx: &App| {
+            view.workspace.read(cx).acknowledged().revision == untiled_revision
         });
         tiled_wait(
             &fx.view,
             cx,
             "both workers still run",
-            &|view: &LotusWindow| {
+            &|view: &LotusWindow, _cx: &App| {
                 view.sessions.len() == 2
                     && view.sessions.iter().all(|s| {
                         s.telemetry.state == SessionState::Running
@@ -4928,7 +4090,15 @@ mod tests {
             },
         );
         assert_eq!(
-            cx.update(|_, cx| fx.view.read(cx).workspace.layout.visible().len()),
+            cx.update(|_, cx| fx
+                .view
+                .read(cx)
+                .workspace
+                .read(cx)
+                .acknowledged()
+                .layout
+                .visible()
+                .len()),
             1,
             "one visible session after untile"
         );
@@ -5120,7 +4290,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(
-            cx.update(|_, cx| view.read(cx).workspace.revision),
+            cx.update(|_, cx| view.read(cx).workspace.read(cx).acknowledged().revision),
             5,
             "revision 5 published"
         );
@@ -5136,12 +4306,12 @@ mod tests {
         // Heartbeat + wake polls run; the stale snapshot is refused.
         for _ in 0..50 {
             cx.run_until_parked();
-            if cx.update(|_, cx| view.read(cx).workspace.revision) == 5 {
+            if cx.update(|_, cx| view.read(cx).workspace.read(cx).acknowledged().revision) == 5 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let shown = cx.update(|_, cx| view.read(cx).workspace.clone());
+        let shown = cx.update(|_, cx| view.read(cx).workspace.read(cx).acknowledged().clone());
         assert_eq!(shown.revision, 5, "stale revision 4 refused");
         assert_eq!(
             shown.layout,
@@ -5255,11 +4425,11 @@ mod tests {
         cx.run_until_parked();
         // The seed leaves one session in a single workspace; the focused
         // viewport resolved by the window must be First.
-        let focused = cx.update(|_, cx| view.read(cx).workspace.focused_viewport);
+        let focused = cx.update(|_, cx| view.read(cx).workspace.read(cx).focused_viewport());
         assert_eq!(focused, Viewport::First, "seeded workspace focuses First");
         cx.update(|_, cx| {
-            view.update(cx, |view, _| {
-                view.set_focused_screens(ScreenLayout::SideBySide);
+            view.update(cx, |view, cx| {
+                view.set_focused_screens(ScreenLayout::SideBySide, cx);
             })
         });
         let commands = detached.commands();
