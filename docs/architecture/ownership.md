@@ -292,12 +292,30 @@ vec.
 
 ## H5: the root and the reducer
 
-`LotusWindow` (`crates/desktop/src/lotus_window/lotus_window.rs`, planned)
-is the composition root: it creates the children, subscribes to their
-intents and applies `Update` to each child's `apply`. Invariants: it decides
-nothing about a child's state; each intent is one `match` arm calling one
-root method of at most 30 lines. `apply_update` handles host snapshot,
-status, child inputs, activation and preference saves in that order.
+`LotusWindow` (`crates/desktop/src/lotus_window/lotus_window.rs`) is the
+composition root: 15 fields, 15 inherent methods, no `impl LotusWindow`
+outside its owner file (S01/S02/S04/S17 clean for it; xtask S17 exempts
+the inception parent `lotus_window.rs`, which keeps only mod lines and
+re-exports — a recorded deviation from "only mod lines and pub use",
+following the `workspace_pane.rs` precedent, because descendants import
+helpers through the parent). It creates the children
+(`create_children`/`subscribe_children`/`install_window_hooks` free
+functions, each under 80 lines, original creation order preserved),
+subscribes to their intents (every intent handler is one `match` over
+free functions; variant callees are at most ~28 lines), and applies each
+`Update` (`apply_update`, 57 lines: controllers refresh, changed
+computation, host facts, activation, preference saves, child inputs,
+previews, in that order). Fields are `pub(super)` and cross-module
+methods `pub(super)`/`pub(crate)` as the inception layout requires —
+sibling modules can no longer see private items. Retained host fields
+are deleted; children read the `HostView` snapshot built per poll.
+Deviations from the plan signature, recorded: `apply_update` takes
+`&mut Update` plus the preview-visibility fact instead of a `Window`
+(the wake loop has none; preview extraction mutates the locked map),
+and `poll` remains as the thin locking wrapper the wake loop calls.
+All five child subscriptions live in one `_subscriptions` Vec held for
+the window's lifetime; blur-release behaviour is covered by the
+existing keymap guest-key tests.
 
 ## H6: controller loops
 
