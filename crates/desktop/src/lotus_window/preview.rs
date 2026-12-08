@@ -355,7 +355,7 @@ pub(crate) fn show_panel_of(
     panel: Panel,
     cx: &mut Context<'_, LotusWindow>,
 ) {
-    view.show_panel(panel, cx);
+    super::shared_commands::show_panel(view, panel, cx);
 }
 
 /// The GPU capture form's first draw field text, for the mounted test.
@@ -504,10 +504,10 @@ pub(crate) fn panel_input_of(view: &LotusWindow, cx: &gpui::App) -> crate::inspe
 #[cfg(test)]
 pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::App) {
     view.update(cx, |view, cx| {
-        view.refresh_host(view.host.cards.clone());
+        super::shared_navigation::refresh_host(view, view.host.cards.clone());
         let pane = view.inspector.read(cx);
         let input = crate::inspector::InspectorInput {
-            target: view.inspection_target(cx),
+            target: super::shared_commands::inspection_target(view, cx),
             effective: view.shared_inspector_target(cx),
             inspected: view.selection.inspected().to_owned(),
             sessions: view.host.sessions.clone(),

@@ -135,8 +135,7 @@ impl ToolbarSlot {
 /// Run and Pause share one command id; the descriptor's label is the source of
 /// truth, and the toolbar label must agree with it on the same frame.
 fn run_label(view: &LotusWindow, cx: &gpui::App) -> &'static str {
-    if view
-        .focused_summary(cx)
+    if super::shared_commands::focused_summary(view, cx)
         .is_some_and(|summary| summary.telemetry.playing)
     {
         "Pause"
@@ -160,8 +159,7 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
             })
             .collect(),
     };
-    let playing = view
-        .focused_summary(cx)
+    let playing = super::shared_commands::focused_summary(view, cx)
         .is_some_and(|summary| summary.telemetry.playing);
     let mut groups: Vec<Vec<ToolbarItem>> = ToolbarGroup::ALL.iter().map(|_| Vec::new()).collect();
     for slot in ToolbarSlot::ALL {
@@ -483,7 +481,8 @@ mod tests {
         );
     }
 
-    type DetachedSlot = Arc<std::sync::Mutex<Option<desktop_controller::DetachedController>>>;
+    type DetachedSlot =
+        Arc<std::sync::Mutex<Option<crate::desktop_controller::DetachedController>>>;
 
     /// One fixture session in a single workspace, on a detached controller
     /// whose ends escape into `slot` for ack publishes.
@@ -679,7 +678,8 @@ mod tests {
             } else {
                 None
             };
-            let layout_before = cx.update(|_, cx| view.read(cx).focused_screens(cx));
+            let layout_before =
+                cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
 
             open_overflow_at(cx, &format!("{theme:?} at 720px"));
             let submenu_index = hidden
@@ -706,7 +706,8 @@ mod tests {
                 ),
                 None => {
                     ack_screens(&view, &detached_slot, cx);
-                    let after = cx.update(|_, cx| view.read(cx).focused_screens(cx));
+                    let after =
+                        cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
                     assert_eq!(
                         after,
                         layout_before.other(),
@@ -776,7 +777,7 @@ mod tests {
             cx.simulate_resize(size(px(720.), px(560.)));
             draw(cx);
             let width = shrink_until_screens_hidden(theme, cx);
-            let before = cx.update(|_, cx| view.read(cx).focused_screens(cx));
+            let before = cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
             open_overflow_at(cx, &format!("{theme:?} at {width}px"));
             let hidden = hidden_groups(cx);
             let submenu_index = hidden
@@ -796,7 +797,7 @@ mod tests {
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
             ack_screens(&view, &detached_slot, cx);
-            let after = cx.update(|_, cx| view.read(cx).focused_screens(cx));
+            let after = cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
             assert_eq!(
                 after,
                 before.other(),

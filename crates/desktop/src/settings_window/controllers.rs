@@ -19,7 +19,9 @@ impl SettingsWindow {
     pub(super) fn init_controllers(&mut self, cx: &App) {
         self.controllers.routing = self
             .lotus
-            .read_with(cx, |main, _| main.input_routing())
+            .read_with(cx, |main, _| {
+                crate::lotus_window::shared_commands::input_routing(main)
+            })
             .ok()
             .flatten();
     }

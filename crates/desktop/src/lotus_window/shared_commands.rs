@@ -14,6 +14,15 @@ mod scope;
 mod tests;
 
 pub(crate) use descriptors::{GlobalCommand, SessionCommand};
+#[cfg(test)]
+pub(crate) use scope::toggle_tile_inspector;
+pub(crate) use scope::{
+    apply_inspector_intent, apply_workspace_intent, assign_controller, debug_command,
+    focused_screens, focused_summary, input_routing, inspection_target, open_settings, pane_state,
+    preference, presence_line, presented_summary, reveal_inspector, run_clipboard_command,
+    selected_summary, set_focused_screens, set_pane, set_preference, show_panel, split,
+    toggle_pane,
+};
 pub(super) use scope::{preferences_error, render_preferences_error};
 
 use gpui::{AppContext as _, Context, Entity, Window};

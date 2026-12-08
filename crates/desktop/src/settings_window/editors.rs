@@ -14,6 +14,7 @@ use super::Target;
 use super::Value;
 use super::Window;
 use super::{choice_text, choices, display, reset_label, stepper};
+use crate::lotus_window::shared_commands::presence_line;
 use crate::lotus_window::with_tooltip;
 use crate::theme;
 use gpui::prelude::FluentBuilder;
@@ -104,7 +105,7 @@ impl SettingsWindow {
             let palette = theme::palette(cx);
             if let Some((_, text)) = self
                 .lotus
-                .read_with(cx, |l, cx| l.presence_line(palette, cx))
+                .read_with(cx, |l, cx| presence_line(l, palette, cx))
                 .ok()
                 .flatten()
             {

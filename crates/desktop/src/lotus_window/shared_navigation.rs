@@ -3,12 +3,21 @@
 //! actions live in `crate::navigation_pane`; this file keeps only
 //! the window popup machinery and the mounted navigation tests.
 
+use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use serde_json::Value;
+
 use gpui::{AppContext, Context, Window};
 
 use super::LotusWindow;
 use crate::desktop_controller::Command;
-use crate::inspection::SessionTarget;
+use crate::desktop_preferences::DesktopPreferences;
+use crate::inspection::{InspectionSnapshot, Panel, SessionTarget};
 use lotus_session::supervisor::SessionKind;
+use lotus_session::supervisor::SessionSummary;
+use lotus_session::workspace::Layout;
 
 use super::shared_commands::SessionCommand;
 use crate::navigation_pane::{RowAction, SourceAction};
@@ -127,13 +136,12 @@ impl LotusWindow {
             NavigationIntent::RowCommand { target, command } => {
                 self.defer_row_command(target.clone(), *command, cx);
             }
-            NavigationIntent::OpenSettings(target) => self.open_settings(target.clone(), cx),
+            NavigationIntent::OpenSettings(target) => {
+                super::shared_commands::open_settings(self, target.clone(), cx)
+            }
             NavigationIntent::StartCard(card) => {
                 if self.control {
-                    self.send(Command::Create {
-                        kind: SessionKind::Primary { card: card.clone() },
-                        asset: None,
-                    });
+                    send_create(self, SessionKind::Primary { card: card.clone() }, None);
                 }
             }
             NavigationIntent::Fork {
@@ -142,12 +150,13 @@ impl LotusWindow {
                 asset,
             } => {
                 if self.control && expected.resolve(&self.sessions).is_some() {
-                    self.send(Command::Create {
-                        kind: SessionKind::Secondary {
+                    send_create(
+                        self,
+                        SessionKind::Secondary {
                             parent: Some(card.clone()),
                         },
-                        asset: asset.clone(),
-                    });
+                        asset.clone(),
+                    );
                 }
             }
             NavigationIntent::Tile {
@@ -199,7 +208,7 @@ impl LotusWindow {
     }
     /// Push the current host facts into the navigation pane.
     pub(super) fn push_navigation_input(&mut self, cx: &mut Context<'_, Self>) {
-        self.refresh_host(self.host.cards.clone());
+        refresh_host(self, self.host.cards.clone());
         let ws = self.workspace.clone();
         let (revision, sidebar_hover) = {
             let pane = ws.read(cx);
@@ -254,6 +263,330 @@ impl LotusWindow {
         self.navigation.update(cx, |pane, cx| pane.sync(cx));
     }
 }
+/// Refresh the controller assignment list; changed?
+pub(crate) fn refresh_controllers(
+    view: &mut LotusWindow,
+    cx: &mut Context<'_, LotusWindow>,
+) -> bool {
+    let Some(controller) = &view.controller else {
+        return false;
+    };
+    let controllers = controller.input().controllers();
+    if controllers == view.controllers {
+        return false;
+    }
+    view.controllers = controllers;
+    view.navigation
+        .read(cx)
+        .list_entity()
+        .update(cx, |_, cx| cx.notify());
+    true
+}
+
+/// The changed computation of one poll: `(changed, navigation_changed)`.
+pub(crate) fn poll_changed(
+    view: &LotusWindow,
+    update: &crate::desktop_controller::Update,
+    cx: &gpui::App,
+) -> (bool, bool) {
+    let cards_changed = view.host.cards[..] != update.cards[..];
+    let workspace_changed = view.workspace.read(cx).acknowledged() != &update.workspace;
+    let sessions_changed = !Arc::ptr_eq(&view.sessions, &update.sessions);
+    let structure_changed = sessions_changed
+        && (view.sessions.len() != update.sessions.len()
+            || view
+                .sessions
+                .iter()
+                .zip(update.sessions.iter())
+                .any(|(old, new)| !crate::gauges::same_session_controls(old, new)));
+    let navigation_changed = structure_changed
+        || cards_changed
+        || workspace_changed
+        || view.control != update.control
+        || view.navigation.read(cx).selected() != update.selected
+        || (sessions_changed
+            && view
+                .sessions
+                .iter()
+                .zip(update.sessions.iter())
+                .any(|(old, new)| {
+                    let displayed_fps = |row: &SessionSummary| {
+                        (row.telemetry.fps * f64::from(super::state_name(row) == "running"))
+                            .round_ties_even()
+                    };
+                    displayed_fps(old) != displayed_fps(new)
+                        || (super::state_name(new) == "running"
+                            && (old.telemetry.fps > 0.0) != (new.telemetry.fps > 0.0))
+                }));
+    let mut changed = navigation_changed
+        || !Arc::ptr_eq(&view.assets, &update.assets)
+        || view.max_sessions != update.max_sessions
+        || view.status.mcp != update.mcp
+        || (view.status.pending > 0) != (update.pending > 0)
+        || view.status.waiting != update.waiting
+        || view.status.artifacts != update.artifacts
+        || view.selection.inspected() != update.inspected
+        || view.status.error != update.error
+        || !view.inspector.read(cx).history_is(&update.debug_requests);
+    if sessions_changed && !structure_changed {
+        let shown = view.workspace.read(cx).acknowledged().layout.visible();
+        changed |= view
+            .sessions
+            .iter()
+            .zip(update.sessions.iter())
+            .any(|(old, new)| {
+                let id = old.info.id.as_str();
+                let displayed = shown.contains(&id)
+                    || (!super::shared_commands::split(view, cx)
+                        && id == view.navigation.read(cx).selected());
+                let details =
+                    super::shared_commands::split(view, cx) || view.status.gauges_expanded;
+                displayed
+                    && (!crate::gauges::same_primary_gauges(&old.telemetry, &new.telemetry)
+                        || details
+                            && !crate::gauges::same_detail_gauges(&old.telemetry, &new.telemetry))
+            });
+    }
+    (changed, navigation_changed)
+}
+
+/// Boolean outcomes of `apply_host_facts`, packed into one word.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct HostFactFlags(u8);
+
+impl HostFactFlags {
+    pub(crate) const SAVE_PREFERENCES: Self = Self(1 << 0);
+    pub(crate) const ACTIVATE_REQUESTED: Self = Self(1 << 1);
+    pub(crate) const TILE_CLEARED: Self = Self(1 << 2);
+
+    pub(crate) fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 != 0
+    }
+
+    fn insert(&mut self, flag: Self) {
+        self.0 |= flag.0;
+    }
+}
+
+/// What `apply_host_facts` extracted or decided from one update.
+pub(crate) struct HostFacts {
+    pub(crate) previews: BTreeMap<String, crate::desktop_controller::Preview>,
+    pub(crate) flags: HostFactFlags,
+}
+
+/// Copy one update's host facts in: activation counter, root lists and
+/// host snapshot, status, inspector target, floating-tile clearing,
+/// inspector-open flag, split preference save flag, preview extraction.
+pub(crate) fn apply_host_facts(
+    view: &mut LotusWindow,
+    update: &mut crate::desktop_controller::Update,
+    preview_visible: bool,
+    cx: &mut Context<'_, LotusWindow>,
+) -> HostFacts {
+    // Activation arrives as a transport counter (E3); reopen through
+    // the lifecycle delegate once it advances.
+    let activate_requested = update.activation > view.activation_seen;
+    if activate_requested {
+        view.activation_seen = update.activation;
+    }
+    view.sessions = update.sessions.clone();
+    view.assets = update.assets.clone();
+    view.max_sessions = update.max_sessions;
+    view.control = update.control;
+    refresh_host(view, Arc::from(update.cards.as_slice()));
+    view.status.apply(update);
+    if update.inspected != view.selection.inspected() {
+        view.selection.publish_inspected(&update.inspected);
+    }
+    // The controller clears the tile once it leaves the split or stops; a request
+    // still in the queue keeps the local value until it is applied.
+    let mut tile_cleared = false;
+    if update.inspect_tile.is_none() && view.shell.inspect_tile().is_some() {
+        let requested = view.shell.inspect_tile().map(str::to_string);
+        let shown = view.workspace.read(cx).acknowledged().layout.visible();
+        if !matches!(
+            view.workspace.read(cx).acknowledged().layout,
+            Layout::Split { .. }
+        ) || !requested.is_some_and(|tile| shown.contains(&tile.as_str()))
+        {
+            view.shell.close_inspect_tile();
+            tile_cleared = true;
+        }
+    }
+    if let Some(controller) = &view.controller {
+        let open = view.preferences.read(cx).values().inspector_open;
+        controller.inspector.store(open, Ordering::Release);
+    }
+    let save_preferences = if let Layout::Split { axis, ratio, .. } = update.workspace.layout {
+        let current = view.preferences.read(cx).values();
+        (current.split_axis, current.split_ratio) != (axis, ratio)
+    } else {
+        false
+    };
+    let previews = extract_previews(view, update, preview_visible);
+    let mut flags = HostFactFlags::default();
+    if save_preferences {
+        flags.insert(HostFactFlags::SAVE_PREFERENCES);
+    }
+    if activate_requested {
+        flags.insert(HostFactFlags::ACTIVATE_REQUESTED);
+    }
+    if tile_cleared {
+        flags.insert(HostFactFlags::TILE_CLEARED);
+    }
+    HostFacts { previews, flags }
+}
+
+/// Let any in-flight preview finish, but defer image creation until it
+/// can be shown. A paused worker may have sent its final frame just
+/// before hiding.
+fn extract_previews(
+    view: &LotusWindow,
+    update: &mut crate::desktop_controller::Update,
+    preview_visible: bool,
+) -> BTreeMap<String, crate::desktop_controller::Preview> {
+    if !preview_visible {
+        return BTreeMap::new();
+    }
+    update
+        .previews
+        .extract_if(.., |session, preview| {
+            !preview.frames.first().is_some_and(|frame| {
+                view.sessions.iter().any(|summary| {
+                    summary.info.id == *session && summary.telemetry.epoch < frame.lease.epoch
+                })
+            })
+        })
+        .collect()
+}
+
+/// Queue a session creation on the controller.
+fn send_create(view: &mut LotusWindow, kind: SessionKind, asset: Option<String>) {
+    view.send(Command::Create { kind, asset });
+}
+
+/// Rebuild the shared host snapshot from the root facts.
+pub(crate) fn refresh_host(view: &mut LotusWindow, cards: Arc<[String]>) {
+    view.host = Arc::new(super::host_view::HostView {
+        sessions: Arc::from(view.sessions.as_slice()),
+        cards,
+        assets: Arc::from(view.assets.as_slice()),
+        connected: view.controller.is_some(),
+        control: view.control,
+        controllers: view.controllers.clone(),
+    });
+}
+
+/// Apply the published workspace snapshot; returns whether the
+/// error bar changed.
+pub(crate) fn apply_workspace_snapshot(
+    view: &mut LotusWindow,
+    snapshot: &lotus_session::workspace::Snapshot,
+    rejection: &Option<crate::desktop_controller::WorkspaceRejection>,
+    cx: &mut Context<'_, LotusWindow>,
+) -> bool {
+    let outcome = view.workspace.update(cx, |pane, cx| {
+        pane.apply_snapshot(snapshot, rejection.as_ref(), cx)
+    });
+    match outcome.error {
+        Some(message) => {
+            view.status.report_error(message);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Push the current host facts into the workspace pane. Poll calls
+/// this per update; render staging calls it too so detached previews
+/// (which seed root fields directly) stage consoles identically.
+pub(crate) fn push_workspace_input(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
+    let input = crate::workspace_pane::WorkspaceInput {
+        controller: view.controller.clone(),
+        sessions: view.host.sessions.clone(),
+        controllers: view.host.controllers.clone(),
+        selected: view.navigation.read(cx).selected().to_string(),
+        inspected: view.selection.inspected().to_string(),
+        inspecting_tile: view.shell.inspect_tile().map(str::to_string),
+        inspector_open: view.preferences.read(cx).values().inspector_open,
+    };
+    view.workspace.update(cx, |pane, _| pane.set_input(input));
+}
+
+pub(crate) fn push_inspector_snapshot(
+    view: &mut LotusWindow,
+    registers: Option<(SessionTarget, Arc<Value>)>,
+    history: Arc<std::collections::VecDeque<crate::desktop_controller::DebugRequest>>,
+    background: Option<InspectionSnapshot>,
+    gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
+    gdb_feedback: BTreeMap<SessionTarget, crate::desktop_controller::GdbFeedback>,
+    cx: &mut Context<'_, LotusWindow>,
+) -> bool {
+    let input = crate::inspector::InspectorInput {
+        target: super::shared_commands::inspection_target(view, cx),
+        effective: view.shared_inspector_target(cx),
+        inspected: view.selection.inspected().to_owned(),
+        sessions: view.host.sessions.clone(),
+        control: view.host.control,
+        registers,
+        history,
+        background,
+        assets: view.host.assets.clone(),
+        gdb_status,
+        gdb_feedback,
+        controller: view.controller.clone(),
+    };
+    view.inspector
+        .update(cx, |pane, cx| pane.set_snapshot(input, cx))
+}
+
+pub(crate) fn make_inspector(
+    preferences: &gpui::Entity<DesktopPreferences>,
+    inspector_panel: &str,
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+) -> (
+    gpui::Entity<crate::inspector::InspectorPane>,
+    gpui::Subscription,
+    gpui::Subscription,
+) {
+    let entity = cx.new(|cx| {
+        crate::inspector::InspectorPane::new(
+            Panel::from_id(inspector_panel).unwrap_or(Panel::Cpu),
+            preferences.clone(),
+            window,
+            cx,
+        )
+    });
+    let events = cx.subscribe(&entity, |view, _, intent, cx| {
+        super::shared_commands::apply_inspector_intent(view, intent, cx);
+    });
+    let reveal = cx.subscribe(&entity, |view, _, intent, cx| {
+        let crate::inspector::InspectorPaneIntent::Reveal(panel) = intent;
+        super::shared_commands::reveal_inspector(view, *panel, cx);
+    });
+    (entity, events, reveal)
+}
+
+/// Run `action` on this window outside the current update: intent
+/// handlers hold no `&mut Window`, so window-bound work defers through
+/// the stored handle and re-enters this entity.
+pub(crate) fn defer_on_window(
+    view: &LotusWindow,
+    cx: &mut Context<'_, LotusWindow>,
+    action: impl FnOnce(&mut LotusWindow, &mut Window, &mut Context<'_, LotusWindow>) + 'static,
+) {
+    let owner = cx.entity().downgrade();
+    let handle = view.window_handle;
+    cx.defer(move |cx| {
+        handle
+            .update(cx, |_, window, cx| {
+                owner.update(cx, |view, cx| action(view, window, cx)).ok();
+            })
+            .ok();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

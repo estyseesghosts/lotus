@@ -515,6 +515,7 @@ pub(super) fn subgroup_label(subgroup: &str) -> String {
 mod tests {
     use super::super::*;
     use super::*;
+    use crate::lotus_window::shared_commands::preference;
     use crate::lotus_window::test_preview;
     use gpui::{Focusable, TestAppContext};
 
@@ -655,7 +656,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = settings.read(cx);
             assert_eq!(view.prefs.fields[key].read(cx).text(), too_long);
-            assert_eq!(main.read(cx).preference(key, cx), Value::Null);
+            assert_eq!(preference(main.read(cx), key, cx), Value::Null);
             assert!(view.error.is_none());
         });
         // A rejected draft is local to its row and survives a window resize.
@@ -672,7 +673,7 @@ mod tests {
         draw(cx);
         assert!(cx.debug_bounds(invalid).is_none());
         assert_eq!(
-            cx.update(|_, cx| main.read(cx).preference(key, cx)),
+            cx.update(|_, cx| preference(main.read(cx), key, cx)),
             Value::from("123456789012345678")
         );
     }

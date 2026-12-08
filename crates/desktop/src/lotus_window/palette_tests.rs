@@ -119,7 +119,7 @@ pub(crate) mod tests {
     ) {
         cx.update(|_window, cx| {
             entity.update(cx, |view, cx| {
-                view.show_panel(Panel::Commands, cx);
+                shared_commands::show_panel(view, Panel::Commands, cx);
                 let input = crate::lotus_window::panel_input_of(view, cx);
                 let assets = Arc::from(view.assets.as_slice());
                 view.inspector
@@ -280,7 +280,8 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let old_target = cx.update(|_, cx| view.read(cx).inspection_target(cx).unwrap());
+        let old_target =
+            cx.update(|_, cx| shared_commands::inspection_target(view.read(cx), cx).unwrap());
         (view, cx, old_target)
     }
 
@@ -553,7 +554,7 @@ pub(crate) mod tests {
                     .update(cx, |panel, cx| {
                         panel.set_input_with_assets(input, assets, cx)
                     });
-                let current = view.inspection_target(cx).unwrap();
+                let current = shared_commands::inspection_target(view, cx).unwrap();
                 assert!(current != old_target, "the epoch moved");
                 assert!(
                     view.inspector

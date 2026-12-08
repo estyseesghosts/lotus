@@ -1,5 +1,8 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
+use super::shared_commands::{
+    focused_summary, preferences_error, presented_summary, render_preferences_error, set_pane,
+};
 use super::shell_layout::{ShellChange, ShellInputs, SHELL_GEOMETRY};
 use super::{
     div, gauges, icon_button, px, section_label, session_tree, shared_toolbar, status_value, theme,
@@ -103,7 +106,7 @@ pub(super) fn divider(
                     .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
                 // The saved width, not the drawn span, so a drag that
                 // snaps closed restores the same baseline value.
-                let start_width = view.pane(pane, cx).width;
+                let start_width = super::shared_commands::pane_state(view, pane, cx).width;
                 view.shell.begin_drag(pane, start_width);
             }),
         )
@@ -296,7 +299,8 @@ pub(super) fn controller_row(
         row = row.child(
             small_button_helper(format!("assign-{device}"), label, Tone::Plain, true)
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                    view.assign_controller(device, Some(session.clone()), replace);
+                    let session = Some(session.clone());
+                    super::shared_commands::assign_controller(view, device, &session, replace);
                 }))
                 .tooltip(tip),
         );
@@ -305,7 +309,7 @@ pub(super) fn controller_row(
         row = row.child(
             small_button_helper(format!("unassign-{device}"), "Unassign", Tone::Plain, true)
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                    view.assign_controller(device, None, false);
+                    super::shared_commands::assign_controller(view, device, &None, false);
                 })),
         );
     }
@@ -327,9 +331,8 @@ pub(super) fn render_workspace(
         .update(cx, |pane, cx| pane.tiled_workspace(window, cx));
     // A single console keeps the shell's expandable telemetry panel; a split
     // gives each console its own gauge edge instead.
-    let split = view.split(cx);
-    let loaded = view
-        .selected_summary(cx)
+    let split = super::shared_commands::split(view, cx);
+    let loaded = super::shared_commands::selected_summary(view, cx)
         .filter(|summary| summary.info.asset.is_some() && !split)
         .cloned();
     let gauges = loaded
@@ -391,8 +394,8 @@ pub(super) fn stage_workspace(
 ) {
     let empty = matches!(view.workspace.read(cx).acknowledged().layout, Layout::Empty)
         .then(|| render_empty_workspace(view, cx));
-    view.refresh_host(view.host.cards.clone());
-    view.push_workspace_input(cx);
+    super::shared_navigation::refresh_host(view, view.host.cards.clone());
+    super::shared_navigation::push_workspace_input(view, cx);
     view.workspace.update(cx, |pane, cx| {
         pane.tiled_workspace(window, cx);
         crate::workspace_pane::prepare_console_views(pane, cx);
@@ -504,14 +507,11 @@ impl LotusWindow {
         _window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let title = self
-            .presented_summary(cx)
+        let title = presented_summary(self, cx)
             .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
             .unwrap_or_else(|| "LOTUS".into());
         let toolbar = shared_toolbar::toolbar(self, cx);
-        let focused = self
-            .focused_summary(cx)
-            .filter(|summary| summary.info.asset.is_some());
+        let focused = focused_summary(self, cx).filter(|summary| summary.info.asset.is_some());
         let toggle_details = details_toggle(cx);
         let status = self
             .status
@@ -521,10 +521,8 @@ impl LotusWindow {
             .flex_col()
             .size_full()
             .child(self.render_shared_shell(cx));
-        let content = match super::shared_commands::preferences_error(self, cx) {
-            Some(message) => content.child(super::shared_commands::render_preferences_error(
-                message, cx,
-            )),
+        let content = match preferences_error(self, cx) {
+            Some(message) => content.child(render_preferences_error(message, cx)),
             None => content,
         };
         silvestris::chrome::WindowFrame::new(title)
@@ -588,7 +586,7 @@ impl LotusWindow {
     }
     pub(super) fn shared_inspector_target(&self, cx: &App) -> Option<String> {
         let explicit = self.shell.inspect_tile().filter(|id| {
-            self.split(cx)
+            super::shared_commands::split(self, cx)
                 && self
                     .workspace
                     .read(cx)
@@ -650,7 +648,7 @@ impl LotusWindow {
                     crate::ui_scale::baseline_length(value, cx)
                 })
         {
-            self.set_pane(pane, state, cx);
+            set_pane(self, pane, state, cx);
         }
         cx.notify();
     }
@@ -658,7 +656,7 @@ impl LotusWindow {
     /// End the active shell drag, persisting a divider's final baseline width.
     pub(super) fn end_shell_drag(&mut self, cx: &mut Context<'_, Self>) {
         if let ShellChange::Persist(pane, state) = self.shell.end_drag() {
-            self.set_pane(pane, state, cx);
+            set_pane(self, pane, state, cx);
         }
         cx.notify();
     }
@@ -752,14 +750,11 @@ impl LotusWindow {
         )
         .geometry(SHELL_GEOMETRY)
         .on_sidebar_change(cx.listener(|view, preference: &SidebarPreference, _, cx| {
-            view.set_pane(
-                Pane::Sessions,
-                PaneState {
-                    open: preference.expanded,
-                    width: preference.width,
-                },
-                cx,
-            );
+            let state = PaneState {
+                open: preference.expanded,
+                width: preference.width,
+            };
+            set_pane(view, Pane::Sessions, state, cx);
             cx.notify();
         }))
         .on_inspector_change(
@@ -769,14 +764,11 @@ impl LotusWindow {
                         store.ui.inspector_pinned = preference.pinned;
                     });
                 });
-                view.set_pane(
-                    Pane::Inspector,
-                    PaneState {
-                        open: preference.visible,
-                        width: preference.width,
-                    },
-                    cx,
-                );
+                let state = PaneState {
+                    open: preference.visible,
+                    width: preference.width,
+                };
+                set_pane(view, Pane::Inspector, state, cx);
                 cx.notify();
             }),
         )
@@ -788,6 +780,7 @@ impl LotusWindow {
 mod tests {
     use super::*;
     use crate::inspection;
+    use crate::lotus_window::shared_commands::pane_state;
     use crate::lotus_window::*;
     use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
     use image::{Frame, RgbaImage};
@@ -987,85 +980,91 @@ mod tests {
             });
             let (view, cx) = app.add_window_view(test_preview);
             for width in [720., 1280.] {
-                cx.simulate_resize(size(px(width), px(880.)));
-                draw(cx);
-                let metrics = silvestris::core::theme(theme).metrics;
-                let workspace = cx.debug_bounds("shell-workspace").unwrap();
-                let toolbar = cx.debug_bounds("silvestris-toolbar-band").unwrap();
-                let status = cx.debug_bounds("lotus-status").unwrap();
-                assert_eq!(toolbar.top(), px(metrics.titlebar_height));
-                assert_eq!(toolbar.bottom(), workspace.top());
-                assert_eq!(workspace.bottom(), status.top());
-                assert_eq!(status.bottom(), px(880.));
-                // At the 720 px minimum the measured planner moves the two
-                // centre groups (Display and Panels) to overflow as whole
-                // groups. The edge groups are pinned: Session stays on the
-                // left and App (Debugger/Actions/Settings) stays on the right.
-                let direct: Vec<&str> = if width >= 1280. {
-                    vec![
-                        "shared-open",
-                        "shared-run",
-                        "shared-stop",
-                        "shared-step",
-                        "shared-screens",
-                        "shared-zoom",
-                        "shared-sidebar",
-                        "shared-inspector",
-                        "shared-debugger",
-                        "shared-actions",
-                        "shared-settings",
-                    ]
-                } else {
-                    vec![
-                        "shared-open",
-                        "shared-run",
-                        "shared-stop",
-                        "shared-step",
-                        "shared-debugger",
-                        "shared-actions",
-                        "shared-settings",
-                    ]
-                };
-                if width < 1280. {
-                    assert!(
-                        cx.debug_bounds("toolbar-overflow").is_some(),
-                        "{theme:?}: overflow missing at {width}"
-                    );
-                }
-                for control in direct {
-                    let bounds = cx.debug_bounds(control).unwrap_or_else(|| {
-                        panic!("{theme:?} at {width}px lost toolbar control {control}")
-                    });
-                    assert!(
-                        bounds.left() >= px(0.) && bounds.right() <= px(width),
-                        "{theme:?} {width} {control}: {bounds:?}"
-                    );
-                    assert!(
-                        bounds.top() >= toolbar.top() && bounds.bottom() <= toolbar.bottom(),
-                        "{theme:?} {width} {control}: {bounds:?} vs {toolbar:?}"
-                    );
-                }
-                // The no-host toolbar still exposes navigation/settings, and
-                // disabled Run cannot synthesize a guest control action.
-                let run = cx.debug_bounds("shared-run").unwrap();
-                cx.simulate_click(run.center(), Modifiers::default());
-                draw(cx);
-                cx.update(|_, cx| assert!(view.read(cx).workspace.read(cx).held_keys().is_empty()));
-                if width >= 1280. {
-                    let inspector = cx.debug_bounds("shared-inspector").unwrap();
-                    cx.simulate_click(inspector.center(), Modifiers::default());
-                    draw(cx);
-                    cx.update(|_, cx| {
-                        assert!(view.read(cx).preferences.read(cx).values().inspector_open)
-                    });
-                    // Close before the next size.
-                    cx.simulate_click(inspector.center(), Modifiers::default());
-                    draw(cx);
-                    cx.update(|_, cx| {
-                        assert!(!view.read(cx).preferences.read(cx).values().inspector_open)
-                    });
-                }
+                frame_at_width(&view, cx, theme, width);
             }
+        }
+    }
+
+    /// One viewport width of the frame-budget scenario.
+    fn frame_at_width(
+        view: &gpui::Entity<LotusWindow>,
+        cx: &mut VisualTestContext,
+        theme: silvestris::ThemeId,
+        width: f32,
+    ) {
+        cx.simulate_resize(size(px(width), px(880.)));
+        draw(cx);
+        let metrics = silvestris::core::theme(theme).metrics;
+        let workspace = cx.debug_bounds("shell-workspace").unwrap();
+        let toolbar = cx.debug_bounds("silvestris-toolbar-band").unwrap();
+        let status = cx.debug_bounds("lotus-status").unwrap();
+        assert_eq!(toolbar.top(), px(metrics.titlebar_height));
+        assert_eq!(toolbar.bottom(), workspace.top());
+        assert_eq!(workspace.bottom(), status.top());
+        assert_eq!(status.bottom(), px(880.));
+        // At the 720 px minimum the measured planner moves the two
+        // centre groups (Display and Panels) to overflow as whole
+        // groups. The edge groups are pinned: Session stays on the
+        // left and App (Debugger/Actions/Settings) stays on the right.
+        let direct: Vec<&str> = if width >= 1280. {
+            vec![
+                "shared-open",
+                "shared-run",
+                "shared-stop",
+                "shared-step",
+                "shared-screens",
+                "shared-zoom",
+                "shared-sidebar",
+                "shared-inspector",
+                "shared-debugger",
+                "shared-actions",
+                "shared-settings",
+            ]
+        } else {
+            vec![
+                "shared-open",
+                "shared-run",
+                "shared-stop",
+                "shared-step",
+                "shared-debugger",
+                "shared-actions",
+                "shared-settings",
+            ]
+        };
+        if width < 1280. {
+            assert!(
+                cx.debug_bounds("toolbar-overflow").is_some(),
+                "{theme:?}: overflow missing at {width}"
+            );
+        }
+        for control in direct {
+            let bounds = cx
+                .debug_bounds(control)
+                .unwrap_or_else(|| panic!("{theme:?} at {width}px lost toolbar control {control}"));
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= px(width),
+                "{theme:?} {width} {control}: {bounds:?}"
+            );
+            assert!(
+                bounds.top() >= toolbar.top() && bounds.bottom() <= toolbar.bottom(),
+                "{theme:?} {width} {control}: {bounds:?} vs {toolbar:?}"
+            );
+        }
+        // The no-host toolbar still exposes navigation/settings, and
+        // disabled Run cannot synthesize a guest control action.
+        let run = cx.debug_bounds("shared-run").unwrap();
+        cx.simulate_click(run.center(), Modifiers::default());
+        draw(cx);
+        cx.update(|_, cx| assert!(view.read(cx).workspace.read(cx).held_keys().is_empty()));
+        if width >= 1280. {
+            let inspector = cx.debug_bounds("shared-inspector").unwrap();
+            cx.simulate_click(inspector.center(), Modifiers::default());
+            draw(cx);
+            cx.update(|_, cx| assert!(view.read(cx).preferences.read(cx).values().inspector_open));
+            // Close before the next size.
+            cx.simulate_click(inspector.center(), Modifiers::default());
+            draw(cx);
+            cx.update(|_, cx| assert!(!view.read(cx).preferences.read(cx).values().inspector_open));
         }
     }
 
@@ -1188,14 +1187,11 @@ mod tests {
             view.update(cx, |view, cx| {
                 // This is the baseline width the framework reports after a
                 // drag; it is stored unchanged.
-                view.set_pane(
-                    Pane::Inspector,
-                    PaneState {
-                        open: true,
-                        width: 320.0,
-                    },
-                    cx,
-                );
+                let state = PaneState {
+                    open: true,
+                    width: 320.0,
+                };
+                set_pane(view, Pane::Inspector, state, cx);
             });
             crate::desktop_preferences::get(cx)
                 .unwrap()
@@ -1304,7 +1300,7 @@ mod tests {
     fn drag_sessions_divider(view: &gpui::Entity<LotusWindow>, cx: &mut VisualTestContext, x: f32) {
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                let start_width = view.pane(Pane::Sessions, cx).width;
+                let start_width = pane_state(view, Pane::Sessions, cx).width;
                 view.shell.begin_drag(Pane::Sessions, start_width);
                 let inputs = view.shell_inputs(window, cx);
                 let plan = view.shell.plan(&inputs);
@@ -1314,7 +1310,7 @@ mod tests {
                             crate::ui_scale::baseline_length(value, cx)
                         })
                 {
-                    view.set_pane(pane, state, cx);
+                    set_pane(view, pane, state, cx);
                 }
             });
         });
@@ -1361,7 +1357,7 @@ mod tests {
         let (stored, plan_width) = cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 (
-                    view.pane(Pane::Sessions, cx).width,
+                    pane_state(view, Pane::Sessions, cx).width,
                     view.shell.measured_plan().map(|plan| plan.sidebar.width),
                 )
             })
@@ -1385,7 +1381,7 @@ mod tests {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 if let ShellChange::Persist(pane, state) = view.shell.end_drag() {
-                    view.set_pane(pane, state, cx);
+                    set_pane(view, pane, state, cx);
                 }
                 view.preferences = crate::desktop_preferences::install(None, cx);
             })
@@ -1482,7 +1478,7 @@ mod tests {
                 seeded.revision += 1;
                 view.workspace
                     .update(cx, |pane, _| pane.seed_snapshot(seeded));
-                view.toggle_tile_inspector("b", cx);
+                shared_commands::toggle_tile_inspector(view, "b", cx);
                 cx.notify();
             })
         });
@@ -1504,7 +1500,7 @@ mod tests {
         cx.update(|_, cx| push_inspector_of(view, cx));
         let result = cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                let b = view.inspection_target(cx).expect("target b");
+                let b = shared_commands::inspection_target(view, cx).expect("target b");
                 {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
@@ -1528,14 +1524,20 @@ mod tests {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Gpu, cx));
                 }
-                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 }, cx);
+                shared_commands::debug_command(
+                    view,
+                    &Some(b.clone()),
+                    Panel::Gpu,
+                    D::GpuDraw { draw: 19 },
+                    cx,
+                );
                 {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
                 }
-                view.toggle_tile_inspector("a", cx);
+                shared_commands::toggle_tile_inspector(view, "a", cx);
                 view.selection.publish_inspected("a");
-                let a = view.inspection_target(cx).expect("target a");
+                let a = shared_commands::inspection_target(view, cx).expect("target a");
                 (a, b, cursor)
             })
         });
@@ -1648,7 +1650,7 @@ mod tests {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 assert!(
-                    view.inspection_target(cx).is_none(),
+                    shared_commands::inspection_target(view, cx).is_none(),
                     "do not act on previous target data"
                 );
             })
@@ -1667,7 +1669,7 @@ mod tests {
         cx.update(|_, cx| push_inspector_of(&view, cx));
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                let target = view.inspection_target(cx);
+                let target = shared_commands::inspection_target(view, cx);
                 let b = target.clone().unwrap();
                 {
                     let pane = view.inspector.clone();
@@ -1706,7 +1708,13 @@ mod tests {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Gpu, cx));
                 }
-                view.debug_command(&Some(b.clone()), Panel::Gpu, D::GpuDraw { draw: 19 }, cx);
+                shared_commands::debug_command(
+                    view,
+                    &Some(b.clone()),
+                    Panel::Gpu,
+                    D::GpuDraw { draw: 19 },
+                    cx,
+                );
                 assert_eq!(
                     view.inspector.read(cx).tab(),
                     Panel::Gpu,
@@ -1716,9 +1724,9 @@ mod tests {
                     let pane = view.inspector.clone();
                     pane.update(cx, |pane, cx| pane.choose(Panel::Timeline, cx));
                 }
-                view.toggle_tile_inspector("a", cx);
+                shared_commands::toggle_tile_inspector(view, "a", cx);
                 view.selection.publish_inspected("a");
-                let a = view.inspection_target(cx).unwrap();
+                let a = shared_commands::inspection_target(view, cx).unwrap();
                 assert!(
                     view.inspector
                         .read(cx)
@@ -1757,7 +1765,7 @@ mod tests {
                         pane.change_inspection_page(&b, Panel::Timeline, cursor, None, cx)
                     });
                 }
-                view.toggle_tile_inspector("b", cx);
+                shared_commands::toggle_tile_inspector(view, "b", cx);
                 view.selection.publish_inspected("b");
                 assert_eq!(
                     view.inspector
@@ -1818,7 +1826,7 @@ mod tests {
                         pane.change_inspection_page(b, Panel::Timeline, cursor, None, cx)
                     });
                 }
-                view.toggle_tile_inspector("b", cx);
+                shared_commands::toggle_tile_inspector(view, "b", cx);
                 view.selection.publish_inspected("b");
                 {
                     let pane = view.inspector.clone();
@@ -1912,7 +1920,7 @@ mod tests {
                         pane.retain_current_inspection(cx);
                     });
                 }
-                let new_b = view.inspection_target(cx).unwrap();
+                let new_b = shared_commands::inspection_target(view, cx).unwrap();
                 assert!(
                     view.inspector
                         .read(cx)
@@ -1971,7 +1979,8 @@ mod tests {
         surface_replacement_evicts_epoch(&view, cx, &a, &b);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.debug_command(
+                shared_commands::debug_command(
+                    view,
                     &Some(b.clone()),
                     Panel::Result,
                     D::Registers { core: 0 },
@@ -1983,8 +1992,9 @@ mod tests {
                     "old epoch action rejected"
                 );
                 view.control = false;
-                view.debug_command(
-                    &view.inspection_target(cx),
+                shared_commands::debug_command(
+                    view,
+                    &shared_commands::inspection_target(view, cx),
                     Panel::Cpu,
                     D::Registers { core: 0 },
                     cx,
@@ -1995,8 +2005,9 @@ mod tests {
                     "contextual read keeps its panel"
                 );
                 view.control = true;
-                view.debug_command(
-                    &view.inspection_target(cx),
+                shared_commands::debug_command(
+                    view,
+                    &shared_commands::inspection_target(view, cx),
                     Panel::Result,
                     D::Registers { core: 0 },
                     cx,

@@ -61,19 +61,20 @@ fn apply_global_action(
     use super::routing::RootAction;
     match action {
         RootAction::None => {}
-        RootAction::TogglePane(pane) => view.toggle_pane(*pane, window, cx),
-        RootAction::OpenSettings => view.open_settings(crate::settings_window::Target::Global, cx),
+        RootAction::TogglePane(pane) => super::toggle_pane(view, *pane, window, cx),
+        RootAction::OpenSettings => {
+            super::open_settings(view, crate::settings_window::Target::Global, cx)
+        }
         RootAction::Quit => request_quit(cx),
         RootAction::OpenContent => {
-            let target = view
-                .focused_summary(cx)
+            let target = super::focused_summary(view, cx)
                 .filter(|s| s.telemetry.state.is_active())
                 .map(|s| OpenTarget::existing(SessionTarget::from_summary(&s)))
                 .unwrap_or_default();
             view.open_file(window, target, cx);
         }
         RootAction::OpenTrace => view.open_trace(window, cx),
-        RootAction::ShowPanel(panel) => view.show_panel(*panel, cx),
+        RootAction::ShowPanel(panel) => super::show_panel(view, *panel, cx),
         #[cfg(windows)]
         RootAction::WindowsDebug(command) => invoke_windows(view, *command, window, cx),
         RootAction::Minimize => window.minimize_window(),
@@ -91,9 +92,11 @@ fn apply_global_action(
             let next = view.workspace.read(cx).zoom().next();
             view.workspace.update(cx, |pane, _| pane.set_zoom(next));
         }
-        RootAction::ScreensNext => view.set_focused_screens(view.focused_screens(cx).other(), cx),
+        RootAction::ScreensNext => {
+            super::set_focused_screens(view, super::focused_screens(view, cx).other(), cx)
+        }
         RootAction::SetZoom(zoom) => view.workspace.update(cx, |pane, _| pane.set_zoom(*zoom)),
-        RootAction::SetScreens(layout) => view.set_focused_screens(*layout, cx),
+        RootAction::SetScreens(layout) => super::set_focused_screens(view, *layout, cx),
         RootAction::Inspector(command) => invoke_inspector(view, *command, cx),
         RootAction::Split(command) => invoke_split(view, *command, cx),
         RootAction::FocusNext => {
@@ -244,7 +247,7 @@ impl LotusWindow {
                 "The selected cheat will be removed from the guest's cheat list.",
             ),
             _ => {
-                self.debug_command(&Some(target.clone()), panel, command, cx);
+                super::debug_command(self, &Some(target.clone()), panel, command, cx);
                 return;
             }
         };
@@ -444,7 +447,7 @@ impl LotusWindow {
         cx: &mut Context<'_, Self>,
     ) {
         self.clear_popup_commands(cx);
-        let target = self.inspection_target(cx);
+        let target = super::inspection_target(self, cx);
         let can_debug = self.control && target.is_some();
         let mut entries = vec![
             MenuEntry::Command(GlobalCommand::DebuggerCommands.id().into()),
@@ -453,7 +456,7 @@ impl LotusWindow {
             self.popup_action(
                 CommandDescriptor::action("inspector.clipboard", "Run Clipboard JSON")
                     .enabled(can_debug),
-                move |view, window, cx| view.run_clipboard_command(&target, window, cx),
+                move |view, window, cx| super::run_clipboard_command(view, &target, window, cx),
                 cx,
             ),
             MenuEntry::Separator,
@@ -621,14 +624,14 @@ fn invoke_inspector(
     match command {
         GlobalCommand::InspectorView(n) => {
             if let Some(panel) = Panel::RAIL.get(usize::from(n.wrapping_sub(1))) {
-                view.show_panel(*panel, cx);
+                super::show_panel(view, *panel, cx);
             }
         }
         GlobalCommand::InspectorPrev => {
-            view.show_panel(view.inspector.read(cx).tab().cycle(false), cx)
+            super::show_panel(view, view.inspector.read(cx).tab().cycle(false), cx)
         }
         GlobalCommand::InspectorNext => {
-            view.show_panel(view.inspector.read(cx).tab().cycle(true), cx)
+            super::show_panel(view, view.inspector.read(cx).tab().cycle(true), cx)
         }
         _ => {}
     }
@@ -646,7 +649,7 @@ fn invoke_windows(
             view.release_input();
             if let Some(controller) = &view.controller {
                 let host = controller.host().clone();
-                let target = view.inspection_target(cx).map(|target| {
+                let target = super::inspection_target(view, cx).map(|target| {
                     lotus_session::investigation::SessionReference {
                         session: target.id,
                         created_unix_ms: target.created_unix_ms,
@@ -670,7 +673,8 @@ fn invoke_windows(
         GlobalCommand::RecordTest => {
             view.release_input();
             // The window keeps this session; later selection changes do not move it.
-            if let (Some(controller), Some(target)) = (&view.controller, view.inspection_target(cx))
+            if let (Some(controller), Some(target)) =
+                (&view.controller, super::inspection_target(view, cx))
             {
                 let host = controller.host().clone();
                 let runtime = controller.runtime().clone();
@@ -737,7 +741,7 @@ fn dispatch_confirmed(
             command: debug,
             ..
         } => {
-            view.debug_command(&Some(target.clone()), *panel, (**debug).clone(), cx);
+            super::debug_command(view, &Some(target.clone()), *panel, (**debug).clone(), cx);
         }
         _ => {}
     }

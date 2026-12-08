@@ -196,9 +196,8 @@
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 134
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 203
-"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 94
-"S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
+"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 88
+"S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 112
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
 "S03 crates/desktop/src/regression_window.rs RegressionWindow::render" = 161
@@ -250,14 +249,13 @@
 "S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 27
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
 "S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 24
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 84
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 53
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 900
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 1204
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -593,7 +591,6 @@
 "clippy::let_underscore_untyped crates/session/tests/supervision.rs" = 1
 "clippy::needless_pass_by_value crates/debugger/src/variables/dwarf.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/inspection/decode.rs" = 4
-"clippy::needless_pass_by_value crates/desktop/src/lotus_window.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/main.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/settings_window.rs" = 2
@@ -641,7 +638,7 @@
 "clippy::too_many_lines crates/desktop/src/gauges.rs" = 2
 "clippy::too_many_lines crates/desktop/src/inspection/decode.rs" = 4
 "clippy::too_many_lines crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 4
+"clippy::too_many_lines crates/desktop/src/lotus_window.rs" = 2
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_navigation.rs" = 1
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_shell.rs" = 4
 "clippy::too_many_lines crates/desktop/src/lotus_window/shared_toolbar.rs" = 4

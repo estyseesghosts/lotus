@@ -26,6 +26,7 @@ use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Sco
 use serde_json::Value;
 use silvestris::ActiveTheme;
 
+use crate::lotus_window::shared_commands::{preference, set_preference};
 use crate::lotus_window::LotusWindow;
 
 /// Apply and persist one scale edit from the Settings section. The section
@@ -117,7 +118,7 @@ pub(crate) fn open(
     }
     let saved = lotus
         .upgrade()
-        .and_then(|view| bounds_from(&view.read(cx).preference(BOUNDS_KEY, cx)));
+        .and_then(|view| bounds_from(&preference(view.read(cx), BOUNDS_KEY, cx)));
     // HIG p. 244: preferences windows are not resizable; only the saved
     // origin is reused, and the pane sets the size (settings_window/shared.rs).
     let options = {
@@ -188,7 +189,7 @@ fn closing(lotus: &WeakEntity<LotusWindow>, window: &Window, cx: &mut App) {
         f32::from(bounds.size.width),
         f32::from(bounds.size.height),
     ]);
-    let _ = lotus.update(cx, |view, cx| view.set_preference(BOUNDS_KEY, value, cx));
+    let _ = lotus.update(cx, |view, cx| set_preference(view, BOUNDS_KEY, value, cx));
     cx.remove_global::<Opened>();
 }
 
@@ -506,7 +507,7 @@ impl SettingsWindow {
                 let key = descriptor.key.clone();
                 let _ = self
                     .lotus
-                    .update(cx, |view, cx| view.set_preference(&key, value, cx));
+                    .update(cx, |view, cx| set_preference(view, &key, value, cx));
             }
             cx.notify();
             return;
@@ -596,7 +597,7 @@ impl SettingsWindow {
                 let value = self
                     .lotus
                     .upgrade()
-                    .map(|view| view.read(cx).preference(&descriptor.key, cx))
+                    .map(|view| preference(view.read(cx), &descriptor.key, cx))
                     .unwrap_or_else(|| descriptor.default.clone());
                 let source = if value == descriptor.default {
                     "default"
@@ -915,9 +916,9 @@ mod tests {
             cx.simulate_click(checkbox.center(), Modifiers::default());
             draw(cx);
             cx.update(|_, cx| {
-                assert_eq!(main.read(cx).preference(key, cx), Value::Bool(false));
+                assert_eq!(preference(main.read(cx), key, cx), Value::Bool(false));
                 assert_eq!(
-                    main.read(cx).preference("lotus.desktop.inspector_open", cx),
+                    preference(main.read(cx), "lotus.desktop.inspector_open", cx),
                     Value::Bool(false)
                 );
             });
@@ -926,7 +927,7 @@ mod tests {
                 keystroke: gpui::Keystroke::parse("space").unwrap(),
             });
             draw(cx);
-            cx.update(|_, cx| assert_eq!(main.read(cx).preference(key, cx), Value::Bool(true)));
+            cx.update(|_, cx| assert_eq!(preference(main.read(cx), key, cx), Value::Bool(true)));
             let locked = Registry::builtin()
                 .descriptors()
                 .iter()
@@ -949,7 +950,7 @@ mod tests {
             cx.update(|window, cx| {
                 assert!(window.focused(cx).is_none());
                 assert!(row.read(cx).settings.read(cx).error.is_none());
-                assert_eq!(main.read(cx).preference(key, cx), Value::Bool(true));
+                assert_eq!(preference(main.read(cx), key, cx), Value::Bool(true));
             });
         }
     }
@@ -1110,7 +1111,7 @@ mod tests {
             .update(crate::desktop_preferences::flush_on_quit);
         settings_cx.cx.update(|cx| {
             assert_eq!(
-                main.read(cx).preference(key, cx),
+                preference(main.read(cx), key, cx),
                 serde_json::json!(512.0),
                 "Quit published the typed value"
             );

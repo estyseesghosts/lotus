@@ -12,6 +12,7 @@ mod tests {
         breakpoint_panel_cleared, breakpoints_of, cpu_address_field_of, cpu_register_form_of,
         debug_request_of, inspection_of, inspection_panel_of,
     };
+    use crate::lotus_window::shared_commands;
     use crate::lotus_window::LotusWindow;
     use gpui::{px, App, Entity, Focusable};
     use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand as D};
@@ -104,7 +105,7 @@ mod tests {
         let (entity, cx) = app.add_window_view(|window, cx| {
             let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
-            view.show_panel(Panel::Cpu, cx);
+            shared_commands::show_panel(&mut view, Panel::Cpu, cx);
             view.send(Command::Create {
                 kind: SessionKind::Secondary { parent: None },
                 asset: Some("fixture".into()),
@@ -122,7 +123,7 @@ mod tests {
             });
         });
         bp_wait(&entity, cx, "paused disassembly", &|view, cx| {
-            view.inspection_target(cx).is_some_and(|target| {
+            shared_commands::inspection_target(view, cx).is_some_and(|target| {
                 target.resolve(&view.sessions).is_some_and(|summary| {
                     !summary.telemetry.playing
                         && inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
@@ -151,7 +152,10 @@ mod tests {
                         .flatten()
                 })
                 .unwrap();
-            (view.inspection_target(cx).unwrap(), address)
+            (
+                shared_commands::inspection_target(view, cx).unwrap(),
+                address,
+            )
         });
         (
             BreakpointFixture {
@@ -189,8 +193,9 @@ mod tests {
 
     fn open_breakpoint_manager(fx: &BreakpointFixture, cx: &mut gpui::VisualTestContext) {
         cx.update(|_, cx| {
-            fx.entity
-                .update(cx, |view, cx| view.show_panel(Panel::Cpu, cx))
+            fx.entity.update(cx, |view, cx| {
+                shared_commands::show_panel(view, Panel::Cpu, cx)
+            })
         });
         bp_wait(&fx.entity, cx, "return to CPU", &|view, cx| {
             inspection_of(view, cx)
@@ -331,12 +336,12 @@ mod tests {
             cx,
             "reset expires the open form",
             &|view, cx| {
-                view.inspection_target(cx)
+                shared_commands::inspection_target(view, cx)
                     .is_some_and(|current| current != old_target)
                     && breakpoint_panel_cleared(view, cx, &old_target)
             },
         );
-        cx.update(|_, cx| fx.entity.read(cx).inspection_target(cx).unwrap())
+        cx.update(|_, cx| shared_commands::inspection_target(fx.entity.read(cx), cx).unwrap())
     }
 
     #[test]
@@ -545,7 +550,8 @@ mod tests {
         configure_condition(&fx, cx);
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                view.debug_command(
+                shared_commands::debug_command(
+                    view,
                     &Some(fx.target.clone()),
                     Panel::Breakpoints,
                     D::Advance { frames: 1 },
@@ -647,7 +653,10 @@ mod tests {
             (Panel::Timeline, "subscriptions"),
             (Panel::Threads, "processes"),
         ] {
-            cx.update(|_, cx| fx.entity.update(cx, |view, cx| view.show_panel(panel, cx)));
+            cx.update(|_, cx| {
+                fx.entity
+                    .update(cx, |view, cx| shared_commands::show_panel(view, panel, cx))
+            });
             bp_wait(&fx.entity, cx, "desktop debugger panel", &|view, cx| {
                 inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                     snapshot.panel == panel
