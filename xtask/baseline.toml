@@ -49,10 +49,6 @@
 "S02 crates/gdb/src/lib.rs target_xml" = 27
 "S02 crates/gdb/src/lib.rs unhex" = 11
 "S02 crates/gdb/src/lib.rs write_packet" = 14
-"S02 crates/input/src/lib.rs a struct" = 1
-"S02 crates/input/src/lib.rs a trait" = 1
-"S02 crates/input/src/lib.rs an enum" = 1
-"S02 crates/input/src/lib.rs an impl" = 1
 "S02 crates/input/src/router.rs a struct" = 1
 "S02 crates/input/src/router.rs an enum" = 1
 "S02 crates/input/src/router.rs an impl" = 1
@@ -238,7 +234,7 @@
 "S11 crates/desktop/src/settings_window/settings_window.rs open@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane@let-underscore" = 1
 "S11 crates/gdb/src/lib.rs listen@let-underscore" = 1
-"S11 crates/input/src/lib.rs ControllerService::drop@let-underscore" = 1
+"S11 crates/input/src/controller_service.rs ControllerService::drop@let-underscore" = 1
 "S11 crates/input/src/synthetic.rs Script::axis@let-underscore" = 1
 "S11 crates/input/src/synthetic.rs Script::button@let-underscore" = 1
 "S11 crates/input/src/synthetic.rs Script::connect@let-underscore" = 1
@@ -305,7 +301,7 @@
 "S12 crates/gdb/src/manager.rs Manager::close@poison" = 1
 "S12 crates/gdb/src/manager.rs Manager::slot@poison" = 1
 "S12 crates/gdb/src/manager.rs Manager::start@poison" = 1
-"S12 crates/input/src/lib.rs lock@poison" = 1
+"S12 crates/input/src/controller_service.rs lock@poison" = 1
 "S12 crates/mcp/src/server.rs investigation_operation@poison" = 1
 "S12 crates/session/src/asset_catalog.rs lock@poison" = 1
 "S12 crates/session/src/build.rs lock@poison" = 1
@@ -370,7 +366,7 @@
 "clippy::let_underscore_must_use crates/desktop/tests/record_test.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::let_underscore_must_use crates/gdb/src/lib.rs" = 2
-"clippy::let_underscore_must_use crates/input/src/lib.rs" = 2
+"clippy::let_underscore_must_use crates/input/src/controller_service.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/synthetic.rs" = 8
 "clippy::let_underscore_must_use crates/mcp/src/server.rs" = 10
 "clippy::let_underscore_must_use crates/runner/src/repro.rs" = 16
@@ -419,7 +415,7 @@
 "clippy::let_underscore_untyped crates/desktop/tests/record_test.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::let_underscore_untyped crates/gdb/src/lib.rs" = 2
-"clippy::let_underscore_untyped crates/input/src/lib.rs" = 2
+"clippy::let_underscore_untyped crates/input/src/controller_service.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/synthetic.rs" = 8
 "clippy::let_underscore_untyped crates/mcp/src/server.rs" = 10
 "clippy::let_underscore_untyped crates/runner/src/repro.rs" = 4
@@ -580,7 +576,7 @@
 "let_underscore_drop crates/desktop/tests/record_test.rs" = 1
 "let_underscore_drop crates/desktop/tests/responsive_controller.rs" = 4
 "let_underscore_drop crates/gdb/src/lib.rs" = 2
-"let_underscore_drop crates/input/src/lib.rs" = 2
+"let_underscore_drop crates/input/src/controller_service.rs" = 2
 "let_underscore_drop crates/input/src/synthetic.rs" = 8
 "let_underscore_drop crates/mcp/src/server.rs" = 10
 "let_underscore_drop crates/runner/src/repro.rs" = 4
