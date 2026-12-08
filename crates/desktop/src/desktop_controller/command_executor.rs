@@ -6,6 +6,9 @@ use std::io;
 use std::sync::mpsc;
 
 use super::debug::debug_precondition;
+use super::debug::DEBUG_HISTORY;
+use super::debug::DEBUG_IN_FLIGHT;
+use super::debug::DEBUG_PER_SESSION;
 use super::debug_requires_control;
 use super::operation::lock;
 use super::update::wake_window;
@@ -38,9 +41,6 @@ use super::TryRecvError;
 use super::Update;
 use super::Value;
 use super::WorkspaceRejection;
-use super::DEBUG_HISTORY;
-use super::DEBUG_IN_FLIGHT;
-use super::DEBUG_PER_SESSION;
 
 /// Executes window commands and the debug requests they dispatch.
 /// Cloned into each spawned operation; every field is a shared handle.
@@ -55,7 +55,7 @@ pub(super) struct CommandExecutor {
     pub(super) pending: Arc<AtomicUsize>,
     pub(super) result_generation: Arc<AtomicU64>,
     pub(super) debug_sequence: Arc<AtomicU64>,
-    pub(super) active_debug: Arc<Mutex<super::ActiveDebug>>,
+    pub(super) active_debug: Arc<Mutex<super::debug::ActiveDebug>>,
     pub(super) reveal: Arc<AtomicBool>,
     pub(super) inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
 }

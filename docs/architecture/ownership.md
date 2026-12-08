@@ -319,21 +319,57 @@ existing keymap guest-key tests.
 
 ## H6: controller loops
 
-The `Loops` context (27 fields, 6 impl blocks, 1,662 impl lines) is deleted.
-Each loop owns only what it uses (`crates/desktop/src/desktop_controller/
-<loop>.rs`, planned):
+`Loops` (21 fields at deletion, `impl`ed in desktop_controller.rs, commands.rs
+and debug.rs) is deleted. Five loop structs in
+`crates/desktop/src/desktop_controller/` own the controller thread:
 
-| Struct | State | Shared handles |
-|---|---|---|
-| `AudioFocusFollower` | `host: Arc<Supervisor>`, `selected: watch::Receiver<String>` | — |
-| `PreviewScheduler` | `host`, `preview_visible`, `published`, `visible`, `preview_sequence` | `visible` set |
-| `InspectorPoller` | `active_debug`, `generation`, `host`, `inspected`, `inspection_selection`, `inspector` | `active_debug` (debug executor) |
-| `CommandExecutor` | `pending`, `published`, `result_generation`, `host`, `gdb`, `selected`, `reveal`, `active_debug`, `debug_sequence`, `in_flight` | `active_debug` |
-| `StatusTicker` | `published`, `ui`, `presence`, `controllers`, `metrics`, `pending`, `in_flight` | `in_flight` (executor) |
+| Struct | Fields |
+|---|---|
+| `AudioFocusFollower` (`audio_focus_follower.rs`) | `host`, `selected` (watch receiver), `slots` |
+| `PreviewScheduler` (`preview_scheduler.rs`) | `host`, `preview_visible`, `published`, `visible`, `preview_sequence`, `slots`, `window_updates` |
+| `InspectorPoller` (`inspector_poller.rs`) | `host`, `published`, `window_updates`, `preview_visible`, `inspected` (watch receiver), `inspection_selection` (watch receiver), `generation`, `active_debug`, `inspector`, `slots` |
+| `CommandExecutor` (`command_executor.rs`) | `host`, `gdb`, `published`, `window_updates`, `preview_visible`, `pending`, `result_generation`, `debug_sequence`, `active_debug`, `reveal`, `inspection_selection` (watch receiver clone) |
+| `StatusTicker` (`status_ticker.rs`) | `shared` (`LoopShared`), `gdb`, `controllers`, `presence`, `active_debug`, `shutdown` (`ShutdownState` bundle), `activation`, `pending`, `selected`/`inspected` (watch senders), `reveal`, `generation`, `preview_sequence`, `ui` |
 
-Each has one `async fn run(self, shutdown: Shutdown)` of at most 60 lines.
-The lock order is written once in `desktop_controller/desktop_controller.rs`'s
-module doc.
+`StatusTicker` embeds the shared-handle bundle and a shutdown bundle to stay
+at 14 fields (S04 cap 16). `LoopShared` (`host`, `published`,
+`window_updates`, `preview_visible`, `visible`, `slots`) is the pre-existing
+construction grouping for the background loops, not a new context type.
+
+Shared handles and their sharers: `host` and `published` — ticker (via
+`LoopShared`), executor, scheduler, poller (and the `DesktopController`
+handle); `window_updates` sender — ticker (via `LoopShared`), executor,
+scheduler, poller (receivers: `DesktopController`, detached controller);
+`preview_visible` — ticker (via `LoopShared`), executor, scheduler, poller,
+`DesktopController`; `visible` — scheduler, `DesktopController`;
+`slots` — ticker (via `LoopShared`), follower, scheduler, poller;
+`pending` — ticker, executor; `active_debug` — ticker, executor, poller;
+`debug_sequence` and `result_generation` — executor only; `generation` —
+ticker, poller; `preview_sequence` — ticker, scheduler; `reveal` — ticker,
+executor; `selected` — ticker sends, follower receives; `inspected` —
+ticker sends, poller receives; `inspection_selection` — poller and executor
+(cloned receivers); `activation` — ticker only; shutdown flag and completion
+— ticker bundle plus `DesktopController` clones; `gdb` — ticker, executor,
+`DesktopController`; `inspector` flag — poller, `DesktopController`.
+
+Deviations from the H6 instructions, recorded: (1) `CommandExecutor` has no
+`run(self, shutdown)`; the ticker drains the queue each tick because the
+executor is cloned into a spawned task per operation and
+`mpsc::Receiver` is not `Clone`, so the receiver stays with the ticker.
+(2) `InspectorPoller::run` and `StatusTicker::run` keep their whole loop
+bodies (S03-baselined at 181 and 177 lines) instead of splitting to 60-line
+`run` methods; the ticker's tick locals (`catalog_at`, `content_names`,
+metrics times) would become fields. (3) The parent `desktop_controller.rs`
+keeps its import block because leaves import through `super::` (the H5
+precedent); every type nonetheless lives in the leaf named after it, and
+`DesktopController` uses inception layout. (4) `tick()` lives in `update.rs`
+so poller, scheduler and ticker share one interval helper.
+
+Lock order, written in `desktop_controller/desktop_controller.rs`'s module
+doc: `published` before `active_debug`, and `slots.metrics` before
+`slots.in_flight`, are the only pairs held together; `operation::lock`
+asserts no re-entry and no inverted order per thread in debug builds
+(learned ordering set, guard type `HeldLock`).
 
 ## H7: `Supervisor` and its owners
 

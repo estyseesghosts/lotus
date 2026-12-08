@@ -28,8 +28,9 @@ use super::Value;
 
 use lotus_session::supervisor::Supervisor;
 
+use super::debug::ActiveDebug;
 use super::operation::OperationSlots;
-use super::{ActiveDebug, Update};
+use super::Update;
 
 /// Inspector refresh keys, updated by the poll's own tasks.
 pub(super) struct InspectorKeys {

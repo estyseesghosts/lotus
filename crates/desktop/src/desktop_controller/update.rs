@@ -20,6 +20,7 @@ use super::SessionTarget;
 use super::Value;
 use super::WorkspaceRejection;
 
+/// Latest published state. The window takes `previews` when they change.
 #[derive(Default)]
 pub struct Update {
     pub sessions: Arc<Vec<SessionSummary>>,

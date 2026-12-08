@@ -164,7 +164,7 @@ fn build_poller(
     inspected: tokio::sync::watch::Receiver<String>,
     inspection_selection: tokio::sync::watch::Receiver<InspectionSelection>,
     generation: Arc<AtomicU64>,
-    active_debug: Arc<Mutex<super::ActiveDebug>>,
+    active_debug: Arc<Mutex<super::debug::ActiveDebug>>,
     inspector: Arc<AtomicBool>,
 ) -> InspectorPoller {
     InspectorPoller {
@@ -332,7 +332,7 @@ struct StartChannels {
     result_generation: Arc<AtomicU64>,
     reveal: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
-    active_debug: Arc<Mutex<super::ActiveDebug>>,
+    active_debug: Arc<Mutex<super::debug::ActiveDebug>>,
     preview_sequence: Arc<AtomicU64>,
     shutdown_tx: Option<tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>>,
     shutdown_rx: tokio::sync::oneshot::Receiver<crate::shutdown::ControllerShutdown>,
@@ -364,7 +364,7 @@ fn start_channels(host: &Arc<Supervisor>, runtime: &tokio::runtime::Runtime) -> 
     let result_generation: Arc<AtomicU64> = Arc::default();
     let reveal = Arc::new(AtomicBool::new(false));
     let generation = Arc::new(AtomicU64::new(0));
-    let active_debug: Arc<Mutex<super::ActiveDebug>> = Arc::default();
+    let active_debug: Arc<Mutex<super::debug::ActiveDebug>> = Arc::default();
     let preview_sequence: Arc<AtomicU64> = Arc::default();
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
     let shutdown_complete = Arc::new(AtomicBool::new(false));

@@ -47,9 +47,6 @@
 "S02 crates/debugger/src/variables.rs a trait" = 1
 "S02 crates/debugger/src/variables.rs an enum" = 1
 "S02 crates/debugger/src/variables.rs an impl" = 1
-"S02 crates/desktop/src/desktop_controller.rs a struct" = 1
-"S02 crates/desktop/src/desktop_controller.rs an enum" = 1
-"S02 crates/desktop/src/desktop_controller.rs an impl" = 1
 "S02 crates/desktop/src/inspection.rs a struct" = 1
 "S02 crates/desktop/src/lotus_window/shared_commands.rs a struct" = 1
 "S02 crates/desktop/src/lotus_window/shared_commands.rs an impl" = 1

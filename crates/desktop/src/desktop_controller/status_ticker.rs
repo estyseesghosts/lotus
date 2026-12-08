@@ -54,7 +54,7 @@ pub(super) struct StatusTicker {
     pub(super) gdb: Arc<lotus_gdb::Manager>,
     pub(super) controllers: Option<Arc<Controllers>>,
     pub(super) presence: Arc<Presence>,
-    pub(super) active_debug: Arc<Mutex<super::ActiveDebug>>,
+    pub(super) active_debug: Arc<Mutex<super::debug::ActiveDebug>>,
     pub(super) shutdown: ShutdownState,
     /// Activation requests from the transport, published in `Update`.
     pub(super) activation: Arc<AtomicU64>,

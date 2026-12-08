@@ -3,7 +3,10 @@
 use std::io;
 
 use super::Actor;
+use std::collections::BTreeMap;
+
 use super::DebugAction;
+use super::DebugCancellation;
 use super::DebugCommand;
 use super::Panel;
 use super::SessionTarget;
@@ -67,3 +70,10 @@ pub(super) fn debug_precondition<'a>(
         _ => DebugPrecondition::None,
     }
 }
+
+pub(super) const DEBUG_IN_FLIGHT: usize = 8;
+pub(super) const DEBUG_HISTORY: usize = 24;
+pub(super) const DEBUG_PER_SESSION: usize = 2;
+
+/// Active debug requests: id -> (target, cancellation).
+pub(super) type ActiveDebug = BTreeMap<u64, (SessionTarget, DebugCancellation)>;
