@@ -11,9 +11,9 @@ use serde::Deserialize;
 use super::super::check_debug_target;
 use super::super::debug_scope::DebugPrecondition;
 use super::super::lock;
-use super::super::observe;
 use super::super::pause_if_running;
 use super::super::session_handle::SessionHandle;
+use super::super::supervisor::observe;
 use super::super::Actor;
 use super::super::Supervisor;
 

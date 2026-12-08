@@ -7,7 +7,6 @@ use lotus_protocol::{
     envelope::SessionUuid,
 };
 use lotus_session::supervisor::debug_target_current;
-use lotus_session::supervisor::investigations as inv;
 use lotus_session::supervisor::Supervisor;
 use serde_json::Value;
 use std::{

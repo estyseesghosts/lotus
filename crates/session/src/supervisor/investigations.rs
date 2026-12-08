@@ -21,7 +21,7 @@ pub fn investigations(host: &Supervisor) -> io::Result<Vec<Investigation>> {
 
 pub fn investigation(host: &Supervisor, id: &str) -> io::Result<InvestigationView> {
     let record = host.investigations.get(id)?;
-    Ok(crate::investigation::InvestigationView::new(host, record))
+    Ok(InvestigationView::new(host, record))
 }
 
 pub fn create_investigation(

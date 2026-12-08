@@ -2,6 +2,12 @@
 //! regression history and recorded tests.
 
 use std::io;
+use std::path::Path;
+
+use lotus_session::supervisor::Supervisor;
+use serde_json::Value;
+
+use crate::evidence::Selections;
 
 use super::gdb_status;
 use super::investigation_operation;
@@ -177,30 +183,18 @@ pub(super) async fn lotus_investigation_restore_breakpoint(
 
 /// Export one investigation as a scenario bundle.
 pub(super) fn export_recording(
-    host: &lotus_session::supervisor::Supervisor,
+    host: &Supervisor,
     id: &str,
     expected_revision: u64,
-    screenshots: &[String],
-    trace_slices: &[crate::tool_arguments::EvidenceTraceSlice],
+    selections: Selections<'_>,
     replay_scenario: &Option<String>,
-    include_notes: bool,
-    replay_path: Option<&std::path::Path>,
-) -> std::io::Result<serde_json::Value> {
+    replay_path: Option<&Path>,
+) -> io::Result<Value> {
     if host.allows_control() && replay_scenario.is_some() && replay_path.is_none() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
             "unknown scenario handle",
         ));
     }
-    crate::evidence::export(
-        host,
-        id,
-        expected_revision,
-        crate::evidence::Selections {
-            screenshots,
-            trace_slices,
-            include_notes,
-            replay_scenario: replay_path,
-        },
-    )
+    crate::evidence::export(host, id, expected_revision, selections)
 }

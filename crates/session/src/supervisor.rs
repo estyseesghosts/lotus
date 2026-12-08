@@ -13,11 +13,9 @@
 //! native state; the artifact store is independent. The registry lock is
 //! released before awaiting a worker, and no lock is held across IPC.
 use std::collections::BTreeMap;
-use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::artifacts::NewArtifact;
 pub use crate::artifacts::{Artifact, ArtifactQuota};
@@ -74,17 +72,14 @@ pub use settings_change::SettingsTarget;
 pub use settings_service::validate_profile;
 pub use settings_service::SettingsService;
 pub(super) use supervisor::actor_client;
-pub(super) use supervisor::canonical;
-pub(super) use supervisor::labeled;
 pub(super) use supervisor::lock;
-pub(super) use supervisor::observe;
 pub(super) use supervisor::pause_if_running;
 pub(super) use supervisor::unix_ms;
 pub use supervisor::Supervisor;
 pub use workspace_authority::WorkspaceAuthority;
 
 use crate::card_store::ScratchEnd;
-use crate::native_session::{Frame, InputState, NativeSession};
+use crate::native_session::{InputState, NativeSession};
 pub use crate::source_debug::SourceRoot;
 use crate::telemetry::Actor;
 use crate::SessionState;
@@ -125,6 +120,9 @@ type OptionTarget = Option<(u64, u64)>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
+    use std::path::PathBuf;
+    use std::time::Instant;
 
     fn host(name: &str, control: bool) -> (PathBuf, Supervisor) {
         let base =

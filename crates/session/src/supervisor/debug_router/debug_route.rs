@@ -243,8 +243,7 @@ pub(crate) fn check_debug_target(
 }
 
 /// Operation name of a debug command, as in its JSON `operation` tag.
-pub(crate) fn command_name(command: &lotus_protocol::debug::DebugCommand) -> &'static str {
-    use lotus_protocol::debug::DebugCommand;
+pub(crate) fn command_name(command: &DebugCommand) -> &'static str {
     match command {
         DebugCommand::SaveState { .. } => "save_state",
         DebugCommand::LoadState { .. } => "load_state",

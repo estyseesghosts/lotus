@@ -24,9 +24,7 @@ use super::session_handle::SessionHandle;
 use super::session_handle::SessionSettings;
 use super::settings_service::validate_profile;
 use super::Actor;
-use super::Artifact;
 use super::AssetService;
-use super::Frame;
 use super::InputState;
 use super::NewArtifact;
 use super::OptionTarget;
@@ -82,7 +80,7 @@ pub(crate) fn labeled(key: &str, path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{key}: {}: {error}", path.display()))
 }
 
-pub(crate) fn observe(handle: &SessionHandle, native: &NativeSession, status: &serde_json::Value) {
+pub(super) fn observe(handle: &SessionHandle, native: &NativeSession, status: &serde_json::Value) {
     if !native.state().is_active() {
         handle.release_tool_budgets();
     }

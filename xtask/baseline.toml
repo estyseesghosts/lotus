@@ -89,7 +89,7 @@
 "S02 crates/mcp/src/server.rs an enum" = 1
 "S02 crates/mcp/src/server.rs an impl" = 1
 "S02 crates/mcp/src/server.rs gdb_status" = 10
-"S02 crates/mcp/src/server.rs investigation_operation" = 71
+"S02 crates/mcp/src/server.rs investigation_operation" = 69
 "S02 crates/mcp/src/server.rs json" = 1
 "S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
@@ -114,15 +114,6 @@
 "S02 crates/session/src/preview_ring.rs a struct" = 1
 "S02 crates/session/src/preview_ring.rs header" = 8
 "S02 crates/session/src/preview_ring.rs validate" = 21
-"S02 crates/session/src/supervisor.rs actor_client" = 5
-"S02 crates/session/src/supervisor.rs canonical" = 2
-"S02 crates/session/src/supervisor.rs check_debug_target" = 8
-"S02 crates/session/src/supervisor.rs command_name" = 8
-"S02 crates/session/src/supervisor.rs labeled" = 1
-"S02 crates/session/src/supervisor.rs lock" = 1
-"S02 crates/session/src/supervisor.rs observe" = 8
-"S02 crates/session/src/supervisor.rs pause_if_running" = 4
-"S02 crates/session/src/supervisor.rs unix_ms" = 4
 "S02 crates/settings/src/lib.rs a struct" = 1
 "S02 crates/settings/src/lib.rs an enum" = 1
 "S02 crates/settings/src/lib.rs an impl" = 1
@@ -140,7 +131,7 @@
 "S03 crates/debugger/src/variables/materialize.rs Cx::unwind" = 111
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
-"S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 149
+"S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 148
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::run_debug" = 106
 "S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::inspect" = 128
 "S03 crates/desktop/src/desktop_controller/inspector_poller.rs InspectorPoller::run" = 181
@@ -203,12 +194,12 @@
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
-"S05 crates/gdb/src/lib.rs production-lines" = 976
+"S05 crates/gdb/src/lib.rs production-lines" = 975
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1363
+"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1180
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
 "S06 crates/debugger/src/variables.rs location::*" = 1
@@ -533,7 +524,6 @@
 "clippy::needless_pass_by_value crates/runner/src/recording.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/host_resolve.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/investigation.rs" = 2
-"clippy::needless_pass_by_value crates/session/src/supervisor.rs" = 2
 "clippy::print_stdout crates/cli/src/main.rs" = 40
 "clippy::print_stdout crates/desktop/tests/discord_live.rs" = 1
 "clippy::print_stdout crates/input/src/bin/lotus-pads.rs" = 4

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use super::lock;
-use super::observe;
+use super::supervisor::observe;
 use super::SessionHandle;
 use super::SessionKind;
 use super::SessionState;

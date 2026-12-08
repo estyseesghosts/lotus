@@ -14,7 +14,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::debug_router::execution::check_lease;
-use super::{actor_client, lock, observe, recording, SessionHandle};
+use super::supervisor::observe;
+use super::{actor_client, lock, recording, SessionHandle};
 use crate::native_session::InputState;
 use crate::telemetry::{Actor, InputMetrics};
 use crate::SessionState;
