@@ -129,7 +129,7 @@ impl Manager {
         let mut entry = {
             let mut registry = self.registry.lock().unwrap_or_else(|err| err.into_inner());
             if registry.closed {
-                return Err(crate::disconnected());
+                return Err(crate::packet::disconnected());
             }
             registry.slots.retain(|id, slot| {
                 Arc::strong_count(slot) > 1 || self.host.session_registry().summary(id).is_ok()

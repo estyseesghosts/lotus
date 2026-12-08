@@ -34,21 +34,6 @@
 "S02 crates/cli/src/main.rs main" = 217
 "S02 crates/cli/src/main.rs pins_path" = 12
 "S02 crates/cli/src/main.rs suite" = 75
-"S02 crates/gdb/src/lib.rs a struct" = 1
-"S02 crates/gdb/src/lib.rs an impl" = 1
-"S02 crates/gdb/src/lib.rs bad" = 4
-"S02 crates/gdb/src/lib.rs disconnected" = 4
-"S02 crates/gdb/src/lib.rs escape_xml" = 5
-"S02 crates/gdb/src/lib.rs hex" = 1
-"S02 crates/gdb/src/lib.rs listen" = 40
-"S02 crates/gdb/src/lib.rs number" = 1
-"S02 crates/gdb/src/lib.rs pair" = 2
-"S02 crates/gdb/src/lib.rs read_packet" = 42
-"S02 crates/gdb/src/lib.rs register_bytes" = 18
-"S02 crates/gdb/src/lib.rs register_range" = 7
-"S02 crates/gdb/src/lib.rs target_xml" = 27
-"S02 crates/gdb/src/lib.rs unhex" = 11
-"S02 crates/gdb/src/lib.rs write_packet" = 14
 "S02 crates/mcp/src/server.rs a struct" = 1
 "S02 crates/mcp/src/server.rs an enum" = 1
 "S02 crates/mcp/src/server.rs an impl" = 1
@@ -90,7 +75,7 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 173
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/gdb/src/lib.rs Connection::handle" = 289
+"S03 crates/gdb/src/connection.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
 "S03 crates/mcp/src/server.rs record_test_operation" = 81
 "S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
@@ -129,7 +114,6 @@
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 54
-"S05 crates/gdb/src/lib.rs production-lines" = 975
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
@@ -182,9 +166,6 @@
 "S07 crates/desktop/tests/native_inspector.rs lotus_protocol::debug::DebugCommand as D, lotus_protocol::debug::GpuCapture, lotus_protocol::debug::SourceStepMode, lotus_protocol::envelope::SessionUuid" = 1
 "S07 crates/desktop/tests/native_inspector.rs rmcp::handler::server::wrapper::Parameters, rmcp::model::CallToolResult" = 1
 "S07 crates/desktop/tests/native_inspector.rs std::collections::BTreeMap, std::future::Future, std::io::ErrorKind, std::io::Read, std::io::Write, std::net::Ipv4Addr, std::net::SocketAddr, std::net::TcpListener, std::net::TcpStream, std::path::PathBuf, std::sync::atomic::Ordering, std::time::Duration, std::time::Instant" = 1
-"S07 crates/gdb/src/lib.rs lotus_protocol::debug::BreakpointKind, lotus_protocol::debug::DebugCommand as D, lotus_protocol::envelope::SessionUuid" = 1
-"S07 crates/gdb/src/lib.rs std::collections::BTreeMap, std::io, std::net::SocketAddr, std::sync::atomic::AtomicBool, std::sync::atomic::AtomicU64, std::sync::atomic::Ordering, std::sync::Arc" = 1
-"S07 crates/gdb/src/lib.rs tokio::io::AsyncReadExt, tokio::io::AsyncWriteExt, tokio::net::TcpListener, tokio::net::TcpStream" = 1
 "S07 crates/gdb/src/manager.rs std::collections::BTreeMap, std::io, std::net::SocketAddr, std::sync::Arc, std::sync::Mutex" = 1
 "S07 crates/mcp/src/evidence.rs lotus_session::investigation::SessionReference, lotus_session::supervisor::Supervisor" = 1
 "S07 crates/mcp/src/evidence.rs std::collections::BTreeSet, std::fs::self, std::fs::File, std::io::self, std::io::Read, std::io::Write, std::path::Path" = 1
@@ -229,7 +210,7 @@
 "S11 crates/desktop/src/settings_window/settings_window.rs SettingsWindow::write@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/settings_window.rs open@let-underscore" = 1
 "S11 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane@let-underscore" = 1
-"S11 crates/gdb/src/lib.rs listen@let-underscore" = 1
+"S11 crates/gdb/src/connection.rs listen@let-underscore" = 1
 "S11 crates/input/src/controller_service.rs ControllerService::drop@let-underscore" = 1
 "S11 crates/input/src/synthetic.rs Script::axis@let-underscore" = 1
 "S11 crates/input/src/synthetic.rs Script::button@let-underscore" = 1
@@ -361,7 +342,7 @@
 "clippy::let_underscore_must_use crates/desktop/tests/native_inspector.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/record_test.rs" = 1
 "clippy::let_underscore_must_use crates/desktop/tests/responsive_controller.rs" = 4
-"clippy::let_underscore_must_use crates/gdb/src/lib.rs" = 2
+"clippy::let_underscore_must_use crates/gdb/src/connection.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/controller_service.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/synthetic.rs" = 8
 "clippy::let_underscore_must_use crates/mcp/src/server.rs" = 10
@@ -410,7 +391,7 @@
 "clippy::let_underscore_untyped crates/desktop/tests/native_inspector.rs" = 7
 "clippy::let_underscore_untyped crates/desktop/tests/record_test.rs" = 1
 "clippy::let_underscore_untyped crates/desktop/tests/responsive_controller.rs" = 4
-"clippy::let_underscore_untyped crates/gdb/src/lib.rs" = 2
+"clippy::let_underscore_untyped crates/gdb/src/connection.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/controller_service.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/synthetic.rs" = 8
 "clippy::let_underscore_untyped crates/mcp/src/server.rs" = 10
@@ -456,7 +437,8 @@
 "clippy::rc_buffer crates/desktop/src/inspection/gpu.rs" = 2
 "clippy::string_add crates/desktop/src/settings_window/shared.rs" = 2
 "clippy::string_add crates/desktop/tests/responsive_controller.rs" = 1
-"clippy::string_add crates/gdb/src/lib.rs" = 6
+"clippy::string_add crates/gdb/src/connection.rs" = 4
+"clippy::string_add crates/gdb/src/target.rs" = 2
 "clippy::string_add crates/protocol/examples/export-debug.rs" = 1
 "clippy::string_add crates/settings/src/azahar.rs" = 2
 "clippy::struct_excessive_bools crates/debugger/src/lines.rs" = 2
@@ -494,7 +476,7 @@
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 6
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
-"clippy::too_many_lines crates/gdb/src/lib.rs" = 2
+"clippy::too_many_lines crates/gdb/src/connection.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
 "clippy::too_many_lines crates/mcp/src/server.rs" = 3
 "clippy::too_many_lines crates/protocol/src/debug.rs" = 2
@@ -571,7 +553,7 @@
 "let_underscore_drop crates/desktop/tests/native_inspector.rs" = 7
 "let_underscore_drop crates/desktop/tests/record_test.rs" = 1
 "let_underscore_drop crates/desktop/tests/responsive_controller.rs" = 4
-"let_underscore_drop crates/gdb/src/lib.rs" = 2
+"let_underscore_drop crates/gdb/src/connection.rs" = 2
 "let_underscore_drop crates/input/src/controller_service.rs" = 2
 "let_underscore_drop crates/input/src/synthetic.rs" = 8
 "let_underscore_drop crates/mcp/src/server.rs" = 10
