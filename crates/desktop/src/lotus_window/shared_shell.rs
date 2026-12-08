@@ -214,7 +214,7 @@ impl LotusWindow {
         silvestris::theme::set_window_control_side(side, cx);
         cx.notify();
     }
-    pub(super) fn shared_inspector_target(&self, cx: &App) -> Option<&str> {
+    pub(super) fn shared_inspector_target(&self, cx: &App) -> Option<String> {
         let explicit = self.selection.inspect_tile().filter(|id| {
             self.split(cx)
                 && self
@@ -226,11 +226,12 @@ impl LotusWindow {
                     .contains(id)
                 && self.sessions.iter().any(|s| s.info.id == *id)
         });
-        explicit.or_else(|| {
+        explicit.map(str::to_string).or_else(|| {
+            let selected = self.navigation.read(cx).selected().to_string();
             self.sessions
                 .iter()
-                .any(|s| s.info.id == self.selection.selected())
-                .then_some(self.selection.selected())
+                .any(|s| s.info.id == selected)
+                .then_some(selected)
         })
     }
 
@@ -279,6 +280,17 @@ impl LotusWindow {
         }))
     }
 
+    /// The sidebar column (or nothing when collapsed), wrapped as the
+    /// navigation pane's drop target.
+    fn sidebar_element(&mut self, spans: &Plan, cx: &mut Context<'_, Self>) -> AnyElement {
+        if spans.sessions.is_none() {
+            return gpui::Empty.into_any_element();
+        }
+        let sidebar = self.render_sidebar(spans, cx);
+        self.navigation
+            .update(cx, |pane, cx| pane.render_drop_sidebar(sidebar, cx))
+    }
+
     pub(super) fn render_shared_shell(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let theme = theme::palette(cx);
         let owner = cx.entity();
@@ -295,22 +307,17 @@ impl LotusWindow {
                         f32::from(window.viewport_size().width).to_bits(),
                     )));
                     let spans = plan_spans(plan);
-                    let sidebar = if plan.sidebar_expanded {
-                        let sidebar = view.render_sidebar(&spans, cx);
-                        view.render_drop_sidebar(sidebar, cx).into_any_element()
-                    } else {
-                        gpui::Empty.into_any_element()
-                    };
+                    let sidebar = view.sidebar_element(&spans, cx);
                     let workspace = view.render_workspace(&spans, size.height.into(), window, cx);
-                    let target = view.shared_inspector_target(cx).unwrap_or("");
+                    let target = view.shared_inspector_target(cx).unwrap_or_default();
                     // The panel names what it inspects; the view pop-up names the view.
                     let title = if target.is_empty() {
                         "Inspector".to_string()
                     } else {
                         format!(
                             "{} {}",
-                            view.session_name(target),
-                            session_tree::short_id(target)
+                            session_tree::session_name(&view.sessions, &target),
+                            session_tree::short_id(&target)
                         )
                     };
                     let inspector = plan.dock.or(plan.overlay).map(|span| {
@@ -1001,7 +1008,8 @@ mod tests {
             let mut view = test_preview(window, cx);
             let mut loaded = session("loaded");
             loaded.info.asset = Some("fixture.3dsx".into());
-            view.selection.select(&loaded.info.id);
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected(loaded.info.id.clone()));
             focus_single(&mut view, cx, "loaded");
             view.sessions = Arc::new(vec![loaded]);
             view
@@ -1039,7 +1047,8 @@ mod tests {
             let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(None, cx);
             view.sessions = Arc::new(vec![session("a"), session("b")]);
-            view.selection.select("a");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("a".into()));
             view.selection.publish_inspected("a");
             view.control = true;
             {
@@ -1700,7 +1709,11 @@ mod tests {
                 view.selection.inspect_tile().is_none(),
                 "tile inspector cleared"
             );
-            assert_eq!(view.selection.selected(), "a", "selection stays A");
+            assert_eq!(
+                view.navigation.read(cx).selected(),
+                "a",
+                "selection stays A"
+            );
             assert!(
                 matches!(
                     view.workspace.read(cx).acknowledged().layout,
@@ -1721,11 +1734,17 @@ mod tests {
         let before = cx.update(|_, cx| {
             let view = view.read(cx);
             (
-                view.selection.selected().to_string(),
+                view.navigation.read(cx).selected().to_string(),
                 view.selection.inspected().to_string(),
                 view.workspace.read(cx).acknowledged().clone(),
                 view.inspector.read(cx).tab(),
-                view.shared_sources.read(cx).state().rows().to_vec(),
+                view.navigation
+                    .read(cx)
+                    .list_entity()
+                    .read(cx)
+                    .state()
+                    .rows()
+                    .to_vec(),
                 view.preferences.read(cx).values().clone(),
             )
         });
@@ -1754,11 +1773,17 @@ mod tests {
                 let view = view.read(cx);
                 assert_eq!(
                     (
-                        view.selection.selected().to_string(),
+                        view.navigation.read(cx).selected().to_string(),
                         view.selection.inspected().to_string(),
                         view.workspace.read(cx).acknowledged().clone(),
                         view.inspector.read(cx).tab(),
-                        view.shared_sources.read(cx).state().rows().to_vec(),
+                        view.navigation
+                            .read(cx)
+                            .list_entity()
+                            .read(cx)
+                            .state()
+                            .rows()
+                            .to_vec(),
                         view.preferences.read(cx).values().clone()
                     ),
                     before,

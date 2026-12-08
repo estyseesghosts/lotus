@@ -39,7 +39,8 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             view.sessions = Arc::new(vec![session("a", 1)]);
-            view.selection.select("a");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("a".into()));
             crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
             view.control = true;
             view
@@ -160,7 +161,8 @@ fn toolbar_stop_and_debugger_route_through_existing_commands() {
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         view.selection.publish_inspected("a");
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
@@ -239,7 +241,8 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view.assets = Arc::new(vec!["one.3ds".into(), "two.3ds".into()]);
@@ -550,7 +553,8 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1), session("b", 1)]);
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view
@@ -568,14 +572,15 @@ fn a_confirmation_keeps_its_target_when_selection_moves_and_drops_a_replaced_epo
     draw(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.selection.select("b");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("b".into()));
             cx.notify();
         });
     });
     draw(cx);
     cx.update(|_, cx| {
         let state = view.read(cx);
-        assert_eq!(state.selection.selected(), "b");
+        assert_eq!(state.navigation.read(cx).selected(), "b");
     });
     assert!(
         cx.debug_bounds("silvestris-alert").is_some(),
@@ -612,7 +617,8 @@ fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
     let (view, cx) = app.add_window_view(|window, cx| {
         let mut view = test_preview(window, cx);
         view.sessions = Arc::new(vec![session("a", 1)]);
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view
@@ -657,7 +663,8 @@ fn detached_stop_window() -> (
         let (mut view, detached) = crate::lotus_window::test_preview_detached(window, cx);
         *stored.lock().expect("detached slot") = Some(detached);
         view.sessions = Arc::new(vec![session("a", 1)]);
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         crate::lotus_window::focus_single_workspace(&mut view, cx, "a");
         view.control = true;
         view

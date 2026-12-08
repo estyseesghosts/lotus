@@ -1,270 +1,23 @@
-//! Staged source-list composition. The generic list owns navigation input;
-//! Lotus retains worker/card actions; sidebar rows drag as framework
-//! `TileDrag` candidates and placed headers reuse the same payload.
-use crate::command_glyph::CommandGlyph;
-use crate::navigation::{Navigation, SessionTarget, Target as NavigationTarget};
-use silvestris::controls::{Button, ButtonStyle, ControlSize, SourceList, SourceListEvent};
-use silvestris::core::source_list::SourceRow;
-use silvestris::icons::{GeistCommandIcon, PictorialImage, PictorialState};
-use silvestris::ThemeFamily;
+//! The session row action menu, opened by the window on the
+//! navigation pane's `OpenRowMenu` intent. Row construction and
+//! actions live in `crate::navigation_pane`; this file keeps only
+//! the window popup machinery and the mounted navigation tests.
 
-use super::{
-    div, px, session_tree, state_dot, theme, AnyElement, App, ClickEvent, Command, Context,
-    LotusWindow, MouseButton, Operation, SessionKind, SessionSummary, SharedString, Window,
-};
-use crate::toolbar_artwork as art;
+use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-};
+use gpui::{AppContext, Context, Window};
 
-/// Nominal row-art size in baseline units. The runtime UI scale resolves it
-/// once per row; the 22 px row-action hit target keeps its own bounds.
-const STATUS_ART_SLOT: f32 = 18.0;
+use super::LotusWindow;
+use crate::desktop_controller::Command;
+use crate::inspection::SessionTarget;
+use lotus_session::supervisor::SessionKind;
 
-#[derive(Clone)]
-enum SourceAction {
-    Settings(String),
-    Start(String),
-    Fork {
-        expected: SessionTarget,
-        card: String,
-        asset: Option<String>,
-    },
-    Tile {
-        expected: SessionTarget,
-        revision: u64,
-        operation: Operation,
-    },
-    Stop(SessionTarget),
-}
-
-/// Aqua status artwork for a row. Geist uses a neutral dot instead, and the
-/// textual badge remains authoritative in both families.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::enum_variant_names,
-    reason = "names mirror the artwork files one-to-one"
-)]
-enum StatusArtwork {
-    PowerOnGreen,
-    PowerOnAmber,
-    PowerOnRed,
-    PowerOff,
-}
-
-impl StatusArtwork {
-    fn for_summary(summary: Option<&SessionSummary>) -> Self {
-        let Some(summary) = summary else {
-            return Self::PowerOff; // offline card
-        };
-        if summary.telemetry.playing {
-            return Self::PowerOnGreen;
-        }
-        match session_tree::session_status(summary) {
-            "running" => Self::PowerOnGreen,
-            "starting" | "idle" | "paused" => Self::PowerOnAmber,
-            "crashed" => Self::PowerOnRed,
-            _ => Self::PowerOff,
-        }
-    }
-}
-
-struct RowAction {
-    key: &'static str,
-    label: &'static str,
-    icon: CommandGlyph,
-    action: SourceAction,
-}
-
-impl RowAction {
-    fn new(
-        key: &'static str,
-        label: &'static str,
-        icon: CommandGlyph,
-        action: SourceAction,
-    ) -> Self {
-        Self {
-            key,
-            label,
-            icon,
-            action,
-        }
-    }
-}
+use super::shared_commands::SessionCommand;
+use crate::navigation_pane::{RowAction, SourceAction};
 
 impl LotusWindow {
-    pub(super) fn make_shared_sources(cx: &mut Context<'_, Self>) -> gpui::Entity<SourceList> {
-        let sources = cx.new(|cx| SourceList::new(Vec::new(), cx).expect("empty source list"));
-        let icons = cx.weak_entity();
-        let accessories = cx.weak_entity();
-        let decoration = cx.weak_entity();
-        sources.update(cx, |list, cx| {
-            list.set_icon_renderer(
-                move |role, _, _, _, cx| {
-                    use silvestris::ActiveTheme;
-                    let family = cx.theme().id.family;
-                    let slot = silvestris::scaling::effective(cx).ui_length(STATUS_ART_SLOT);
-                    icons
-                        .read_with(cx, |view, cx| {
-                            view.shared_source_icon(theme::palette(cx), role, family, slot, cx)
-                        })
-                        .unwrap_or_else(|_| div().into_any_element())
-                },
-                cx,
-            );
-            list.set_row_accessory(
-                move |row, _, cx| {
-                    accessories
-                        .update(cx, |view, cx| view.shared_source_actions(row, cx))
-                        .unwrap_or_else(|_| div().into_any_element())
-                },
-                cx,
-            );
-            list.set_row_decorator(
-                move |row, element, _, cx| {
-                    // Move the element only after upgrading the owner.
-                    let mut element = Some(element);
-                    decoration
-                        .update(cx, |view, cx| {
-                            view.decorate_source_row(row, element.take().unwrap(), cx)
-                        })
-                        .unwrap_or_else(|_| element.unwrap())
-                },
-                cx,
-            );
-        });
-        cx.subscribe(&sources, |view, _, event: &SourceListEvent, cx| {
-            if let SourceListEvent::Selected(row) = event {
-                if let Some(id) = view
-                    .navigation
-                    .selection(row, &view.sessions)
-                    .map(|s| s.info.id.clone())
-                {
-                    view.select(id, cx);
-                    cx.notify();
-                }
-            }
-        })
-        .detach();
-        sources
-    }
-
-    pub(super) fn sync_shared_sources(&mut self, cx: &mut Context<'_, Self>) {
-        let navigation = Navigation::project(&self.cards, &self.sessions);
-        let branches = navigation.expandable_rows();
-        let first: Vec<_> = branches
-            .difference(&self.source_branches)
-            .cloned()
-            .collect();
-        self.source_branches = branches;
-        let context = (
-            self.workspace.read(cx).acknowledged().revision,
-            self.control,
-            self.selection.selected().to_string(),
-        );
-        let changed = self.navigation.nodes != navigation.nodes
-            || self.navigation.targets != navigation.targets
-            || self.source_context != context;
-        let selected = navigation.selected_row(self.selection.selected(), &self.sessions);
-        self.navigation = navigation;
-        self.source_context = context;
-        self.shared_sources.update(cx, |list, cx| {
-            list.replace(self.navigation.nodes.clone(), cx)
-                .expect("namespaced source IDs");
-            // Previously every copy was visible. Open newly introduced branches once;
-            // later polling preserves explicit disclosure choices.
-            for id in first {
-                list.set_expanded(&id, true, cx);
-            }
-            if let Some(id) = selected {
-                list.select(&id, cx);
-            } else {
-                list.clear_selection(cx);
-            }
-            // App-owned accessories depend on target epoch, permission and workspace.
-            if changed {
-                cx.notify();
-            }
-        });
-    }
-
-    fn source_session(&self, row: &str) -> Option<&SessionTarget> {
-        match self.navigation.targets.get(row)? {
-            NavigationTarget::Card { primary, .. } => primary.as_ref(),
-            NavigationTarget::Session(target) => Some(target),
-        }
-    }
-    fn source_action_current(&self, target: &SessionTarget) -> bool {
-        self.control && target.resolve(&self.sessions).is_some()
-    }
-    /// Row status uses a compact Aqua power pictogram; Geist keeps its neutral
-    /// state dot so a monochrome strip never receives coloured rasters. The
-    /// textual badge remains the authoritative status label in both families.
-    fn shared_source_icon(
-        &self,
-        theme: theme::Palette,
-        role: &str,
-        family: ThemeFamily,
-        slot: f32,
-        cx: &App,
-    ) -> AnyElement {
-        let summary = role
-            .strip_prefix("state:")
-            .and_then(|row| self.source_session(row))
-            .and_then(|target| target.resolve(&self.sessions));
-        if family == ThemeFamily::Geist {
-            let dot = if let Some(summary) = summary {
-                state_dot(
-                    theme,
-                    summary,
-                    matches!(summary.info.kind, SessionKind::Primary { .. }),
-                    cx,
-                )
-                .into_any_element()
-            } else {
-                div()
-                    .size(crate::ui_scale::ui_px(8.0, cx))
-                    .rounded(crate::ui_scale::ui_px(2.0, cx))
-                    .border_1()
-                    .border_color(theme.border_strong)
-                    .into_any_element()
-            };
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(dot)
-                .into_any_element();
-        }
-        let artwork = match StatusArtwork::for_summary(summary) {
-            StatusArtwork::PowerOnGreen => {
-                PictorialImage::PowerOn.sized_element(slot, PictorialState::normal())
-            }
-            StatusArtwork::PowerOnAmber => art::status_image(&art::POWER_AMBER, slot),
-            StatusArtwork::PowerOnRed => art::status_image(&art::POWER_RED, slot),
-            StatusArtwork::PowerOff => {
-                PictorialImage::PowerOff.sized_element(slot, PictorialState::normal())
-            }
-        };
-        let artwork = div()
-            .flex_none()
-            .debug_selector(|| "source-status-art".into())
-            .child(artwork)
-            .into_any_element();
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(artwork)
-            .into_any_element()
-    }
-
     /// Open the session row's right-click action menu at `position`.
-    fn open_source_row_menu(
+    pub(super) fn open_source_row_menu(
         &mut self,
         id: &str,
         actions: &[RowAction],
@@ -286,8 +39,9 @@ impl LotusWindow {
             }
             entries.push(self.popup_action(
                 descriptor,
-                move |view, window, cx| {
-                    view.apply_source_action(&invoke, window, cx);
+                move |view, _window, cx| {
+                    view.navigation
+                        .update(cx, |pane, cx| pane.apply_source_action(&invoke, cx));
                 },
                 cx,
             ));
@@ -303,296 +57,210 @@ impl LotusWindow {
         )
     }
 
-    fn decorate_source_row(
-        &self,
-        row: &SourceRow,
-        element: AnyElement,
-        cx: &Context<'_, Self>,
-    ) -> AnyElement {
-        let id = row.id.clone();
-        let actions = self.source_actions(row, cx);
-        let drag = self
-            .source_session(&row.id)
-            .and_then(|target| target.resolve(&self.sessions))
-            .filter(|summary| summary.info.asset.is_some() && summary.telemetry.state.is_active())
-            .and_then(|summary| {
-                crate::workspace_pane::console_drag(
-                    self.workspace.read(cx),
-                    &summary.info.id,
-                    false,
-                    cx,
-                )
-            });
-        div()
-            .id(SharedString::from(format!("source-drag-{id}")))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _: &gpui::MouseDownEvent, _, cx| {
-                    view.workspace.update(cx, |pane, cx| {
-                        crate::workspace_pane::begin_console_gesture(
-                            pane,
-                            crate::workspace_bridge::GestureKind::Row,
-                            cx,
-                        )
-                    });
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, _, _, cx| {
-                    view.workspace.update(cx, |pane, cx| {
-                        crate::workspace_pane::finish_console_gesture(
-                            pane,
-                            crate::workspace_bridge::GestureKind::Row,
-                            cx,
-                        )
-                    });
-                }),
-            )
-            .child(element)
-            .when(!actions.is_empty(), |el| {
-                el.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        view.open_source_row_menu(&id, &actions, event.position, window, cx);
-                    }),
-                )
-            })
-            .when_some(drag, |el, drag| {
-                el.on_drag(drag, |drag: &silvestris::tiling::TileDrag, _, _, cx| {
-                    cx.new(|_| silvestris::tiling::TileGhost::new(drag.title.clone()))
-                })
-            })
-            .into_any_element()
+    /// Create the navigation pane and subscribe to its intents.
+    pub(super) fn make_navigation(
+        cx: &mut Context<'_, Self>,
+    ) -> (
+        gpui::Entity<crate::navigation_pane::NavigationPane>,
+        gpui::Subscription,
+    ) {
+        let entity = cx.new(crate::navigation_pane::NavigationPane::new);
+        let events = cx.subscribe(&entity, |view, _, intent, cx| {
+            view.apply_navigation_intent(intent, cx);
+        });
+        (entity, events)
     }
-
-    fn source_actions(&self, row: &SourceRow, cx: &App) -> Vec<RowAction> {
-        let Some(target) = self.navigation.targets.get(&row.id) else {
-            return Vec::new();
-        };
-        let mut actions = Vec::new();
-        if let NavigationTarget::Card {
-            card,
-            primary: None,
-        } = target
-        {
-            actions.push(RowAction::new(
-                "settings",
-                "Card Settings",
-                CommandGlyph::Geist(GeistCommandIcon::Settings),
-                SourceAction::Settings(card.clone()),
-            ));
-            if self.control {
-                actions.push(RowAction::new(
-                    "start",
-                    "Start Primary Session",
-                    CommandGlyph::Geist(GeistCommandIcon::Play),
-                    SourceAction::Start(card.clone()),
-                ));
-            }
-            return actions;
-        }
-        let Some(expected) = self.source_session(&row.id).cloned() else {
-            return actions;
-        };
-        let Some(summary) = expected.resolve(&self.sessions) else {
-            return actions;
-        };
-        if let SessionKind::Primary { card } = &summary.info.kind {
-            actions.push(RowAction::new(
-                "settings",
-                "Card Settings",
-                CommandGlyph::Geist(GeistCommandIcon::Settings),
-                SourceAction::Settings(card.clone()),
-            ));
-            if self.control {
-                actions.push(RowAction::new(
-                    "fork",
-                    "Create Secondary from Card",
-                    CommandGlyph::Add,
-                    SourceAction::Fork {
-                        expected: expected.clone(),
-                        card: card.clone(),
-                        asset: summary.info.asset.clone(),
-                    },
-                ));
-            }
-        }
-        if let Some(operation) = self.workspace.read(cx).tile_with(summary) {
-            actions.push(RowAction::new(
-                "tile",
-                "Show Beside the Current View",
-                CommandGlyph::Geist(GeistCommandIcon::ScreenLayout),
-                SourceAction::Tile {
-                    expected: expected.clone(),
-                    revision: self.workspace.read(cx).acknowledged().revision,
-                    operation,
-                },
-            ));
-        }
-        if self.control {
-            let label = if matches!(summary.info.kind, SessionKind::Primary { .. }) {
-                "Stop (Card Data Is Kept)"
-            } else {
-                "Stop and Discard"
-            };
-            actions.push(RowAction::new(
-                "stop",
-                label,
-                CommandGlyph::Stop,
-                SourceAction::Stop(expected),
-            ));
-        }
-        actions
-    }
-
-    fn apply_source_action(
+    /// Run a row command on the window (it needs `&mut Window`).
+    fn defer_row_command(
         &mut self,
-        action: &SourceAction,
-        window: &mut Window,
+        target: SessionTarget,
+        command: SessionCommand,
         cx: &mut Context<'_, Self>,
     ) {
-        match action {
-            SourceAction::Settings(card)
-                if self
-                    .navigation
-                    .targets
-                    .contains_key(&crate::navigation::card_row(card)) =>
-            {
-                self.open_settings(crate::settings_window::Target::Card(card.clone()), cx);
+        let owner = cx.entity().downgrade();
+        let handle = self.window_handle;
+        cx.defer(move |cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    owner
+                        .update(cx, |view, cx| {
+                            view.invoke_session(command, Some(&target), window, cx)
+                        })
+                        .ok();
+                })
+                .ok();
+        });
+    }
+    /// Open the row action menu on the window (it needs `&mut Window`).
+    fn defer_open_row_menu(
+        &mut self,
+        id: String,
+        actions: Vec<RowAction>,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let owner = cx.entity().downgrade();
+        let handle = self.window_handle;
+        cx.defer(move |cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    owner
+                        .update(cx, |view, cx| {
+                            view.open_source_row_menu(&id, &actions, position, window, cx)
+                        })
+                        .ok();
+                })
+                .ok();
+        });
+    }
+    /// Apply one navigation-pane intent.
+    fn apply_navigation_intent(
+        &mut self,
+        intent: &crate::navigation_pane::NavigationIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use crate::navigation_pane::NavigationIntent;
+        match intent {
+            NavigationIntent::Select(id) => {
+                self.workspace
+                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+                self.send(Command::Select(id.clone()));
             }
-            SourceAction::Start(card)
-                if self.control
-                    && matches!(
-                        self.navigation
-                            .targets
-                            .get(&crate::navigation::card_row(card)),
-                        Some(NavigationTarget::Card { primary: None, .. }),
-                    ) =>
-            {
-                self.create(SessionKind::Primary { card: card.clone() }, None)
+            NavigationIntent::RowCommand { target, command } => {
+                self.defer_row_command(target.clone(), *command, cx);
             }
-            SourceAction::Fork {
+            NavigationIntent::OpenSettings(target) => self.open_settings(target.clone(), cx),
+            NavigationIntent::StartCard(card) => {
+                if self.control {
+                    self.create(SessionKind::Primary { card: card.clone() }, None);
+                }
+            }
+            NavigationIntent::Fork {
                 expected,
                 card,
                 asset,
-            } if self.source_action_current(expected) => {
-                self.create(
-                    SessionKind::Secondary {
-                        parent: Some(card.clone()),
-                    },
-                    asset.clone(),
-                );
+            } => {
+                if self.control && expected.resolve(&self.sessions).is_some() {
+                    self.create(
+                        SessionKind::Secondary {
+                            parent: Some(card.clone()),
+                        },
+                        asset.clone(),
+                    );
+                }
             }
-            SourceAction::Tile {
+            NavigationIntent::Tile {
                 expected,
                 revision,
                 operation,
-            } if expected.resolve(&self.sessions).is_some()
-                && self.workspace.read(cx).acknowledged().revision == *revision =>
-            {
-                self.send(Command::WorkspaceAt(operation.clone(), *revision));
+            } => {
+                if expected.resolve(&self.sessions).is_some()
+                    && self.workspace.read(cx).acknowledged().revision == *revision
+                {
+                    self.send(Command::WorkspaceAt(operation.clone(), *revision));
+                }
             }
-            SourceAction::Stop(expected) if self.source_action_current(expected) => {
-                self.confirm_session_action(
-                    super::shared_commands::SessionCommand::Stop,
-                    expected,
-                    window,
-                    cx,
-                );
+            NavigationIntent::BeginRowGesture => {
+                self.workspace.update(cx, |pane, cx| {
+                    crate::workspace_pane::begin_console_gesture(
+                        pane,
+                        crate::workspace_bridge::GestureKind::Row,
+                        cx,
+                    )
+                });
             }
-            _ => {}
+            NavigationIntent::FinishRowGesture => {
+                self.workspace.update(cx, |pane, cx| {
+                    crate::workspace_pane::finish_console_gesture(
+                        pane,
+                        crate::workspace_bridge::GestureKind::Row,
+                        cx,
+                    )
+                });
+            }
+            NavigationIntent::SidebarHover(hover) => {
+                self.workspace
+                    .update(cx, |pane, _| pane.set_tile_over_sidebar(*hover));
+            }
+            NavigationIntent::ReturnTileToSidebar(drag) => {
+                self.workspace.update(cx, |pane, cx| {
+                    crate::workspace_pane::drop_console_on_sidebar(pane, drag, cx)
+                });
+            }
+            NavigationIntent::OpenRowMenu {
+                id,
+                actions,
+                position,
+            } => {
+                self.defer_open_row_menu(id.clone(), actions.clone(), *position, cx);
+            }
         }
     }
-
-    /// A compact Aqua row action: full-colour pictorial artwork in a 22 px hit
-    /// target, with no persistent frame. Geist stays a small monochrome button.
-    fn aqua_row_art(&self, key: &str, slot: f32) -> AnyElement {
-        let pictorial = match key {
-            "settings" => Some(PictorialImage::Preferences),
-            "start" => Some(PictorialImage::PowerOn),
-            "fork" => Some(PictorialImage::Add),
-            "stop" => Some(PictorialImage::Remove),
-            _ => None,
+    /// Push the current host facts into the navigation pane.
+    pub(super) fn push_navigation_input(&mut self, cx: &mut Context<'_, Self>) {
+        let ws = self.workspace.clone();
+        let (revision, sidebar_hover) = {
+            let pane = ws.read(cx);
+            (pane.acknowledged().revision, pane.tile_over_sidebar())
         };
-        let artwork = pictorial
-            .map(|image| image.sized_element(slot, PictorialState::normal()))
-            .unwrap_or_else(|| art::status_image(&art::SCREENS, slot));
-        div()
-            .flex_none()
-            .debug_selector(|| "aqua-row-art".into())
-            .child(artwork)
-            .into_any_element()
+        let drag_views = self
+            .sessions
+            .iter()
+            .filter_map(|s| {
+                crate::workspace_pane::view_id(ws.read(cx), &s.info.id)
+                    .map(|id| (s.info.id.clone(), id))
+            })
+            .collect();
+        let tile_ops = self
+            .sessions
+            .iter()
+            .filter_map(|s| ws.read(cx).tile_with(s).map(|op| (s.info.id.clone(), op)))
+            .collect();
+        let input = crate::navigation_pane::NavigationInput {
+            sessions: Arc::from(self.sessions.as_slice()),
+            cards: Arc::from(self.cards.as_slice()),
+            controllers: self.controllers.clone(),
+            control: self.control,
+            revision,
+            drag_views,
+            tile_ops,
+            sidebar_hover,
+        };
+        self.navigation.update(cx, |pane, _| pane.set_input(input));
     }
-
-    fn shared_source_actions(&self, row: &SourceRow, cx: &mut Context<'_, Self>) -> AnyElement {
-        use silvestris::ActiveTheme;
-
-        let theme = theme::palette(cx);
-        let family = cx.theme().id.family;
-        let art_slot = silvestris::scaling::effective(cx).ui_length(STATUS_ART_SLOT);
-        let icon_size = crate::ui_scale::ui_length(16.0, cx);
-        let mut container = div()
-            .debug_selector(|| format!("source-actions-{}", row.id))
-            .flex()
-            .items_center()
-            .flex_none()
-            .gap(crate::ui_scale::ui_px(4.0, cx))
-            .children(
-                self.source_session(&row.id)
-                    .and_then(|target| self.paired_controller_badge(&target.id, theme)),
-            );
-        for action in self.source_actions(row, cx) {
-            let selector = format!("source-{}-{}", action.key, row.id);
-            let id = SharedString::from(selector.clone());
-            let invoke = action.action.clone();
-            let label = action.label;
-            let click = cx.listener(move |view: &mut Self, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                view.apply_source_action(&invoke, window, cx);
-                cx.notify();
-            });
-            if family == ThemeFamily::Geist {
-                container = container.child(
-                    Button::new(id, label)
-                        .style(ButtonStyle::Push)
-                        .size(ControlSize::Small)
-                        .icon(move |ink| action.icon.element(family, ink, icon_size))
-                        .tooltip(label)
-                        .on_click(click),
-                );
-            } else {
-                let focus = cx.focus_handle();
-                let control = div()
-                    .id(id)
-                    .debug_selector(move || selector.clone())
-                    .track_focus(&focus)
-                    .tab_stop(true)
-                    .focus(|style| style.opacity(1.0))
-                    .flex_none()
-                    .size(px(22.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(0.72)
-                    .hover(|style| style.opacity(1.0))
-                    .on_click(click)
-                    .child(self.aqua_row_art(action.key, art_slot));
-                container = container.child(silvestris::controls::tooltip::attach(control, label));
-            }
+    /// Apply the poll's selected session to the navigation pane and
+    /// resync its rows when the projection or selection moved.
+    pub(super) fn sync_navigation_selection(
+        &mut self,
+        selected: &str,
+        navigation_changed: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let selected_changed = self.navigation.read(cx).selected() != selected;
+        if selected_changed {
+            let selected = selected.to_string();
+            self.navigation
+                .update(cx, |pane, _| pane.set_selected(selected));
         }
-        container.into_any_element()
+        if navigation_changed || selected_changed {
+            self.sync_shared_sources(cx);
+        }
+    }
+    /// Push host facts and rebuild the source rows (poll and tests).
+    pub(super) fn sync_shared_sources(&mut self, cx: &mut Context<'_, Self>) {
+        self.push_navigation_input(cx);
+        self.navigation.update(cx, |pane, cx| pane.sync(cx));
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lotus_window::*;
-    use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{point, px, size, Modifiers, TestAppContext, VisualTestContext};
+    use lotus_session::workspace::Axis;
     use lotus_session::SessionState;
     use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+    use silvestris::core::source_list::SourceRow;
     fn summary(id: &str, kind: SessionKind) -> SessionSummary {
         let mut telemetry = Telemetry::new();
         telemetry.state = SessionState::Paused;
@@ -619,7 +287,10 @@ mod tests {
     /// guest is actively producing frames; text badges remain authoritative.
     #[test]
     fn status_artwork_covers_every_session_state_and_offline_cards() {
-        use super::StatusArtwork::*;
+        use crate::navigation_pane::StatusArtwork;
+        use crate::navigation_pane::StatusArtwork::{
+            PowerOff, PowerOnAmber, PowerOnGreen, PowerOnRed,
+        };
         assert_eq!(StatusArtwork::for_summary(None), PowerOff);
         for (state, expected) in [
             (SessionState::Created, PowerOnAmber),
@@ -658,7 +329,8 @@ mod tests {
                 "a",
                 SessionKind::Primary { card: "dev".into() },
             )]);
-            view.selection.select("a");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("a".into()));
             view.control = true;
             view
         });
@@ -668,6 +340,8 @@ mod tests {
         });
         let card_actions = cx.update(|_, cx| {
             view.read(cx)
+                .navigation
+                .read(cx)
                 .source_actions(
                     &SourceRow {
                         id: "card:dev".into(),
@@ -916,7 +590,7 @@ mod tests {
             matches!(
                 tiled.layout,
                 Layout::Split {
-                    axis: lotus_session::workspace::Axis::Horizontal,
+                    axis: Axis::Horizontal,
                     ..
                 }
             ),
@@ -942,7 +616,7 @@ mod tests {
             .host
             .update_workspace(
                 &Operation::SetAxis {
-                    axis: lotus_session::workspace::Axis::Vertical,
+                    axis: Axis::Vertical,
                 },
                 Some(tiled.revision),
                 Actor::Mcp,
@@ -990,7 +664,8 @@ mod tests {
                     },
                 ),
             ]);
-            view.selection.select("primary");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("primary".into()));
             view.sync_shared_sources(cx);
             view
         });
@@ -1019,7 +694,7 @@ mod tests {
         click_copy_row(cx);
         cx.update(|_, cx| {
             assert_eq!(
-                view.read(cx).selection.selected(),
+                view.read(cx).navigation.read(cx).selected(),
                 "copy",
                 "row click selects the copy"
             )
@@ -1072,7 +747,7 @@ mod tests {
                 "row popup menu is open"
             );
             assert_eq!(
-                view.read(cx).selection.selected(),
+                view.read(cx).navigation.read(cx).selected(),
                 "copy",
                 "right click keeps the selection"
             );
@@ -1127,14 +802,16 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert_eq!(
-                view.read(cx).selection.selected(),
+                view.read(cx).navigation.read(cx).selected(),
                 "copy",
                 "disclosure is independent of workspace selection"
             );
             assert!(
                 !view
                     .read(cx)
-                    .shared_sources
+                    .navigation
+                    .read(cx)
+                    .list_entity()
                     .read(cx)
                     .state()
                     .rows()
@@ -1157,7 +834,8 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.selection.select("primary"); // controller/MCP-owned snapshot change
+                view.navigation
+                    .update(cx, |pane, _| pane.set_selected("primary".into())); // controller/MCP-owned snapshot change
                 view.workspace
                     .update(cx, |pane, _| pane.press_guest_key("sentinel"));
                 view.sync_shared_sources(cx);
@@ -1170,7 +848,13 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             assert_eq!(
-                view.read(cx).shared_sources.read(cx).state().selected(),
+                view.read(cx)
+                    .navigation
+                    .read(cx)
+                    .list_entity()
+                    .read(cx)
+                    .state()
+                    .selected(),
                 Some("card:dev"),
                 "source list selection follows the collapsed card"
             )
@@ -1208,7 +892,8 @@ mod tests {
                     },
                 ),
             ]);
-            view.selection.select("copy");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("copy".into()));
             view.sync_shared_sources(cx);
             view
         });
@@ -1216,9 +901,14 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             let view = view.read(cx);
-            assert_eq!(view.selection.selected(), "copy");
+            assert_eq!(view.navigation.read(cx).selected(), "copy");
             assert_eq!(
-                view.shared_sources.read(cx).state().selected(),
+                view.navigation
+                    .read(cx)
+                    .list_entity()
+                    .read(cx)
+                    .state()
+                    .selected(),
                 Some("session:copy")
             );
         });
@@ -1233,12 +923,17 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(
-                view.selection.selected(),
+                view.navigation.read(cx).selected(),
                 "copy",
                 "selection survives the rescale"
             );
             assert_eq!(
-                view.shared_sources.read(cx).state().selected(),
+                view.navigation
+                    .read(cx)
+                    .list_entity()
+                    .read(cx)
+                    .state()
+                    .selected(),
                 Some("session:copy"),
                 "the source list keeps the stable row id"
             );
@@ -1272,15 +967,28 @@ mod tests {
         draw(cx);
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                let expected = view.source_session("session:copy").unwrap().clone();
-                assert!(view.source_action_current(&expected));
+                let expected = view
+                    .navigation
+                    .read(cx)
+                    .source_session("session:copy")
+                    .unwrap()
+                    .clone();
+                assert!(view.navigation.read(cx).source_action_current(&expected));
                 view.control = false;
-                assert!(!view.source_action_current(&expected));
+                view.push_navigation_input(cx);
+                assert!(!view.navigation.read(cx).source_action_current(&expected));
                 view.control = true;
                 Arc::make_mut(&mut view.sessions)[0].telemetry.epoch += 1;
-                assert!(!view.source_action_current(&expected));
+                view.push_navigation_input(cx);
+                assert!(!view.navigation.read(cx).source_action_current(&expected));
                 view.sync_shared_sources(cx);
-                assert!(view.source_action_current(view.source_session("session:copy").unwrap()));
+                let refreshed = view
+                    .navigation
+                    .read(cx)
+                    .source_session("session:copy")
+                    .unwrap()
+                    .clone();
+                assert!(view.navigation.read(cx).source_action_current(&refreshed));
             })
         });
         draw(cx);
@@ -1306,7 +1014,8 @@ mod tests {
             let mut view = test_preview(window, cx);
             view.cards = Arc::new(vec!["dev".into()]);
             view.sessions = Arc::new(vec![running]);
-            view.selection.select("a");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("a".into()));
             view.control = true;
             view
         });

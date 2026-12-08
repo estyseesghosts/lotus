@@ -1,16 +1,11 @@
-//! What the window shows and acts on: the sidebar selection, the inspector's
-//! target as published by the controller, and the tile whose floating
-//! inspector is open.
-//!
-//! Sidebar rows come from [`crate::navigation::Navigation`]; this owner keeps
-//! the session identities those rows resolve to. Row IDs are navigation
-//! identity and may outlive the worker they name, so every consumer resolves
-//! the id against the current snapshot before acting.
+//! The inspector's target as published by the controller, and the tile
+//! whose floating inspector is open. The sidebar selection itself moved
+//! to `NavigationPane` in H3; row IDs are navigation identity and may
+//! outlive the worker they name, so every consumer resolves the id
+//! against the current snapshot before acting.
 
 #[derive(Default)]
 pub(super) struct Selection {
-    /// Session the sidebar highlights and the single view presents.
-    selected: String,
     /// Session the inspector targets, as published by the controller.
     inspected: String,
     /// Tile session whose floating inspector is open in a split; `None` when
@@ -19,10 +14,6 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub(super) fn selected(&self) -> &str {
-        &self.selected
-    }
-
     pub(super) fn inspected(&self) -> &str {
         &self.inspected
     }
@@ -33,17 +24,6 @@ impl Selection {
 
     pub(super) fn is_inspecting(&self, session: &str) -> bool {
         self.inspect_tile.as_deref() == Some(session)
-    }
-
-    /// Moves the selection to `id`. The caller has already validated it against
-    /// the current snapshot; return whether it changed.
-    pub(super) fn select(&mut self, id: &str) -> bool {
-        if self.selected == id {
-            return false;
-        }
-        self.selected.clear();
-        self.selected.push_str(id);
-        true
     }
 
     /// Records the inspector target the controller published.
@@ -67,21 +47,11 @@ mod tests {
     use super::Selection;
 
     #[test]
-    fn selection_identity_is_stable_and_reports_only_real_changes() {
+    fn the_inspector_follows_the_published_target() {
         let mut selection = Selection::default();
-        assert!(selection.select("a"));
-        assert!(!selection.select("a"));
-        assert_eq!(selection.selected(), "a");
-        selection.select("b");
-        assert_eq!(selection.selected(), "b");
-    }
-
-    #[test]
-    fn the_inspector_follows_the_published_target_not_the_selection() {
-        let mut selection = Selection::default();
-        selection.select("a");
         selection.publish_inspected("b");
-        assert_eq!(selection.selected(), "a");
+        assert_eq!(selection.inspected(), "b");
+        selection.publish_inspected("b");
         assert_eq!(selection.inspected(), "b");
     }
 

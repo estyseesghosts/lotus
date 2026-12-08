@@ -71,7 +71,7 @@ fn console_data(pane: &WorkspacePane, session: &str, cx: &App) -> super::console
             |row| {
                 format!(
                     "{} {}",
-                    session_name(pane, &row.info.id),
+                    session_tree::session_name(&pane.input.sessions, &row.info.id),
                     session_tree::short_id(&row.info.id)
                 )
             },
@@ -148,7 +148,7 @@ fn tile_gauges(pane: &WorkspacePane, session: &str, theme: theme::Palette) -> Ve
             detail: "No controller is assigned to this session".into(),
         });
     }
-    let target = session_name(pane, session);
+    let target = session_tree::session_name(&pane.input.sessions, session);
     for pad in paired {
         items.push(gauges::Gauge {
             label: "PAD",
@@ -219,14 +219,6 @@ pub(crate) fn sync_consoles(pane: &mut WorkspacePane, cx: &mut Context<'_, Works
         }
         retained
     });
-}
-
-pub(crate) fn session_name(pane: &WorkspacePane, id: &str) -> String {
-    pane.input
-        .sessions
-        .iter()
-        .find(|s| s.info.id == id)
-        .map_or_else(|| id.to_string(), |s| session_tree::session_label(&s.info))
 }
 
 pub(crate) struct Paired {

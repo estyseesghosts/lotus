@@ -50,7 +50,7 @@ fn split_descriptor(
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::lotus_window) enum GlobalCommand {
+pub(crate) enum GlobalCommand {
     Sidebar,
     Inspector,
     Settings,
@@ -302,7 +302,7 @@ impl GlobalCommand {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::lotus_window) enum SessionCommand {
+pub(crate) enum SessionCommand {
     Run,
     Step,
     Load,

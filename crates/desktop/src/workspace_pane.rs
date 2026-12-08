@@ -17,11 +17,9 @@ mod workspace_pane;
 pub(crate) use console_policy::split_plan;
 #[cfg(test)]
 pub(crate) use console_policy::SplitPlan;
-#[cfg(test)]
-pub(crate) use gestures::view_id;
 pub(crate) use gestures::{
-    allocate_view_id, begin_console_gesture, console_drag, drop_console_on_sidebar,
-    finish_console_gesture,
+    allocate_view_id, begin_console_gesture, drop_console_on_sidebar, finish_console_gesture,
+    view_id,
 };
 #[cfg(test)]
 pub(crate) use guest_input::{guest_key, GuestKeyEdge};

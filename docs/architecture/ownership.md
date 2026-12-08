@@ -158,33 +158,51 @@ lines), and the pane methods `debug_details_visible`, `choose_inspection`,
 
 ## H3: `NavigationPane`
 
-`NavigationPane` (`crates/desktop/src/navigation_pane/navigation_pane.rs`,
-planned) is an `Entity`.
+`NavigationPane` (`crates/desktop/src/navigation_pane/navigation_pane.rs`;
+parent `navigation_pane.rs` holds child mods and re-exports) is an
+`Entity`. Measured after H3: 6 fields. `LotusWindow` drops from
+38 fields / 101 methods to 31 / 96 (report counts include test-only
+accessors); H4/H5 take it to the 16/30 targets.
 
-State: `source_list: Entity<silvestris::controls::SourceList>`, `rows:
-Navigation` (the row model), `branches: BTreeSet<String>`, `selected:
-String`, `context: SourceContext`.
+State: `source_list: Entity<SourceList>`, `rows: Navigation`,
+`branches: BTreeSet<String>`, `selected: String`, `context:
+SourceContext`, plus the pushed `NavigationInput`.
 
-`SourceContext { revision: u64, controllers_changed: bool, selected:
-String }` (`navigation_pane/source_context.rs`, planned) replaces
-`lotus_window.rs`'s `(u64, bool, String)` tuple with named fields whose
-meanings match what the comparison uses.
+Decision (H3 instruction 2): `crate::navigation::Navigation` stays as
+the pure row builder in its own file; `NavigationPane` owns the
+instance. Its invariant is a pure projection from cards+summaries with
+no window state, so there is nothing to merge beyond ownership.
 
-Invariants:
+`SourceContext { revision: u64, control: bool, selected: String }`
+(`navigation_pane/source_context.rs`) replaces the `(u64, bool, String)`
+tuple. The middle field is the host control bool the old comparison
+actually compared (not a controllers-changed flag).
 
-- Selection survives a rescale by stable row id (`cc05d9f`).
-- A row action keeps the row's captured `SessionTarget` even if selection
-  moves before the sheet is confirmed.
-- The sidebar highlights exactly the presented session.
+Invariants unchanged: selection survives a rescale by stable row id; a
+row action keeps its captured `SessionTarget`; the sidebar highlights
+exactly the presented session.
 
-Inputs: `Arc<HostView>`, the current revision, the source-list entity.
+Inputs: `NavigationInput { sessions, cards, controllers, control,
+revision, drag_views, widget_revision, tile_ops, sidebar_hover }`,
+pushed by the root from poll and at render staging (after workspace
+staging allocates view ids, so row drags exist on the first frame).
 
-Outputs: `NavigationIntent::Select`, `RowCommand`, `OpenSettings`,
-`StartCard`, `Fork`, `ReturnTileToSidebar(TileDrag)`.
+Outputs: `NavigationIntent` (`navigation_pane/navigation_intent.rs`):
+`Select`, `RowCommand { target, command }`, `OpenSettings`,
+`StartCard`, `Fork`, `Tile`, `BeginRowGesture`, `FinishRowGesture`,
+`SidebarHover`, `ReturnTileToSidebar`, `OpenRowMenu`. The last six
+extend the plan's list where the old root code needed a channel
+(tile ops, row-drag gestures, sidebar hover, menu opening); the pane
+never holds a `WeakEntity<WorkspacePane>`.
 
 Takes over: `shared_sources`, `navigation`, `source_branches`,
-`source_context`, `Selection::selected`, `shared_navigation.rs`'s impl block,
-`render_sidebar`, and `session_name`.
+`source_context`, `Selection::selected` (Selection keeps `inspected`
+and `inspect_tile`), and `shared_navigation.rs`'s impl block (the file
+retains the root-side row-menu opener and the mounted tests).
+`render_sidebar`'s frame (width, new-session button, controllers
+section) stays root-side as shell composition; the pane owns the list
+element and the drop-target wrapper. `session_name` moved to
+`session_tree.rs` as specified.
 
 ## H4: `ShellLayout`, `StatusModel`, `HostView`, `OpenContent`, `CommandInputs`
 

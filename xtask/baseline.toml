@@ -207,9 +207,9 @@
 "S03 crates/desktop/src/inspection/decode.rs Inspection::guest_actions" = 87
 "S03 crates/desktop/src/inspection/gpu.rs capture_rows" = 84
 "S03 crates/desktop/src/investigation_window.rs InvestigationWindow::render" = 137
-"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 152
+"S03 crates/desktop/src/lotus_window.rs LotusWindow::build" = 150
 "S03 crates/desktop/src/lotus_window.rs LotusWindow::poll" = 215
-"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 101
+"S03 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow::render_shared_shell" = 96
 "S03 crates/desktop/src/lotus_window/shared_toolbar.rs toolbar" = 113
 "S03 crates/desktop/src/presence.rs run" = 86
 "S03 crates/desktop/src/record_test_window.rs RecordTestWindow::render" = 168
@@ -261,15 +261,15 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller.rs Loops.fields" = 27
 "S04 crates/desktop/src/desktop_controller.rs Update.fields" = 22
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 38
-"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 101
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.fields" = 36
+"S04 crates/desktop/src/lotus_window.rs LotusWindow.methods" = 95
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.fields" = 21
 "S04 crates/desktop/src/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session.rs NativeSession.methods" = 54
 "S05 crates/debugger/src/variables/location.rs production-lines" = 1019
 "S05 crates/desktop/src/desktop_controller.rs production-lines" = 900
-"S05 crates/desktop/src/lotus_window.rs production-lines" = 2018
+"S05 crates/desktop/src/lotus_window.rs production-lines" = 1927
 "S05 crates/gdb/src/lib.rs production-lines" = 976
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -284,7 +284,6 @@
 "S06 crates/desktop/src/investigation_window.rs gpui::div, gpui::prelude::*, gpui::px, gpui::size, gpui::App, gpui::Bounds, gpui::Context, gpui::Entity, gpui::Window, gpui::WindowHandle" = 1
 "S06 crates/desktop/src/lotus_window/file_panel_acceptance.rs gpui::div, gpui::prelude::*, gpui::px, gpui::size, gpui::Context, gpui::Entity, gpui::Modifiers, gpui::Render, gpui::TestAppContext, gpui::VisualContext, gpui::VisualTestContext, gpui::Window" = 1
 "S06 crates/desktop/src/lotus_window/shared_navigation.rs crate::lotus_window::*" = 1
-"S06 crates/desktop/src/lotus_window/shared_navigation.rs super::StatusArtwork::*" = 1
 "S06 crates/desktop/src/lotus_window/shared_shell.rs crate::lotus_window::*" = 1
 "S06 crates/desktop/src/lotus_window/shared_toolbar.rs crate::lotus_window::*" = 1
 "S06 crates/desktop/src/presence.rs SessionState::*" = 1
@@ -715,7 +714,6 @@
 "clippy::unwrap_used crates/debugger/src/variables/dwarf.rs" = 2
 "clippy::unwrap_used crates/debugger/src/variables/location.rs" = 2
 "clippy::unwrap_used crates/debugger/src/variables/materialize.rs" = 4
-"clippy::unwrap_used crates/desktop/src/lotus_window/shared_navigation.rs" = 4
 "clippy::unwrap_used crates/desktop/src/pica_texture.rs" = 4
 "clippy::unwrap_used crates/desktop/tests/native_inspector.rs" = 55
 "clippy::unwrap_used crates/mcp/src/evidence.rs" = 2
@@ -814,7 +812,6 @@
 "unused_qualifications crates/desktop/src/inspection/trace.rs" = 2
 "unused_qualifications crates/desktop/src/lotus_window.rs" = 1
 "unused_qualifications crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 2
-"unused_qualifications crates/desktop/src/lotus_window/shared_navigation.rs" = 2
 "unused_qualifications crates/desktop/src/settings_window/shared.rs" = 2
 "unused_qualifications crates/desktop/src/shared_host.rs" = 1
 "unused_qualifications crates/desktop/src/workspace_bridge.rs" = 14

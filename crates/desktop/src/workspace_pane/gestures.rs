@@ -5,7 +5,6 @@ use gpui::{App, Context, SharedString};
 use lotus_session::workspace::{self, Axis, Layout, Operation, Viewport};
 
 use super::routing;
-use super::sync::session_name;
 use super::workspace_pane::WorkspacePane;
 use crate::desktop_controller::Command;
 use crate::session_tree;
@@ -30,7 +29,7 @@ pub(crate) fn console_drag(
     let view = drag_view(pane, session)?;
     let title = SharedString::from(format!(
         "{} {}",
-        session_name(pane, session),
+        session_tree::session_name(&pane.input.sessions, session),
         session_tree::short_id(session)
     ));
     let mut drag = silvestris::tiling::TileDrag::candidate(view, title);
@@ -216,7 +215,6 @@ pub(crate) fn allocate_view_id(
 }
 
 /// The stable view id already allocated for a session, if any.
-#[cfg(test)]
 pub(crate) fn view_id(
     pane: &WorkspacePane,
     session: &str,

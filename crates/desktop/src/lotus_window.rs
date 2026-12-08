@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, AnyElement, App, AppContext, ClickEvent, Context, Div, DragMoveEvent, FocusHandle,
+    div, px, AnyElement, App, AppContext, ClickEvent, Context, Div, FocusHandle,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window,
+    ParentElement, Render, Rgba, SharedString, Stateful, Styled, Window,
 };
 use lotus_session::supervisor::{HostConfig, SessionKind, SessionSummary};
-use lotus_session::workspace::{self, Layout, Operation};
+#[cfg(test)]
+use lotus_session::workspace::Operation;
+use lotus_session::workspace::{self, Layout};
 use serde_json::Value;
 
 use crate::desktop_controller::{
@@ -74,7 +75,7 @@ pub(crate) use preview::{
     seed_one_session, seed_two_sessions_view, sessions_of, set_control, set_controller,
     show_panel_of, spawn_wake_loop, test_preview, test_preview_detached, touch_at, workspace_of,
 };
-mod shared_commands;
+pub(crate) mod shared_commands;
 mod shared_navigation;
 mod shared_shell;
 mod shared_status;
@@ -208,7 +209,6 @@ pub struct LotusWindow {
     /// Scale revision and viewport width that produced `shared_plan`. Event
     /// handlers reuse the measured plan only while both still match.
     shared_plan_key: Cell<Option<(u64, u32)>>,
-    shared_sources: gpui::Entity<silvestris::controls::SourceList>,
     shared_commands: shared_commands::SharedCommands,
     /// Held so dropping this window also drops the registry observation that
     /// records a View-menu or keyboard scale change.
@@ -217,9 +217,9 @@ pub struct LotusWindow {
     inspector: gpui::Entity<crate::inspector::InspectorPane>,
     _inspector_events: Option<gpui::Subscription>,
     _inspector_reveal: Option<gpui::Subscription>,
-    navigation: crate::navigation::Navigation,
-    source_branches: std::collections::BTreeSet<String>,
-    source_context: (u64, bool, String),
+    /// The sidebar navigation pane: source list, rows and selection.
+    navigation: gpui::Entity<crate::navigation_pane::NavigationPane>,
+    _navigation_events: Option<gpui::Subscription>,
     /// The tiled workspace pane: bridge, consoles, tiles and guest input.
     workspace: gpui::Entity<crate::workspace_pane::WorkspacePane>,
     _workspace_events: Option<gpui::Subscription>,
@@ -377,7 +377,7 @@ impl LotusWindow {
                     ratio: values.split_ratio,
                 });
         }
-        let shared_sources = Self::make_shared_sources(cx);
+        let (navigation_entity, navigation_events) = Self::make_navigation(cx);
         let shared_commands =
             shared_commands::SharedCommands::new(window, cx, mcp == McpMode::Shared);
         // A scale edit from any window reaches this window's copy of the
@@ -397,15 +397,13 @@ impl LotusWindow {
         Self {
             shared_plan: Cell::new(None),
             shared_plan_key: Cell::new(None),
-            shared_sources,
             shared_commands,
             _scale_observation: scale_observation,
             inspector: inspector_entity,
             _inspector_events: Some(inspector_events),
             _inspector_reveal: Some(inspector_reveal),
-            navigation: crate::navigation::Navigation::default(),
-            source_branches: std::collections::BTreeSet::new(),
-            source_context: (0, false, String::new()),
+            navigation: navigation_entity,
+            _navigation_events: Some(navigation_events),
             workspace: workspace_entity,
             _workspace_events: workspace_events,
             controller,
@@ -740,7 +738,10 @@ impl LotusWindow {
         if controllers != self.controllers {
             changed = true;
             self.controllers = controllers;
-            self.shared_sources.update(cx, |_, cx| cx.notify());
+            self.navigation
+                .read(cx)
+                .list_entity()
+                .update(cx, |_, cx| cx.notify());
         }
         let (
             previews,
@@ -777,7 +778,7 @@ impl LotusWindow {
                 || cards_changed
                 || workspace_changed
                 || self.control != update.control
-                || self.selection.selected() != update.selected
+                || self.navigation.read(cx).selected() != update.selected
                 || (sessions_changed
                     && self
                         .sessions
@@ -811,7 +812,7 @@ impl LotusWindow {
                     .any(|(old, new)| {
                         let id = old.info.id.as_str();
                         let displayed = shown.contains(&id)
-                            || (!self.split(cx) && id == self.selection.selected());
+                            || (!self.split(cx) && id == self.navigation.read(cx).selected());
                         let details = self.split(cx) || self.gauges_expanded;
                         displayed
                             && (!gauges::same_primary_gauges(&old.telemetry, &new.telemetry)
@@ -906,7 +907,7 @@ impl LotusWindow {
                 });
             }
         }
-        self.selection.select(&selected);
+        self.sync_navigation_selection(&selected, navigation_changed, cx);
         changed |= self.push_inspector_snapshot(
             registers,
             history,
@@ -928,9 +929,6 @@ impl LotusWindow {
         changed |= self
             .workspace
             .update(cx, |pane, cx| pane.apply_previews(previews, cx));
-        if navigation_changed || self.source_context.2 != self.selection.selected() {
-            self.sync_shared_sources(cx);
-        }
         if !self.workspace.read(cx).is_stale() {
             self.workspace
                 .update(cx, |pane, cx| pane.refresh_auto_axis(cx));
@@ -953,10 +951,11 @@ impl LotusWindow {
         }
     }
 
-    fn selected_summary(&self) -> Option<&SessionSummary> {
+    fn selected_summary(&self, cx: &App) -> Option<&SessionSummary> {
+        let selected = self.navigation.read(cx).selected().to_string();
         self.sessions
             .iter()
-            .find(|summary| summary.info.id == self.selection.selected())
+            .find(|summary| summary.info.id == selected)
     }
 
     /// What the single renderer shows: the focused tile, or the selection before the
@@ -998,14 +997,7 @@ impl LotusWindow {
         self.focused_target(cx)
             .as_ref()
             .and_then(|target| self.sessions.iter().find(|s| s.info.id == target.id))
-            .or_else(|| self.selected_summary())
-    }
-
-    fn select(&mut self, id: String, cx: &mut Context<'_, Self>) {
-        self.workspace
-            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-        self.selection.select(&id);
-        self.send(Command::Select(id));
+            .or_else(|| self.selected_summary(cx))
     }
 
     fn create(&mut self, kind: SessionKind, asset: Option<String>) {
@@ -1068,7 +1060,7 @@ impl LotusWindow {
         let list = div()
             .flex_1()
             .min_h_0()
-            .child(self.shared_sources.clone())
+            .child(self.navigation.read(cx).list_entity())
             .into_any_element();
         div()
             .relative()
@@ -1200,65 +1192,6 @@ impl LotusWindow {
         self.preferences.read(cx).writable()
     }
 
-    /// The sidebar as a drop target: a tile dragged here leaves the split, still running.
-    fn render_drop_sidebar(
-        &self,
-        sidebar: AnyElement,
-        cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        let root = div()
-            .id("drop-sidebar")
-            .relative()
-            .flex()
-            .flex_none()
-            .h_full()
-            .child(sidebar);
-        let root = root
-            .on_drag_move(cx.listener(
-                |view, event: &DragMoveEvent<silvestris::tiling::TileDrag>, _, cx| {
-                    let hover = event.bounds.contains(&event.event.position)
-                        && event.drag(cx).source.is_some();
-                    if view.workspace.read(cx).tile_over_sidebar() != hover {
-                        view.workspace
-                            .update(cx, |pane, _| pane.set_tile_over_sidebar(hover));
-                        cx.notify();
-                    }
-                },
-            ))
-            .on_drop(
-                cx.listener(|view, drag: &silvestris::tiling::TileDrag, _, cx| {
-                    view.workspace.update(cx, |pane, cx| {
-                        crate::workspace_pane::drop_console_on_sidebar(pane, drag, cx)
-                    });
-                }),
-            );
-        let highlight = self.workspace.read(cx).tile_over_sidebar();
-        root.when(highlight, |sidebar| {
-            sidebar.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(crate::ui_scale::ui_px(8.0, cx))
-                    .border_2()
-                    .border_color(theme.info)
-                    .bg(theme.info.opacity(0.12))
-                    .text_color(theme.text)
-                    .child("Return to sidebar (keeps running)"),
-            )
-        })
-    }
-
-    fn session_name(&self, id: &str) -> String {
-        self.sessions
-            .iter()
-            .find(|s| s.info.id == id)
-            .map_or_else(|| id.to_string(), |s| session_tree::session_label(&s.info))
-    }
-
     /// Assign, unassign or replace from the controller list; refusals go to the error bar.
     fn assign_controller(
         &mut self,
@@ -1283,42 +1216,18 @@ impl LotusWindow {
             .map(|controller| controller.input().clone())
     }
 
-    fn paired_controller_badge(&self, session: &str, theme: theme::Palette) -> Option<AnyElement> {
-        let pad = self
-            .controllers
-            .pads
-            .iter()
-            .find(|pad| pad.session.as_deref() == Some(session))?;
-        Some(
-            with_tooltip(
-                div()
-                    .id(SharedString::from(format!("paired-{session}")))
-                    .aria_label(format!("Controller {} ({})", pad.name, pad.id))
-                    .flex_none()
-                    .px(px(4.0))
-                    .rounded(px(3.0))
-                    .border_1()
-                    .border_color(theme.border_strong)
-                    .text_color(theme.text_secondary)
-                    .text_size(px(10.0))
-                    .child("Pad"),
-                format!("{} ({})", pad.name, pad.id),
-            )
-            .into_any_element(),
-        )
-    }
-
     /// Connected controllers (lotus#62): which session each drives, assign/unassign against
     /// the selected session, and "Identify" to find a physical pad by pressing a button.
     /// Assignment follows running session identity, never selection or focus.
     fn render_controllers(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
         let listing = &self.controllers;
+        let selected_id = self.navigation.read(cx).selected().to_string();
         let selected = self
             .sessions
             .iter()
-            .any(|s| s.info.id == self.selection.selected())
-            .then(|| self.selection.selected().to_string());
+            .any(|s| s.info.id == selected_id)
+            .then(|| selected_id.clone());
         let occupant = selected.as_ref().and_then(|session| {
             listing
                 .pads
@@ -1374,7 +1283,7 @@ impl LotusWindow {
             section = section.child(div().truncate().text_color(theme.text_muted).child(format!(
                 "{} disconnected; was on {}",
                 entry.name,
-                self.session_name(&entry.session)
+                session_tree::session_name(&self.sessions, &entry.session)
             )));
         }
         section
@@ -1397,7 +1306,7 @@ impl LotusWindow {
         let device = pad.id;
         let identified = listing.identified == Some(device);
         let target = match &pad.session {
-            Some(session) => self.session_name(session),
+            Some(session) => session_tree::session_name(&self.sessions, session),
             None => "unassigned".to_string(),
         };
         let mut row = div()
@@ -1458,7 +1367,7 @@ impl LotusWindow {
     }
 
     fn inspection_target(&self, cx: &App) -> Option<SessionTarget> {
-        if self.shared_inspector_target(cx) != Some(self.selection.inspected()) {
+        if self.shared_inspector_target(cx).as_deref() != Some(self.selection.inspected()) {
             return None;
         }
         self.sessions
@@ -1475,7 +1384,7 @@ impl LotusWindow {
             controller: self.controller.clone(),
             sessions: Arc::from(self.sessions.as_slice()),
             controllers: self.controllers.clone(),
-            selected: self.selection.selected().to_string(),
+            selected: self.navigation.read(cx).selected().to_string(),
             inspected: self.selection.inspected().to_string(),
             inspecting_tile: self.selection.inspect_tile().map(str::to_string),
             inspector_open: self.preferences.read(cx).values().inspector_open,
@@ -1494,7 +1403,7 @@ impl LotusWindow {
     ) -> bool {
         let input = crate::inspector::InspectorInput {
             target: self.inspection_target(cx),
-            effective: self.shared_inspector_target(cx).map(str::to_owned),
+            effective: self.shared_inspector_target(cx),
             inspected: self.selection.inspected().to_owned(),
             sessions: Arc::from(self.sessions.as_slice()),
             control: self.control,
@@ -1510,7 +1419,6 @@ impl LotusWindow {
             .update(cx, |pane, cx| pane.set_snapshot(input, cx))
     }
 
-    /// Create the inspector pane and subscribe to its two intents.
     fn make_inspector(
         preferences: &gpui::Entity<DesktopPreferences>,
         inspector_panel: &str,
@@ -1801,7 +1709,7 @@ impl LotusWindow {
         // gives each console its own gauge edge instead.
         let split = self.split(cx);
         let loaded = self
-            .selected_summary()
+            .selected_summary(cx)
             .filter(|summary| summary.info.asset.is_some() && !split)
             .cloned();
         let gauges = loaded
@@ -1869,6 +1777,9 @@ impl LotusWindow {
             }
             pane.reconcile_if_stale(window, cx);
         });
+        // Navigation staging after workspace staging: drag view ids are
+        // allocated by prepare above, so the sidebar decorates with them.
+        self.push_navigation_input(cx);
         if !cx.has_active_drag() {
             // A drag released outside every drop target, or cancelled.
             self.workspace
@@ -2012,7 +1923,7 @@ pub(crate) fn state_colour(theme: theme::Palette, summary: &SessionSummary) -> R
 }
 
 /// Square dot for primaries, round for secondaries: shape, not only colour.
-fn state_dot(
+pub(crate) fn state_dot(
     theme: theme::Palette,
     summary: &SessionSummary,
     primary: bool,
@@ -2089,7 +2000,7 @@ mod tests {
     use crate::inspection;
     use crate::ui_metrics::PreviewIdentity;
     use crate::workspace_pane::SplitPlan;
-    use lotus_session::workspace::{Axis, Layout, Snapshot, Viewport};
+    use lotus_session::workspace::{Axis, Layout, Operation, Snapshot, Viewport};
     use lotus_session::SessionState;
 
     // The geometry tests assert the baseline contract; the scale-aware
@@ -2335,7 +2246,8 @@ mod tests {
             };
             let target = SessionTarget::from_summary(&session);
             view.sessions = Arc::new(vec![session]);
-            view.selection.select(&target.id);
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected(target.id.clone()));
             view.selection.publish_inspected(&target.id);
             view.show_panel(Panel::Gpu, cx);
             let pane = view.inspector.clone();
@@ -2743,7 +2655,8 @@ mod tests {
                 summary("a", 5, SessionState::Running),
                 summary("b", 9, SessionState::Paused),
             ]);
-            view.selection.select("a");
+            view.navigation
+                .update(cx, |pane, _| pane.set_selected("a".into()));
             view.selection.publish_inspected("a");
             view.control = true;
             let mut workspace = Workspace::default();
@@ -2815,7 +2728,7 @@ mod tests {
                     view.workspace.read(cx).keyboard_target(),
                     view.presented_summary(cx)
                         .map(|summary| summary.info.id.clone()),
-                    view.selection.selected().to_string(),
+                    view.navigation.read(cx).selected().to_string(),
                     view.inspection_target(cx).map(|target| target.id),
                     view.workspace.read(cx).displayed(),
                     view.focused_screens(cx),
@@ -2964,7 +2877,7 @@ mod tests {
         // B's arrangement differs from A's so the radio has something to follow.
         cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(b.clone()))));
         tiled_wait(view, cx, "B shown", &|view: &LotusWindow, cx: &App| {
-            view.selection.selected() == b
+            view.navigation.read(cx).selected() == b
                 && view.workspace.read(cx).acknowledged().layout.visible() == [b.as_str()]
         });
         cx.update(|_, cx| {
@@ -2987,7 +2900,7 @@ mod tests {
             cx,
             "A shown again",
             &|view: &LotusWindow, cx: &App| {
-                view.selection.selected() == a
+                view.navigation.read(cx).selected() == a
                     && view.workspace.read(cx).acknowledged().layout.visible() == [a.as_str()]
             },
         );
@@ -3088,7 +3001,7 @@ mod tests {
                     view.workspace.read(cx).keyboard_target(),
                     presented.telemetry.epoch,
                     presented.telemetry.state,
-                    view.selection.selected().to_string(),
+                    view.navigation.read(cx).selected().to_string(),
                     checked,
                 )
             });

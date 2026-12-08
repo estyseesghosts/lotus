@@ -200,7 +200,8 @@ pub(crate) fn seed_two_sessions_view(view: &mut LotusWindow, cx: &mut Context<'_
         let seeded = workspace.snapshot();
         view.workspace
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         view.control = true;
         // Reconcile the tiled widget onto the seeded projection now. The
         // poll reads the detached snapshot (empty sessions, no control),
@@ -289,7 +290,8 @@ pub(crate) fn seed_live_two(
         view.workspace
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
         view.poll(cx);
-        view.selection.select(&a);
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected(a.clone()));
         ids = (a, b);
     });
     ids
@@ -334,7 +336,8 @@ pub(crate) fn seed_one_session(view: &gpui::Entity<LotusWindow>, cx: &mut gpui::
         let seeded = workspace.snapshot();
         view.workspace
             .update(cx, |pane, _| pane.seed_snapshot(seeded));
-        view.selection.select("a");
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected("a".into()));
         view.control = true;
         // Poll reconciles the tiled widget; it reads the detached snapshot
         // (empty sessions, no control), so restore the seeded facts after.
@@ -504,7 +507,7 @@ pub(crate) fn push_inspector_of(view: &gpui::Entity<LotusWindow>, cx: &mut gpui:
         let pane = view.inspector.read(cx);
         let input = crate::inspector::InspectorInput {
             target: view.inspection_target(cx),
-            effective: view.shared_inspector_target(cx).map(str::to_owned),
+            effective: view.shared_inspector_target(cx),
             inspected: view.selection.inspected().to_owned(),
             sessions: std::sync::Arc::from(view.sessions.as_slice()),
             control: view.control,

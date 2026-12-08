@@ -63,6 +63,16 @@ pub(crate) fn session_label(info: &SessionInfo) -> String {
     }
 }
 
+/// Display name for a session in the current snapshot, falling back to
+/// the raw id when the session is gone.
+#[must_use]
+pub(crate) fn session_name(sessions: &[SessionSummary], id: &str) -> String {
+    sessions
+        .iter()
+        .find(|s| s.info.id == id)
+        .map_or_else(|| id.to_string(), |s| session_label(&s.info))
+}
+
 /// Short, stable tag for telling sibling sessions apart. Session IDs begin with
 /// a little-endian process counter, so their leading hex is not distinctive;
 /// six hex digits of an FNV-1a hash of the whole ID are.

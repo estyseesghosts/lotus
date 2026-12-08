@@ -11,7 +11,7 @@ mod scope;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::lotus_window) use descriptors::{GlobalCommand, SessionCommand};
+pub(crate) use descriptors::{GlobalCommand, SessionCommand};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 use silvestris::command::CommandRegistry;

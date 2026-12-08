@@ -22,6 +22,7 @@ pub mod launch_args;
 pub(crate) mod layout;
 pub mod lotus_app;
 pub mod lotus_window;
+pub(crate) mod navigation_pane;
 mod pica_texture;
 pub mod preferences;
 pub mod presence;

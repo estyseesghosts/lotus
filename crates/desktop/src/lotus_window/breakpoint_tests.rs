@@ -112,12 +112,13 @@ mod tests {
             view
         });
         cx.simulate_resize(gpui::size(px(1400.), px(1000.)));
-        bp_wait(&entity, cx, "session launch", &|view, _| {
-            !view.selection.selected().is_empty()
+        bp_wait(&entity, cx, "session launch", &|view, cx| {
+            !view.navigation.read(cx).selected().is_empty()
         });
         cx.update(|_, cx| {
-            entity.update(cx, |view, _| {
-                view.send(Command::Pause(view.selection.selected().to_string()))
+            entity.update(cx, |view, cx| {
+                let selected = view.navigation.read(cx).selected().to_string();
+                view.send(Command::Pause(selected))
             });
         });
         bp_wait(&entity, cx, "paused disassembly", &|view, cx| {

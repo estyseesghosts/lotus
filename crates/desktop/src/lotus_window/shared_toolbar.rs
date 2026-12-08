@@ -356,7 +356,8 @@ mod tests {
                     },
                     telemetry,
                 };
-                view.selection.select(&summary.info.id);
+                view.navigation
+                    .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
                 view.selection.publish_inspected(&summary.info.id);
                 view.sessions = Arc::new(vec![summary]);
                 let mut workspace = Workspace::default();
@@ -505,7 +506,8 @@ mod tests {
             },
             telemetry: Telemetry::new(),
         };
-        view.selection.select(&summary.info.id);
+        view.navigation
+            .update(cx, |pane, _| pane.set_selected(summary.info.id.clone()));
         view.selection.publish_inspected(&summary.info.id);
         view.sessions = Arc::new(vec![summary]);
         let mut workspace = workspace::Workspace::default();
