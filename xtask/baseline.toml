@@ -65,9 +65,6 @@
 "S02 crates/mcp/src/server.rs json" = 1
 "S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
-"S02 crates/session/src/preview_ring.rs a struct" = 1
-"S02 crates/session/src/preview_ring.rs header" = 8
-"S02 crates/session/src/preview_ring.rs validate" = 21
 "S03 crates/cli/src/main.rs main" = 217
 "S03 crates/debugger/src/symbols.rs Symbols::parse" = 157
 "S03 crates/debugger/src/variables/dwarf.rs Debug::chain" = 91
