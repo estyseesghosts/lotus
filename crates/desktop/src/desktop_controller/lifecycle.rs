@@ -71,7 +71,10 @@ fn listen_endpoint(
     };
     let _runtime = runtime.enter();
     // A stale socket/pipe may only be cleared under the root lock.
-    debug_assert!(host.owns_root(), "listen requires the claimed root");
+    debug_assert!(
+        host.root_ownership().owns_root(),
+        "listen requires the claimed root"
+    );
     #[cfg(windows)]
     let listener = endpoint.listen(crate::local_mcp::PipeInstance::First)?;
     #[cfg(unix)]

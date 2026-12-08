@@ -198,7 +198,7 @@
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::session_settings" = 87
 "S03 crates/session/src/supervisor/supervision.rs poll" = 82
 "S03 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded" = 156
-"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 86
+"S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 84
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
 "S03 crates/settings/src/azahar.rs group" = 124
@@ -217,7 +217,7 @@
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
 "S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 974
-"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1654
+"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1632
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
 "S06 crates/debugger/src/variables.rs location::*" = 1
@@ -614,7 +614,7 @@
 "clippy::too_many_lines crates/session/src/supervisor/recording.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/settings_service.rs" = 4
 "clippy::too_many_lines crates/session/src/supervisor/supervision.rs" = 2
-"clippy::too_many_lines crates/session/src/supervisor/supervisor.rs" = 4
+"clippy::too_many_lines crates/session/src/supervisor/supervisor.rs" = 2
 "clippy::too_many_lines crates/session/src/telemetry.rs" = 2
 "clippy::too_many_lines crates/session/src/workspace.rs" = 2
 "clippy::too_many_lines crates/session/tests/investigations.rs" = 1

@@ -399,7 +399,7 @@ async fn removing_card_override_resumes_inheritance_after_restart() {
     }
     fixture.host.close().await;
     // close() no longer releases the root; release explicitly before restart (E2).
-    drop(fixture.host.release_root());
+    drop(fixture.host.root_ownership().release_root());
     let restarted = Supervisor::new({
         let mut config = HostConfig::new(
             env!("CARGO_BIN_EXE_lotus-mock-native"),

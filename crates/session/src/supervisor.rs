@@ -47,6 +47,7 @@ pub use registry::SessionRegistry;
 pub use regression_fixture::regression_workspace_bytes;
 #[cfg(windows)]
 pub use regression_fixture::RegressionFixture;
+pub use root_ownership::RootOwnership;
 use session_handle::SessionHandle;
 pub use session_info::SessionInfo;
 pub use session_kind::SessionKind;
@@ -75,6 +76,7 @@ mod presentation_focus;
 mod recording;
 mod registry;
 mod regression_fixture;
+mod root_ownership;
 mod session_handle;
 mod session_info;
 mod session_kind;
@@ -565,7 +567,10 @@ mod tests {
         let store = base.join("store");
         let config = HostConfig::new(std::env::current_exe().expect("exe"), &store);
         let first = Supervisor::new(config.clone()).expect("first host");
-        assert!(first.ownership_path().ends_with("host.lock"));
+        assert!(first
+            .root_ownership()
+            .ownership_path()
+            .ends_with("host.lock"));
         // ArtifactStore::open clears files of an expired catalog; a losing start must leave
         // a live host's capture where it is.
         let capture = store.join("artifacts").join("live.bin");
@@ -603,7 +608,10 @@ mod tests {
             Supervisor::new(config.clone()).is_err(),
             "close alone must not release the root (E2)"
         );
-        let lock = host.release_root().expect("root still held after close");
+        let lock = host
+            .root_ownership()
+            .release_root()
+            .expect("root still held after close");
         drop(lock);
         let restarted = Supervisor::new(config).expect("release_root freed the root");
         drop(restarted);

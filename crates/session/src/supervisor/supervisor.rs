@@ -43,6 +43,7 @@ use super::NewArtifact;
 use super::OptionTarget;
 use super::PresentationFocus;
 use super::Reservation;
+use super::RootOwnership;
 use super::ScratchEnd;
 use super::SessionInfo;
 use super::SessionKind;
@@ -81,13 +82,7 @@ pub struct Supervisor {
     /// Persistent notes and scoped references owned by this storage root.
     pub(super) investigations: crate::investigation::InvestigationStore,
     pub(super) workspace_authority: WorkspaceAuthority,
-    /// Host-lifetime ownership of the canonical storage root. Held until this host, and with
-    /// it every session, is gone; stores and worker roots are only touched after it is taken.
-    /// [`Supervisor::close`] drops it, so a restarted host may open the same root while the
-    /// closing frontend still holds this value.
-    pub(super) ownership: Mutex<Option<crate::root_lock::HostLock>>,
-    /// The lock path, kept for [`Supervisor::ownership_path`] after the guard is released.
-    pub(super) ownership_path: PathBuf,
+    pub(super) root_ownership: RootOwnership,
 }
 
 /// Borrowed local approvals for one render (see `Supervisor::local_approvals`).
@@ -164,7 +159,6 @@ impl Supervisor {
             Some(ownership) => ownership,
             None => crate::root_lock::HostLock::acquire(&config.storage_root)?,
         };
-        let ownership_path = ownership.path().to_path_buf();
         for (name, profile) in &mut config.build_profiles {
             *profile = crate::build::validate(name, profile)?;
             if let Some(sources) = &profile.sources {
@@ -211,15 +205,8 @@ impl Supervisor {
             shader_publish: tokio::sync::Mutex::default(),
             budgets: Arc::new(crate::policy::Budgets::new(policy)),
             workspace_authority: WorkspaceAuthority::default(),
-            ownership: Mutex::new(Some(ownership)),
-            ownership_path,
+            root_ownership: RootOwnership::new(ownership),
         })
-    }
-
-    /// Path of the root-ownership lock this host held or holds.
-    #[must_use]
-    pub fn ownership_path(&self) -> &Path {
-        &self.ownership_path
     }
 
     #[must_use]
@@ -377,6 +364,12 @@ impl Supervisor {
     #[must_use]
     pub fn presentation_focus(&self) -> &PresentationFocus {
         &self.presentation_focus
+    }
+
+    /// Root ownership: the storage-root lock and its path.
+    #[must_use]
+    pub fn root_ownership(&self) -> &RootOwnership {
+        &self.root_ownership
     }
 
     /// The window layout authority (lotus#67).
@@ -1425,21 +1418,6 @@ impl Supervisor {
         // last (desktop shutdown clears state first, then drops the lock
         // returned by `release_root`).
         outcomes
-    }
-
-    /// Whether this host currently holds the storage-root lock.
-    #[must_use]
-    pub fn owns_root(&self) -> bool {
-        lock(&self.ownership).is_some()
-    }
-
-    /// Take the storage-root lock out of this host and return it; the caller
-    /// drops it to release the root. Call after `close` and after any
-    /// cleanup that relies on owning the root (for example clearing
-    /// `host-state.json`): releasing earlier would let a successor claim
-    /// the root and publish its own state under the same path.
-    pub fn release_root(&self) -> Option<crate::root_lock::HostLock> {
-        lock(&self.ownership).take()
     }
 
     /// Replace the frontend's self-reported loop metrics (desktop only).

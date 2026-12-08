@@ -384,7 +384,7 @@ impl StatusTicker {
         } else {
             crate::shutdown::ShutdownPhase::Released
         };
-        match self.shared.host.release_root() {
+        match self.shared.host.root_ownership().release_root() {
             Some(root_lock) => drop(root_lock),
             None => failures.push(crate::shutdown::StepFailure {
                 step: "release_root",

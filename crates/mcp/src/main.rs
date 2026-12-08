@@ -102,5 +102,5 @@ fn report_closed(
     for line in failed {
         eprintln!("  {line}");
     }
-    drop(host.release_root());
+    drop(host.root_ownership().release_root());
 }
