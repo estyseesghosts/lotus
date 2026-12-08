@@ -76,9 +76,6 @@
 "S02 crates/session/src/preview_ring.rs a struct" = 1
 "S02 crates/session/src/preview_ring.rs header" = 8
 "S02 crates/session/src/preview_ring.rs validate" = 21
-"S02 crates/settings/src/lib.rs a struct" = 1
-"S02 crates/settings/src/lib.rs an enum" = 1
-"S02 crates/settings/src/lib.rs an impl" = 1
 "S03 crates/cli/src/main.rs main" = 217
 "S03 crates/debugger/src/symbols.rs Symbols::parse" = 157
 "S03 crates/debugger/src/variables/dwarf.rs Debug::chain" = 91
@@ -144,7 +141,7 @@
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
 "S03 crates/settings/src/azahar.rs group" = 124
-"S03 crates/settings/src/lib.rs Descriptor::validate" = 116
+"S03 crates/settings/src/descriptor.rs Descriptor::validate" = 116
 "S03 crates/settings/src/lotus.rs descriptors" = 456
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller/update.rs Update.fields" = 22
@@ -488,7 +485,7 @@
 "clippy::struct_excessive_bools crates/session/src/native_session.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/supervisor/host_config.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
-"clippy::struct_excessive_bools crates/settings/src/lib.rs" = 2
+"clippy::struct_excessive_bools crates/settings/src/descriptor.rs" = 2
 "clippy::too_many_lines crates/cli/src/main.rs" = 2
 "clippy::too_many_lines crates/debugger/src/symbols.rs" = 2
 "clippy::too_many_lines crates/debugger/src/variables/dwarf.rs" = 4
@@ -543,7 +540,7 @@
 "clippy::too_many_lines crates/session/tests/settings_registry.rs" = 1
 "clippy::too_many_lines crates/session/tests/supervision.rs" = 3
 "clippy::too_many_lines crates/settings/src/azahar.rs" = 2
-"clippy::too_many_lines crates/settings/src/lib.rs" = 2
+"clippy::too_many_lines crates/settings/src/descriptor.rs" = 2
 "clippy::too_many_lines crates/settings/src/lotus.rs" = 4
 "clippy::unwrap_used crates/cli/tests/native_source_identity.rs" = 11
 "clippy::unwrap_used crates/desktop/src/pica_texture.rs" = 4
