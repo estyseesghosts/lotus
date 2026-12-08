@@ -301,7 +301,11 @@ pub(super) async fn lotus_workspace(server: &LotusServer, args: WorkspaceArgs) -
 
 pub(super) async fn lotus_focus_session(server: &LotusServer, args: SessionArgs) -> CallToolResult {
     tool_result(server.require_host().and_then(|host| {
-        host.request_focus(&args.session)?;
+        host.presentation_focus().request_focus(
+            &args.session,
+            host.session_registry(),
+            host.config().policy.focus_priority,
+        )?;
         Ok(serde_json::json!({"frontend": server.frontend.name()}))
     }))
 }

@@ -41,6 +41,7 @@ use super::Frame;
 use super::InputState;
 use super::NewArtifact;
 use super::OptionTarget;
+use super::PresentationFocus;
 use super::Reservation;
 use super::ScratchEnd;
 use super::SessionInfo;
@@ -67,9 +68,6 @@ pub struct Supervisor {
     /// Cached enumerated catalog and directory errors, refreshed off the frontend loop.
     pub(super) asset_index: AssetIndex,
     pub(super) builds: Arc<crate::build::Builds>,
-    pub(super) focus_request: Mutex<Option<String>>,
-    /// Session holding exclusive audio focus, by the latest request.
-    pub(super) audio_focus: Mutex<Option<String>>,
     /// Set by [`Supervisor::close`]; refuses new sessions.
     pub(super) closing: AtomicBool,
     /// Loop cadence and latency reported by a windowed frontend; null when headless.
@@ -78,8 +76,7 @@ pub struct Supervisor {
     pub(super) shader_publish: tokio::sync::Mutex<()>,
     /// Holders of the expensive-tool budgets and the snapshot slots.
     pub(super) budgets: Arc<crate::policy::Budgets>,
-    /// Session whose worker runs at raised priority (`policy.focus_priority`).
-    pub(super) focused: Mutex<Option<String>>,
+    pub(super) presentation_focus: PresentationFocus,
     pub(super) settings_service: SettingsService,
     /// Persistent notes and scoped references owned by this storage root.
     pub(super) investigations: crate::investigation::InvestigationStore,
@@ -208,13 +205,11 @@ impl Supervisor {
             asset_index,
             catalog,
             builds,
-            focus_request: Mutex::default(),
-            audio_focus: Mutex::default(),
+            presentation_focus: PresentationFocus::default(),
             closing: AtomicBool::new(false),
             frontend_metrics: Mutex::default(),
             shader_publish: tokio::sync::Mutex::default(),
             budgets: Arc::new(crate::policy::Budgets::new(policy)),
-            focused: Mutex::default(),
             workspace_authority: WorkspaceAuthority::default(),
             ownership: Mutex::new(Some(ownership)),
             ownership_path,
@@ -376,6 +371,12 @@ impl Supervisor {
     #[must_use]
     pub fn session_registry(&self) -> &SessionRegistry {
         &self.session_registry
+    }
+
+    /// Presentation focus: show requests, audio focus, priority focus.
+    #[must_use]
+    pub fn presentation_focus(&self) -> &PresentationFocus {
+        &self.presentation_focus
     }
 
     /// The window layout authority (lotus#67).
@@ -1028,11 +1029,7 @@ impl Supervisor {
         self.settings_service.bump_revision();
         drop(registry);
         self.budgets.release(id);
-        let mut focused = lock(&self.focused);
-        if focused.as_deref() == Some(id) {
-            *focused = None;
-        }
-        drop(focused);
+        self.presentation_focus.clear_focused(id);
         lock(&self.workspace_authority.workspace).remove(id);
     }
 
@@ -1067,37 +1064,6 @@ impl Supervisor {
     #[must_use]
     pub fn policy_status(&self) -> serde_json::Value {
         self.budgets.status(&self.host_memory(), &self.gpu_memory())
-    }
-
-    /// The session a person is looking at (desktop selection, `lotus_focus_session`). With
-    /// `policy.focus_priority` its worker runs in the above-normal priority class and the
-    /// previously focused worker returns to normal. Nothing changes otherwise.
-    pub fn set_focus(&self, id: &str) {
-        if !self.config.policy.focus_priority {
-            return;
-        }
-        let previous = lock(&self.focused).replace(id.to_string());
-        if previous.as_deref() == Some(id) {
-            return;
-        }
-        for (session, raised) in previous
-            .iter()
-            .map(|p| (p.as_str(), false))
-            .chain([(id, true)])
-        {
-            let Some(pid) = self
-                .session_registry()
-                .summary(session)
-                .ok()
-                .and_then(|s| s.telemetry.pid)
-            else {
-                continue;
-            };
-            // The supervisor holds the child's process handle, so this PID is not reused.
-            if let Err(error) = crate::policy::set_priority(pid, raised) {
-                tracing::warn!("worker {pid} priority not changed: {error}");
-            }
-        }
     }
 
     /// Failure injection and emergency termination, limited to this session's job.
@@ -1158,55 +1124,14 @@ impl Supervisor {
         }
     }
 
-    /// Host presentation policy; never pauses the guest or changes deterministic capture.
-    pub async fn focus_audio(&self, id: &str, enabled: bool) -> io::Result<serde_json::Value> {
-        use lotus_protocol::debug::DebugCommand;
-        self.require_control()?;
-        let handle = self.session_registry.handle(id)?;
-        // The latest request owns focus at once (#45). Exchanges on one worker are FIFO on
-        // its session lock, so a later hand-off away from `id` is applied after this one.
-        // The previous holder is muted concurrently: a stalled worker delays only its own
-        // mute, and may keep audio until it answers.
-        let previous = {
-            let mut focus = lock(&self.audio_focus);
-            if enabled {
-                focus.replace(id.to_string()).filter(|old| old != id)
-            } else {
-                if focus.as_deref() == Some(id) {
-                    *focus = None;
-                }
-                None
-            }
-        };
-        let mute = async {
-            let Some(old) =
-                previous.and_then(|previous| self.session_registry.handle(&previous).ok())
-            else {
-                return Ok(serde_json::Value::Null);
-            };
-            let mut native = old.native.lock().await;
-            native
-                .debug(&DebugCommand::AudioFocus { enabled: false })
-                .await
-        };
-        let apply = async {
-            handle
-                .native
-                .lock()
-                .await
-                .debug(&DebugCommand::AudioFocus { enabled })
-                .await
-        };
-        let (muted, result) = tokio::join!(mute, apply);
-        if result.is_err() && enabled {
-            let mut focus = lock(&self.audio_focus);
-            if focus.as_deref() == Some(id) {
-                *focus = None;
-            }
-        }
-        let result = result?;
-        muted?;
-        Ok(result)
+    pub(super) async fn focus_audio(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> io::Result<serde_json::Value> {
+        self.presentation_focus
+            .focus_audio(id, enabled, &self.session_registry, &self.config)
+            .await
     }
 
     pub async fn registers(&self, id: &str, core: u32) -> io::Result<serde_json::Value> {
@@ -1442,19 +1367,6 @@ impl Supervisor {
     pub fn artifact_usage(&self) -> crate::artifacts::Usage {
         let live = self.session_registry.sessions();
         lock(&self.artifacts).usage(&live)
-    }
-
-    /// Ask a windowed frontend to show `id`. Headless hosts ignore it.
-    pub fn request_focus(&self, id: &str) -> io::Result<()> {
-        self.session_registry.handle(id)?;
-        self.set_focus(id);
-        *lock(&self.focus_request) = Some(id.to_string());
-        Ok(())
-    }
-
-    #[must_use]
-    pub fn take_focus_request(&self) -> Option<String> {
-        lock(&self.focus_request).take()
     }
 
     /// Stop every session concurrently and refuse new ones; used when a frontend closes.

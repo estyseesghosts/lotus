@@ -40,6 +40,7 @@ pub use host_config::DEFAULT_MAX_SESSIONS;
 pub use host_config::MAX_SESSIONS_LIMIT;
 #[cfg(test)]
 use lotus_protocol::envelope::SessionUuid;
+pub use presentation_focus::PresentationFocus;
 use registry::Reservation;
 pub use registry::SessionRegistry;
 #[cfg(windows)]
@@ -70,6 +71,7 @@ mod debug_dispatch;
 mod debug_scope;
 mod experiments;
 mod host_config;
+mod presentation_focus;
 mod recording;
 mod registry;
 mod regression_fixture;

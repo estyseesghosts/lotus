@@ -104,6 +104,17 @@ impl StatusTicker {
             .layout
     }
 
+    /// Record the window's selection as the priority focus when it changed.
+    fn apply_focus(&self, selected: &str, changed: bool) {
+        if changed && !selected.is_empty() {
+            self.shared.host.presentation_focus().set_focus(
+                selected,
+                self.shared.host.session_registry(),
+                self.shared.host.config().policy.focus_priority,
+            );
+        }
+    }
+
     pub(super) async fn run(
         mut self,
         receiver: mpsc::Receiver<Command>,
@@ -164,7 +175,7 @@ impl StatusTicker {
             if !background.executor.drain_commands(&receiver) {
                 break;
             }
-            if let Some(id) = self.shared.host.take_focus_request() {
+            if let Some(id) = self.shared.host.presentation_focus().take_focus_request() {
                 background.executor.select(id);
             }
             self.refresh_catalog(&mut catalog_at);
@@ -239,9 +250,7 @@ impl StatusTicker {
                 }
                 changed
             });
-            if changed && !selected.is_empty() {
-                self.shared.host.set_focus(&selected);
-            }
+            self.apply_focus(&selected, changed);
             let layout_changed = background.executor.show_selected(&selected, reveal);
             let inspected = {
                 let mut update = lock(&self.shared.published);

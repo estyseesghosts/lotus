@@ -50,7 +50,12 @@ impl AudioFocusFollower {
                         &follower.slots,
                         "audio focus",
                         &target,
-                        follower.host.focus_audio(&target, true),
+                        follower.host.presentation_focus().focus_audio(
+                            &target,
+                            true,
+                            follower.host.session_registry(),
+                            follower.host.config(),
+                        ),
                     )
                     .await;
                     if result.is_err() {
