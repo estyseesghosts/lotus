@@ -9,7 +9,7 @@ use super::debug::dispatch_debug;
 use super::lock;
 use super::operation::begin;
 use super::operation::timed;
-use super::tick;
+use super::update::tick;
 use super::update::wake_window;
 use super::Arc;
 use super::CpuQuery;

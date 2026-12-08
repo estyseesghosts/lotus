@@ -8,7 +8,7 @@ use lotus_session::supervisor::Supervisor;
 
 use super::lock;
 use super::operation::{begin, timed, OperationSlots};
-use super::tick;
+use super::update::tick;
 use super::update::wake_window;
 use super::{Mutex, Preview, Update, VisibleSet};
 

@@ -9,7 +9,9 @@ use super::audio_focus_follower::AudioFocusFollower;
 use super::command_executor::CommandExecutor;
 use super::inspector_poller::InspectorPoller;
 use super::preview_scheduler::PreviewScheduler;
-use super::windowed_mcp;
+use super::status_ticker::windowed_mcp;
+use super::status_ticker::ShutdownState;
+use super::status_ticker::StatusTicker;
 use super::Arc;
 use super::AtomicBool;
 use super::AtomicU64;
@@ -22,7 +24,6 @@ use super::HostConfig;
 use super::InputRouting;
 use super::InspectionSelection;
 use super::LocalHost;
-use super::Loops;
 use super::LotusServer;
 use super::McpMode;
 use super::Mutex;
@@ -224,7 +225,7 @@ fn start_supervisor(
 /// Spawn the supervisor thread running the controller loops.
 fn spawn_supervisor_thread(
     runtime: tokio::runtime::Runtime,
-    context: Loops,
+    ticker: StatusTicker,
     receiver: mpsc::Receiver<Command>,
     mcp: McpMode,
     local: Option<LocalHost>,
@@ -233,7 +234,7 @@ fn spawn_supervisor_thread(
     std::thread::Builder::new()
         .name("lotus-supervisor".into())
         .spawn(move || {
-            runtime.block_on(context.run(receiver, mcp, local, background));
+            runtime.block_on(ticker.run(receiver, mcp, local, background));
         })
 }
 
@@ -327,13 +328,14 @@ pub(super) fn served_policy(host: &Supervisor) -> crate::shared_host::RequestPol
 }
 
 /// Handles every background loop shares with the status ticker.
-struct LoopShared {
-    host: Arc<Supervisor>,
-    published: Arc<Mutex<Update>>,
-    window_updates: tokio::sync::watch::Sender<()>,
-    preview_visible: Arc<AtomicBool>,
-    visible: Arc<Mutex<VisibleSet>>,
-    slots: super::operation::OperationSlots,
+#[derive(Clone)]
+pub(super) struct LoopShared {
+    pub(super) host: Arc<Supervisor>,
+    pub(super) published: Arc<Mutex<Update>>,
+    pub(super) window_updates: tokio::sync::watch::Sender<()>,
+    pub(super) preview_visible: Arc<AtomicBool>,
+    pub(super) visible: Arc<Mutex<VisibleSet>>,
+    pub(super) slots: super::operation::OperationSlots,
 }
 
 /// The inspector poller loop, sharing the common handles.
@@ -356,6 +358,35 @@ fn build_poller(
         active_debug,
         inspector,
         slots: shared.slots.clone(),
+    }
+}
+
+/// Assemble the status ticker from the shared handles and channel tails.
+fn build_ticker(
+    shared: LoopShared,
+    ch: &StartChannels,
+    shutdown_tx: tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>,
+) -> StatusTicker {
+    StatusTicker {
+        shared,
+        gdb: ch.gdb.clone(),
+        controllers: ch.controllers.clone(),
+        presence: ch.presence.clone(),
+        active_debug: ch.active_debug.clone(),
+        shutdown: ShutdownState {
+            flag: ch.shutdown.clone(),
+            report: Arc::new(Mutex::new(Some(shutdown_tx))),
+            complete: ch.shutdown_complete.clone(),
+            serve: ch.serve_shutdown.clone(),
+        },
+        activation: ch.activation.clone(),
+        pending: ch.pending.clone(),
+        selected: ch.selected_tx.clone(),
+        reveal: ch.reveal.clone(),
+        inspected: ch.inspected_tx.clone(),
+        generation: ch.generation.clone(),
+        preview_sequence: ch.preview_sequence.clone(),
+        ui: ch.ui.clone(),
     }
 }
 
@@ -414,55 +445,6 @@ fn build_shared(
     }
 }
 
-/// Remaining `Loops` fields not shared with the background loops.
-struct ContextTail {
-    controllers: Option<Arc<Controllers>>,
-    ui: Arc<UiMetrics>,
-    presence: Arc<Presence>,
-    generation: Arc<AtomicU64>,
-    active_debug: Arc<Mutex<super::ActiveDebug>>,
-    preview_sequence: Arc<AtomicU64>,
-    shutdown: Arc<AtomicBool>,
-    shutdown_report:
-        Arc<Mutex<Option<tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>>>>,
-    shutdown_complete: Arc<AtomicBool>,
-    activation: Arc<AtomicU64>,
-    serve_shutdown: crate::shared_host::serve::ShutdownSignal,
-    selected: tokio::sync::watch::Sender<String>,
-    inspected: tokio::sync::watch::Sender<String>,
-    gdb: Arc<lotus_gdb::Manager>,
-    pending: Arc<AtomicUsize>,
-    reveal: Arc<AtomicBool>,
-}
-
-/// Assemble the status-ticker context from the shared handles and tail.
-fn build_context(shared: &LoopShared, tail: ContextTail) -> Loops {
-    Loops {
-        host: shared.host.clone(),
-        gdb: tail.gdb,
-        controllers: tail.controllers,
-        ui: tail.ui,
-        presence: tail.presence,
-        published: shared.published.clone(),
-        window_updates: shared.window_updates.clone(),
-        active_debug: tail.active_debug,
-        shutdown: tail.shutdown,
-        shutdown_report: tail.shutdown_report,
-        shutdown_complete: tail.shutdown_complete,
-        activation: tail.activation,
-        serve_shutdown: tail.serve_shutdown,
-        pending: tail.pending,
-        selected: tail.selected,
-        reveal: tail.reveal,
-        inspected: tail.inspected,
-        generation: tail.generation,
-        slots: shared.slots.clone(),
-        preview_sequence: tail.preview_sequence,
-        preview_visible: shared.preview_visible.clone(),
-    }
-}
-
-/// The background loops the controller thread spawns beside the ticker.
 pub(super) struct BackgroundLoops {
     pub(super) follower: AudioFocusFollower,
     pub(super) scheduler: PreviewScheduler,
@@ -532,7 +514,7 @@ struct StartChannels {
     generation: Arc<AtomicU64>,
     active_debug: Arc<Mutex<super::ActiveDebug>>,
     preview_sequence: Arc<AtomicU64>,
-    shutdown_tx: tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<crate::shutdown::ControllerShutdown>>,
     shutdown_rx: tokio::sync::oneshot::Receiver<crate::shutdown::ControllerShutdown>,
     shutdown_complete: Arc<AtomicBool>,
     serve_shutdown: crate::shared_host::serve::ShutdownSignal,
@@ -598,7 +580,7 @@ fn start_channels(host: &Arc<Supervisor>, runtime: &tokio::runtime::Runtime) -> 
         generation,
         active_debug,
         preview_sequence,
-        shutdown_tx,
+        shutdown_tx: Some(shutdown_tx),
         shutdown_rx,
         shutdown_complete,
         serve_shutdown,
@@ -609,7 +591,7 @@ fn start_channels(host: &Arc<Supervisor>, runtime: &tokio::runtime::Runtime) -> 
 
 /// Build the context and background loops, spawn the supervisor thread.
 fn spawn_loops(
-    ch: StartChannels,
+    mut ch: StartChannels,
     runtime: tokio::runtime::Runtime,
     mcp: McpMode,
     local: Option<LocalHost>,
@@ -624,27 +606,8 @@ fn spawn_loops(
         ch.slots.clone(),
     );
     let executor = build_executor(&ch, &shared);
-    let context = build_context(
-        &shared,
-        ContextTail {
-            controllers: ch.controllers.clone(),
-            ui: ch.ui.clone(),
-            presence: ch.presence.clone(),
-            generation: ch.generation.clone(),
-            active_debug: ch.active_debug.clone(),
-            preview_sequence: ch.preview_sequence.clone(),
-            shutdown: ch.shutdown.clone(),
-            shutdown_report: Arc::new(Mutex::new(Some(ch.shutdown_tx))),
-            shutdown_complete: ch.shutdown_complete.clone(),
-            activation: ch.activation.clone(),
-            serve_shutdown: ch.serve_shutdown,
-            selected: ch.selected_tx,
-            inspected: ch.inspected_tx,
-            gdb: ch.gdb.clone(),
-            pending: ch.pending.clone(),
-            reveal: ch.reveal.clone(),
-        },
-    );
+    let shutdown_tx = ch.shutdown_tx.take().expect("shutdown report channel");
+    let ticker = build_ticker(shared.clone(), &ch, shutdown_tx);
     let follower = build_follower(host, ch.selected_rx, ch.slots.clone());
     let scheduler = build_scheduler(&shared, ch.preview_sequence.clone());
     let poller = build_poller(
@@ -655,10 +618,11 @@ fn spawn_loops(
         ch.active_debug.clone(),
         ch.inspector.clone(),
     );
+    let receiver = ch.receiver;
     let thread = spawn_supervisor_thread(
         runtime,
-        context,
-        ch.receiver,
+        ticker,
+        receiver,
         mcp,
         local,
         BackgroundLoops {

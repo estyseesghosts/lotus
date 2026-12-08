@@ -3,6 +3,7 @@
 use crate::inspection;
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use super::Arc;
 use super::DebugRequest;
@@ -69,4 +70,15 @@ pub(super) fn wake_window(updates: &tokio::sync::watch::Sender<()>, visible: &At
     if visible.load(Ordering::Acquire) {
         updates.send_replace(());
     }
+}
+
+const TICK: Duration = Duration::from_millis(33);
+
+/// A 33 ms ticker on fixed deadlines. `sleep(TICK)` measured 46.6 ms per loop on Windows,
+/// whose default timer resolution rounds each sleep up; deadlines keep the average period.
+/// A late tick is skipped rather than replayed in a burst.
+pub(super) fn tick() -> tokio::time::Interval {
+    let mut ticker = tokio::time::interval(TICK);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    ticker
 }
