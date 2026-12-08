@@ -64,7 +64,10 @@ impl RecordFixture {
     }
 
     fn recording(&self, session: &str) -> Option<TestRecording> {
-        self.host.record_test(session).expect("record_test")
+        self.host
+            .recording_service()
+            .record_test(self.host.session_registry(), session)
+            .expect("record_test")
     }
 
     fn root(&self, id: &str) -> std::path::PathBuf {

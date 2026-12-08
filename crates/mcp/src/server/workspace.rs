@@ -3,6 +3,9 @@
 
 use std::io;
 
+use lotus_session::native_session::ScreenRegion;
+use lotus_session::test_recording::{MarkRead, MarkRegion};
+
 use super::json;
 use super::tool_result;
 use super::Actor;
@@ -308,4 +311,33 @@ pub(super) async fn lotus_focus_session(server: &LotusServer, args: SessionArgs)
         )?;
         Ok(serde_json::json!({"frontend": server.frontend.name()}))
     }))
+}
+
+/// Convert tool-argument mark reads to recording reads.
+pub(super) fn mark_reads(memory: &[crate::tool_arguments::RecordTestRead]) -> Vec<MarkRead> {
+    memory
+        .iter()
+        .map(|read| MarkRead {
+            address: read.address,
+            width: read.width,
+        })
+        .collect()
+}
+
+/// Convert tool-argument regions to recording regions.
+pub(super) fn mark_regions(
+    regions: Vec<crate::tool_arguments::RecordTestRegion>,
+) -> Vec<MarkRegion> {
+    regions
+        .into_iter()
+        .map(|region| MarkRegion {
+            screen: region.screen,
+            region: ScreenRegion {
+                x: region.x,
+                y: region.y,
+                width: region.width,
+                height: region.height,
+            },
+        })
+        .collect()
 }

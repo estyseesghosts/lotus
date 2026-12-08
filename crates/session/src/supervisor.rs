@@ -44,6 +44,9 @@ pub use host_config::MAX_SESSIONS_LIMIT;
 use lotus_protocol::envelope::SessionUuid;
 pub use presentation_focus::PresentationFocus;
 pub use profile_comparison::ProfileComparison;
+pub use recording::RecordingAccess;
+pub use recording::RecordingDeps;
+pub use recording::RecordingService;
 use registry::Reservation;
 pub use registry::SessionRegistry;
 #[cfg(windows)]

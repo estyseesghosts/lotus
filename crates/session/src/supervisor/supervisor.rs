@@ -39,6 +39,7 @@ use super::NewArtifact;
 use super::OptionTarget;
 use super::PresentationFocus;
 use super::ProfileComparison;
+use super::RecordingService;
 use super::Reservation;
 use super::RootOwnership;
 use super::ScratchEnd;
@@ -330,37 +331,36 @@ impl Supervisor {
     pub fn session_registry(&self) -> &SessionRegistry {
         &self.session_registry
     }
-
     /// Presentation focus: show requests, audio focus, priority focus.
     #[must_use]
     pub fn presentation_focus(&self) -> &PresentationFocus {
         &self.presentation_focus
     }
-
     /// Root ownership: the storage-root lock and its path.
     #[must_use]
     pub fn root_ownership(&self) -> &RootOwnership {
         &self.root_ownership
     }
-
     /// The window layout authority (lotus#67).
     #[must_use]
     pub fn workspace_authority(&self) -> &WorkspaceAuthority {
         &self.workspace_authority
     }
-
     /// Approved-content catalog, cached listing, and handle resolution.
     #[must_use]
     pub fn asset_service(&self) -> &AssetService {
         &self.asset_service
     }
-
     /// Fresh-root profile comparisons over this host's sessions.
     #[must_use]
     pub fn profile_comparison(&self) -> ProfileComparison {
         ProfileComparison
     }
-
+    /// Live test-recording operations over this host's sessions.
+    #[must_use]
+    pub fn recording_service(&self) -> RecordingService {
+        RecordingService
+    }
     /// Saved settings, input layouts and presets for this host.
     #[must_use]
     pub fn settings_service(&self) -> &SettingsService {

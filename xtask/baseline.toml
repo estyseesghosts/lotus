@@ -32,7 +32,6 @@
 "S01 crates/session/src/native_session/preview.rs NativeSession" = 1
 "S01 crates/session/src/native_session/profile.rs NativeSession" = 1
 "S01 crates/session/src/supervisor/debug_dispatch.rs Supervisor" = 1
-"S01 crates/session/src/supervisor/recording.rs Supervisor" = 1
 "S02 crates/cli/src/main.rs a struct" = 1
 "S02 crates/cli/src/main.rs load_pins" = 4
 "S02 crates/cli/src/main.rs main" = 217
@@ -92,7 +91,7 @@
 "S02 crates/mcp/src/server.rs gdb_status" = 10
 "S02 crates/mcp/src/server.rs investigation_operation" = 71
 "S02 crates/mcp/src/server.rs json" = 1
-"S02 crates/mcp/src/server.rs record_test_operation" = 85
+"S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
 "S02 crates/protocol/src/capabilities.rs a struct" = 1
 "S02 crates/protocol/src/capabilities.rs an enum" = 1
@@ -168,7 +167,7 @@
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
 "S03 crates/gdb/src/lib.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
-"S03 crates/mcp/src/server.rs record_test_operation" = 85
+"S03 crates/mcp/src/server.rs record_test_operation" = 81
 "S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
 "S03 crates/runner/src/assertions.rs evaluate" = 176
 "S03 crates/runner/src/assertions.rs validate" = 136
@@ -191,7 +190,6 @@
 "S03 crates/session/src/supervisor/debug_dispatch.rs Supervisor::debug_as_checked" = 82
 "S03 crates/session/src/supervisor/debug_dispatch.rs Supervisor::debug_inner" = 589
 "S03 crates/session/src/supervisor/profile_comparison.rs ProfileComparison::matrix" = 104
-"S03 crates/session/src/supervisor/recording.rs Supervisor::record_test_start" = 109
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::change_saved" = 122
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::session_settings" = 87
 "S03 crates/session/src/supervisor/supervision.rs poll" = 82
@@ -607,7 +605,6 @@
 "clippy::too_many_lines crates/session/src/source_debug.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/debug_dispatch.rs" = 4
 "clippy::too_many_lines crates/session/src/supervisor/profile_comparison.rs" = 2
-"clippy::too_many_lines crates/session/src/supervisor/recording.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/settings_service.rs" = 4
 "clippy::too_many_lines crates/session/src/supervisor/supervision.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/supervisor.rs" = 2

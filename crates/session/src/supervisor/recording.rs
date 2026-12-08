@@ -1,12 +1,16 @@
-//! Supervisor side of live test recording (lotus#95); data model in
+//! Live test recording (lotus#95); data model in
 //! [`crate::test_recording`]. Every operation takes the session's `native` lock, so a
 //! start, mark or stop is ordered with the inputs and debugger commands around it.
 use std::io;
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use super::asset_service::AssetService;
+use super::settings_service::SettingsService;
+use super::SessionRegistry;
 use super::{
-    actor_client, check_lease, lock, observe, pause_if_running, unix_ms, SessionHandle, Supervisor,
+    actor_client, check_lease, lock, observe, pause_if_running, unix_ms, SessionHandle, SessionInfo,
 };
 use crate::native_session::{InputState, NativeSession};
 use crate::telemetry::Actor;
@@ -43,7 +47,7 @@ const BOOT_CREATED: [&str; 11] = [
 const MAX_STORAGE_PATHS: usize = 16;
 
 /// Guest files at the start that a fresh runner root would not have, as `/` paths.
-fn guest_storage(root: &std::path::Path) -> (Vec<String>, u64) {
+fn guest_storage(root: &Path) -> (Vec<String>, u64) {
     let mut found = Vec::new();
     let mut extra = 0u64;
     let mut pending: Vec<std::path::PathBuf> = crate::card_store::GUEST_DIRS
@@ -162,18 +166,69 @@ pub(super) fn note_intervention(
     );
 }
 
-impl Supervisor {
+/// The narrow host services a recording start drives: session lookup,
+/// content resolution, recording budgets, revision bumps, and the
+/// host itself for the load-with-admission / breakpoint-rebind
+/// lifecycle steps that stay on `Supervisor`.
+pub struct RecordingDeps<'a> {
+    pub(super) host: &'a super::Supervisor,
+    pub(super) sessions: &'a SessionRegistry,
+    pub(super) allow_control: bool,
+    pub(super) assets: &'a AssetService,
+    pub(super) budgets: &'a crate::policy::Budgets,
+    pub(super) settings: &'a SettingsService,
+}
+
+/// Session lookup plus control permission for recording reads and marks.
+pub struct RecordingAccess<'a> {
+    pub sessions: &'a SessionRegistry,
+    pub allow_control: bool,
+}
+
+impl<'a> RecordingDeps<'a> {
+    pub fn new(host: &'a super::Supervisor) -> Self {
+        Self {
+            host,
+            sessions: &host.session_registry,
+            allow_control: host.config.allow_control,
+            assets: &host.asset_service,
+            budgets: &host.budgets,
+            settings: &host.settings_service,
+        }
+    }
+}
+
+/// Stateless live-test-recording operations over a host's sessions.
+pub struct RecordingService;
+
+fn require_control(allow_control: bool) -> io::Result<()> {
+    if allow_control {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "host has not enabled control for this client",
+        ))
+    }
+}
+
+impl RecordingService {
     /// Reload the session's content and start recording from frame 0. Replaces a stopped
     /// or invalid recording; refuses while one is active.
-    pub async fn record_test_start(&self, id: &str, actor: Actor) -> io::Result<TestRecording> {
-        self.require_control()?;
-        let handle = self.session_registry.handle(id)?;
+    pub async fn record_test_start(
+        &self,
+        deps: &RecordingDeps<'_>,
+        id: &str,
+        actor: Actor,
+    ) -> io::Result<TestRecording> {
+        require_control(deps.allow_control)?;
+        let handle = deps.sessions.handle(id)?;
         let info = handle.info();
         let asset = info
             .asset
             .clone()
             .ok_or_else(|| io::Error::other("load approved content before recording a test"))?;
-        let content = self.resolve_asset(&asset)?;
+        let content = deps.assets.resolve_asset(&asset)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         // Without it an input lands between CPU slices, mid-frame, and cannot be replayed at
@@ -191,11 +246,16 @@ impl Supervisor {
         handle.set_playing(false);
         pause_if_running(&mut native).await?;
         handle.cancel_input(true);
-        let status = self.load_with_gpu_admission(&mut native, &content).await?;
+        let status = deps
+            .host
+            .load_with_gpu_admission(&mut native, &content)
+            .await?;
         observe(&handle, &native, &status);
-        self.rebind_source_breakpoints(&handle, &mut native).await;
-        self.budgets.clear_recordings(id);
-        self.settings_service.bump_revision();
+        deps.host
+            .rebind_source_breakpoints(&handle, &mut native)
+            .await;
+        deps.budgets.clear_recordings(id);
+        deps.settings.bump_revision();
         // Release everything at frame 0, as the runner does before its first frame. A
         // scenario owner keeps the worker's input until the next load, so try live first.
         let released = native.input(InputState::default(), "live").await;
@@ -214,64 +274,8 @@ impl Supervisor {
                 "the reloaded guest did not start at frame 0",
             ));
         }
-        let values = native.settings_values();
-        let defaults = native.startup_defaults();
-        let other_settings = values
-            .iter()
-            .filter(|(name, value)| {
-                !PROFILE_SETTINGS.contains(&name.as_str()) && defaults.get(*name) != Some(value)
-            })
-            .map(|(name, value)| {
-                (
-                    name.clone(),
-                    serde_json::json!({"default": defaults.get(name), "value": value}),
-                )
-            })
-            .collect();
-        let metadata = native.metadata();
-        let (card_storage, card_storage_more) = guest_storage(&handle.root);
-        let recording = TestRecording {
-            id: lotus_protocol::envelope::SessionUuid::generate().to_string(),
-            session: info.id.clone(),
-            session_created_unix_ms: info.created_unix_ms,
-            epoch: native.epoch(),
-            started_unix_ms: unix_ms(),
-            content_name: content
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            asset,
-            content: native.content_identity().clone(),
-            worker: serde_json::json!({
-                "source": metadata["identity"]["source"],
-                "backend": metadata["identity"]["backend"],
-                "worker_sha256": metadata["identity"]["worker_sha256"],
-            }),
-            model: if values.get("is_new_3ds") == Some(&serde_json::Value::Bool(true)) {
-                "new3ds".into()
-            } else {
-                "old3ds".into()
-            },
-            renderer: renderer_name(&metadata["identity"]["renderer"]),
-            determinism: values.get("deterministic_async_operations")
-                == Some(&serde_json::Value::Bool(true))
-                && values.get("async_fs_operations") == Some(&serde_json::Value::Bool(false)),
-            other_settings,
-            card_storage,
-            card_storage_more,
-            inputs: vec![RecordedInput {
-                frame: 0,
-                state: InputState::default(),
-                owner: owner.into(),
-                source: actor.into(),
-            }],
-            marks: Vec::new(),
-            interventions: Vec::new(),
-            interventions_dropped: 0,
-            inputs_dropped: 0,
-            invalid: None,
-            stopped_at_frame: None,
-        };
+        let recording =
+            recording_snapshot(&info, asset, &content, &handle.root, &native, owner, actor);
         *lock(&handle.recording) = Some(recording.clone());
         handle.record(actor, "record_test_start");
         Ok(recording)
@@ -281,13 +285,14 @@ impl Supervisor {
     /// A playing session continues afterwards.
     pub async fn record_test_mark(
         &self,
+        access: &RecordingAccess<'_>,
         id: &str,
         label: &str,
         reads: &[MarkRead],
         regions: &[MarkRegion],
         actor: Actor,
     ) -> io::Result<RecordedMark> {
-        self.require_control()?;
+        require_control(access.allow_control)?;
         let label = label.trim();
         if label.is_empty() || label.chars().count() > 64 {
             return Err(io::Error::new(
@@ -314,7 +319,7 @@ impl Supervisor {
                 ),
             ));
         }
-        let handle = self.session_registry.handle(id)?;
+        let handle = access.sessions.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         // Scope the recording guard so it ends before take_mark awaits.
@@ -437,9 +442,14 @@ impl Supervisor {
     }
 
     /// Pause and end the recording at the current frame. The session stays paused.
-    pub async fn record_test_stop(&self, id: &str, actor: Actor) -> io::Result<TestRecording> {
-        self.require_control()?;
-        let handle = self.session_registry.handle(id)?;
+    pub async fn record_test_stop(
+        &self,
+        access: &RecordingAccess<'_>,
+        id: &str,
+        actor: Actor,
+    ) -> io::Result<TestRecording> {
+        require_control(access.allow_control)?;
+        let handle = access.sessions.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         if lock(&handle.recording).is_none() {
@@ -459,8 +469,12 @@ impl Supervisor {
     }
 
     /// The session's current or last recording.
-    pub fn record_test(&self, id: &str) -> io::Result<Option<TestRecording>> {
-        let handle = self.session_registry.handle(id)?;
+    pub fn record_test(
+        &self,
+        sessions: &SessionRegistry,
+        id: &str,
+    ) -> io::Result<Option<TestRecording>> {
+        let handle = sessions.handle(id)?;
         let epoch = handle.telemetry().epoch;
         let mut recording = lock(&handle.recording);
         if let Some(recording) = recording.as_mut() {
@@ -472,9 +486,80 @@ impl Supervisor {
     }
 
     /// Discard the session's recording.
-    pub fn record_test_discard(&self, id: &str) -> io::Result<()> {
-        self.require_control()?;
-        *lock(&self.session_registry.handle(id)?.recording) = None;
+    pub fn record_test_discard(&self, access: &RecordingAccess<'_>, id: &str) -> io::Result<()> {
+        require_control(access.allow_control)?;
+        *lock(&access.sessions.handle(id)?.recording) = None;
         Ok(())
     }
+}
+
+/// Snapshot the recording metadata and frame-0 state for a started recording.
+fn recording_snapshot(
+    info: &SessionInfo,
+    asset: String,
+    content: &Path,
+    root: &Path,
+    native: &NativeSession,
+    owner: &str,
+    actor: Actor,
+) -> TestRecording {
+    let values = native.settings_values();
+    let defaults = native.startup_defaults();
+    let other_settings = values
+        .iter()
+        .filter(|(name, value)| {
+            !PROFILE_SETTINGS.contains(&name.as_str()) && defaults.get(*name) != Some(value)
+        })
+        .map(|(name, value)| {
+            (
+                name.clone(),
+                serde_json::json!({"default": defaults.get(name), "value": value}),
+            )
+        })
+        .collect();
+    let metadata = native.metadata();
+    let (card_storage, card_storage_more) = guest_storage(root);
+    let recording = TestRecording {
+        id: lotus_protocol::envelope::SessionUuid::generate().to_string(),
+        session: info.id.clone(),
+        session_created_unix_ms: info.created_unix_ms,
+        epoch: native.epoch(),
+        started_unix_ms: unix_ms(),
+        content_name: content
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        asset,
+        content: native.content_identity().clone(),
+        worker: serde_json::json!({
+            "source": metadata["identity"]["source"],
+            "backend": metadata["identity"]["backend"],
+            "worker_sha256": metadata["identity"]["worker_sha256"],
+        }),
+        model: if values.get("is_new_3ds") == Some(&serde_json::Value::Bool(true)) {
+            "new3ds".into()
+        } else {
+            "old3ds".into()
+        },
+        renderer: renderer_name(&metadata["identity"]["renderer"]),
+        determinism: values.get("deterministic_async_operations")
+            == Some(&serde_json::Value::Bool(true))
+            && values.get("async_fs_operations") == Some(&serde_json::Value::Bool(false)),
+        other_settings,
+        card_storage,
+        card_storage_more,
+        inputs: vec![RecordedInput {
+            frame: 0,
+            state: InputState::default(),
+            owner: owner.into(),
+            source: actor.into(),
+        }],
+        marks: Vec::new(),
+        interventions: Vec::new(),
+        interventions_dropped: 0,
+        inputs_dropped: 0,
+        invalid: None,
+        stopped_at_frame: None,
+    };
+    recording
 }

@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use lotus_runner::Scenario;
 use lotus_session::native_session::InputState;
-use lotus_session::supervisor::{Artifact, HostConfig, SessionKind, Supervisor};
+use lotus_session::supervisor::{
+    Artifact, HostConfig, RecordingAccess, RecordingDeps, SessionKind, Supervisor,
+};
 use lotus_session::telemetry::{Actor, GUEST_REFRESH_HZ};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -198,46 +200,39 @@ pub async fn record_test_operation(
     operation: RecordTestOperation,
     actor: Actor,
 ) -> io::Result<Value> {
-    use lotus_session::native_session::ScreenRegion;
-    use lotus_session::test_recording::{MarkRead, MarkRegion};
+    let service = host.recording_service();
+    let registry = host.session_registry();
+    let access = RecordingAccess {
+        sessions: registry,
+        allow_control: host.allows_control(),
+    };
     match operation {
-        RecordTestOperation::Start => Ok(host.record_test_start(session, actor).await?.summary()),
+        RecordTestOperation::Start => Ok(service
+            .record_test_start(&RecordingDeps::new(host), session, actor)
+            .await?
+            .summary()),
         RecordTestOperation::Mark {
             label,
             memory,
             regions,
         } => {
-            let reads: Vec<MarkRead> = memory
-                .iter()
-                .map(|read| MarkRead {
-                    address: read.address,
-                    width: read.width,
-                })
-                .collect();
-            let regions: Vec<MarkRegion> = regions
-                .into_iter()
-                .map(|region| MarkRegion {
-                    screen: region.screen,
-                    region: ScreenRegion {
-                        x: region.x,
-                        y: region.y,
-                        width: region.width,
-                        height: region.height,
-                    },
-                })
-                .collect();
+            let reads = workspace::mark_reads(&memory);
+            let regions = workspace::mark_regions(regions);
             json(
-                &host
-                    .record_test_mark(session, &label, &reads, &regions, actor)
+                &service
+                    .record_test_mark(&access, session, &label, &reads, &regions, actor)
                     .await?,
             )
         }
-        RecordTestOperation::Stop => Ok(host.record_test_stop(session, actor).await?.summary()),
-        RecordTestOperation::Status => Ok(host
-            .record_test(session)?
+        RecordTestOperation::Stop => Ok(service
+            .record_test_stop(&access, session, actor)
+            .await?
+            .summary()),
+        RecordTestOperation::Status => Ok(service
+            .record_test(registry, session)?
             .map_or(Value::Null, |recording| recording.summary())),
         RecordTestOperation::Discard => {
-            host.record_test_discard(session)?;
+            service.record_test_discard(&access, session)?;
             Ok(serde_json::json!({"discarded": true}))
         }
         RecordTestOperation::Export {
@@ -248,9 +243,12 @@ pub async fn record_test_operation(
             assertions,
         } => {
             host.require_control()?;
-            let recording = host.record_test(session)?.ok_or_else(|| {
-                io::Error::new(io::ErrorKind::NotFound, "no test recording on this session")
-            })?;
+            let recording = host
+                .recording_service()
+                .record_test(host.session_registry(), session)?
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "no test recording on this session")
+                })?;
             let assertions = assertions
                 .into_iter()
                 .map(|value| {

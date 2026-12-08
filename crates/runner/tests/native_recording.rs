@@ -131,7 +131,12 @@ fn half_region(screen: &str, y: u32, width: u32) -> MarkRegion {
 async fn begin_live_recording(fx: &RecordingFixture) -> Vec<MarkRead> {
     let started = fx
         .host
-        .record_test_start(&fx.id, Actor::Desktop)
+        .recording_service()
+        .record_test_start(
+            &lotus_session::supervisor::RecordingDeps::new(&fx.host),
+            &fx.id,
+            Actor::Desktop,
+        )
         .await
         .expect("start recording");
     assert_eq!(
@@ -150,6 +155,11 @@ async fn begin_live_recording(fx: &RecordingFixture) -> Vec<MarkRead> {
 }
 
 async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveRecording {
+    let service = fx.host.recording_service();
+    let access = lotus_session::supervisor::RecordingAccess {
+        sessions: fx.host.session_registry(),
+        allow_control: fx.host.allows_control(),
+    };
     let mut rng = Lcg(95);
     // About 10 s of live input: buttons, touch and releases at irregular wall times.
     for step in 0..60 {
@@ -166,8 +176,9 @@ async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveReco
             .await
             .expect("live input");
         if step == 30 {
-            fx.host
+            service
                 .record_test_mark(
+                    &access,
                     &fx.id,
                     "midway",
                     reads,
@@ -179,9 +190,9 @@ async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveReco
         }
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let end = fx
-        .host
+    let end = service
         .record_test_mark(
+            &access,
             &fx.id,
             "end",
             reads,
@@ -190,9 +201,8 @@ async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveReco
         )
         .await
         .expect("end mark");
-    let recording = fx
-        .host
-        .record_test_stop(&fx.id, Actor::Mcp)
+    let recording = service
+        .record_test_stop(&access, &fx.id, Actor::Mcp)
         .await
         .expect("stop recording");
     let changes = fx

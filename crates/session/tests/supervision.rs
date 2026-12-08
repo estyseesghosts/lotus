@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use lotus_protocol::envelope::SessionUuid;
 use lotus_session::native_session::InputState;
-use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
+use lotus_session::supervisor::{
+    HostConfig, RecordingAccess, RecordingDeps, SessionKind, Supervisor,
+};
 use lotus_session::telemetry::Actor;
 
 struct Host {
@@ -1300,11 +1302,16 @@ async fn workspace_writes_from_mcp_need_control() {
 async fn a_test_recording_keeps_inputs_marks_and_interventions() {
     use lotus_protocol::debug::DebugCommand;
     let fixture = host("record-test", 1);
+    let service = fixture.host.recording_service();
+    let access = RecordingAccess {
+        sessions: fixture.host.session_registry(),
+        allow_control: fixture.host.allows_control(),
+    };
+    let deps = RecordingDeps::new(&fixture.host);
     let id = fixture.running(1).await.remove(0);
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let started = fixture
-        .host
-        .record_test_start(&id, Actor::Desktop)
+    let started = service
+        .record_test_start(&deps, &id, Actor::Desktop)
         .await
         .expect("start");
     assert_eq!(started.inputs.len(), 1);
@@ -1313,9 +1320,8 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
         "starts from the reloaded frame 0"
     );
     assert_eq!(started.content_name, "demo.3dsx");
-    let error = fixture
-        .host
-        .record_test_start(&id, Actor::Desktop)
+    let error = service
+        .record_test_start(&deps, &id, Actor::Desktop)
         .await
         .expect_err("one active recording");
     assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
@@ -1334,9 +1340,8 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
     let input_frame = reply["input_frame"].as_u64().expect("input_frame");
     assert!(input_frame > 0);
 
-    let mark = fixture
-        .host
-        .record_test_mark(&id, "pressed", &[], &[], Actor::Mcp)
+    let mark = service
+        .record_test_mark(&access, &id, "pressed", &[], &[], Actor::Mcp)
         .await
         .expect("mark");
     assert!(mark.frame >= input_frame);
@@ -1360,9 +1365,8 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
         .await
         .expect("settings_set");
 
-    let stopped = fixture
-        .host
-        .record_test_stop(&id, Actor::Mcp)
+    let stopped = service
+        .record_test_stop(&access, &id, Actor::Mcp)
         .await
         .expect("stop");
     let stop = stopped.stopped_at_frame.expect("stop frame");
@@ -1381,17 +1385,24 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
         .await
         .expect("input after stop");
     assert_eq!(
-        fixture.host.record_test(&id).unwrap().unwrap().inputs.len(),
+        service
+            .record_test(fixture.host.session_registry(), &id)
+            .unwrap()
+            .unwrap()
+            .inputs
+            .len(),
         2
     );
 
-    fixture
-        .host
-        .record_test_start(&id, Actor::Mcp)
+    service
+        .record_test_start(&deps, &id, Actor::Mcp)
         .await
         .expect("restart replaces a stopped recording");
     fixture.host.reset(&id, Actor::Host).await.expect("reset");
-    let invalid = fixture.host.record_test(&id).unwrap().unwrap();
+    let invalid = service
+        .record_test(fixture.host.session_registry(), &id)
+        .unwrap()
+        .unwrap();
     assert!(
         invalid
             .invalid
@@ -1401,8 +1412,11 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
         "{:?}",
         invalid.invalid
     );
-    fixture.host.record_test_discard(&id).expect("discard");
-    assert!(fixture.host.record_test(&id).unwrap().is_none());
+    service.record_test_discard(&access, &id).expect("discard");
+    assert!(service
+        .record_test(fixture.host.session_registry(), &id)
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
