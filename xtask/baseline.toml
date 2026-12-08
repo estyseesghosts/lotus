@@ -34,9 +34,6 @@
 "S02 crates/cli/src/main.rs main" = 217
 "S02 crates/cli/src/main.rs pins_path" = 12
 "S02 crates/cli/src/main.rs suite" = 75
-"S02 crates/debugger/src/lib.rs a struct" = 1
-"S02 crates/debugger/src/lib.rs an enum" = 1
-"S02 crates/debugger/src/lib.rs an impl" = 1
 "S02 crates/gdb/src/lib.rs a struct" = 1
 "S02 crates/gdb/src/lib.rs an impl" = 1
 "S02 crates/gdb/src/lib.rs bad" = 4
