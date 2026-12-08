@@ -40,9 +40,9 @@ enum Argument {
     Choice(usize),
 }
 
-pub(super) fn field(
+pub(crate) fn field(
     window: &mut Window,
-    cx: &mut Context<LotusWindow>,
+    cx: &mut gpui::App,
     label: &str,
     hint: &str,
     search: bool,

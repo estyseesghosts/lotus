@@ -91,7 +91,7 @@ impl LotusWindow {
             );
         }
         if current == Panel::Gdb {
-            panel = panel.child(self.render_gdb_panel(target.as_ref(), cx));
+            panel = panel.child(self.gdb_panel_entity.clone());
         }
         if current == Panel::Gpu {
             if let Some(target) = &target {

@@ -8,9 +8,11 @@
 //! (the pane, H1 step 3) holds the heading, the view rail and the body switch.
 
 mod builds_panel;
+mod gdb_panel;
 mod inspector_intent;
 mod panel_input;
 
 pub(crate) use builds_panel::BuildsPanel;
+pub(crate) use gdb_panel::GdbPanel;
 pub(crate) use inspector_intent::InspectorIntent;
 pub(crate) use panel_input::{ControlState, PanelInput};

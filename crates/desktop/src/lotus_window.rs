@@ -62,14 +62,13 @@ fn open_target_is_current(target: &OpenTarget, sessions: &[SessionSummary]) -> b
 }
 
 mod breakpoints;
-mod command_palette;
+pub(crate) mod command_palette;
 mod console;
 mod console_policy;
 mod cpu_panel;
 mod event_timeline;
 #[cfg(test)]
 mod file_panel_acceptance;
-mod gdb_panel;
 mod gpu_capture;
 mod input;
 mod inspector;
@@ -255,11 +254,13 @@ pub struct LotusWindow {
     /// records a View-menu or keyboard scale change.
     _scale_observation: Option<gpui::Subscription>,
     command_palettes: BTreeMap<SessionTarget, command_palette::CommandPalette>,
-    gdb_panel: gdb_panel::GdbPanel,
+
     gpu_capture: gpu_capture::GpuPanel,
     /// The Builds inspector panel; the window answers its intents.
     builds_panel: gpui::Entity<crate::inspector::BuildsPanel>,
     _builds_panel_events: Option<gpui::Subscription>,
+    gdb_panel_entity: gpui::Entity<crate::inspector::GdbPanel>,
+    _gdb_panel_events: Option<gpui::Subscription>,
     navigation: crate::navigation::Navigation,
     source_branches: std::collections::BTreeSet<String>,
     source_context: (u64, bool, String),
@@ -480,6 +481,10 @@ impl LotusWindow {
             Some(cx.subscribe(&builds_panel_entity, |view, _, intent, cx| {
                 view.apply_inspector_intent(intent, cx);
             }));
+        let gdb_panel_entity = cx.new(|_| crate::inspector::GdbPanel::default());
+        let gdb_panel_events = Some(cx.subscribe(&gdb_panel_entity, |view, _, intent, cx| {
+            view.apply_inspector_intent(intent, cx);
+        }));
         Self {
             shared_plan: Cell::new(None),
             shared_plan_key: Cell::new(None),
@@ -487,10 +492,11 @@ impl LotusWindow {
             shared_commands,
             _scale_observation: scale_observation,
             command_palettes: BTreeMap::new(),
-            gdb_panel: gdb_panel::GdbPanel::default(),
             gpu_capture: gpu_capture::GpuPanel::default(),
             builds_panel: builds_panel_entity,
             _builds_panel_events: builds_panel_events,
+            gdb_panel_entity,
+            _gdb_panel_events: gdb_panel_events,
             navigation: crate::navigation::Navigation::default(),
             source_branches: std::collections::BTreeSet::new(),
             source_context: (0, false, String::new()),
@@ -1552,6 +1558,8 @@ impl LotusWindow {
             save_preferences,
             navigation_changed,
             targets_changed,
+            gdb_status,
+            gdb_feedback,
         ) = {
             let mut update = ui.lock_update(&latest);
             // Activation arrives as a transport counter (E3); reopen
@@ -1626,9 +1634,7 @@ impl LotusWindow {
             self.waiting.clone_from(&update.waiting);
             self.artifacts.clone_from(&update.artifacts);
             self.registers = update.registers.clone();
-            changed |= self.gdb_panel.refresh(&update);
             self.gpu_capture.refresh(&update);
-
             // The public snapshot is the only workspace authority. A widget
             // gesture stays a local projection until this acknowledgement.
             let admission = self.workspace_bridge.acknowledge(update.workspace.clone());
@@ -1742,6 +1748,8 @@ impl LotusWindow {
                 save_preferences,
                 navigation_changed,
                 structure_changed,
+                update.gdb_status.clone(),
+                update.gdb_feedback.clone(),
             )
         };
         if activate_requested {
@@ -1872,6 +1880,16 @@ impl LotusWindow {
         }
         self.publish_render_observations(cx);
         // Push this update's inspection input to the extracted panels.
+        if self.inspection_panel == Panel::Gdb {
+            let input = self.panel_input();
+            let mut gdb_update = crate::desktop_controller::Update::default();
+            gdb_update.gdb_status = gdb_status;
+            gdb_update.gdb_feedback = gdb_feedback;
+            self.gdb_panel_entity.update(cx, |panel, cx| {
+                panel.set_input(input, cx);
+                panel.refresh(&gdb_update, cx);
+            });
+        }
         if self.inspection_panel == Panel::Builds {
             let data = self
                 .inspection
@@ -2912,7 +2930,7 @@ impl Render for LotusWindow {
         }
         self.sync_shared_commands(window, cx);
         self.ensure_command_palette(window, cx);
-        self.ensure_gdb_panel(window, cx);
+        // port field is ensured by the panel render
         let content = self.render_shared_window(window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
         let root = div()
