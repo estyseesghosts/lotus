@@ -2,13 +2,18 @@
 //! global scope it applies to; resolving an id back to a live session checks
 //! creation time and epoch so a stale projection cannot act on a replacement.
 
-use gpui::{App, Context, Window};
+use gpui::{
+    div, AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window,
+};
 use silvestris::core::command::CommandId;
 
 use super::command_inputs::{CommandFacts, CommandInputs};
 use super::{GlobalCommand, SessionCommand};
 use crate::inspection::SessionTarget;
-use crate::lotus_window::LotusWindow;
+use crate::lotus_window::small_button_helper;
+use crate::lotus_window::{LotusWindow, Tone};
+use crate::theme;
 use lotus_session::supervisor::SessionKind;
 
 impl SessionCommand {
@@ -178,4 +183,49 @@ impl LotusWindow {
             |summary| matches!(&summary.info.kind, SessionKind::Primary { card } if card == name),
         )
     }
+}
+
+/// A failed `desktop.json` write that the user has not dismissed.
+pub(crate) fn preferences_error(view: &LotusWindow, cx: &App) -> Option<SharedString> {
+    let prefs = view.preferences.read(cx);
+    prefs.error_visible().then(|| {
+        SharedString::from(format!(
+            "Could not save desktop.json: {}",
+            prefs.last_error().unwrap_or_default()
+        ))
+    })
+}
+
+pub(crate) fn render_preferences_error(
+    message: SharedString,
+    cx: &mut Context<'_, LotusWindow>,
+) -> AnyElement {
+    let theme = theme::palette(cx);
+    div()
+        .id("preferences-save-error")
+        .debug_selector(|| "preferences-save-error".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(crate::ui_scale::ui_px(8.0, cx))
+        .px(crate::ui_scale::ui_px(12.0, cx))
+        .py(crate::ui_scale::ui_px(6.0, cx))
+        .bg(theme.error)
+        .text_color(theme.primary_text)
+        .child(
+            div()
+                .flex_1()
+                .text_size(crate::ui_scale::font_px(12.0, cx))
+                .child(message),
+        )
+        .child(
+            small_button_helper("preferences-save-dismiss", "Dismiss", Tone::Plain, true).on_click(
+                cx.listener(|view, _, _, cx| {
+                    view.preferences
+                        .update(cx, |prefs, cx| prefs.dismiss_error(cx));
+                    cx.notify();
+                }),
+            ),
+        )
+        .into_any_element()
 }

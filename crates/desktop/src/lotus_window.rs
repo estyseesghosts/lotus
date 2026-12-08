@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    div, px, AnyElement, App, AppContext, ClickEvent, Context, Div, FocusHandle,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, Rgba, SharedString, Stateful, Styled, Window,
+    div, px, AnyElement, App, AppContext, ClickEvent, Context, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, Rgba,
+    SharedString, Styled, Window,
 };
 #[cfg(test)]
 use lotus_session::supervisor::SessionKind;
@@ -74,11 +74,11 @@ mod shared_navigation;
 mod shared_shell;
 mod shared_toolbar;
 
+use shared_helpers::open_target_is_current;
 pub(crate) use shared_helpers::{
     fit_scale, gauge_edge, hex_string, icon_button, mcp_line, screen_frame, screens_name,
     state_colour, state_dot, state_name, Metrics, ScreenLayout, Tone,
 };
-use shared_helpers::{open_target_is_current, DIVIDER_WIDTH};
 pub(super) use shared_helpers::{section_label, tile_message};
 #[cfg(test)]
 use shared_helpers::{GAUGE_COLUMN, GAUGE_GAP, GAUGE_ROW, SCREEN_GAP, TILE_GAP, TILE_HEADER};
@@ -414,63 +414,6 @@ impl LotusWindow {
         }
     }
 
-    /// A pane edge that resizes on drag. Lives inside the pane so the centre
-    /// column's hitboxes (including the touch screen) never overlap it.
-    /// Mount the inspector pane entity at the measured width; the docked
-    /// divider stays with the shell drag state (H4).
-    fn render_inspector(&self, width: f32, docked: bool, cx: &mut Context<'_, Self>) -> AnyElement {
-        self.inspector
-            .update(cx, |pane, _| pane.set_layout(width, docked));
-        if docked {
-            div()
-                .relative()
-                .child(self.inspector.clone())
-                .child(self.divider(Pane::Inspector, cx))
-                .into_any_element()
-        } else {
-            self.inspector.clone().into_any_element()
-        }
-    }
-
-    fn divider(&self, pane: Pane, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        let active = self.shell.drag_pane() == Some(pane);
-        let line = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(if active { 2.0 } else { 1.0 }))
-            .when(pane == Pane::Sessions, |line| line.right_0())
-            .when(pane == Pane::Inspector, |line| line.left_0())
-            .bg(if active { theme.info } else { theme.border });
-        div()
-            .id(match pane {
-                Pane::Sessions => "sessions-divider",
-                Pane::Inspector => "inspector-divider",
-            })
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(DIVIDER_WIDTH))
-            .when(pane == Pane::Sessions, |edge| edge.right_0())
-            .when(pane == Pane::Inspector, |edge| edge.left_0())
-            .cursor_col_resize()
-            .hover(|style| style.bg(theme.action_hover))
-            .child(line)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, _: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    view.workspace
-                        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-                    // The saved width, not the drawn span, so a drag that
-                    // snaps closed restores the same baseline value.
-                    let start_width = view.pane(pane, cx).width;
-                    view.shell.begin_drag(pane, start_width);
-                }),
-            )
-    }
-
     /// Whether the controller (and thus the supervisor) started, not just the window.
     #[must_use]
     pub fn controller_started(&self) -> bool {
@@ -788,53 +731,6 @@ impl LotusWindow {
 
     // ---- sidebar -------------------------------------------------------------
 
-    fn render_sidebar(&self, plan: &Plan, cx: &mut Context<'_, Self>) -> AnyElement {
-        let theme = theme::palette(cx);
-        let Some(width) = plan.sessions else {
-            return gpui::Empty.into_any_element();
-        };
-        let list = div()
-            .flex_1()
-            .min_h_0()
-            .child(self.navigation.read(cx).list_entity())
-            .into_any_element();
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .bg(theme.sidebar)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pl_4()
-                    .pr_2()
-                    .pt_3()
-                    .pb_1()
-                    .child(section_label(theme, "SESSIONS", cx))
-                    .when(self.control, |row| {
-                        row.child(
-                            icon_button("new-session", Icon::Plus, "New session").on_click(
-                                cx.listener(|view, event: &ClickEvent, window, cx| {
-                                    view.open_new_session_menu(event, window, cx);
-                                }),
-                            ),
-                        )
-                    }),
-            )
-            .child(list)
-            .child(self.render_controllers(cx))
-            .children({
-                let menu: Option<gpui::Empty> = None;
-                menu
-            })
-            .into_any_element()
-    }
-
     /// Open (or focus) the one Settings window on `target` (lotus#53).
     fn open_settings(
         &mut self,
@@ -952,155 +848,7 @@ impl LotusWindow {
             .map(|controller| controller.input().clone())
     }
 
-    /// Connected controllers (lotus#62): which session each drives, assign/unassign against
-    /// the selected session, and "Identify" to find a physical pad by pressing a button.
-    /// Assignment follows running session identity, never selection or focus.
-    fn render_controllers(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        let listing = &self.controllers;
-        let selected_id = self.navigation.read(cx).selected().to_string();
-        let selected = self
-            .sessions
-            .iter()
-            .any(|s| s.info.id == selected_id)
-            .then(|| selected_id.clone());
-        let occupant = selected.as_ref().and_then(|session| {
-            listing
-                .pads
-                .iter()
-                .find(|p| p.session.as_ref() == Some(session))
-                .map(|p| p.id)
-        });
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pl_4()
-            .pr_2()
-            .py_2()
-            .border_t_1()
-            .border_color(theme.border)
-            .text_size(px(theme.small_size))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(section_label(theme, "CONTROLLERS", cx))
-                    .when(!listing.pads.is_empty(), |row| {
-                        let label = if listing.identifying {
-                            "Press a button…"
-                        } else {
-                            "Identify"
-                        };
-                        row.child(
-                            small_button_helper("identify-controller", label, Tone::Plain, true)
-                                .on_click(cx.listener(|view, _: &ClickEvent, _, _| {
-                                    if let Some(controller) = &view.controller {
-                                        controller.input().identify();
-                                    }
-                                }))
-                                .tooltip("Highlight the next controller that presses a button"),
-                        )
-                    }),
-            );
-        if listing.pads.is_empty() {
-            section = section.child(
-                div()
-                    .text_color(theme.text_muted)
-                    .child("No controllers connected."),
-            );
-        }
-        for pad in &listing.pads {
-            section =
-                section.child(self.controller_row(pad, listing, &selected, occupant, theme, cx));
-        }
-        for entry in &listing.remembered {
-            section = section.child(div().truncate().text_color(theme.text_muted).child(format!(
-                "{} disconnected; was on {}",
-                entry.name,
-                session_tree::session_name(&self.sessions, &entry.session)
-            )));
-        }
-        section
-    }
-
     // ---- main ----------------------------------------------------------------
-
-    /// Tells the supervisor what the split resolved to when it changes. Render-time, so it
-    /// sends directly; a full queue is retried on the next frame.
-    /// One controller pad row in the Controllers section.
-    fn controller_row(
-        &self,
-        pad: &lotus_input::router::PadStatus,
-        listing: &crate::input_routing::Controllers,
-        selected: &Option<String>,
-        occupant: Option<lotus_input::DeviceId>,
-        theme: theme::Palette,
-        cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
-        let device = pad.id;
-        let identified = listing.identified == Some(device);
-        let target = match &pad.session {
-            Some(session) => session_tree::session_name(&self.sessions, session),
-            None => "unassigned".to_string(),
-        };
-        let mut row = div()
-            .id(SharedString::from(format!("controller-{device}")))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .size(crate::ui_scale::ui_px(6.0, cx))
-                    .rounded_full()
-                    .bg(if identified {
-                        theme.warning
-                    } else if pad.session.is_some() {
-                        theme.success
-                    } else {
-                        theme.border_strong
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(format!("{} · {device}", pad.name)))
-                    .child(div().truncate().text_color(theme.text_muted).child(target)),
-            );
-        let on_selected = pad.session.is_some() && pad.session == *selected;
-        if let Some(session) = selected.clone().filter(|_| self.control && !on_selected) {
-            // The selected session has another controller: offer to replace it.
-            let replace = occupant.is_some();
-            let (label, tip) = if replace {
-                (
-                    "Replace",
-                    "Give the selected session this controller instead",
-                )
-            } else {
-                ("Assign", "Drive the selected session with this controller")
-            };
-            row = row.child(
-                small_button_helper(format!("assign-{device}"), label, Tone::Plain, true)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                        view.assign_controller(device, Some(session.clone()), replace);
-                    }))
-                    .tooltip(tip),
-            );
-        }
-        if pad.session.is_some() && self.control {
-            row = row.child(
-                small_button_helper(format!("unassign-{device}"), "Unassign", Tone::Plain, true)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                        view.assign_controller(device, None, false);
-                    })),
-            );
-        }
-        row
-    }
 
     fn inspection_target(&self, cx: &App) -> Option<SessionTarget> {
         if self.shared_inspector_target(cx).as_deref() != Some(self.selection.inspected()) {
@@ -1451,107 +1199,11 @@ impl LotusWindow {
     }
 }
 
-impl LotusWindow {
-    /// The mounted shared workspace. Console entities, drags and dividers all
-    /// live here; this function only sizes the stage and captures the public
-    /// revision before a divider gesture.
-    fn render_workspace(
-        &mut self,
-        plan: &Plan,
-        _viewport_height: f32,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let tiled = self
-            .workspace
-            .update(cx, |pane, cx| pane.tiled_workspace(window, cx));
-        // A single console keeps the shell's expandable telemetry panel; a split
-        // gives each console its own gauge edge instead.
-        let split = self.split(cx);
-        let loaded = self
-            .selected_summary(cx)
-            .filter(|summary| summary.info.asset.is_some() && !split)
-            .cloned();
-        let gauges = loaded
-            .filter(|_| self.status.gauges_expanded)
-            .map(|summary| self.render_telemetry_details(&summary, cx));
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(plan.main.max(0.0)))
-            .min_w_0()
-            .h_full()
-            .children(self.render_error(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    // Capture the public revision on pointer-down. The
-                    // framework divider drag only knows its own revision.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _: &MouseDownEvent, _, cx| {
-                            view.workspace.update(cx, |pane, cx| {
-                                crate::workspace_pane::begin_console_gesture(
-                                    pane,
-                                    crate::workspace_bridge::GestureKind::Divider,
-                                    cx,
-                                )
-                            });
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _, cx| {
-                            view.workspace.update(cx, |pane, cx| {
-                                crate::workspace_pane::finish_console_gesture(
-                                    pane,
-                                    crate::workspace_bridge::GestureKind::Divider,
-                                    cx,
-                                )
-                            });
-                        }),
-                    )
-                    .child(tiled),
-            )
-            .children(gauges)
-            .into_any_element()
-    }
-
-    /// Stage presentation inside the workspace pane before a reconcile
-    /// can create console entities: the provider may not borrow the
-    /// window to ask. The shared workspace reports from console paint
-    /// observations in `poll`; a stale drag gesture clears here.
-    fn stage_workspace(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let empty = matches!(self.workspace.read(cx).acknowledged().layout, Layout::Empty)
-            .then(|| self.render_empty_workspace(cx));
-        self.refresh_host(self.host.cards.clone());
-        self.push_workspace_input(cx);
-        self.workspace.update(cx, |pane, cx| {
-            pane.tiled_workspace(window, cx);
-            crate::workspace_pane::prepare_console_views(pane, cx);
-            crate::workspace_pane::sync_consoles(pane, cx);
-            if let Some(empty) = empty {
-                pane.stash_empty_workspace(empty);
-            }
-            pane.reconcile_if_stale(window, cx);
-        });
-        // Navigation staging after workspace staging: drag view ids are
-        // allocated by prepare above, so the sidebar decorates with them.
-        self.push_navigation_input(cx);
-        if !cx.has_active_drag() {
-            // A drag released outside every drop target, or cancelled.
-            self.workspace
-                .update(cx, |pane, _| pane.clear_sidebar_drag());
-        }
-    }
-}
+impl LotusWindow {}
 impl Render for LotusWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = theme::palette(cx);
-        self.stage_workspace(window, cx);
+        shared_shell::stage_workspace(self, window, cx);
         self.sync_shared_commands(window, cx);
         let content = self.render_shared_window(window, cx);
         let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));

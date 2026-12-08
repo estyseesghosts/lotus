@@ -14,6 +14,7 @@ mod scope;
 mod tests;
 
 pub(crate) use descriptors::{GlobalCommand, SessionCommand};
+pub(super) use scope::{preferences_error, render_preferences_error};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 use silvestris::command::CommandRegistry;
