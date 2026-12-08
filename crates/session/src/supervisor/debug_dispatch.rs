@@ -2,7 +2,6 @@
 //! relaunch and artifact import. Worker exchange order is unchanged; this is
 //! a mechanical owner split.
 
-use serde::Deserialize;
 use sha2::Digest;
 
 use std::fs;
@@ -10,21 +9,15 @@ use std::io;
 
 use super::actor_client;
 use super::check_debug_target;
-use super::check_lease;
 use super::command_name;
 use super::debug_cancelled;
 use super::debug_requires_control;
+use super::debug_router::execution::check_lease;
+use super::debug_router::execution::release_debug_lease;
 use super::lock;
-use super::memory_reply_matches;
 use super::observe;
 use super::pause_if_running;
-use super::profile_comparison::browse_route;
-use super::profile_comparison::matrix_route;
-use super::recording;
-use super::release_debug_lease;
 use super::Actor;
-use super::Arc;
-use super::BTreeMap;
 use super::DebugCancellation;
 use super::DebugPhase;
 use super::DebugPrecondition;
@@ -32,8 +25,6 @@ use super::DebugScope;
 use super::NativeSession;
 use super::Ordering;
 use super::SessionHandle;
-use super::SessionKind;
-use super::SessionState;
 use super::Supervisor;
 use sha2::Sha256;
 
@@ -256,595 +247,50 @@ impl Supervisor {
         scope: DebugScope<'_>,
         permit: Option<(crate::policy::ToolPermit<'_>, bool)>,
     ) -> io::Result<serde_json::Value> {
-        use lotus_protocol::debug::DebugCommand;
+        use super::debug_router::DebugRoute;
         let handle = self.session_registry.handle(id)?;
-        // Host presentation and orchestration operations own their own
-        // lock lifetimes. Check their scoped target before routing them.
-        if scope.target.is_some()
-            && matches!(
-                command,
-                DebugCommand::AudioFocus { .. }
-                    | DebugCommand::CaptureScaled { .. }
-                    | DebugCommand::Matrix { .. }
-                    | DebugCommand::Build { .. }
-                    | DebugCommand::BuildStatus { .. }
-                    | DebugCommand::BuildCancel { .. }
-                    | DebugCommand::CompareBuilds { .. }
-            )
-        {
-            let native = handle.native.lock().await;
-            check_debug_target(scope.target, handle.info().created_unix_ms, native.epoch())?;
-            scope.dispatch()?;
-        }
-        if let DebugCommand::AudioFocus { enabled } = command {
-            return self.focus_audio(id, *enabled).await;
-        }
-        if let DebugCommand::CaptureScaled { scale } = command {
-            let artifacts = self.capture_scaled(id, *scale).await?;
-            return Ok(serde_json::json!({"artifacts":artifacts,"scale":scale}));
-        }
-        if let DebugCommand::Matrix {
-            profiles,
-            frames,
-            checkpoints,
-            repeats,
-        } = command
-        {
-            return matrix_route(self, id, profiles, *frames, checkpoints, *repeats, client).await;
-        }
-        // Builds run outside every session; only `relaunch_build` touches this one.
-        match command {
-            DebugCommand::Build { profile } => {
-                self.require_control()?;
-                return self.builds.start(profile);
+        let route = super::debug_router::classify(command);
+        match route {
+            DebugRoute::HostPresentation => {
+                super::debug_router::check_scoped_target(&handle, &scope, command).await?;
+                return super::debug_router::host_presentation::run(
+                    self, &handle, id, command, client,
+                )
+                .await;
             }
-            DebugCommand::BuildStatus { job, log_from } => {
-                let mut status = self.builds.status(*job, *log_from)?;
-                status["active_asset"] = serde_json::json!(lock(&handle.info).asset);
-                return Ok(status);
-            }
-            DebugCommand::BuildCancel { job } => {
-                self.require_control()?;
-                return self.builds.cancel(*job);
-            }
-            DebugCommand::CompareBuilds { a, b } => {
-                let (builds, a, b) = (self.builds.clone(), *a, *b);
-                return tokio::task::spawn_blocking(move || builds.compare(a, b))
-                    .await
-                    .map_err(io::Error::other)?;
-            }
-            DebugCommand::RelaunchBuild { job } => {
-                return self.relaunch_build(id, &handle, *job, client, &scope).await;
+            DebugRoute::Build => {
+                super::debug_router::debug_route::check_scoped_target(&handle, &scope, command)
+                    .await?;
+                return super::debug_router::build_operations::run(
+                    self, &handle, id, command, client, &scope,
+                )
+                .await;
             }
             _ => {}
         }
-        if matches!(command, DebugCommand::Stop) {
-            let metadata = {
-                let native = handle.native.lock().await;
-                check_debug_target(scope.target, handle.info().created_unix_ms, native.epoch())?;
-                check_lease(&handle, client)?;
-                scope.dispatch()?;
-                if !handle.close() {
-                    return Err(io::Error::other("session is already stopping"));
-                }
-                native.metadata()
-            };
-            self.stop_claimed(id, Actor::Host, handle).await?;
-            return Ok(serde_json::json!({"state":"stopped","metadata":metadata}));
+        if matches!(command, lotus_protocol::debug::DebugCommand::Stop) {
+            return super::debug_router::execution::run_stop(
+                self, &handle, command, &scope, client, id,
+            )
+            .await;
         }
         let mut native = handle.native.lock().await;
-        check_debug_target(scope.target, handle.info().created_unix_ms, native.epoch())?;
-        if scope.target.is_some() && (handle.is_closed() || !native.state().is_active()) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "debug session is stopping",
-            ));
-        }
-        let needs_pause = matches!(
-            scope.precondition,
-            DebugPrecondition::Paused | DebugPrecondition::MemoryBytes(_)
-        ) || matches!(scope.precondition, DebugPrecondition::Thread { .. })
-            && !matches!(command, DebugCommand::ThreadRegisters { .. });
-        if needs_pause
-            && (handle.playing.load(Ordering::Acquire) || native.state() != SessionState::Paused)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "Pause the guest before using this inspector action",
-            ));
-        }
-        if let Some(feature) = command.required_feature() {
-            native.require(feature)?;
-        }
-        if let DebugPrecondition::ScanGeneration(generation) = scope.precondition {
-            native.check_scan_generation(generation)?;
-        }
+        super::debug_router::check_preconditions(&handle, &native, &scope, command)?;
         scope.dispatch()?;
-        if let DebugCommand::StorageBrowse {
-            area,
-            path,
-            offset,
-            limit,
-        } = command
-        {
-            return browse_route(self, &handle, *area, path, *offset, *limit, &mut native);
-        }
-        if let DebugCommand::InstallCia { asset } | DebugCommand::ContentTransform { asset, .. } =
-            command
-        {
-            check_lease(&handle, client)?;
-            handle.set_playing(false);
-            pause_if_running(&mut native).await?;
-            let kind = if matches!(command, DebugCommand::InstallCia { .. }) {
-                lotus_protocol::debug::AssetKind::Cia
-            } else {
-                lotus_protocol::debug::AssetKind::Rom
-            };
-            crate::assets::mount(&handle.root, &self.resolve_asset(asset)?, kind)?;
-            let mut result = native.debug(command).await?;
-            self.import_debug_artifacts(id, &handle.root, &mut result)?;
-            return Ok(result);
-        }
-        if let DebugCommand::LeaseAcquire { owner } = command {
-            if owner != client {
-                return Err(io::Error::other("lease owner must match this connection"));
-            }
-            let mut lease = lock(&handle.lease);
-            if lease.as_ref().is_some_and(|owner| owner != client) {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "debug lease held by another client",
-                ));
-            }
-            *lease = Some(client.to_string());
-            handle.telemetry().desktop_debug_lease_blocked = client != actor_client(Actor::Desktop);
-            return Ok(serde_json::json!({"lease": client}));
-        }
-        if let DebugCommand::Fork { count, overrides } = command {
-            check_lease(&handle, client)?;
-            let asset = handle
-                .info()
-                .asset
-                .ok_or_else(|| io::Error::other("fork requires approved loaded content"))?;
-            if self.session_registry.sessions().len() + usize::from(*count) > self.max_sessions() {
-                return Err(io::Error::other("fork exceeds host session limit"));
-            }
-            handle.set_playing(false);
-            pause_if_running(&mut native).await?;
-            let checkpoint = "lotus-fork";
-            native
-                .debug(&DebugCommand::SaveState {
-                    name: checkpoint.into(),
-                })
-                .await?;
-            // The savestate is taken with no FS operation pending (debug.h refuses otherwise);
-            // flush so the copied card matches it.
-            native.flush_storage().await?;
-            let manifest: serde_json::Value =
-                serde_json::from_slice(&fs::read(handle.root.join("native-manifest.json"))?)
-                    .map_err(io::Error::other)?;
-            let profile: BTreeMap<String, lotus_protocol::debug::SettingValue> =
-                serde_json::from_value(manifest["settings"].clone()).map_err(io::Error::other)?;
-            let mut created = Vec::new();
-            let result=async {
-                for _ in 0..*count {
-                    let sibling=self.create_seeded(SessionKind::Secondary { parent:None },Some(&asset),Actor::Host,
-                        Some((&handle.root,&profile)),None).await?;
-                    created.push(sibling.clone());
-                    let sibling_handle=self.session_registry.handle(&sibling.id)?;
-                    let mut target=sibling_handle.native.lock().await;
-                    target.debug(&DebugCommand::LoadState { name:checkpoint.into() }).await?;
-                    for (name,value) in overrides {
-                        target.debug(&DebugCommand::SettingsSet { name:name.clone(),value:value.clone() }).await?;
-                    }
-                }
-                Ok::<_,io::Error>(serde_json::json!({"forks":created,"source_session":id,"checkpoint":checkpoint,
-                    "profile_hash":native.profile_hash(),"paused":true,"safe_point":true,"rasterizer_cache_flush":true}))
-            }.await;
-            if result.is_err() {
-                for sibling in created {
-                    let _ = self.stop(&sibling.id, Actor::Host).await;
-                }
-            }
-            return result;
-        }
-        if let DebugCommand::AssetMount { asset, kind } = command {
-            check_lease(&handle, client)?;
-            if !matches!(
-                kind,
-                lotus_protocol::debug::AssetKind::MicWav
-                    | lotus_protocol::debug::AssetKind::CameraBmp
-                    | lotus_protocol::debug::AssetKind::Nfc
-            ) && native.state() != SessionState::Idle
-            {
-                return Err(io::Error::other(
-                    "system assets must be mounted before loading content",
-                ));
-            }
-            handle.set_playing(false);
-            pause_if_running(&mut native).await?;
-            crate::assets::mount(&handle.root, &self.resolve_asset(asset)?, *kind)?;
-            return native.debug(command).await;
-        }
-        if let DebugCommand::LeaseRelease { owner } = command {
-            release_debug_lease(&handle, owner, client)?;
-            return Ok(serde_json::json!({"released": client}));
-        }
-        if let DebugCommand::Disassemble {
-            address,
-            length,
-            thumb,
-        } = command
-        {
-            let result = native
-                .debug(&DebugCommand::ReadMemory {
-                    address: *address,
-                    length: *length,
-                })
-                .await?;
-            if let Some(cancellation) = scope.cancellation {
-                cancellation.check()?;
-            }
-            let bytes: Vec<u8> =
-                serde_json::from_value(result["bytes"].clone()).map_err(io::Error::other)?;
-            let profile = native.profile_hash().to_owned();
-            crate::debug_image::validate(&handle.symbols, &mut native).await?;
-            let (source, dropped) = {
-                let slot = lock(&handle.symbols);
-                let source = slot
-                    .image
-                    .as_ref()
-                    .map(|image| {
-                        Ok::<_, io::Error>((image.index.locate(*address)?, image.describe()))
-                    })
-                    .transpose()?;
-                (source, slot.dropped().map(str::to_string))
-            };
-            drop(native);
-            let text = crate::disassembly::decode(&handle.root, *address, &bytes, *thumb).await?;
-            let mut result = serde_json::json!({"address":address,"bytes":bytes,"thumb":thumb,"assembly":text,
-                "paused":result["paused"],"safe_point":true,"rasterizer_cache_flush":true,
-                "profile_hash":profile, "epoch":result["epoch"]});
-            if let Some((location, image)) = source {
-                result["source"] = serde_json::to_value(location).map_err(io::Error::other)?;
-                result["elf_sha256"] = image["elf_sha256"].clone();
-                result["image"] = image;
-            } else if let Some(reason) = dropped {
-                result["symbols_unavailable"] = reason.into();
-            }
-            return Ok(result);
-        }
-        if let DebugCommand::LoadSymbols { asset } = command {
-            check_lease(&handle, client)?;
-            let check = || scope.cancellation.map_or(Ok(()), DebugCancellation::check);
-            return self.bind_symbols(&handle, &mut native, asset, &check).await;
-        }
-        if let DebugCommand::Symbolize { addresses } = command {
-            crate::debug_image::validate(&handle.symbols, &mut native).await?;
-            let slot = lock(&handle.symbols);
-            let image = slot.image.as_ref().ok_or_else(|| slot.missing())?;
-            let locations: io::Result<Vec<_>> = addresses
-                .iter()
-                .map(|address| image.index.locate(*address))
-                .collect();
-            return Ok(
-                serde_json::json!({"locations":locations?, "elf_sha256":image.elf_sha256,
-                "epoch":native.epoch(), "image":image.describe()}),
-            );
-        }
-        let check = || scope.cancellation.map_or(Ok(()), DebugCancellation::check);
-        match command {
-            DebugCommand::SourceBreakpointSet { file, line } => {
-                check_lease(&handle, client)?;
-                handle.set_playing(false);
-                pause_if_running(&mut native).await?;
-                return crate::source_debug::set(
-                    &handle.symbols,
-                    &handle.source_breakpoints,
-                    &mut native,
-                    file,
-                    *line,
-                )
-                .await;
-            }
-            DebugCommand::SourceBreakpointRemove { id } => {
-                check_lease(&handle, client)?;
-                handle.set_playing(false);
-                pause_if_running(&mut native).await?;
-                return crate::source_debug::remove(&handle.source_breakpoints, &mut native, *id)
-                    .await;
-            }
-            DebugCommand::SourceBreakpoints => {
-                return crate::source_debug::list(&handle.source_breakpoints, &mut native).await;
-            }
-            DebugCommand::SourceStep {
-                core,
-                mode,
-                max_instructions,
-            } => {
-                check_lease(&handle, client)?;
-                handle.set_playing(false);
-                pause_if_running(&mut native).await?;
-                handle.record(Actor::Host, client);
-                return crate::source_debug::step(
-                    &handle.symbols,
-                    &mut native,
-                    *core,
-                    *mode,
-                    *max_instructions,
-                    &check,
-                )
-                .await;
-            }
-            DebugCommand::InspectVariable {
-                core,
-                frame,
-                name,
-                depth,
-            } => {
-                let query = name.clone().map_or(
-                    lotus_debugger::variables::Query::Frame,
-                    lotus_debugger::variables::Query::Name,
-                );
-                return crate::variables::inspect(
-                    &handle.symbols,
-                    &mut native,
-                    *core,
-                    *frame,
-                    *depth,
-                    query,
-                )
-                .await;
-            }
-            DebugCommand::InspectExpression {
-                core,
-                frame,
-                expression,
-                depth,
-            } => {
-                let query = lotus_debugger::variables::Query::Expression(expression.clone());
-                return crate::variables::inspect(
-                    &handle.symbols,
-                    &mut native,
-                    *core,
-                    *frame,
-                    *depth,
-                    query,
-                )
-                .await;
-            }
-            DebugCommand::SourceExcerpt {
-                file,
-                line,
-                context,
-            } => {
-                return crate::source_debug::excerpt(
-                    &handle.symbols,
-                    &mut native,
-                    &self.config.source_roots,
-                    file,
-                    *line,
-                    *context,
-                )
-                .await;
-            }
-            _ => {}
-        }
-        if let DebugCommand::ResolveSymbol { query } = command {
-            crate::debug_image::validate(&handle.symbols, &mut native).await?;
-            let slot = lock(&handle.symbols);
-            let image = slot.image.as_ref().ok_or_else(|| slot.missing())?;
-            return Ok(serde_json::json!({"addresses":image.index.resolve(query)?,
-                "elf_sha256":image.elf_sha256, "epoch":native.epoch(), "image":image.describe()}));
-        }
-        // The native mutex serializes lease transitions with execution mutations.
-        let memory_check = match (scope.precondition, command) {
-            (
-                DebugPrecondition::MemoryBytes(original),
-                DebugCommand::WriteMemory { address, bytes },
-            ) if original.len() == bytes.len() => Some((
-                original,
-                bytes,
-                DebugCommand::ReadMemory {
-                    address: *address,
-                    length: bytes.len() as u32,
-                },
-            )),
-            (DebugPrecondition::MemoryBytes(_), _) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Invalid memory edit precondition",
-                ))
-            }
-            _ => None,
-        };
-        if let DebugPrecondition::Thread { process, thread } = scope.precondition {
-            if command.mutates() {
-                check_lease(&handle, client)?;
-            }
-            let matches_thread = match command {
-                DebugCommand::ThreadRegisters { thread: id }
-                | DebugCommand::WriteThreadRegister { thread: id, .. }
-                | DebugCommand::Suspend {
-                    thread: Some(id), ..
-                } => *id == thread,
-                DebugCommand::Backtrace { .. } => true,
-                _ => false,
-            };
-            if !matches_thread {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Invalid thread action",
-                ));
-            }
-            let snapshot = native.debug(&DebugCommand::Threads).await?;
-            let current = snapshot["threads"].as_array().is_some_and(|threads| {
-                threads
-                    .iter()
-                    .any(|entry| entry["id"] == thread && entry["process"] == process)
-            });
-            if !current {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "The selected guest thread no longer exists",
-                ));
-            }
-            if let DebugCommand::Backtrace { core, .. } = command {
-                let context = native
-                    .debug(&DebugCommand::ThreadRegisters { thread })
-                    .await?;
-                if context["core"] != *core || context["thread"] != thread {
-                    return Err(io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "The selected thread is no longer active on this core",
-                    ));
-                }
-            }
-        }
-        if command.mutates() {
-            check_lease(&handle, client)?;
-            recording::note_intervention(&handle, native.epoch(), command, client);
-            if let Some((original, _, read)) = &memory_check {
-                let sampled = native.debug(read).await?;
-                if !memory_reply_matches(&sampled, original) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Guest bytes changed. Read them again before editing.",
-                    ));
-                }
-            }
-            handle.set_playing(false);
-            pause_if_running(&mut native).await?;
-            handle.record(Actor::Host, client);
-            // Load and reset start new content; state loads, replays and input commands set
-            // worker input themselves, so later live states still apply but are never deduped.
-            if matches!(command, DebugCommand::Load { .. } | DebugCommand::Reset) {
-                handle.cancel_input(true);
-            } else {
-                lock(&handle.mailbox).forget();
-            }
-        }
-        let epoch_before = native.epoch();
-        let result = match command {
-            DebugCommand::Status => native.status().await,
-            DebugCommand::Reset => {
-                let result = native.reset().await?;
-                observe(&handle, &native, &result);
-                self.budgets.clear_recordings(id);
-                self.settings_service.bump_revision();
-                Ok(result)
-            }
-            DebugCommand::Load { asset } => {
-                let result = self
-                    .load_with_gpu_admission(&mut native, &self.resolve_asset(asset)?)
-                    .await?;
-                observe(&handle, &native, &result);
-                self.budgets.clear_recordings(id);
-                lock(&handle.info).asset = Some(asset.clone());
-                self.settings_service.bump_revision();
-                Ok(result)
-            }
-            DebugCommand::Continue => {
-                let result = native.run().await?;
-                handle.set_playing(true);
-                Ok(result)
-            }
-            DebugCommand::Pause => native.pause().await,
-            DebugCommand::Advance { frames } => native.advance(*frames).await,
-            _ => {
-                let mut result = native.debug(command).await?;
-                if let Some((_, bytes, read)) = &memory_check {
-                    let readback = native.debug(read).await.map_err(|error| {
-                        io::Error::new(
-                            error.kind(),
-                            format!("Write acknowledged, but readback failed: {error}"),
-                        )
-                    })?;
-                    if !memory_reply_matches(&readback, bytes) {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "Write acknowledged, but readback differs from the requested bytes",
-                        ));
-                    }
-                    result["readback_verified"] = true.into();
-                }
-                let _telemetry_done: bool = {
-                    let mut telemetry = handle.telemetry();
-                    telemetry.epoch = native.epoch();
-                    if matches!(command, DebugCommand::GpuConfigure { .. }) {
-                        telemetry.gpu_capture =
-                            crate::telemetry::AcceptedGpuCapture::deserialize(&result)
-                                .ok()
-                                .filter(|a| a.epoch == native.epoch() && a.stop_events.len() <= 8)
-                                .map(Arc::new);
-                    }
-                    true
-                };
-                // Keep the ledger in worker command order even when another
-                // request acquires this session's native lock immediately.
-                if let Some((permit, active)) = permit {
-                    permit.commit(active);
-                }
-                if matches!(
-                    command,
-                    DebugCommand::SettingsSet { .. } | DebugCommand::SystemRegenerate { .. }
-                ) {
-                    self.settings_service.bump_revision();
-                }
-                self.import_debug_artifacts(id, &handle.root, &mut result)?;
-                if matches!(command, DebugCommand::CrashReport { .. }) {
-                    let build = lock(&handle.info)
-                        .asset
-                        .as_deref()
-                        .and_then(|asset| self.builds.content_record(asset));
-                    if let Some(build) = build {
-                        result["build"] = serde_json::json!(build);
-                    }
-                }
-                // Backtraces carry `frames`; crash reports nest them under `backtrace`.
-                let frames_at = |result: &serde_json::Value| {
-                    if result["frames"].is_array() {
-                        Some("/frames")
-                    } else if result["backtrace"]["frames"].is_array() {
-                        Some("/backtrace/frames")
-                    } else {
-                        None
-                    }
-                };
-                if let Some(pointer) = frames_at(&result) {
-                    if crate::debug_image::validate(&handle.symbols, &mut native).await? {
-                        let slot = lock(&handle.symbols);
-                        let image = slot.image.as_ref().ok_or_else(|| slot.missing())?;
-                        for frame in result
-                            .pointer_mut(pointer)
-                            .and_then(serde_json::Value::as_array_mut)
-                            .into_iter()
-                            .flatten()
-                        {
-                            if let Some(pc) = frame["pc"].as_u64() {
-                                frame["source"] =
-                                    serde_json::to_value(image.index.locate(pc as u32)?)
-                                        .map_err(io::Error::other)?;
-                            }
-                        }
-                        result["elf_sha256"] = image.elf_sha256.clone().into();
-                        result["image"] = image.describe();
-                    } else if let Some(reason) = lock(&handle.symbols).dropped() {
-                        result["symbols_unavailable"] = reason.into();
-                    }
-                }
-                Ok(result)
-            }
-        };
-        if native.epoch() == epoch_before {
-            return result;
-        }
-        let rebind = self.rebind_source_breakpoints(&handle, &mut native).await;
-        let mut result = result?;
-        if let (Some(rebind), Some(object)) = (rebind, result.as_object_mut()) {
-            object.insert("source_breakpoints".into(), rebind);
-        }
-        Ok(result)
+        super::debug_router::dispatch(
+            super::debug_router::Dispatch {
+                host: self,
+                handle: &handle,
+                native: &mut native,
+                command,
+                client,
+                id,
+            },
+            &scope,
+            permit,
+            route,
+        )
+        .await
     }
 
     /// Bind ELF `asset` after verifying it against guest memory (lotus#76), then re-arm

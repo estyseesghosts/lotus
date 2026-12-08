@@ -6,7 +6,7 @@
 use std::io;
 
 use super::actor_client;
-use super::check_lease;
+use super::debug_router::execution::check_lease;
 use super::lock;
 use super::Actor;
 use super::Arc;

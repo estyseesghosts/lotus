@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::artifacts::NewArtifact;
 
 use super::asset_service::AssetService;
-use super::check_lease;
+use super::debug_router::execution::check_lease;
 use super::pause_if_running;
 use super::session_handle::SessionHandle;
 use super::Artifact;

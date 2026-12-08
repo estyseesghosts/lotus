@@ -7,11 +7,10 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use super::asset_service::AssetService;
+use super::debug_router::execution::check_lease;
 use super::settings_service::SettingsService;
 use super::SessionRegistry;
-use super::{
-    actor_client, check_lease, lock, observe, pause_if_running, unix_ms, SessionHandle, SessionInfo,
-};
+use super::{actor_client, lock, observe, pause_if_running, unix_ms, SessionHandle, SessionInfo};
 use crate::native_session::{InputState, NativeSession};
 use crate::telemetry::Actor;
 use crate::test_recording::{

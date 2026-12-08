@@ -73,6 +73,7 @@ use crate::SessionState;
 mod asset_index;
 mod asset_service;
 mod debug_dispatch;
+mod debug_router;
 mod debug_scope;
 mod host_config;
 mod presentation_focus;
@@ -183,16 +184,6 @@ fn command_name(command: &lotus_protocol::debug::DebugCommand) -> &'static str {
     }
 }
 
-fn memory_reply_matches(value: &serde_json::Value, expected: &[u8]) -> bool {
-    value["bytes"].as_array().is_some_and(|bytes| {
-        bytes.len() == expected.len()
-            && bytes
-                .iter()
-                .zip(expected)
-                .all(|(actual, expected)| actual.as_u64() == Some(u64::from(*expected)))
-    })
-}
-
 async fn pause_if_running(native: &mut NativeSession) -> io::Result<()> {
     if native.state() == SessionState::Running {
         native.pause().await?;
@@ -218,33 +209,6 @@ fn actor_client(actor: Actor) -> &'static str {
         Actor::Host => "host",
         Actor::Desktop => "desktop",
         Actor::Mcp => "mcp",
-    }
-}
-
-fn release_debug_lease(handle: &SessionHandle, owner: &str, client: &str) -> io::Result<()> {
-    let mut lease = lock(&handle.lease);
-    if owner != client || lease.as_deref() != Some(client) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "debug lease is not owned by this client",
-        ));
-    }
-    *lease = None;
-    handle.telemetry().desktop_debug_lease_blocked = false;
-    Ok(())
-}
-
-fn check_lease(handle: &SessionHandle, client: &str) -> io::Result<()> {
-    if lock(&handle.lease)
-        .as_ref()
-        .is_some_and(|owner| owner != client)
-    {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "debug lease held by another client",
-        ))
-    } else {
-        Ok(())
     }
 }
 

@@ -13,7 +13,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{actor_client, check_lease, lock, observe, recording, SessionHandle};
+use super::debug_router::execution::check_lease;
+use super::{actor_client, lock, observe, recording, SessionHandle};
 use crate::native_session::InputState;
 use crate::telemetry::{Actor, InputMetrics};
 use crate::SessionState;

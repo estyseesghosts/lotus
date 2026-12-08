@@ -117,14 +117,11 @@
 "S02 crates/session/src/supervisor.rs actor_client" = 5
 "S02 crates/session/src/supervisor.rs canonical" = 2
 "S02 crates/session/src/supervisor.rs check_debug_target" = 8
-"S02 crates/session/src/supervisor.rs check_lease" = 11
 "S02 crates/session/src/supervisor.rs command_name" = 8
 "S02 crates/session/src/supervisor.rs labeled" = 1
 "S02 crates/session/src/supervisor.rs lock" = 1
-"S02 crates/session/src/supervisor.rs memory_reply_matches" = 7
 "S02 crates/session/src/supervisor.rs observe" = 8
 "S02 crates/session/src/supervisor.rs pause_if_running" = 4
-"S02 crates/session/src/supervisor.rs release_debug_lease" = 10
 "S02 crates/session/src/supervisor.rs unix_ms" = 4
 "S02 crates/settings/src/lib.rs a struct" = 1
 "S02 crates/settings/src/lib.rs an enum" = 1
@@ -188,7 +185,6 @@
 "S03 crates/session/src/native_session.rs NativeSession::debug" = 85
 "S03 crates/session/src/source_debug.rs walk" = 220
 "S03 crates/session/src/supervisor/debug_dispatch.rs Supervisor::debug_as_checked" = 82
-"S03 crates/session/src/supervisor/debug_dispatch.rs Supervisor::debug_inner" = 589
 "S03 crates/session/src/supervisor/profile_comparison.rs ProfileComparison::matrix" = 104
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::change_saved" = 122
 "S03 crates/session/src/supervisor/settings_service.rs SettingsService::session_settings" = 87
@@ -212,7 +208,6 @@
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
-"S05 crates/session/src/supervisor/debug_dispatch.rs production-lines" = 972
 "S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1363
 "S06 crates/debugger/src/variables.rs dwarf::*" = 1
 "S06 crates/debugger/src/variables.rs expression::*" = 1
@@ -369,7 +364,6 @@
 "S11 crates/session/src/shader_seed.rs seed@let-underscore" = 1
 "S11 crates/session/src/shader_seed.rs seed@let-underscore#2" = 1
 "S11 crates/session/src/source_debug.rs disarm@let-underscore" = 1
-"S11 crates/session/src/supervisor/debug_dispatch.rs Supervisor::debug_inner@let-underscore" = 1
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded@let-underscore" = 1
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded@let-underscore#2" = 1
 "S11 crates/session/src/supervisor/supervisor.rs Supervisor::create_seeded@let-underscore#3" = 1
@@ -473,7 +467,6 @@
 "clippy::let_underscore_must_use crates/session/src/source_debug.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/storage.rs" = 4
 "clippy::let_underscore_must_use crates/session/src/supervisor.rs" = 16
-"clippy::let_underscore_must_use crates/session/src/supervisor/debug_dispatch.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/supervisor/supervisor.rs" = 14
 "clippy::let_underscore_must_use crates/session/src/worker.rs" = 4
 "clippy::let_underscore_must_use crates/session/tests/card_clone.rs" = 1
@@ -523,7 +516,6 @@
 "clippy::let_underscore_untyped crates/session/src/source_debug.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/storage.rs" = 4
 "clippy::let_underscore_untyped crates/session/src/supervisor.rs" = 16
-"clippy::let_underscore_untyped crates/session/src/supervisor/debug_dispatch.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/supervisor/supervisor.rs" = 14
 "clippy::let_underscore_untyped crates/session/src/worker.rs" = 4
 "clippy::let_underscore_untyped crates/session/tests/card_clone.rs" = 1
@@ -603,7 +595,7 @@
 "clippy::too_many_lines crates/session/src/mock_native.rs" = 2
 "clippy::too_many_lines crates/session/src/native_session.rs" = 2
 "clippy::too_many_lines crates/session/src/source_debug.rs" = 2
-"clippy::too_many_lines crates/session/src/supervisor/debug_dispatch.rs" = 4
+"clippy::too_many_lines crates/session/src/supervisor/debug_dispatch.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/profile_comparison.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/settings_service.rs" = 4
 "clippy::too_many_lines crates/session/src/supervisor/supervision.rs" = 2
@@ -695,7 +687,6 @@
 "let_underscore_drop crates/session/src/source_debug.rs" = 2
 "let_underscore_drop crates/session/src/storage.rs" = 4
 "let_underscore_drop crates/session/src/supervisor.rs" = 14
-"let_underscore_drop crates/session/src/supervisor/debug_dispatch.rs" = 2
 "let_underscore_drop crates/session/src/supervisor/supervisor.rs" = 14
 "let_underscore_drop crates/session/src/worker.rs" = 4
 "let_underscore_drop crates/session/tests/card_clone.rs" = 1

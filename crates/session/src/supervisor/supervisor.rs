@@ -20,7 +20,7 @@ use crate::telemetry::Telemetry;
 use super::actor_client;
 use super::canonical;
 use super::check_debug_target;
-use super::check_lease;
+use super::debug_router::execution::check_lease;
 use super::host_config::HostConfig;
 use super::labeled;
 use super::lock;
