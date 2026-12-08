@@ -1,4 +1,6 @@
 //! S16: no private forwarding function that only re-passes its parameters.
+//! The binary entry point is exempt: `main` must live in `main.rs`, so a
+//! one-line delegation to the crate's `run` is the sanctioned shape there.
 
 use anyhow::Result;
 use syn::{Expr, FnArg, Item, Pat, Stmt, Visibility};
@@ -55,6 +57,9 @@ fn check_fn(
     out: &mut Vec<Finding>,
 ) {
     if !matches!(visibility, Visibility::Inherited) {
+        return;
+    }
+    if name == "main" && file.rsplit('/').next() == Some("main.rs") {
         return;
     }
     let Some(params) = signature
@@ -142,6 +147,19 @@ mod tests {
         assert!(
             check(&good.context()).unwrap().is_empty(),
             "a call that changes an argument passes"
+        );
+        let entry =
+            TestContext::new(&[("crates/x/src/main.rs", "fn run() {}\nfn main() { run() }\n")]);
+        assert!(
+            check(&entry.context()).unwrap().is_empty(),
+            "a delegating binary entry point passes"
+        );
+        let not_entry =
+            TestContext::new(&[("crates/x/src/a.rs", "fn run() {}\nfn main() { run() }\n")]);
+        assert_eq!(
+            check(&not_entry.context()).unwrap().len(),
+            1,
+            "a zero-argument forwarder outside main.rs is flagged"
         );
     }
 }
