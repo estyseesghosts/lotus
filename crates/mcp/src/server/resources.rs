@@ -6,8 +6,8 @@ use base64::Engine;
 use std::io;
 
 use super::json;
-use super::resource;
 use super::tool_result;
+use super::Artifact;
 use super::CallToolResult;
 use super::CaptureImageArgs;
 use super::ContentBlock;
@@ -19,6 +19,7 @@ use super::ReadResourceRequestParams;
 use super::ReadResourceResponse;
 use super::ReadResourceResult;
 use super::ReleaseArtifactsArgs;
+use super::Resource;
 use super::ResourceContents;
 use super::SessionArgs;
 
@@ -128,4 +129,14 @@ pub(super) async fn read_resource(
         ResourceContents::blob(encoded, request.uri).with_mime_type(mime)
     ])
     .into())
+}
+
+fn resource(artifact: &Artifact) -> Resource {
+    Resource::new(&artifact.uri, &artifact.screen)
+        .with_mime_type(&artifact.mime_type)
+        .with_size(artifact.bytes as u64)
+        .with_description(format!(
+            "{} {}x{}, SHA-256 {}",
+            artifact.mime_type, artifact.width, artifact.height, artifact.sha256
+        ))
 }

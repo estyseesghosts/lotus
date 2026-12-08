@@ -2,15 +2,16 @@
 //! regression history and recorded tests.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use lotus_session::supervisor::Supervisor;
+use lotus_session::supervisor::{
+    create_investigation, investigation, investigations, update_investigation, Supervisor,
+};
 use serde_json::Value;
 
 use crate::evidence::Selections;
 
-use super::gdb_status;
-use super::investigation_operation;
 use super::json;
 use super::record_test_operation;
 use super::tool_result;
@@ -197,4 +198,94 @@ pub(super) fn export_recording(
         ));
     }
     crate::evidence::export(host, id, expected_revision, selections)
+}
+
+fn investigation_operation(
+    host: &Supervisor,
+    attached: &Mutex<Option<String>>,
+    operation: InvestigationOperation,
+    replay_path: Option<PathBuf>,
+) -> io::Result<Value> {
+    let selection = || {
+        attached
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    match operation {
+        InvestigationOperation::List => {
+            let investigations = investigations(host)?
+                .into_iter()
+                .map(|record| {
+                    serde_json::json!({
+                        "id": record.id, "title": record.details.title, "revision": record.revision,
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(serde_json::json!({
+                "investigations": investigations,
+                "writable": host.allows_control(),
+            }))
+        }
+        InvestigationOperation::Get { id } => {
+            let id = id.or_else(|| selection().clone()).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no investigation attached")
+            })?;
+            json(&investigation(host, &id)?)
+        }
+        InvestigationOperation::Attach { id } => {
+            let view = json(&investigation(host, &id)?)?;
+            *selection() = Some(id);
+            Ok(view)
+        }
+        InvestigationOperation::Detach => {
+            let previous = selection().take();
+            Ok(serde_json::json!({ "detached": previous }))
+        }
+        InvestigationOperation::Create { details } => json(&create_investigation(host, *details)?),
+        InvestigationOperation::Export {
+            id,
+            expected_revision,
+            screenshots,
+            trace_slices,
+            replay_scenario,
+            include_notes,
+        } => export_recording(
+            host,
+            &id,
+            expected_revision,
+            Selections {
+                screenshots: &screenshots,
+                trace_slices: &trace_slices,
+                include_notes,
+                replay_scenario: replay_path.as_deref(),
+            },
+            &replay_scenario,
+            replay_path.as_deref(),
+        ),
+        InvestigationOperation::Bundle { bundle } => crate::evidence::read(host, &bundle),
+        InvestigationOperation::Summary { bundle } => crate::evidence::summary(host, &bundle),
+        InvestigationOperation::Update {
+            id,
+            expected_revision,
+            details,
+        } => json(&update_investigation(
+            host,
+            &id,
+            expected_revision,
+            *details,
+        )?),
+    }
+}
+
+fn gdb_status(status: lotus_gdb::Status) -> Value {
+    serde_json::json!({
+        "state": status.state.name(),
+        "address": status.address.map(|address| address.to_string()),
+        "loopback_only": true,
+        "connected": status.leased,
+        "leased": status.leased,
+        "backend_supported": status.backend_support(),
+        "backend": status.backend,
+        "error": status.error,
+    })
 }

@@ -29,14 +29,6 @@
 "S01 crates/session/src/native_session/preview.rs NativeSession" = 1
 "S01 crates/session/src/native_session/profile.rs NativeSession" = 1
 "S01 crates/session/src/supervisor/debug_dispatch.rs Supervisor" = 1
-"S02 crates/mcp/src/server.rs a struct" = 1
-"S02 crates/mcp/src/server.rs an enum" = 1
-"S02 crates/mcp/src/server.rs an impl" = 1
-"S02 crates/mcp/src/server.rs gdb_status" = 10
-"S02 crates/mcp/src/server.rs investigation_operation" = 69
-"S02 crates/mcp/src/server.rs json" = 1
-"S02 crates/mcp/src/server.rs record_test_operation" = 81
-"S02 crates/mcp/src/server.rs resource" = 7
 "S03 crates/cli/src/run.rs run" = 217
 "S03 crates/debugger/src/symbols.rs Symbols::parse" = 157
 "S03 crates/debugger/src/variables/dwarf.rs Debug::chain" = 91
@@ -72,7 +64,7 @@
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
 "S03 crates/gdb/src/connection.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
-"S03 crates/mcp/src/server.rs record_test_operation" = 81
+"S03 crates/mcp/src/server/lotus_server.rs record_test_operation" = 81
 "S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
 "S03 crates/runner/src/assertions.rs evaluate" = 176
 "S03 crates/runner/src/assertions.rs validate" = 136
@@ -274,7 +266,7 @@
 "S12 crates/gdb/src/manager.rs Manager::slot@poison" = 1
 "S12 crates/gdb/src/manager.rs Manager::start@poison" = 1
 "S12 crates/input/src/controller_service.rs lock@poison" = 1
-"S12 crates/mcp/src/server.rs investigation_operation@poison" = 1
+"S12 crates/mcp/src/server/investigations.rs investigation_operation@poison" = 1
 "S12 crates/session/src/asset_catalog.rs lock@poison" = 1
 "S12 crates/session/src/build.rs lock@poison" = 1
 "S12 crates/session/src/debug_image.rs validate@poison" = 1
@@ -289,7 +281,7 @@
 "S12 crates/session/src/source_debug.rs lock@poison" = 1
 "S12 crates/session/src/supervisor/supervisor.rs lock@poison" = 1
 "S14 crates/desktop/src/lib.rs lotus_desktop::shutdown" = 1
-"S16 crates/mcp/src/server.rs default" = 1
+"S16 crates/mcp/src/server/lotus_server.rs default" = 1
 "S16 crates/session/src/telemetry.rs default" = 1
 "S17 crates/desktop/src/lotus_app.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/preview.rs LotusWindow" = 1
@@ -340,7 +332,7 @@
 "clippy::let_underscore_must_use crates/gdb/src/connection.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/controller_service.rs" = 2
 "clippy::let_underscore_must_use crates/input/src/synthetic.rs" = 8
-"clippy::let_underscore_must_use crates/mcp/src/server.rs" = 10
+"clippy::let_underscore_must_use crates/mcp/src/server/lotus_server.rs" = 10
 "clippy::let_underscore_must_use crates/runner/src/repro.rs" = 16
 "clippy::let_underscore_must_use crates/runner/tests/native_recording.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/artifacts.rs" = 13
@@ -389,7 +381,7 @@
 "clippy::let_underscore_untyped crates/gdb/src/connection.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/controller_service.rs" = 2
 "clippy::let_underscore_untyped crates/input/src/synthetic.rs" = 8
-"clippy::let_underscore_untyped crates/mcp/src/server.rs" = 10
+"clippy::let_underscore_untyped crates/mcp/src/server/lotus_server.rs" = 10
 "clippy::let_underscore_untyped crates/runner/src/repro.rs" = 4
 "clippy::let_underscore_untyped crates/runner/tests/native_recording.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/artifacts.rs" = 13
@@ -420,7 +412,7 @@
 "clippy::needless_pass_by_value crates/desktop/src/workspace_bridge.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/tests/native_inspector.rs" = 2
 "clippy::needless_pass_by_value crates/mcp/src/evidence.rs" = 2
-"clippy::needless_pass_by_value crates/mcp/src/server.rs" = 4
+"clippy::needless_pass_by_value crates/mcp/src/server/investigations.rs" = 4
 "clippy::needless_pass_by_value crates/runner/src/assertions.rs" = 1
 "clippy::needless_pass_by_value crates/runner/src/recording.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/host_resolve.rs" = 2
@@ -474,7 +466,7 @@
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
 "clippy::too_many_lines crates/gdb/src/connection.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
-"clippy::too_many_lines crates/mcp/src/server.rs" = 3
+"clippy::too_many_lines crates/mcp/src/server/lotus_server.rs" = 3
 "clippy::too_many_lines crates/protocol/src/debug.rs" = 2
 "clippy::too_many_lines crates/runner/src/assertions.rs" = 4
 "clippy::too_many_lines crates/runner/src/execution.rs" = 4
@@ -552,7 +544,7 @@
 "let_underscore_drop crates/gdb/src/connection.rs" = 2
 "let_underscore_drop crates/input/src/controller_service.rs" = 2
 "let_underscore_drop crates/input/src/synthetic.rs" = 8
-"let_underscore_drop crates/mcp/src/server.rs" = 10
+"let_underscore_drop crates/mcp/src/server/lotus_server.rs" = 10
 "let_underscore_drop crates/runner/src/repro.rs" = 4
 "let_underscore_drop crates/runner/tests/native_recording.rs" = 2
 "let_underscore_drop crates/session/src/artifacts.rs" = 13
