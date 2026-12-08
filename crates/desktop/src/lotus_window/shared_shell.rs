@@ -1,10 +1,12 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
 use super::{
-    div, gauges, layout, px, session_tree, shared_status, shared_toolbar, theme, tile_message,
-    AnyElement, Context, Div, LotusWindow, Metrics, Pane, PaneState, Plan, SessionSummary,
-    SharedString, Stateful, Tone, Window,
+    div, gauges, layout, px, session_tree, shared_toolbar, status_value, theme, tile_message,
+    AnyElement, Context, LotusWindow, Metrics, Pane, PaneState, Plan, SessionSummary, SharedString,
+    Tone, Window,
 };
+use std::sync::Arc;
+
 use gpui::App;
 use lotus_session::supervisor::SessionKind;
 use silvestris::core::layout::{self as shared, InspectorPreference, SidebarPreference};
@@ -102,7 +104,19 @@ impl LotusWindow {
             .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
             .unwrap_or_else(|| "LOTUS".into());
         let toolbar = shared_toolbar::toolbar(self, cx);
-        let status = shared_status::status(self, cx);
+        let focused = self
+            .focused_summary(cx)
+            .filter(|summary| summary.info.asset.is_some());
+        let status_entity = cx.entity().downgrade();
+        let toggle_details = Arc::new(move |app: &mut App| {
+            drop(status_entity.update(app, |view, cx| {
+                view.status.gauges_expanded = !view.status.gauges_expanded;
+                cx.notify();
+            }));
+        });
+        let status = self
+            .status
+            .render(&self.host, focused.as_ref(), toggle_details, cx);
         let content = div()
             .flex()
             .flex_col()
@@ -425,17 +439,6 @@ impl LotusWindow {
         )
         .into_any_element()
     }
-}
-
-pub(crate) fn status_value(index: usize, gauge: gauges::Gauge, cx: &App) -> Stateful<Div> {
-    silvestris::controls::status::value(
-        (gauge.label, index),
-        gauge.label,
-        gauge.value,
-        gauge.detail,
-        gauge.colour,
-        cx,
-    )
 }
 
 #[cfg(test)]
@@ -1062,7 +1065,7 @@ mod tests {
         let details = cx.debug_bounds("telemetry-details-panel").unwrap();
         assert_eq!(details.size.height, px(TELEMETRY_DETAILS_HEIGHT));
         assert_eq!(details.bottom(), workspace.bottom());
-        cx.update(|_, cx| assert!(view.read(cx).gauges_expanded));
+        cx.update(|_, cx| assert!(view.read(cx).status.gauges_expanded));
     }
 
     /// Mounted-shell fixture (G3): two paused sessions, A selected and

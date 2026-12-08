@@ -215,18 +215,32 @@ matches; a divider drag persists the baseline width computed by
 `baseline_length` (`9618fe3`). Inputs: `&ShellInputs` (scale revision,
 viewport, preferences). Outputs: `Plan` on measure; `ShellChange` on drag end.
 
-`StatusModel` (`crates/desktop/src/lotus_window/status_model.rs`, planned) is
-a plain struct. State: `error`, `dismissed_error`, `mcp`, `pending`,
+`StatusModel` (`crates/desktop/src/lotus_window/status_model.rs`) is a
+plain struct. State: `error`, `dismissed_error`, `mcp`, `pending`,
 `waiting`, `artifacts`, `gauges_expanded`, `startup_error`. Invariants: a
-dismissed error stays dismissed until the next distinct error. Inputs:
-`&Update`. Outputs: `AnyElement` from `render`, errors from `report_error`.
+dismissed error stays dismissed until the next distinct error (`visible_error`
+is `None` while the current error equals the dismissed one). Inputs:
+`&Update` (`apply` copies the poll fields; poll's changed-computation reads
+the fields before `apply`, in the same order as before). Outputs: errors via
+`report_error`/`dismiss_error`, the bottom bar from `render`. Deviations
+from the plan signature, recorded: `render` also takes the focused summary
+borrow, a `toggle_details` callback and returns `BottomBar` (the type
+`shared_status::status` already returned), because the bar's details toggle
+mutates the window and S17 forbids naming `LotusWindow` in this file; the
+root builds the callback in `render_shared_window`. `status_value` moved
+here from `shared_shell.rs` as specified. `shared_status.rs` is deleted.
+`Startup error` seeds both `error` and `startup_error` in `StatusModel::new`.
 
-`HostView` (`crates/desktop/src/lotus_window/host_view.rs`, planned) is
-immutable data built once per update: `sessions`, `cards`, `assets`,
-`max_sessions`, `control`, `controllers`. Invariant: its fields never change
-after construction; each update builds a new one. It is shared as
-`Arc<HostView>` (exception, GSG §Avoid `Rc` and `Arc`: one read-only `Arc`
-per update).
+`HostView` (`crates/desktop/src/lotus_window/host_view.rs`) is immutable
+data built once per update: `sessions`, `cards`, `assets`, `connected`
+(added for the status bar's host label; the plan's field list predates it),
+`control`, `controllers`. Invariant: its fields never change after
+construction; each update builds a new one. It is shared as `Arc<HostView>`
+(exception, GSG §Avoid `Rc` and `Arc`: one read-only `Arc` per update). List
+fields are `Arc<[T]>` (clippy `rc_buffer`); the root keeps `Arc<Vec<...>>`
+fields until H5, so `refresh_host` copies each list once per poll, and the
+poll's card-change check compares contents instead of `Arc` identity.
+`max_sessions` returns to `HostView` in H5 with its readers.
 
 `OpenContent` (`crates/desktop/src/lotus_window/open_content.rs`, planned) is
 a plain struct holding the Open Content provider, its panel state and

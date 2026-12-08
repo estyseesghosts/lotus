@@ -68,6 +68,7 @@ mod modal;
 mod palette_tests;
 pub(crate) mod preview;
 mod selection;
+mod status_model;
 
 #[cfg(test)]
 pub(crate) use preview::{
@@ -80,7 +81,6 @@ pub(crate) use preview::{
 pub(crate) mod shared_commands;
 mod shared_navigation;
 mod shared_shell;
-mod shared_status;
 mod shared_toolbar;
 
 const SCREEN_GAP: f32 = 12.0;
@@ -226,7 +226,6 @@ pub struct LotusWindow {
     workspace: gpui::Entity<crate::workspace_pane::WorkspacePane>,
     _workspace_events: Option<gpui::Subscription>,
     controller: Option<ControllerHandle>,
-    startup_error: String,
     /// Last activation counter consumed from `Update` (E3).
     activation_seen: u64,
     /// Latest poll's host snapshot, shared read-only with child inputs.
@@ -241,12 +240,8 @@ pub struct LotusWindow {
     /// preferences is never changed by a split.
     overlay_width: f32,
     overlay_drag: bool,
-    error: String,
-    dismissed_error: String,
-    mcp: McpLink,
-    pending: usize,
-    waiting: Vec<String>,
-    artifacts: Option<lotus_session::artifacts::Usage>,
+    /// Error banner, MCP link and bottom-bar state.
+    status: status_model::StatusModel,
     /// Connected controllers and their assignments (lotus#62), refreshed with each update.
     controllers: crate::input_routing::Controllers,
     focus: FocusHandle,
@@ -261,7 +256,6 @@ pub struct LotusWindow {
     /// The pane opened most recently keeps its width when space runs out.
     recent: Pane,
     drag: Option<Drag>,
-    gauges_expanded: bool,
 }
 
 impl LotusWindow {
@@ -410,10 +404,7 @@ impl LotusWindow {
             workspace: workspace_entity,
             _workspace_events: workspace_events,
             controller,
-            // A failed start has no controller to publish over; show its cause
-            // in the same banner slot controller errors use.
-            error: startup_error.clone(),
-            startup_error,
+            status: status_model::StatusModel::new(startup_error),
             activation_seen: 0,
             host: Arc::default(),
             sessions: Arc::default(),
@@ -423,11 +414,6 @@ impl LotusWindow {
             selection: selection::Selection::default(),
             overlay_width: layout::INSPECTOR_DEFAULT,
             overlay_drag: false,
-            dismissed_error: String::new(),
-            mcp: McpLink::Off,
-            pending: 0,
-            waiting: Vec::new(),
-            artifacts: None,
             controllers: crate::input_routing::Controllers::default(),
             focus,
             window_handle: window.window_handle(),
@@ -439,7 +425,6 @@ impl LotusWindow {
             preferences,
             modals: modal::Modals::new(open_panel_state, trace_panel_state),
             drag: None,
-            gauges_expanded: false,
         }
     }
 
@@ -684,7 +669,7 @@ impl LotusWindow {
     /// Cause when the controller failed to start; empty when it started.
     #[must_use]
     pub fn startup_error_text(&self) -> &str {
-        &self.startup_error
+        self.status.startup_error()
     }
 
     fn poll(&mut self, cx: &mut Context<'_, Self>) {
@@ -759,12 +744,12 @@ impl LotusWindow {
             changed |= navigation_changed
                 || !Arc::ptr_eq(&self.assets, &update.assets)
                 || self.max_sessions != update.max_sessions
-                || self.mcp != update.mcp
-                || (self.pending > 0) != (update.pending > 0)
-                || self.waiting != update.waiting
-                || self.artifacts != update.artifacts
+                || self.status.mcp != update.mcp
+                || (self.status.pending > 0) != (update.pending > 0)
+                || self.status.waiting != update.waiting
+                || self.status.artifacts != update.artifacts
                 || self.selection.inspected() != update.inspected
-                || self.error != update.error
+                || self.status.error != update.error
                 || !self.inspector.read(cx).history_is(&update.debug_requests);
             if sessions_changed && !structure_changed {
                 let shown = self.workspace.read(cx).acknowledged().layout.visible();
@@ -776,7 +761,7 @@ impl LotusWindow {
                         let id = old.info.id.as_str();
                         let displayed = shown.contains(&id)
                             || (!self.split(cx) && id == self.navigation.read(cx).selected());
-                        let details = self.split(cx) || self.gauges_expanded;
+                        let details = self.split(cx) || self.status.gauges_expanded;
                         displayed
                             && (!gauges::same_primary_gauges(&old.telemetry, &new.telemetry)
                                 || details
@@ -788,10 +773,7 @@ impl LotusWindow {
             self.max_sessions = update.max_sessions;
             self.control = update.control;
             self.refresh_host(Arc::from(update.cards.as_slice()));
-            self.mcp = update.mcp;
-            self.pending = update.pending;
-            self.waiting.clone_from(&update.waiting);
-            self.artifacts.clone_from(&update.artifacts);
+            self.status.apply(&update);
 
             if update.inspected != self.selection.inspected() {
                 self.selection.publish_inspected(&update.inspected);
@@ -821,9 +803,6 @@ impl LotusWindow {
                 } else {
                     false
                 };
-            if update.error != self.error {
-                self.error = update.error.clone();
-            }
             // Let any in-flight preview finish, but defer image creation until it can be
             // shown. A paused worker may have sent its final frame just before hiding.
             let previews = if preview_visible {
@@ -904,7 +883,7 @@ impl LotusWindow {
             return;
         };
         if let Err(error) = controller.commands.try_send(command) {
-            self.error = format!("Controls busy: {error}");
+            self.status.report_error(format!("Controls busy: {error}"));
         }
     }
 
@@ -1138,7 +1117,7 @@ impl LotusWindow {
 
     /// MCP state for Settings → MCP & Automation: transport and how to enable it.
     pub(crate) fn mcp_line(&self) -> &'static str {
-        mcp_line(self.mcp)
+        self.status.mcp_line()
     }
 
     /// Whether `desktop.json` is saved (a location exists and the file was readable).
@@ -1160,7 +1139,7 @@ impl LotusWindow {
             .input()
             .assign(device, session.as_deref(), replace)
         {
-            self.error = format!("Controller: {error}");
+            self.status.report_error(format!("Controller: {error}"));
         }
     }
 
@@ -1336,6 +1315,7 @@ impl LotusWindow {
             sessions: Arc::from(self.sessions.as_slice()),
             cards,
             assets: Arc::from(self.assets.as_slice()),
+            connected: self.controller.is_some(),
             control: self.control,
             controllers: self.controllers.clone(),
         });
@@ -1354,7 +1334,7 @@ impl LotusWindow {
         });
         match outcome.error {
             Some(message) => {
-                self.error = message;
+                self.status.report_error(message);
                 true
             }
             None => false,
@@ -1450,7 +1430,7 @@ impl LotusWindow {
                 self.toggle_tile_inspector(session.clone(), cx)
             }
             WorkspaceIntent::ReportError(message) => {
-                self.error.clone_from(message);
+                self.status.report_error(message.clone());
                 cx.notify();
             }
             WorkspaceIntent::FocusedConsoleChanged(focused) => {
@@ -1642,7 +1622,7 @@ impl LotusWindow {
             return;
         };
         if text.len() > 65536 {
-            self.error = "Command exceeds 64 KiB".into();
+            self.status.report_error("Command exceeds 64 KiB".into());
             return;
         }
         match serde_json::from_str::<D>(&text) {
@@ -1653,24 +1633,22 @@ impl LotusWindow {
                     }
                 }
 
-                Err(error) => self.error = error.into(),
+                Err(error) => self.status.report_error(error.into()),
             },
-            Err(error) => self.error = error.to_string(),
+            Err(error) => self.status.report_error(error.to_string()),
         }
     }
 
     fn render_error(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
-        if self.error.is_empty() || self.error == self.dismissed_error {
-            return None;
-        }
+        let message = self.status.visible_error()?;
         let dismiss = icon_button("dismiss-error", Icon::Close, "Dismiss").on_click(cx.listener(
             |view, _: &ClickEvent, _, cx| {
-                view.dismissed_error = view.error.clone();
+                view.status.dismiss_error();
                 cx.notify();
             },
         ));
         Some(
-            silvestris::controls::notice::error_banner(self.error.clone(), dismiss, cx)
+            silvestris::controls::notice::error_banner(message.to_string(), dismiss, cx)
                 .into_any_element(),
         )
     }
@@ -1698,7 +1676,7 @@ impl LotusWindow {
             .filter(|summary| summary.info.asset.is_some() && !split)
             .cloned();
         let gauges = loaded
-            .filter(|_| self.gauges_expanded)
+            .filter(|_| self.status.gauges_expanded)
             .map(|summary| self.render_telemetry_details(&summary, cx));
         div()
             .relative()
@@ -1932,7 +1910,8 @@ fn section_label(theme: theme::Palette, text: &'static str, cx: &App) -> impl In
         .child(text)
 }
 
-pub(crate) use shared_shell::{small_button_helper, status_value};
+pub(crate) use shared_shell::small_button_helper;
+pub(crate) use status_model::status_value;
 
 /// Small text tooltip; GPUI tooltips are views.
 pub(crate) use silvestris::controls::tooltip::attach as with_tooltip;
@@ -2063,7 +2042,7 @@ mod tests {
                 view.workspace.update(cx, |pane, cx| {
                     crate::workspace_pane::drop_console_on_sidebar(pane, &drag, cx)
                 });
-                let stub = view.pending;
+                let stub = view.status.pending;
                 drag.source = Some((
                     workspace::WORKSPACE_ID,
                     silvestris::tiling::model::Revision(7),
@@ -2075,7 +2054,7 @@ mod tests {
                 view.workspace.update(cx, |pane, cx| {
                     crate::workspace_pane::drop_console_on_sidebar(pane, &drag, cx)
                 });
-                (stub, view.pending)
+                (stub, view.status.pending)
             })
         });
         // `send` without a controller only queues into `pending` bookkeeping;
@@ -2852,7 +2831,7 @@ mod tests {
             view,
             cx,
             "two sessions",
-            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.pending == 0,
+            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.status.pending == 0,
         );
         let (a, b) = cx.update(|_, cx| {
             let view = view.read(cx);
@@ -3107,7 +3086,7 @@ mod tests {
                     assert!(
                         Instant::now() < deadline,
                         "deadline waiting for {what}: {:?}",
-                        view.error
+                        view.status.error
                     );
                     ready(view, cx)
                 })
@@ -3173,7 +3152,7 @@ mod tests {
             &view,
             cx,
             "two sessions",
-            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.pending == 0,
+            &|view: &LotusWindow, _cx: &App| view.sessions.len() == 2 && view.status.pending == 0,
         );
         let (a, b) = cx.update(|_, cx| {
             let view = view.read(cx);
@@ -3808,7 +3787,7 @@ mod tests {
             &fx.view,
             cx,
             "replacement session",
-            &|view: &LotusWindow, _: &App| view.sessions.len() == 2 && view.pending == 0,
+            &|view: &LotusWindow, _: &App| view.sessions.len() == 2 && view.status.pending == 0,
         );
         let c = cx.update(|_, cx| {
             fx.view
@@ -4060,7 +4039,7 @@ mod tests {
                 );
                 assert!(!view.startup_error_text().is_empty(), "startup error kept");
                 assert_eq!(
-                    view.error,
+                    view.status.error,
                     view.startup_error_text(),
                     "startup error is shown in the error banner slot"
                 );
@@ -4294,7 +4273,7 @@ mod tests {
             polls_after > polls_before,
             "publish must wake poll: {polls_before} -> {polls_after}"
         );
-        let error = cx.update(|_, cx| view.read(cx).error.clone());
+        let error = cx.update(|_, cx| view.read(cx).status.error.clone());
         assert_eq!(error, "detached wake marker", "poll applied the update");
     }
 

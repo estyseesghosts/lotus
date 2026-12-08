@@ -106,7 +106,7 @@ pub(crate) fn preferences_of(
 
 #[cfg(test)]
 pub(crate) fn error_text(view: &gpui::Entity<LotusWindow>, cx: &gpui::App) -> String {
-    view.read(cx).error.clone()
+    view.read(cx).status.error.clone()
 }
 
 #[cfg(test)]

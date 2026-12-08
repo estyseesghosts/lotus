@@ -54,7 +54,7 @@ mod tests {
                     assert!(
                         Instant::now() < deadline,
                         "deadline waiting for {description}: {} · {:?}",
-                        view.error,
+                        view.status.error,
                         debug_request_of(view, cx)
                     );
                     ready(view, cx)
