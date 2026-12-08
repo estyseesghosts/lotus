@@ -20,16 +20,22 @@ pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
         };
         let external = external_files(context, krate, lib);
         let referenced = referenced_modules(context, krate, &external);
-        for module in lib.modules.values() {
+        for (path, module) in &lib.modules {
             for (name, line) in &module.pub_mods {
-                if referenced.contains(name) {
+                let full = path
+                    .iter()
+                    .cloned()
+                    .chain([name.clone()])
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if referenced.contains(&full) {
                     continue;
                 }
                 out.push(Finding::new(
                     "S14",
                     relative(context.root, &module.file),
                     *line,
-                    format!("{}::{name}", krate.crate_name),
+                    format!("{}::{full}", krate.crate_name),
                     1,
                     format!(
                         "pub mod {name} in {} is never used outside the library target",
@@ -94,21 +100,46 @@ struct CrateRefs<'a> {
     found: &'a mut BTreeSet<String>,
 }
 
+impl CrateRefs<'_> {
+    /// Record every `a`, `a::b`, ... prefix of one referenced module path, so
+    /// a nested `pub mod` matches the full path an external user names.
+    fn insert_prefixes(&mut self, segments: &[String]) {
+        let mut prefix = String::new();
+        for segment in segments {
+            if !prefix.is_empty() {
+                prefix.push_str("::");
+            }
+            prefix.push_str(segment);
+            self.found.insert(prefix.clone());
+        }
+    }
+}
+
 impl<'ast> Visit<'ast> for CrateRefs<'_> {
     fn visit_path(&mut self, path: &syn::Path) {
         if path.segments.len() >= 2 && path.segments[0].ident == self.crate_name {
-            self.found.insert(path.segments[1].ident.to_string());
+            self.insert_prefixes(
+                &path
+                    .segments
+                    .iter()
+                    .skip(1)
+                    .map(|segment| segment.ident.to_string())
+                    .collect::<Vec<_>>(),
+            );
         }
         syn::visit::visit_path(self, path);
     }
 
     fn visit_item_use(&mut self, item: &syn::ItemUse) {
         for path in source::use_paths(&item.tree) {
-            let mut segments = path.split("::");
-            if segments.next() == Some(self.crate_name) {
-                if let Some(module) = segments.next() {
-                    self.found.insert(module.to_string());
-                }
+            let segments: Vec<&str> = path.split("::").collect();
+            if segments.first() == Some(&self.crate_name) {
+                self.insert_prefixes(
+                    &segments[1..]
+                        .iter()
+                        .map(|segment| segment.to_string())
+                        .collect::<Vec<_>>(),
+                );
             }
         }
         syn::visit::visit_item_use(self, item);
@@ -169,6 +200,23 @@ mod tests {
         assert!(
             check(&narrowed.context()).unwrap().is_empty(),
             "a pub(crate) module is not a public API and passes"
+        );
+        let nested = TestContext::new(&[
+            (
+                "crates/x/Cargo.toml",
+                "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+            ),
+            ("crates/x/src/lib.rs", "pub mod outer;\n"),
+            ("crates/x/src/outer.rs", "pub mod inner;\n"),
+            ("crates/x/src/outer/inner.rs", "pub fn f() {}\n"),
+            (
+                "crates/x/src/main.rs",
+                "use x::outer::inner;\nfn main() { inner::f(); }\n",
+            ),
+        ]);
+        assert!(
+            check(&nested.context()).unwrap().is_empty(),
+            "an externally used nested public module passes"
         );
     }
 }
