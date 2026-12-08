@@ -23,6 +23,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use crate::artifacts::{Artifact, ArtifactQuota};
 use crate::artifacts::{ArtifactStore, NewArtifact};
 pub use crate::build::{BuildProfile, BuildTool};
+pub use session_info::SessionInfo;
+pub use session_kind::SessionKind;
+pub use session_summary::SessionSummary;
 
 /// Hashed .3dsx in the host's temporary build store, valid until the host closes.
 #[cfg(windows)]
@@ -47,6 +50,9 @@ use sha2::{Digest, Sha256};
 mod debug_dispatch;
 mod experiments;
 mod recording;
+mod session_info;
+mod session_kind;
+mod session_summary;
 mod settings_dispatch;
 mod supervision;
 
@@ -317,16 +323,6 @@ pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
     }
 }
 
-/// Whether a session's guest writes persist.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum SessionKind {
-    /// Mounts `cards/<card>/`: real, persistent SDMC/NAND reads and writes.
-    Primary { card: String },
-    /// Private scratch root, empty or copied from `parent`; discarded on end.
-    Secondary { parent: Option<String> },
-}
-
 /// What a settings read or change addresses (lotus#51).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "target", rename_all = "snake_case")]
@@ -353,36 +349,6 @@ pub struct SettingChange {
     pub session: Option<String>,
     pub status: SettingStatus,
     pub reason: Option<String>,
-}
-
-/// Identity of a session as listed by every frontend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SessionInfo {
-    pub id: String,
-    #[serde(flatten)]
-    pub kind: SessionKind,
-    /// Approved handle of the loaded content, if any.
-    pub asset: Option<String>,
-    pub created_unix_ms: u64,
-}
-
-impl SessionInfo {
-    /// Card a session belongs to in the session tree, if any.
-    #[must_use]
-    pub fn card(&self) -> Option<&str> {
-        match &self.kind {
-            SessionKind::Primary { card } => Some(card),
-            SessionKind::Secondary { parent } => parent.as_deref(),
-        }
-    }
-}
-
-/// One session row: identity plus latest gauges.
-#[derive(Debug, Clone, Serialize)]
-pub struct SessionSummary {
-    #[serde(flatten)]
-    pub info: SessionInfo,
-    pub telemetry: Telemetry,
 }
 
 /// A session's lock domain. Lock order: `native`, then `info`, `mailbox`, `telemetry`.
