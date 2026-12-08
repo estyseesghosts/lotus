@@ -65,14 +65,6 @@
 "S02 crates/mcp/src/server.rs json" = 1
 "S02 crates/mcp/src/server.rs record_test_operation" = 81
 "S02 crates/mcp/src/server.rs resource" = 7
-"S02 crates/session/src/native_session.rs a struct" = 1
-"S02 crates/session/src/native_session.rs an impl" = 1
-"S02 crates/session/src/native_session.rs file_hash" = 24
-"S02 crates/session/src/native_session.rs file_version" = 26
-"S02 crates/session/src/native_session.rs hash_cache" = 2
-"S02 crates/session/src/native_session.rs hash_open_file" = 11
-"S02 crates/session/src/native_session.rs stamp" = 12
-"S02 crates/session/src/native_session.rs worker_hash" = 1
 "S02 crates/session/src/preview_ring.rs a struct" = 1
 "S02 crates/session/src/preview_ring.rs header" = 8
 "S02 crates/session/src/preview_ring.rs validate" = 21
@@ -129,7 +121,7 @@
 "S03 crates/session/src/build.rs validate" = 88
 "S03 crates/session/src/controlled_worker.rs ControlledWorker::spawn" = 120
 "S03 crates/session/src/mock_native.rs Machine::handle" = 184
-"S03 crates/session/src/native_session.rs NativeSession::debug" = 85
+"S03 crates/session/src/native_session/native_session.rs NativeSession::debug" = 85
 "S03 crates/session/src/source_debug.rs walk" = 220
 "S03 crates/session/src/supervisor/debug_dispatch.rs Supervisor::debug_as_checked" = 82
 "S03 crates/session/src/supervisor/profile_comparison.rs ProfileComparison::matrix" = 104
@@ -146,8 +138,8 @@
 "S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller/update.rs Update.fields" = 22
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
-"S04 crates/session/src/native_session.rs NativeSession.fields" = 23
-"S04 crates/session/src/native_session.rs NativeSession.methods" = 54
+"S04 crates/session/src/native_session/native_session.rs NativeSession.fields" = 23
+"S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 54
 "S05 crates/gdb/src/lib.rs production-lines" = 975
 "S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
@@ -292,9 +284,9 @@
 "S11 crates/session/src/mock_native.rs start_guest@let-underscore#2" = 1
 "S11 crates/session/src/mock_native.rs start_guest@let-underscore#3" = 1
 "S11 crates/session/src/mock_native.rs stop_guest@let-underscore" = 1
-"S11 crates/session/src/native_session.rs NativeSession::abort@let-underscore" = 1
-"S11 crates/session/src/native_session.rs NativeSession::drop@let-underscore" = 1
-"S11 crates/session/src/native_session.rs NativeSession::load_content@let-underscore" = 1
+"S11 crates/session/src/native_session/native_session.rs NativeSession::abort@let-underscore" = 1
+"S11 crates/session/src/native_session/native_session.rs NativeSession::drop@let-underscore" = 1
+"S11 crates/session/src/native_session/native_session.rs NativeSession::load_content@let-underscore" = 1
 "S11 crates/session/src/root_lock.rs HostLock::drop@let-underscore" = 1
 "S11 crates/session/src/shader_seed.rs publish_tree@let-underscore" = 1
 "S11 crates/session/src/shader_seed.rs seed@let-underscore" = 1
@@ -321,10 +313,10 @@
 "S12 crates/session/src/asset_catalog.rs lock@poison" = 1
 "S12 crates/session/src/build.rs lock@poison" = 1
 "S12 crates/session/src/debug_image.rs validate@poison" = 1
-"S12 crates/session/src/native_session.rs NativeSession::load_content@poison" = 1
-"S12 crates/session/src/native_session.rs NativeSession::spawn@poison" = 1
-"S12 crates/session/src/native_session.rs file_hash@poison" = 1
-"S12 crates/session/src/native_session.rs file_hash@poison#2" = 1
+"S12 crates/session/src/native_session/native_session.rs NativeSession::load_content@poison" = 1
+"S12 crates/session/src/native_session/native_session.rs NativeSession::spawn@poison" = 1
+"S12 crates/session/src/native_session/native_session.rs file_hash@poison" = 1
+"S12 crates/session/src/native_session/native_session.rs file_hash@poison#2" = 1
 "S12 crates/session/src/policy.rs Budgets::ledger@poison" = 1
 "S12 crates/session/src/process_group.rs ProcessGroup::retire@poison" = 1
 "S12 crates/session/src/process_group.rs ProcessGroup::terminate@poison" = 1
@@ -395,7 +387,7 @@
 "clippy::let_underscore_must_use crates/session/src/failure.rs" = 1
 "clippy::let_underscore_must_use crates/session/src/host_resolve.rs" = 11
 "clippy::let_underscore_must_use crates/session/src/mock_native.rs" = 18
-"clippy::let_underscore_must_use crates/session/src/native_session.rs" = 7
+"clippy::let_underscore_must_use crates/session/src/native_session/native_session.rs" = 7
 "clippy::let_underscore_must_use crates/session/src/root_lock.rs" = 2
 "clippy::let_underscore_must_use crates/session/src/session_manager.rs" = 4
 "clippy::let_underscore_must_use crates/session/src/settings_store.rs" = 8
@@ -444,7 +436,7 @@
 "clippy::let_underscore_untyped crates/session/src/failure.rs" = 1
 "clippy::let_underscore_untyped crates/session/src/host_resolve.rs" = 13
 "clippy::let_underscore_untyped crates/session/src/mock_native.rs" = 18
-"clippy::let_underscore_untyped crates/session/src/native_session.rs" = 7
+"clippy::let_underscore_untyped crates/session/src/native_session/native_session.rs" = 7
 "clippy::let_underscore_untyped crates/session/src/root_lock.rs" = 2
 "clippy::let_underscore_untyped crates/session/src/session_manager.rs" = 4
 "clippy::let_underscore_untyped crates/session/src/settings_store.rs" = 8
@@ -482,7 +474,7 @@
 "clippy::struct_excessive_bools crates/debugger/src/symbols.rs" = 2
 "clippy::struct_excessive_bools crates/desktop/src/preferences.rs" = 2
 "clippy::struct_excessive_bools crates/protocol/src/capabilities/capabilities.rs" = 2
-"clippy::struct_excessive_bools crates/session/src/native_session.rs" = 2
+"clippy::struct_excessive_bools crates/session/src/native_session/native_session.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/supervisor/host_config.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
 "clippy::struct_excessive_bools crates/settings/src/descriptor.rs" = 2
@@ -526,7 +518,7 @@
 "clippy::too_many_lines crates/session/src/build.rs" = 9
 "clippy::too_many_lines crates/session/src/controlled_worker.rs" = 2
 "clippy::too_many_lines crates/session/src/mock_native.rs" = 2
-"clippy::too_many_lines crates/session/src/native_session.rs" = 2
+"clippy::too_many_lines crates/session/src/native_session/native_session.rs" = 2
 "clippy::too_many_lines crates/session/src/source_debug.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/debug_dispatch.rs" = 2
 "clippy::too_many_lines crates/session/src/supervisor/profile_comparison.rs" = 2
@@ -605,7 +597,7 @@
 "let_underscore_drop crates/session/src/failure.rs" = 1
 "let_underscore_drop crates/session/src/host_resolve.rs" = 11
 "let_underscore_drop crates/session/src/mock_native.rs" = 18
-"let_underscore_drop crates/session/src/native_session.rs" = 7
+"let_underscore_drop crates/session/src/native_session/native_session.rs" = 7
 "let_underscore_drop crates/session/src/root_lock.rs" = 2
 "let_underscore_drop crates/session/src/session_manager.rs" = 4
 "let_underscore_drop crates/session/src/settings_store.rs" = 8
@@ -637,7 +629,7 @@
 "unused_qualifications crates/input/src/router.rs" = 3
 "unused_qualifications crates/protocol/src/ffi.rs" = 8
 "unused_qualifications crates/runner/src/scenario.rs" = 1
-"unused_qualifications crates/session/src/native_session.rs" = 4
+"unused_qualifications crates/session/src/native_session/native_session.rs" = 4
 "unused_qualifications crates/session/src/native_session/profile.rs" = 6
 "unused_qualifications crates/session/src/policy.rs" = 2
 "unused_qualifications crates/session/src/root_lock.rs" = 1
