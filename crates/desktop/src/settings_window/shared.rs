@@ -86,7 +86,7 @@ pub(super) fn spawn_host_watcher(
                             view.assets.seen = assets;
                             cx.notify();
                         }
-                        view.refresh_controllers(cx);
+                        crate::settings_window::controllers::refresh_controllers(view, cx);
                     })
                     .is_err()
                 {
@@ -100,7 +100,7 @@ pub(super) fn spawn_host_watcher(
         if window.is_window_active() {
             view.refresh(cx);
         } else {
-            view.binding_window_deactivated(cx);
+            crate::settings_window::bindings::binding_window_deactivated(view, cx);
         }
     })
     .detach();
@@ -393,7 +393,7 @@ pub(super) fn make_preferences_host(
         PreferencesSizing::new(prefs::WINDOW_WIDTH, chrome_height),
         move |id, window, cx| {
             owner
-                .update(cx, |view, cx| view.pane_content(id, window, cx))
+                .update(cx, |view, cx| pane_content(view, id, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         },
     )
@@ -407,143 +407,147 @@ struct PaneRows {
     rows: Vec<&'static Descriptor>,
 }
 
-impl SettingsWindow {
-    pub(super) fn render_preferences(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let search = self.search_field(window, cx);
-        let query = search.read(cx).text().trim().to_lowercase();
-        let host = self.preferences_host.clone();
-        host.update(cx, |host, cx| {
-            host.retain(window, cx);
-        });
-        self.sync_selected_group(cx);
-        let title = host.read(cx).title();
-        window.set_window_title(&title);
-        // Search and scope are Lotus application behaviour. They are a plain
-        // header inside the content area, not a second navigation toolbar.
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(12.0, cx))
-            .px(crate::ui_scale::ui_px(12.0, cx))
-            .py(crate::ui_scale::ui_px(6.0, cx))
-            .child(self.scope_popup(cx))
-            .child(
+pub(super) fn render_preferences(
+    view: &mut SettingsWindow,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let search = crate::settings_window::catalog::search_field(view, window, cx);
+    let query = search.read(cx).text().trim().to_lowercase();
+    let host = view.preferences_host.clone();
+    host.update(cx, |host, cx| {
+        host.retain(window, cx);
+    });
+    crate::settings_window::catalog::sync_selected_group(view, cx);
+    let title = host.read(cx).title();
+    window.set_window_title(&title);
+    // Search and scope are Lotus application behaviour. They are a plain
+    // header inside the content area, not a second navigation toolbar.
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(crate::ui_scale::ui_px(12.0, cx))
+        .px(crate::ui_scale::ui_px(12.0, cx))
+        .py(crate::ui_scale::ui_px(6.0, cx))
+        .child(crate::settings_window::scope::scope_popup(view, cx))
+        .child(
+            div()
+                .w(crate::ui_scale::ui_px(166.0, cx))
+                .child(search.clone()),
+        );
+    let content = if query.is_empty() {
+        host.clone().into_any_element()
+    } else {
+        crate::settings_window::catalog::render_search(view, &query, cx)
+    };
+    let root = div()
+        .id("settings-root")
+        .debug_selector(|| "settings-root".into())
+        .track_focus(&view.focus)
+        .key_context(crate::keymap::SETTINGS)
+        .size_full()
+        .flex()
+        .flex_col()
+        .when(matches!(view.target, Target::Card(_)), |root| {
+            root.child(
                 div()
-                    .w(crate::ui_scale::ui_px(166.0, cx))
-                    .child(search.clone()),
-            );
-        let content = if query.is_empty() {
-            host.clone().into_any_element()
-        } else {
-            self.render_search(&query, cx)
-        };
-        let root = div()
-            .id("settings-root")
-            .debug_selector(|| "settings-root".into())
-            .track_focus(&self.focus)
-            .key_context(crate::keymap::SETTINGS)
-            .size_full()
-            .flex()
-            .flex_col()
-            .when(matches!(self.target, Target::Card(_)), |root| {
-                root.child(
-                    div()
-                        .px(crate::ui_scale::ui_px(16.0, cx))
-                        .py(crate::ui_scale::ui_px(8.0, cx))
-                        .child(self.card_reset_control(cx)),
-                )
+                    .px(crate::ui_scale::ui_px(16.0, cx))
+                    .py(crate::ui_scale::ui_px(8.0, cx))
+                    .child(crate::settings_window::editors::card_reset_control(
+                        view, cx,
+                    )),
+            )
+        })
+        .child(header)
+        .child(content);
+    silvestris::chrome::WindowFrame::new(title)
+        .role(silvestris::window_role::WindowRole::Preferences)
+        .child(super::bindings::release_captured_on_key_up(root, cx))
+        .into_any_element()
+}
+
+/// Lotus's one pane-content builder, called by `PreferencesHost` with the
+/// selected pane id. Unknown ids get a safe pane rather than a panic.
+fn pane_content(
+    view: &mut SettingsWindow,
+    id: &SharedString,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let Some(group) = group_from(id) else {
+        return div().child("Unknown settings pane").into_any_element();
+    };
+    view.group = group;
+    render_pane(view, group, window, cx)
+}
+
+fn render_pane(
+    view: &mut SettingsWindow,
+    group: Group,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let subgroups = crate::settings_window::catalog::subgroups(view, group);
+    let rows = pane_rows(view, group);
+    let body = pane_body(view, group, &rows, window, cx);
+    let mut view = TabView::new(SharedString::from(format!("pane-{}", group_id(group))))
+        // The preferences host measures the pane to fit the window. An
+        // intrinsic tab view reports its natural height instead of the
+        // fill height, and sizes its box to the pane width.
+        .size_mode(silvestris::controls::TabSizeMode::Intrinsic)
+        .scroll_handle(view.prefs.pane_scroll.clone());
+    if rows.tabbed {
+        let this = cx.entity().downgrade();
+        let tabs = subgroups
+            .iter()
+            .map(|s| Segment::new(*s, subgroup_label(s)))
+            .collect();
+        view = view.tabs(tabs, rows.tab).on_select(move |id, _, cx| {
+            let id = id.clone();
+            this.update(cx, |view, cx| {
+                if let Some(s) = crate::settings_window::catalog::subgroups(view, group)
+                    .into_iter()
+                    .find(|s| *s == id.as_ref())
+                {
+                    crate::settings_window::bindings::cancel_binding_capture(view, cx);
+                    view.prefs.tabs.insert(group, s);
+                    view.prefs.pane_scroll = gpui::ScrollHandle::new();
+                    cx.notify();
+                }
             })
-            .child(header)
-            .child(content);
-        silvestris::chrome::WindowFrame::new(title)
-            .role(silvestris::window_role::WindowRole::Preferences)
-            .child(super::bindings::release_captured_on_key_up(root, cx))
-            .into_any_element()
+            .ok();
+        });
     }
+    view.child(body).into_any_element()
+}
 
-    /// Lotus's one pane-content builder, called by `PreferencesHost` with the
-    /// selected pane id. Unknown ids get a safe pane rather than a panic.
-    fn pane_content(
-        &mut self,
-        id: &SharedString,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let Some(group) = group_from(id) else {
-            return div().child("Unknown settings pane").into_any_element();
-        };
-        self.group = group;
-        self.render_pane(group, window, cx)
-    }
+pub(super) fn reveal_binding(
+    window: &mut SettingsWindow,
+    setting: &'static Descriptor,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    crate::settings_window::bindings::cancel_binding_capture(window, cx);
+    window.prefs.reveal = Some(setting);
+    cx.notify();
+}
 
-    fn render_pane(
-        &mut self,
-        group: Group,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let subgroups = self.subgroups(group);
-        let rows = pane_rows(self, group);
-        let body = pane_body(self, group, &rows, window, cx);
-        let mut view = TabView::new(SharedString::from(format!("pane-{}", group_id(group))))
-            // The preferences host measures the pane to fit the window. An
-            // intrinsic tab view reports its natural height instead of the
-            // fill height, and sizes its box to the pane width.
-            .size_mode(silvestris::controls::TabSizeMode::Intrinsic)
-            .scroll_handle(self.prefs.pane_scroll.clone());
-        if rows.tabbed {
-            let this = cx.entity().downgrade();
-            let tabs = subgroups
-                .iter()
-                .map(|s| Segment::new(*s, subgroup_label(s)))
-                .collect();
-            view = view.tabs(tabs, rows.tab).on_select(move |id, _, cx| {
-                let id = id.clone();
-                this.update(cx, |view, cx| {
-                    if let Some(s) = view
-                        .subgroups(group)
-                        .into_iter()
-                        .find(|s| *s == id.as_ref())
-                    {
-                        view.cancel_binding_capture(cx);
-                        view.prefs.tabs.insert(group, s);
-                        view.prefs.pane_scroll = gpui::ScrollHandle::new();
-                        cx.notify();
-                    }
-                })
-                .ok();
-            });
-        }
-        view.child(body).into_any_element()
-    }
+pub(super) fn binding_preview_visible(window: &SettingsWindow, cx: &gpui::App) -> bool {
+    window
+        .preferences_host
+        .read_with(cx, |host, _| host.current().cloned())
+        .and_then(|id| group_from(&id))
+        == Some(Group::Controls)
+        && window.prefs.tabs.get(&Group::Controls) == Some(&"Bindings")
+}
 
-    pub(super) fn reveal_binding(
-        &mut self,
-        setting: &'static Descriptor,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.cancel_binding_capture(cx);
-        self.prefs.reveal = Some(setting);
-        cx.notify();
-    }
-
-    pub(super) fn binding_preview_visible(&self, cx: &gpui::App) -> bool {
-        self.preferences_host
-            .read_with(cx, |host, _| host.current().cloned())
-            .and_then(|id| group_from(&id))
-            == Some(Group::Controls)
-            && self.prefs.tabs.get(&Group::Controls) == Some(&"Bindings")
-    }
-
-    #[cfg(all(test, debug_assertions))]
-    pub(super) fn show_bindings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.show_group(Group::Controls, window, cx);
-        self.prefs.tabs.insert(Group::Controls, "Bindings");
-    }
+#[cfg(all(test, debug_assertions))]
+pub(super) fn show_bindings(
+    view: &mut SettingsWindow,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    crate::settings_window::catalog::show_group(view, Group::Controls, window, cx);
+    view.prefs.tabs.insert(Group::Controls, "Bindings");
 }
 
 pub(super) fn field_text(descriptor: &Descriptor, value: &Value) -> String {
@@ -634,7 +638,7 @@ pub(super) fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
 
 /// The descriptors shown in a pane, filtered to the selected tab when tabbed.
 fn pane_rows(view: &mut SettingsWindow, group: Group) -> PaneRows {
-    let subgroups = view.subgroups(group);
+    let subgroups = crate::settings_window::catalog::subgroups(view, group);
     let tabbed = (2..=MAX_TABS).contains(&subgroups.len());
     let tab = view
         .prefs
@@ -669,9 +673,13 @@ fn pane_body(
         .flex()
         .flex_col()
         .gap(crate::ui_scale::ui_px(12.0, cx))
-        .children(view.status_notes(group, cx));
+        .children(crate::settings_window::editors::status_notes(
+            view, group, cx,
+        ));
     if group == Group::General && view.target == Target::Global {
-        body = body.child(Form::new(LABEL_WIDTH).rows(view.appearance_rows(cx)));
+        body = body.child(Form::new(LABEL_WIDTH).rows(
+            crate::settings_window::appearance::appearance_rows(view, cx),
+        ));
         // Interface and text scale is application-wide; a card or live
         // secondary scope must never change it.
         body = body.child(
@@ -682,15 +690,19 @@ fn pane_body(
         );
     }
     if group == Group::SessionsStorage {
-        if let Some(section) = view.assets_section(cx) {
+        if let Some(section) = crate::settings_window::assets::assets_section(view, cx) {
             body = body.child(section);
         }
     }
     if group == Group::Controls {
         if rows.tab == "Bindings" {
-            body = body.child(view.render_binding_preview(cx));
+            body = body.child(crate::settings_window::bindings::render_binding_preview(
+                view, cx,
+            ));
         } else {
-            body = body.child(view.render_controllers(cx));
+            body = body.child(crate::settings_window::controllers::render_controllers(
+                view, cx,
+            ));
         }
     }
     let mut current: Option<&'static str> = None;
@@ -709,7 +721,9 @@ fn pane_body(
                     .child(subgroup_label(descriptor.subgroup)),
             );
         }
-        form_rows.push(view.form_row(descriptor, window, cx));
+        form_rows.push(crate::settings_window::editors::form_row(
+            view, descriptor, window, cx,
+        ));
     }
     if !form_rows.is_empty() {
         body = body.child(Form::new(LABEL_WIDTH).rows(form_rows));
@@ -845,7 +859,7 @@ mod tests {
                 window,
                 cx,
             );
-            view.show_group(Group::Discord, window, cx);
+            crate::settings_window::catalog::show_group(&mut view, Group::Discord, window, cx);
             view
         });
         let key = "lotus.desktop.discord_application_id";
@@ -1071,7 +1085,12 @@ mod tests {
             draw(cx);
             cx.update(|window, cx| {
                 settings.update(cx, |view, cx| {
-                    view.show_group(Group::SessionsStorage, window, cx)
+                    crate::settings_window::catalog::show_group(
+                        view,
+                        Group::SessionsStorage,
+                        window,
+                        cx,
+                    )
                 });
             });
             draw(cx);
@@ -1180,7 +1199,7 @@ mod tests {
         };
         cx.update(|window, cx| {
             settings.update(cx, |view, cx| {
-                view.show_group(descriptor.group, window, cx);
+                crate::settings_window::catalog::show_group(view, descriptor.group, window, cx);
                 view.prefs
                     .tabs
                     .insert(descriptor.group, descriptor.subgroup);
@@ -1288,7 +1307,7 @@ mod tests {
         };
         cx.update(|window, cx| {
             settings.update(cx, |view, cx| {
-                view.show_group(descriptor.group, window, cx);
+                crate::settings_window::catalog::show_group(view, descriptor.group, window, cx);
                 view.prefs
                     .tabs
                     .insert(descriptor.group, descriptor.subgroup);
@@ -1644,7 +1663,7 @@ mod tests {
         let before = global["settings"][key]["value"].as_bool().unwrap();
         cx.update(|window, cx| {
             fx.settings.update(cx, |view, cx| {
-                view.show_group(descriptor.group, window, cx);
+                crate::settings_window::catalog::show_group(view, descriptor.group, window, cx);
                 view.prefs
                     .tabs
                     .insert(descriptor.group, descriptor.subgroup);

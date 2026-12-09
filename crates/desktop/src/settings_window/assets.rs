@@ -14,128 +14,129 @@ use silvestris::ActiveTheme;
 
 use super::SettingsWindow;
 
-impl SettingsWindow {
-    /// Local content approvals, the application content folder and directory errors. Host
-    /// wide, so it is shown only for Global scope; edits are local file-dialog actions.
-    pub(super) fn assets_section(&mut self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
-        if self.target != Target::Global {
-            return None;
-        }
-        let host = self.host.clone()?;
-        let theme = theme::palette(cx);
-        let service = host.asset_service();
-        let AssetListing {
-            approvals,
-            assets: listed,
-            unavailable,
-        } = asset_listing(&host);
-        let files = approvals.files();
-        let folders = approvals.directories();
-        // Handles the refresh worker has not listed yet read as pending
-        // (E5): the listing is briefly after an approval.
-        let mut rows: Vec<FormRow> = vec![content_row(service, theme, cx), approve_row(cx)];
-        for (handle, _) in files.iter().chain(folders.iter()) {
-            let kind = if files.contains_key(handle) {
-                "File"
-            } else {
-                "Folder"
-            };
-            rows.push(asset_row(handle, kind, &listed, cx));
-        }
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .gap(crate::ui_scale::ui_px(8.0, cx))
-            .child(
-                div()
-                    .font_weight(theme.heading_weight)
-                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                    .child("Content"),
-            )
-            .child(Form::new(LABEL_WIDTH).separators(true).rows(rows));
-        for (handle, error) in unavailable {
-            section = section.child(
-                div()
-                    .text_color(theme.warning)
-                    .child(format!("{handle} is unavailable: {error}")),
-            );
-        }
-        if let Some(error) = &self.prefs.asset_error {
-            section = section.child(
-                div()
-                    .text_color(theme.error)
-                    .child(format!("Could not save the approval: {error}")),
-            );
-        }
-        Some(section.into_any_element())
+/// Local content approvals, the application content folder and directory errors. Host
+/// wide, so it is shown only for Global scope; edits are local file-dialog actions.
+pub(super) fn assets_section(
+    window: &mut SettingsWindow,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> Option<AnyElement> {
+    if window.target != Target::Global {
+        return None;
     }
-
-    /// Approve a file or directory through the shared Silvestris open
-    /// panel (E5), configured like Open Content. The durable write runs
-    /// on the background executor, as before.
-    fn add_asset(
-        &mut self,
-        directory: bool,
-        window: &mut gpui::Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        use silvestris::file_panel::OpenPanel;
-
-        let Some(host) = self.host.clone() else {
-            return;
+    let host = window.host.clone()?;
+    let theme = theme::palette(cx);
+    let service = host.asset_service();
+    let AssetListing {
+        approvals,
+        assets: listed,
+        unavailable,
+    } = asset_listing(&host);
+    let files = approvals.files();
+    let folders = approvals.directories();
+    // Handles the refresh worker has not listed yet read as pending
+    // (E5): the listing is briefly after an approval.
+    let mut rows: Vec<FormRow> = vec![content_row(service, theme, cx), approve_row(cx)];
+    for (handle, _) in files.iter().chain(folders.iter()) {
+        let kind = if files.contains_key(handle) {
+            "File"
+        } else {
+            "Folder"
         };
-        let provider = std::rc::Rc::new(silvestris::file_panel::StdFsProvider::new());
-        let start_directory = provider.home().unwrap_or_else(|| provider.root());
-        let store = std::rc::Rc::new(AssetPanelStore {
-            owner: cx.weak_entity(),
-            state: self.assets.panel.clone(),
-        });
-        let mut panel = OpenPanel::new(provider)
-            .directory(start_directory)
-            .title(if directory {
-                "Lotus: Approve a Folder"
-            } else {
-                "Lotus: Approve Homebrew"
-            })
-            .can_choose_files(!directory)
-            .can_choose_directories(directory)
-            .allows_multiple(false)
-            .allows_other_types(false)
-            .state_store(store);
-        if !directory {
-            panel = panel.allowed_types(["3dsx"]);
-        }
-        let owner = cx.weak_entity();
-        panel
-            .on_finish(move |outcome, cx| {
-                if !outcome.accepted() {
-                    return;
-                }
-                let Some(path) = outcome.first_path().cloned() else {
-                    return;
-                };
-                let host = host.clone();
-                let owner = owner.clone();
-                cx.spawn(async move |cx| {
-                    let result = cx
-                        .background_executor()
-                        .spawn(async move {
-                            if directory {
-                                host.asset_service().approve_asset_directory(&path)
-                            } else {
-                                host.asset_service().approve_local_asset(&path)
-                            }
-                        })
-                        .await;
-                    drop(owner.update(cx, |view, cx| {
-                        view.prefs.asset_error = result.err().map(|error| error.to_string());
-                        cx.notify();
-                    }));
-                })
-                .detach();
-            })
-            .run_modal(window, cx);
+        rows.push(asset_row(handle, kind, &listed, cx));
     }
+    let mut section = div()
+        .flex()
+        .flex_col()
+        .gap(crate::ui_scale::ui_px(8.0, cx))
+        .child(
+            div()
+                .font_weight(theme.heading_weight)
+                .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                .child("Content"),
+        )
+        .child(Form::new(LABEL_WIDTH).separators(true).rows(rows));
+    for (handle, error) in unavailable {
+        section = section.child(
+            div()
+                .text_color(theme.warning)
+                .child(format!("{handle} is unavailable: {error}")),
+        );
+    }
+    if let Some(error) = &window.prefs.asset_error {
+        section = section.child(
+            div()
+                .text_color(theme.error)
+                .child(format!("Could not save the approval: {error}")),
+        );
+    }
+    Some(section.into_any_element())
+}
+
+/// Approve a file or directory through the shared Silvestris open
+/// panel (E5), configured like Open Content. The durable write runs
+/// on the background executor, as before.
+fn add_asset(
+    view: &mut SettingsWindow,
+    directory: bool,
+    window: &mut gpui::Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    use silvestris::file_panel::OpenPanel;
+
+    let Some(host) = view.host.clone() else {
+        return;
+    };
+    let provider = std::rc::Rc::new(silvestris::file_panel::StdFsProvider::new());
+    let start_directory = provider.home().unwrap_or_else(|| provider.root());
+    let store = std::rc::Rc::new(AssetPanelStore {
+        owner: cx.weak_entity(),
+        state: view.assets.panel.clone(),
+    });
+    let mut panel = OpenPanel::new(provider)
+        .directory(start_directory)
+        .title(if directory {
+            "Lotus: Approve a Folder"
+        } else {
+            "Lotus: Approve Homebrew"
+        })
+        .can_choose_files(!directory)
+        .can_choose_directories(directory)
+        .allows_multiple(false)
+        .allows_other_types(false)
+        .state_store(store);
+    if !directory {
+        panel = panel.allowed_types(["3dsx"]);
+    }
+    let owner = cx.weak_entity();
+    panel
+        .on_finish(move |outcome, cx| {
+            if !outcome.accepted() {
+                return;
+            }
+            let Some(path) = outcome.first_path().cloned() else {
+                return;
+            };
+            let host = host.clone();
+            let owner = owner.clone();
+            cx.spawn(async move |cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        if directory {
+                            host.asset_service().approve_asset_directory(&path)
+                        } else {
+                            host.asset_service().approve_local_asset(&path)
+                        }
+                    })
+                    .await;
+                drop(owner.update(cx, |view, cx| {
+                    view.prefs.asset_error = result.err().map(|error| error.to_string());
+                    cx.notify();
+                }));
+            })
+            .detach();
+        })
+        .run_modal(window, cx);
 }
 
 /// Persists the asset panel's state through the main window's desktop
@@ -208,10 +209,10 @@ fn approve_row(cx: &mut Context<'_, SettingsWindow>) -> FormRow {
             .items_center()
             .gap(crate::ui_scale::ui_px(8.0, cx))
             .child(Button::new("assets-add-file", "Add File…").on_click(
-                cx.listener(|view, _: &ClickEvent, window, cx| view.add_asset(false, window, cx)),
+                cx.listener(|view, _: &ClickEvent, window, cx| add_asset(view, false, window, cx)),
             ))
             .child(Button::new("assets-add-folder", "Add Folder…").on_click(
-                cx.listener(|view, _: &ClickEvent, window, cx| view.add_asset(true, window, cx)),
+                cx.listener(|view, _: &ClickEvent, window, cx| add_asset(view, true, window, cx)),
             )),
     )
 }

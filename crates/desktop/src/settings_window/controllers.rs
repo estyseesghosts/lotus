@@ -19,114 +19,118 @@ pub(super) struct Panel {
     error: Option<String>,
 }
 
-impl SettingsWindow {
-    pub(super) fn refresh_controllers(&mut self, cx: &mut Context<'_, Self>) {
-        let devices = self
-            .controllers
-            .routing
-            .as_ref()
-            .map(|input| input.controllers());
-        let mut secondaries = Vec::new();
-        let sessions = self
-            .host
-            .iter()
-            .flat_map(|host| host.session_registry().summaries())
-            .filter(|row| row.info.asset.is_some() && row.telemetry.state.is_active())
-            .map(|row| {
-                if matches!(
-                    row.info.kind,
-                    lotus_session::supervisor::SessionKind::Secondary { .. }
-                ) {
-                    secondaries.push(row.info.id.clone());
-                }
-                let label = format!(
-                    "{} · {}",
-                    session_tree::session_label(&row.info),
-                    session_tree::short_id(&row.info.id)
-                );
-                (row.info.id, label)
-            })
-            .collect();
-        if self.controllers.devices != devices
-            || self.controllers.sessions != sessions
-            || self.controllers.secondaries != secondaries
-        {
-            self.controllers.devices = devices;
-            self.controllers.sessions = sessions;
-            self.controllers.secondaries = secondaries;
-            cx.notify();
-        }
-    }
-
-    fn assign_from_settings(
-        &mut self,
-        device: DeviceId,
-        session: Option<&str>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if !self.control {
-            return;
-        }
-        if let Some(input) = &self.controllers.routing {
-            self.controllers.error = input
-                .assign(device, session, AssignMode::KeepExisting)
-                .err();
-            self.refresh_controllers(cx);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn render_controllers(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let panel = &self.controllers;
-        let root = div()
-            .flex()
-            .flex_col()
-            .gap(crate::ui_scale::ui_px(6.0, cx))
-            .child(
-                div()
-                    .font_weight(crate::theme::palette(cx).heading_weight)
-                    .child("Controller Assignments"),
+pub(super) fn refresh_controllers(
+    window: &mut SettingsWindow,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    let devices = window
+        .controllers
+        .routing
+        .as_ref()
+        .map(|input| input.controllers());
+    let mut secondaries = Vec::new();
+    let sessions = window
+        .host
+        .iter()
+        .flat_map(|host| host.session_registry().summaries())
+        .filter(|row| row.info.asset.is_some() && row.telemetry.state.is_active())
+        .map(|row| {
+            if matches!(
+                row.info.kind,
+                lotus_session::supervisor::SessionKind::Secondary { .. }
+            ) {
+                secondaries.push(row.info.id.clone());
+            }
+            let label = format!(
+                "{} · {}",
+                session_tree::session_label(&row.info),
+                session_tree::short_id(&row.info.id)
             );
-        let Some(listing) = &panel.devices else {
-            return root.child("Controller routing is unavailable.");
-        };
-        let at_capacity = listing
-            .pads
-            .iter()
-            .filter(|pad| pad.session.is_some())
-            .count()
-            >= lotus_input::router::MAX_ASSIGNED;
-        let form = controller_form(self, panel, listing, at_capacity, cx);
-        root.when(listing.pads.is_empty(), |root| {
-            root.child("No controllers connected.")
+            (row.info.id, label)
         })
-        .when(
-            panel.sessions.is_empty() && !listing.pads.is_empty(),
-            |root| root.child("Load a guest in a session to assign a controller."),
-        )
-        .when(!listing.pads.is_empty(), |root| {
-            root.child(
-                Button::new(
-                    "identify-controller",
-                    if listing.identifying {
-                        "Press a Controller Button…"
-                    } else {
-                        "Identify Controller"
-                    },
-                )
-                .size(ControlSize::Small)
-                .disabled(listing.identifying)
-                .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                    if let Some(input) = &view.controllers.routing {
-                        input.identify();
-                        view.refresh_controllers(cx);
-                    }
-                })),
-            )
-        })
-        .child(form)
-        .children(panel.error.clone())
+        .collect();
+    if window.controllers.devices != devices
+        || window.controllers.sessions != sessions
+        || window.controllers.secondaries != secondaries
+    {
+        window.controllers.devices = devices;
+        window.controllers.sessions = sessions;
+        window.controllers.secondaries = secondaries;
+        cx.notify();
     }
+}
+
+fn assign_from_settings(
+    window: &mut SettingsWindow,
+    device: DeviceId,
+    session: Option<&str>,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    if !window.control {
+        return;
+    }
+    if let Some(input) = &window.controllers.routing {
+        window.controllers.error = input
+            .assign(device, session, AssignMode::KeepExisting)
+            .err();
+        refresh_controllers(window, cx);
+        cx.notify();
+    }
+}
+
+pub(super) fn render_controllers(
+    window: &SettingsWindow,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> impl IntoElement {
+    let panel = &window.controllers;
+    let root = div()
+        .flex()
+        .flex_col()
+        .gap(crate::ui_scale::ui_px(6.0, cx))
+        .child(
+            div()
+                .font_weight(crate::theme::palette(cx).heading_weight)
+                .child("Controller Assignments"),
+        );
+    let Some(listing) = &panel.devices else {
+        return root.child("Controller routing is unavailable.");
+    };
+    let at_capacity = listing
+        .pads
+        .iter()
+        .filter(|pad| pad.session.is_some())
+        .count()
+        >= lotus_input::router::MAX_ASSIGNED;
+    let form = controller_form(window, panel, listing, at_capacity, cx);
+    root.when(listing.pads.is_empty(), |root| {
+        root.child("No controllers connected.")
+    })
+    .when(
+        panel.sessions.is_empty() && !listing.pads.is_empty(),
+        |root| root.child("Load a guest in a session to assign a controller."),
+    )
+    .when(!listing.pads.is_empty(), |root| {
+        root.child(
+            Button::new(
+                "identify-controller",
+                if listing.identifying {
+                    "Press a Controller Button…"
+                } else {
+                    "Identify Controller"
+                },
+            )
+            .size(ControlSize::Small)
+            .disabled(listing.identifying)
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                if let Some(input) = &view.controllers.routing {
+                    input.identify();
+                    refresh_controllers(view, cx);
+                }
+            })),
+        )
+    })
+    .child(form)
+    .children(panel.error.clone())
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -247,7 +251,7 @@ mod tests {
                 cx,
             );
             view.controllers.routing = Some(input.clone());
-            view.show_group(Group::Controls, window, cx);
+            crate::settings_window::catalog::show_group(&mut view, Group::Controls, window, cx);
             view
         });
         cx.simulate_resize(gpui::size(px(780.), px(580.)));
@@ -288,10 +292,7 @@ mod tests {
     }
 
     fn pair_pads(fx: &ControllersFixture, cx: &mut VisualTestContext) {
-        cx.update(|_, cx| {
-            fx.settings
-                .update(cx, |view, cx| view.refresh_controllers(cx))
-        });
+        cx.update(|_, cx| fx.settings.update(cx, refresh_controllers));
         draw_controllers(cx);
         choose_pad(cx, "assign-pad-1");
         choose_pad(cx, "assign-pad-2");
@@ -436,7 +437,7 @@ fn controller_form(
             )
             .on_choose(cx.listener(move |view, index: &usize, _, cx| {
                 if let Some((session, _)) = available.get(*index) {
-                    view.assign_from_settings(device, session.as_deref(), cx);
+                    assign_from_settings(view, device, session.as_deref(), cx);
                 }
             }));
         let mut row = FormRow::new(label, assignment);

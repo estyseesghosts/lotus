@@ -218,7 +218,9 @@ pub(crate) fn open(
 pub(crate) fn flush_pending(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
-        if let Err(error) = handle.update(cx, |view, _window, cx| view.commit_pending(cx)) {
+        if let Err(error) = handle.update(cx, |view, _window, cx| {
+            crate::settings_window::editors::commit_pending(view, cx)
+        }) {
             tracing::warn!(%error, "cannot commit pending settings fields on quit");
         }
     }
@@ -308,10 +310,10 @@ impl SettingsWindow {
             },
         };
         view.controllers.routing = inputs.routing;
-        view.refresh_controllers(cx);
-        view.init_binding_editor(window, cx);
+        crate::settings_window::controllers::refresh_controllers(&mut view, cx);
+        crate::settings_window::bindings::init_binding_editor(&mut view, window, cx);
         let this = cx.entity().downgrade();
-        let categories = view.categories();
+        let categories = crate::settings_window::catalog::categories();
         let chrome_height = cx.theme().metrics.titlebar_height;
         view.preferences_host =
             cx.new(|_| super::shared::make_preferences_host(this, categories, chrome_height));
@@ -378,9 +380,9 @@ impl SettingsWindow {
             self.prefs.field_errors.clear();
             self.prefs.reset_card = None;
             self.binding_editor.clear_scope();
-            self.cancel_binding_capture(cx);
+            crate::settings_window::bindings::cancel_binding_capture(self, cx);
             let owner = cx.entity().downgrade();
-            let categories = self.categories();
+            let categories = crate::settings_window::catalog::categories();
             let chrome_height = cx.theme().metrics.titlebar_height;
             let group = self.group;
             self.preferences_host =
@@ -705,7 +707,7 @@ impl SettingsWindow {
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.drain_control_side(cx);
-        self.render_preferences(window, cx)
+        crate::settings_window::shared::render_preferences(self, window, cx)
     }
 }
 
@@ -874,7 +876,7 @@ mod tests {
                 cx: &mut Context<'_, Self>,
             ) -> impl IntoElement {
                 let row = self.settings.update(cx, |settings, cx| {
-                    settings.form_row(self.descriptor, window, cx)
+                    crate::settings_window::editors::form_row(settings, self.descriptor, window, cx)
                 });
                 silvestris::preferences::Form::new(200.0).row(row)
             }

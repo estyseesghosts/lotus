@@ -113,19 +113,22 @@ struct RowState {
     enabled: bool,
 }
 
-impl SettingsWindow {
-    pub(super) fn status_notes(&self, group: Group, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
-        let theme = cx.theme().clone();
-        let note = |text: String, color| {
-            div()
-                .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                .text_color(silvestris::convert::hsla(color))
-                .child(text)
-                .into_any_element()
-        };
-        let c = &theme.colors;
-        let mut out = vec![note(
-            match &self.target {
+pub(super) fn status_notes(
+    window: &SettingsWindow,
+    group: Group,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> Vec<AnyElement> {
+    let theme = cx.theme().clone();
+    let note = |text: String, color| {
+        div()
+            .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+            .text_color(silvestris::convert::hsla(color))
+            .child(text)
+            .into_any_element()
+    };
+    let c = &theme.colors;
+    let mut out = vec![note(
+            match &window.target {
                 Target::Global => {
                     "Defaults for cards and new secondary sessions. Live settings update \
                     mounted cards that inherit the value. Other worker settings apply at the next start."
@@ -140,229 +143,229 @@ impl SettingsWindow {
             },
             c.text_secondary,
         )];
-        if let Some(error) = self.error.clone() {
-            out.push(note(error, c.error));
-        }
-        if let Some(error) = &self.report_state.report_error {
-            let context = if matches!(self.target, Target::Secondary(_)) {
-                "Could not read temporary settings."
-            } else {
-                "Could not read saved settings."
-            };
-            out.push(note(format!("{context} {error}"), c.error));
-        } else if self.host.is_some() && self.report_state.report.is_none() {
-            out.push(note("Loading saved settings…".into(), c.text_secondary));
-        }
-        if saved_read_only(self) {
-            out.push(note(
-                "The saved settings file could not be read. Its values are read-only.".into(),
-                c.warning,
-            ));
-        }
-        if self.host.is_none() {
-            out.push(note(
-                "No host configuration: only desktop preferences can be changed.".into(),
-                c.warning,
-            ));
-        } else if !self.control {
-            out.push(note(
+    if let Some(error) = window.error.clone() {
+        out.push(note(error, c.error));
+    }
+    if let Some(error) = &window.report_state.report_error {
+        let context = if matches!(window.target, Target::Secondary(_)) {
+            "Could not read temporary settings."
+        } else {
+            "Could not read saved settings."
+        };
+        out.push(note(format!("{context} {error}"), c.error));
+    } else if window.host.is_some() && window.report_state.report.is_none() {
+        out.push(note("Loading saved settings…".into(), c.text_secondary));
+    }
+    if saved_read_only(window) {
+        out.push(note(
+            "The saved settings file could not be read. Its values are read-only.".into(),
+            c.warning,
+        ));
+    }
+    if window.host.is_none() {
+        out.push(note(
+            "No host configuration: only desktop preferences can be changed.".into(),
+            c.warning,
+        ));
+    } else if !window.control {
+        out.push(note(
                 "This host is read-only (allow_control is off): only desktop preferences can be changed.".into(),
                 c.warning,
             ));
-        }
-        if !self.preferences.read(cx).writable() {
-            out.push(note(
+    }
+    if !window.preferences.read(cx).writable() {
+        out.push(note(
                 "desktop.json has no location or could not be read: preference changes last until Lotus closes."
                     .into(),
                 c.warning,
             ));
-        }
-        if group == Group::McpAutomation && !self.root_status.mcp_status.as_str().is_empty() {
-            out.push(note(
-                self.root_status.mcp_status.as_str().to_string(),
-                c.text_secondary,
-            ));
-        }
-        if group == Group::Discord && self.preferences.read(cx).values().discord_presence {
-            out.push(note(
-                presence_text(&self.root_status.presence_status),
-                c.text_secondary,
-            ));
-        }
-        out
     }
+    if group == Group::McpAutomation && !window.root_status.mcp_status.as_str().is_empty() {
+        out.push(note(
+            window.root_status.mcp_status.as_str().to_string(),
+            c.text_secondary,
+        ));
+    }
+    if group == Group::Discord && window.preferences.read(cx).values().discord_presence {
+        out.push(note(
+            presence_text(&window.root_status.presence_status),
+            c.text_secondary,
+        ));
+    }
+    out
+}
 
-    pub(super) fn card_reset_control(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let target = self.target.clone();
-        let confirm = self.prefs.reset_card.as_ref() == Some(&target);
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
-            .when(!confirm, |row| {
-                row.child(
-                    Button::new("reset-card-overrides", "Reset Card Overrides…")
-                        .disabled(!saved_editable(self))
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                            if view.target == target {
-                                view.prefs.reset_card = Some(target.clone());
-                                cx.notify();
+pub(super) fn card_reset_control(
+    window: &SettingsWindow,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> impl IntoElement {
+    let target = window.target.clone();
+    let confirm = window.prefs.reset_card.as_ref() == Some(&target);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx))
+        .when(!confirm, |row| {
+            row.child(
+                Button::new("reset-card-overrides", "Reset Card Overrides…")
+                    .disabled(!saved_editable(window))
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        if view.target == target {
+                            view.prefs.reset_card = Some(target.clone());
+                            cx.notify();
+                        }
+                    })),
+            )
+        })
+        .when(confirm, |row| {
+            row.child("Clear all saved overrides for this card?")
+                .child(
+                    Button::new("cancel-reset-card", "Cancel").on_click(cx.listener(
+                        |view, _: &ClickEvent, _, cx| {
+                            view.prefs.reset_card = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    Button::new("confirm-reset-card", "Reset to Global")
+                        .disabled(!saved_editable(window))
+                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                            if let Some(target) = view.prefs.reset_card.take() {
+                                view.reset_card(target, cx);
                             }
+                            cx.notify();
                         })),
                 )
-            })
-            .when(confirm, |row| {
-                row.child("Clear all saved overrides for this card?")
-                    .child(
-                        Button::new("cancel-reset-card", "Cancel").on_click(cx.listener(
-                            |view, _: &ClickEvent, _, cx| {
-                                view.prefs.reset_card = None;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        Button::new("confirm-reset-card", "Reset to Global")
-                            .disabled(!saved_editable(self))
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                if let Some(target) = view.prefs.reset_card.take() {
-                                    view.reset_card(target, cx);
-                                }
-                                cx.notify();
-                            })),
-                    )
-            })
-    }
+        })
+}
 
-    /// One registry setting as a form row. Checkboxes carry their own label
-    /// (HIG p. 348: checkboxes left-aligned in the control column).
-    pub(super) fn form_row(
-        &mut self,
-        descriptor: &'static Descriptor,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> FormRow {
-        let state = row_state(self, descriptor, cx);
-        let key = descriptor.key.clone();
-        let (control, labelled) = row_control(self, descriptor, &state, window, cx);
-        let control = reveal_control(self, &key, control);
-        let control = decorate_control(self, descriptor, &key, control, cx);
-        let mut row = if labelled {
-            FormRow::new(descriptor.label.clone(), control)
-        } else {
-            FormRow::control(control)
-        };
-        let note = row_note(self, descriptor, &state, &key);
-        if !note.trim().is_empty() {
-            row = row.note(note);
-        }
-        row.id(SharedString::from(format!("row-{key}")))
+/// One registry setting as a form row. Checkboxes carry their own label
+/// (HIG p. 348: checkboxes left-aligned in the control column).
+pub(super) fn form_row(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> FormRow {
+    let state = row_state(view, descriptor, cx);
+    let key = descriptor.key.clone();
+    let (control, labelled) = row_control(view, descriptor, &state, window, cx);
+    let control = reveal_control(view, &key, control);
+    let control = decorate_control(view, descriptor, &key, control, cx);
+    let mut row = if labelled {
+        FormRow::new(descriptor.label.clone(), control)
+    } else {
+        FormRow::control(control)
+    };
+    let note = row_note(view, descriptor, &state, &key);
+    if !note.trim().is_empty() {
+        row = row.note(note);
     }
+    row.id(SharedString::from(format!("row-{key}")))
+}
 
-    /// Text, numeric and structured values share the same editor lifecycle.
-    fn value_field(
-        &mut self,
-        descriptor: &'static Descriptor,
-        value: &Value,
-        enabled: bool,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Entity<TextField> {
-        let shown = field_text(descriptor, value);
-        let field = match self.prefs.fields.get(&descriptor.key) {
-            Some(field) => field.clone(),
-            None => {
-                let field = cx.new(|cx| {
-                    let mut f = TextField::new(window, cx);
-                    f.set_size(ControlSize::Small, cx);
-                    f.set_label(descriptor.label.clone(), cx);
-                    if matches!(descriptor.kind, Kind::Json { .. }) {
-                        f.set_placeholder("JSON value", cx);
-                    }
-                    f.set_text(shown.clone(), cx);
-                    f
-                });
-                let dirty = std::cell::Cell::new(false);
-                let target = self.target.clone();
-                cx.subscribe(&field, move |view, field, event: &TextFieldEvent, cx| {
-                    if view.target != target
-                        || view.prefs.fields.get(&descriptor.key) != Some(&field)
-                    {
-                        return;
-                    }
-                    if *event == TextFieldEvent::Changed {
-                        dirty.set(true);
-                        view.prefs.dirty.insert(descriptor.key.clone());
-                        if view.prefs.field_errors.remove(&descriptor.key).is_some() {
-                            cx.notify();
-                        }
-                        return;
-                    }
-                    if !dirty.replace(false) {
-                        return;
-                    }
-                    view.prefs.dirty.remove(&descriptor.key);
-                    let (current, source) = view.value(descriptor, cx);
-                    if view.editable(descriptor, &source).is_err() {
-                        return;
-                    }
-                    let input = field.read(cx).text();
-                    match parse_field(descriptor, input) {
-                        Ok(next) if next != current => view.write(descriptor, Some(next), cx),
-                        Ok(_) => {}
-                        Err(error) => {
-                            view.prefs
-                                .field_errors
-                                .insert(descriptor.key.clone(), error);
-                            cx.notify();
-                        }
-                    }
-                })
-                .detach();
-                self.prefs
-                    .fields
-                    .insert(descriptor.key.clone(), field.clone());
-                field
-            }
-        };
-        let focused = field.read(cx).focus_handle(cx).is_focused(window);
-        let invalid = self.prefs.field_errors.contains_key(&descriptor.key);
-        field.update(cx, |f, cx| {
-            if (!focused && !invalid || !enabled) && f.text() != shown {
-                f.set_text(shown, cx);
-            }
-            f.set_disabled(!enabled, window, cx);
-        });
-        field
-    }
-
-    /// Publish every field whose text changed but whose submit or blur never
-    /// ran. Quit calls this before the preferences queues flush, so the last
-    /// typed value is not replaced by the previous committed one.
-    pub(super) fn commit_pending(&mut self, cx: &mut Context<'_, Self>) {
-        let dirty: Vec<String> = self.prefs.dirty.drain().collect();
-        for key in dirty {
-            let Some(descriptor) = Registry::builtin().get(&key) else {
-                continue;
-            };
-            let Some(field) = self.prefs.fields.get(&key).cloned() else {
-                continue;
-            };
-            let (current, source) = self.value(descriptor, cx);
-            if self.editable(descriptor, &source).is_err() {
-                continue;
-            }
-            match parse_field(descriptor, field.read(cx).text()) {
-                Ok(next) if next != current => self.write(descriptor, Some(next), cx),
-                Ok(_) => {}
-                Err(error) => {
-                    self.prefs.field_errors.insert(key, error);
+/// Text, numeric and structured values share the same editor lifecycle.
+fn value_field(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    value: &Value,
+    enabled: bool,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> Entity<TextField> {
+    let shown = field_text(descriptor, value);
+    let field = match view.prefs.fields.get(&descriptor.key) {
+        Some(field) => field.clone(),
+        None => {
+            let field = cx.new(|cx| {
+                let mut f = TextField::new(window, cx);
+                f.set_size(ControlSize::Small, cx);
+                f.set_label(descriptor.label.clone(), cx);
+                if matches!(descriptor.kind, Kind::Json { .. }) {
+                    f.set_placeholder("JSON value", cx);
                 }
+                f.set_text(shown.clone(), cx);
+                f
+            });
+            let dirty = std::cell::Cell::new(false);
+            let target = view.target.clone();
+            cx.subscribe(&field, move |view, field, event: &TextFieldEvent, cx| {
+                if view.target != target || view.prefs.fields.get(&descriptor.key) != Some(&field) {
+                    return;
+                }
+                if *event == TextFieldEvent::Changed {
+                    dirty.set(true);
+                    view.prefs.dirty.insert(descriptor.key.clone());
+                    if view.prefs.field_errors.remove(&descriptor.key).is_some() {
+                        cx.notify();
+                    }
+                    return;
+                }
+                if !dirty.replace(false) {
+                    return;
+                }
+                view.prefs.dirty.remove(&descriptor.key);
+                let (current, source) = view.value(descriptor, cx);
+                if view.editable(descriptor, &source).is_err() {
+                    return;
+                }
+                let input = field.read(cx).text();
+                match parse_field(descriptor, input) {
+                    Ok(next) if next != current => view.write(descriptor, Some(next), cx),
+                    Ok(_) => {}
+                    Err(error) => {
+                        view.prefs
+                            .field_errors
+                            .insert(descriptor.key.clone(), error);
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            view.prefs
+                .fields
+                .insert(descriptor.key.clone(), field.clone());
+            field
+        }
+    };
+    let focused = field.read(cx).focus_handle(cx).is_focused(window);
+    let invalid = view.prefs.field_errors.contains_key(&descriptor.key);
+    field.update(cx, |f, cx| {
+        if (!focused && !invalid || !enabled) && f.text() != shown {
+            f.set_text(shown, cx);
+        }
+        f.set_disabled(!enabled, window, cx);
+    });
+    field
+}
+
+/// Publish every field whose text changed but whose submit or blur never
+/// ran. Quit calls this before the preferences queues flush, so the last
+/// typed value is not replaced by the previous committed one.
+pub(super) fn commit_pending(window: &mut SettingsWindow, cx: &mut Context<'_, SettingsWindow>) {
+    let dirty: Vec<String> = window.prefs.dirty.drain().collect();
+    for key in dirty {
+        let Some(descriptor) = Registry::builtin().get(&key) else {
+            continue;
+        };
+        let Some(field) = window.prefs.fields.get(&key).cloned() else {
+            continue;
+        };
+        let (current, source) = window.value(descriptor, cx);
+        if window.editable(descriptor, &source).is_err() {
+            continue;
+        }
+        match parse_field(descriptor, field.read(cx).text()) {
+            Ok(next) if next != current => window.write(descriptor, Some(next), cx),
+            Ok(_) => {}
+            Err(error) => {
+                window.prefs.field_errors.insert(key, error);
             }
         }
-        cx.notify();
     }
+    cx.notify();
 }
 
 /// The `lotus.input.preset` picker: builtins plus the presets from the
@@ -484,7 +487,7 @@ fn number_row(
         integer: true,
     });
     let current = value.as_f64().unwrap_or(0.0);
-    let field = view.value_field(descriptor, value, enabled, window, cx);
+    let field = value_field(view, descriptor, value, enabled, window, cx);
     let clamp = move |next: f64| {
         let mut next = next;
         if let Some(min) = min {
@@ -533,7 +536,7 @@ fn text_row(
     window: &mut Window,
     cx: &mut Context<'_, SettingsWindow>,
 ) -> AnyElement {
-    let field = view.value_field(descriptor, value, enabled, window, cx);
+    let field = value_field(view, descriptor, value, enabled, window, cx);
     div()
         .w(crate::ui_scale::ui_px(260.0, cx))
         .child(field)
@@ -614,7 +617,12 @@ fn row_control(
             ));
         }
         Kind::Bindings { .. } => {
-            control = control.child(view.binding_row(descriptor, state.enabled, cx));
+            control = control.child(crate::settings_window::bindings::binding_row(
+                view,
+                descriptor,
+                state.enabled,
+                cx,
+            ));
         }
         Kind::String { .. } | Kind::Json { .. } => {
             control = control.child(text_row(
@@ -716,7 +724,7 @@ fn row_note(
         _ => descriptor.description.clone(),
     };
     if state.binding && view.binding_editor.layout.is_some() {
-        let source = view.binding_source(descriptor);
+        let source = crate::settings_window::bindings::binding_source(view, descriptor);
         note = match state.editable {
             Err(reason) if !window_wide => format!("{source}. {reason}"),
             _ => source,
@@ -772,7 +780,9 @@ fn control_actions(
                     let (value, source) = view.value(descriptor, cx);
                     if matches!(view.target, Target::Card(_)) && source != view.target.layer() {
                         let value = if matches!(descriptor.kind, Kind::Bindings { .. }) {
-                            serde_json::json!(view.bindings(descriptor))
+                            serde_json::json!(crate::settings_window::bindings::bindings(
+                                view, descriptor
+                            ))
                         } else {
                             value
                         };
