@@ -130,100 +130,129 @@ pub fn validate(scenario: &Scenario) -> Result<(), ScenarioError> {
         )));
     }
     for (index, assertion) in scenario.assertions.iter().enumerate() {
-        let a = assertion;
-        if a.region.is_some() && a.kind != "frame_hash" {
-            return Err(invalid(index, "only frame_hash takes a region"));
+        validate_assertion(index, scenario, assertion)?;
+    }
+    validate_captures(scenario)
+}
+
+/// Validate one assertion; `index` names it in errors.
+fn validate_assertion(
+    index: usize,
+    scenario: &Scenario,
+    a: &Assertion,
+) -> Result<(), ScenarioError> {
+    if a.region.is_some() && a.kind != "frame_hash" {
+        return Err(invalid(index, "only frame_hash takes a region"));
+    }
+    match a.kind.as_str() {
+        "no_worker_crash" => Ok(()),
+        "frame_count" => {
+            if a.minimum.is_none() {
+                return Err(invalid(index, "frame_count needs minimum"));
+            }
+            Ok(())
         }
-        match a.kind.as_str() {
-            "no_worker_crash" => {}
-            "frame_count" => {
-                if a.minimum.is_none() {
-                    return Err(invalid(index, "frame_count needs minimum"));
-                }
+        "memory" | "register" | "frame_hash" => validate_captured_assertion(index, scenario, a),
+        "event_seen" | "no_event" | "event_count" => validate_event_assertion(index, a),
+        "reached" | "not_reached" => validate_reached_assertion(index, a),
+        "marker" => Err(invalid(
+            index,
+            "marker assertions need guest markers (lotus#83)",
+        )),
+        "fault_receipt" => Err(invalid(
+            index,
+            "fault receipts need fault injection (lotus#92/#93)",
+        )),
+        other => Err(invalid(index, format!("unknown assertion type {other}"))),
+    }
+}
+
+/// The memory, register and frame-hash assertions, which read at a frame.
+fn validate_captured_assertion(
+    index: usize,
+    scenario: &Scenario,
+    a: &Assertion,
+) -> Result<(), ScenarioError> {
+    match a.kind.as_str() {
+        "memory" => {
+            check_frame(index, scenario, a.at_frame)?;
+            let address = a.address.ok_or_else(|| invalid(index, "needs address"))?;
+            let width = a.width.unwrap_or(4);
+            if !matches!(width, 1 | 2 | 4) {
+                return Err(invalid(index, "width must be 1, 2 or 4"));
             }
-            "memory" => {
-                check_frame(index, scenario, a.at_frame)?;
-                let address = a.address.ok_or_else(|| invalid(index, "needs address"))?;
-                let width = a.width.unwrap_or(4);
-                if !matches!(width, 1 | 2 | 4) {
-                    return Err(invalid(index, "width must be 1, 2 or 4"));
-                }
-                if u64::from(address) + u64::from(width) > 1 << 32 {
-                    return Err(invalid(index, "read crosses the guest address space"));
-                }
-                check_bounds(index, a)?;
+            if u64::from(address) + u64::from(width) > 1 << 32 {
+                return Err(invalid(index, "read crosses the guest address space"));
             }
-            "register" => {
-                check_frame(index, scenario, a.at_frame)?;
-                if a.core.unwrap_or(0) > 3 {
-                    return Err(invalid(index, "core must be 0..3"));
-                }
-                if a.register.is_none_or(|register| register > 16) {
-                    return Err(invalid(index, "register must be 0..16 (16 = cpsr)"));
-                }
-                check_bounds(index, a)?;
+            check_bounds(index, a)
+        }
+        "register" => {
+            check_frame(index, scenario, a.at_frame)?;
+            if a.core.unwrap_or(0) > 3 {
+                return Err(invalid(index, "core must be 0..3"));
             }
-            "frame_hash" => {
-                let frame = check_frame(index, scenario, a.at_frame)?;
-                if !matches!(a.screen.as_deref(), Some("top" | "bottom")) {
-                    return Err(invalid(index, "screen must be top or bottom"));
-                }
-                if a.region
-                    .is_some_and(|region| !region.fits(a.screen.as_deref().unwrap_or_default()))
-                {
-                    return Err(invalid(
-                        index,
-                        "region must be non-empty and inside the screen (top 400x240, bottom 320x240)",
-                    ));
-                }
-                if a.sha256.as_ref().is_none_or(|hash| {
-                    hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-                }) {
-                    return Err(invalid(index, "sha256 must be 64 hex digits"));
-                }
-                let captured = frame == scenario.stop.max_frames
-                    || scenario.captures.iter().any(|capture| {
-                        capture.when.as_ref().and_then(|when| when.frame) == Some(frame)
-                    });
-                if !captured {
-                    return Err(invalid(
-                        index,
-                        "frame_hash needs a frame capture at at_frame",
-                    ));
-                }
+            if a.register.is_none_or(|register| register > 16) {
+                return Err(invalid(index, "register must be 0..16 (16 = cpsr)"));
             }
-            "event_seen" | "no_event" | "event_count" => {
-                check_event(index, a.event.as_deref(), a.text_contains.as_deref())?;
-                if a.kind == "event_count" {
-                    check_bounds(index, a)?;
-                }
-                if a.kind == "event_seen" && a.count_at_least == Some(0) {
-                    return Err(invalid(index, "count_at_least must be at least 1"));
-                }
+            check_bounds(index, a)
+        }
+        _ => {
+            let frame = check_frame(index, scenario, a.at_frame)?;
+            if !matches!(a.screen.as_deref(), Some("top" | "bottom")) {
+                return Err(invalid(index, "screen must be top or bottom"));
             }
-            "reached" | "not_reached" => {
-                if a.address.is_none() {
-                    return Err(invalid(index, "needs address"));
-                }
-                if a.kind == "reached" && a.count_at_least == Some(0) {
-                    return Err(invalid(index, "count_at_least must be at least 1"));
-                }
-            }
-            "marker" => {
+            if a.region
+                .is_some_and(|region| !region.fits(a.screen.as_deref().unwrap_or_default()))
+            {
                 return Err(invalid(
                     index,
-                    "marker assertions need guest markers (lotus#83)",
-                ))
+                    "region must be non-empty and inside the screen (top 400x240, bottom 320x240)",
+                ));
             }
-            "fault_receipt" => {
+            if a.sha256
+                .as_ref()
+                .is_none_or(|hash| hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(invalid(index, "sha256 must be 64 hex digits"));
+            }
+            let captured = frame == scenario.stop.max_frames
+                || scenario.captures.iter().any(|capture| {
+                    capture.when.as_ref().and_then(|when| when.frame) == Some(frame)
+                });
+            if !captured {
                 return Err(invalid(
                     index,
-                    "fault receipts need fault injection (lotus#92/#93)",
-                ))
+                    "frame_hash needs a frame capture at at_frame",
+                ));
             }
-            other => return Err(invalid(index, format!("unknown assertion type {other}"))),
+            Ok(())
         }
     }
+}
+
+fn validate_event_assertion(index: usize, a: &Assertion) -> Result<(), ScenarioError> {
+    check_event(index, a.event.as_deref(), a.text_contains.as_deref())?;
+    if a.kind == "event_count" {
+        check_bounds(index, a)?;
+    }
+    if a.kind == "event_seen" && a.count_at_least == Some(0) {
+        return Err(invalid(index, "count_at_least must be at least 1"));
+    }
+    Ok(())
+}
+
+fn validate_reached_assertion(index: usize, a: &Assertion) -> Result<(), ScenarioError> {
+    if a.address.is_none() {
+        return Err(invalid(index, "needs address"));
+    }
+    if a.kind == "reached" && a.count_at_least == Some(0) {
+        return Err(invalid(index, "count_at_least must be at least 1"));
+    }
+    Ok(())
+}
+
+/// Capture triggers need exactly one trigger and an event filter when it is an event.
+fn validate_captures(scenario: &Scenario) -> Result<(), ScenarioError> {
     for (index, capture) in scenario.captures.iter().enumerate() {
         let Some(when) = &capture.when else {
             return Err(ScenarioError::Invalid(format!(
@@ -251,7 +280,6 @@ pub fn validate(scenario: &Scenario) -> Result<(), ScenarioError> {
     }
     Ok(())
 }
-
 /// Outcome of one assertion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -426,177 +454,212 @@ pub fn evaluate(scenario: &Scenario, seen: &Observations) -> Vec<AssertionResult
         .iter()
         .enumerate()
         .map(|(index, a)| {
-            let (outcome, expected, actual, provenance) = match a.kind.as_str() {
-                "no_worker_crash" => (
-                    Outcome::Pass,
-                    Value::from("worker alive"),
-                    Value::from("worker answered status after the final frame"),
-                    "status".to_string(),
-                ),
-                "frame_count" => {
-                    let minimum = a.minimum.unwrap_or(0);
-                    (
-                        if seen.frames >= minimum {
-                            Outcome::Pass
-                        } else {
-                            Outcome::Fail
-                        },
-                        serde_json::json!({"minimum": minimum}),
-                        Value::from(seen.frames),
-                        "advance frame counter".to_string(),
-                    )
-                }
-                "memory" | "register" => {
-                    let provenance = if a.kind == "memory" {
-                        format!(
-                            "read_memory 0x{:08x} width {} at frame {}",
-                            a.address.unwrap_or(0),
-                            a.width.unwrap_or(4),
-                            a.at_frame.unwrap_or(0)
-                        )
-                    } else {
-                        format!(
-                            "registers core {} r{} at frame {}",
-                            a.core.unwrap_or(0),
-                            a.register.unwrap_or(0),
-                            a.at_frame.unwrap_or(0)
-                        )
-                    };
-                    match seen.values.get(&index) {
-                        Some(value) => (
-                            if bounds_hold(a, *value) {
-                                Outcome::Pass
-                            } else {
-                                Outcome::Fail
-                            },
-                            expected_bounds(a),
-                            Value::from(*value),
-                            provenance,
-                        ),
-                        None => (
-                            Outcome::Inconclusive,
-                            expected_bounds(a),
-                            Value::Null,
-                            provenance,
-                        ),
-                    }
-                }
-                "frame_hash" => {
-                    let frame = a.at_frame.unwrap_or(0);
-                    let screen = a.screen.clone().unwrap_or_default();
-                    let actual = if a.region.is_some() {
-                        seen.region_hashes.get(&index).cloned()
-                    } else {
-                        seen.hashes
-                            .iter()
-                            .find(|(at, name, _)| *at == frame && *name == screen)
-                            .map(|(_, _, hash)| hash.clone())
-                    };
-                    let expected = a.sha256.clone().unwrap_or_default().to_ascii_lowercase();
-                    (
-                        match &actual {
-                            Some(hash) if *hash == expected => Outcome::Pass,
-                            Some(_) => Outcome::Fail,
-                            None => Outcome::Inconclusive,
-                        },
-                        Value::from(expected),
-                        actual.map_or(Value::Null, Value::from),
-                        match a.region {
-                            Some(r) => format!(
-                                "{screen} capture at frame {frame}, region {}x{} at ({}, {})",
-                                r.width, r.height, r.x, r.y
-                            ),
-                            None => format!("{screen} capture at frame {frame}"),
-                        },
-                    )
-                }
-                "event_seen" | "no_event" | "event_count" => {
-                    let filter = assertion_filter(a).expect("event assertion");
-                    let expected = match a.kind.as_str() {
-                        "event_seen" => {
-                            serde_json::json!({"count_at_least": a.count_at_least.unwrap_or(1)})
-                        }
-                        "no_event" => serde_json::json!({"count": 0}),
-                        _ => expected_bounds(a),
-                    };
-                    let provenance = format!(
-                        "worker event history {} from load to frame {}",
-                        filter.kind, seen.frames
-                    );
-                    match seen
-                        .events
-                        .as_ref()
-                        .and_then(|ledger| ledger.count(&filter).map(|count| (ledger, count)))
-                    {
-                        None => (Outcome::Inconclusive, expected, Value::Null, provenance),
-                        Some((ledger, count)) => {
-                            let actual = serde_json::json!({
-                                "count": count.count,
-                                "first_sequence": count.first_sequence,
-                                "first_frame": count.first_frame,
-                                "loss": ledger.loss,
-                            });
-                            let holds = match a.kind.as_str() {
-                                "event_seen" => count.count >= a.count_at_least.unwrap_or(1),
-                                "no_event" => count.count == 0,
-                                _ => bounds_hold(a, count.count),
-                            };
-                            let outcome = if ledger.loss.is_some() {
-                                Outcome::Inconclusive
-                            } else if holds {
-                                Outcome::Pass
-                            } else {
-                                Outcome::Fail
-                            };
-                            (outcome, expected, actual, provenance)
-                        }
-                    }
-                }
-                "reached" | "not_reached" => {
-                    let need = a.count_at_least.unwrap_or(1);
-                    let expected = if a.kind == "reached" {
-                        serde_json::json!({"hits_at_least": need})
-                    } else {
-                        serde_json::json!({"hits": 0})
-                    };
-                    let provenance = format!(
-                        "execute breakpoint hit counter at 0x{:08x}",
-                        a.address.unwrap_or(0)
-                    );
-                    match seen.hits.get(&index) {
-                        None => (Outcome::Inconclusive, expected, Value::Null, provenance),
-                        Some(hits) => {
-                            let holds = if a.kind == "reached" {
-                                *hits >= need
-                            } else {
-                                *hits == 0
-                            };
-                            (
-                                if holds { Outcome::Pass } else { Outcome::Fail },
-                                expected,
-                                Value::from(*hits),
-                                provenance,
-                            )
-                        }
-                    }
-                }
-                other => (
-                    Outcome::Inconclusive,
-                    Value::Null,
-                    Value::Null,
-                    format!("no evaluator for {other}"),
-                ),
-            };
+            let evaluation = evaluate_one(index, a, seen);
             AssertionResult {
                 index,
                 kind: a.kind.clone(),
+                outcome: evaluation.outcome,
+                expected: evaluation.expected,
+                actual: evaluation.actual,
+                provenance: evaluation.provenance,
+            }
+        })
+        .collect()
+}
+
+/// The decision and the evidence recorded for one assertion.
+struct Evaluation {
+    outcome: Outcome,
+    expected: Value,
+    actual: Value,
+    provenance: String,
+}
+
+fn evaluate_one(index: usize, a: &Assertion, seen: &Observations) -> Evaluation {
+    match a.kind.as_str() {
+        "no_worker_crash" => Evaluation {
+            outcome: Outcome::Pass,
+            expected: Value::from("worker alive"),
+            actual: Value::from("worker answered status after the final frame"),
+            provenance: "status".to_string(),
+        },
+        "frame_count" => frame_count_evaluation(a, seen),
+        "memory" | "register" => value_evaluation(index, a, seen),
+        "frame_hash" => frame_hash_evaluation(index, a, seen),
+        "event_seen" | "no_event" | "event_count" => event_evaluation(a, seen),
+        "reached" | "not_reached" => reached_evaluation(index, a, seen),
+        other => Evaluation {
+            outcome: Outcome::Inconclusive,
+            expected: Value::Null,
+            actual: Value::Null,
+            provenance: format!("no evaluator for {other}"),
+        },
+    }
+}
+
+fn frame_count_evaluation(a: &Assertion, seen: &Observations) -> Evaluation {
+    let minimum = a.minimum.unwrap_or(0);
+    Evaluation {
+        outcome: if seen.frames >= minimum {
+            Outcome::Pass
+        } else {
+            Outcome::Fail
+        },
+        expected: serde_json::json!({"minimum": minimum}),
+        actual: Value::from(seen.frames),
+        provenance: "advance frame counter".to_string(),
+    }
+}
+
+fn value_evaluation(index: usize, a: &Assertion, seen: &Observations) -> Evaluation {
+    let provenance = if a.kind == "memory" {
+        format!(
+            "read_memory 0x{:08x} width {} at frame {}",
+            a.address.unwrap_or(0),
+            a.width.unwrap_or(4),
+            a.at_frame.unwrap_or(0)
+        )
+    } else {
+        format!(
+            "registers core {} r{} at frame {}",
+            a.core.unwrap_or(0),
+            a.register.unwrap_or(0),
+            a.at_frame.unwrap_or(0)
+        )
+    };
+    match seen.values.get(&index) {
+        Some(value) => Evaluation {
+            outcome: if bounds_hold(a, *value) {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            },
+            expected: expected_bounds(a),
+            actual: Value::from(*value),
+            provenance,
+        },
+        None => Evaluation {
+            outcome: Outcome::Inconclusive,
+            expected: expected_bounds(a),
+            actual: Value::Null,
+            provenance,
+        },
+    }
+}
+
+fn frame_hash_evaluation(index: usize, a: &Assertion, seen: &Observations) -> Evaluation {
+    let frame = a.at_frame.unwrap_or(0);
+    let screen = a.screen.clone().unwrap_or_default();
+    let actual = if a.region.is_some() {
+        seen.region_hashes.get(&index).cloned()
+    } else {
+        seen.hashes
+            .iter()
+            .find(|(at, name, _)| *at == frame && *name == screen)
+            .map(|(_, _, hash)| hash.clone())
+    };
+    let expected = a.sha256.clone().unwrap_or_default().to_ascii_lowercase();
+    Evaluation {
+        outcome: match &actual {
+            Some(hash) if *hash == expected => Outcome::Pass,
+            Some(_) => Outcome::Fail,
+            None => Outcome::Inconclusive,
+        },
+        expected: Value::from(expected),
+        actual: actual.map_or(Value::Null, Value::from),
+        provenance: match a.region {
+            Some(r) => format!(
+                "{screen} capture at frame {frame}, region {}x{} at ({}, {})",
+                r.width, r.height, r.x, r.y
+            ),
+            None => format!("{screen} capture at frame {frame}"),
+        },
+    }
+}
+
+fn event_evaluation(a: &Assertion, seen: &Observations) -> Evaluation {
+    let filter = assertion_filter(a).expect("event assertion");
+    let expected = match a.kind.as_str() {
+        "event_seen" => serde_json::json!({"count_at_least": a.count_at_least.unwrap_or(1)}),
+        "no_event" => serde_json::json!({"count": 0}),
+        _ => expected_bounds(a),
+    };
+    let provenance = format!(
+        "worker event history {} from load to frame {}",
+        filter.kind, seen.frames
+    );
+    match seen
+        .events
+        .as_ref()
+        .and_then(|ledger| ledger.count(&filter).map(|count| (ledger, count)))
+    {
+        None => Evaluation {
+            outcome: Outcome::Inconclusive,
+            expected,
+            actual: Value::Null,
+            provenance,
+        },
+        Some((ledger, count)) => {
+            let actual = serde_json::json!({
+                "count": count.count,
+                "first_sequence": count.first_sequence,
+                "first_frame": count.first_frame,
+                "loss": ledger.loss,
+            });
+            let holds = match a.kind.as_str() {
+                "event_seen" => count.count >= a.count_at_least.unwrap_or(1),
+                "no_event" => count.count == 0,
+                _ => bounds_hold(a, count.count),
+            };
+            let outcome = if ledger.loss.is_some() {
+                Outcome::Inconclusive
+            } else if holds {
+                Outcome::Pass
+            } else {
+                Outcome::Fail
+            };
+            Evaluation {
                 outcome,
                 expected,
                 actual,
                 provenance,
             }
-        })
-        .collect()
+        }
+    }
+}
+
+fn reached_evaluation(index: usize, a: &Assertion, seen: &Observations) -> Evaluation {
+    let need = a.count_at_least.unwrap_or(1);
+    let expected = if a.kind == "reached" {
+        serde_json::json!({"hits_at_least": need})
+    } else {
+        serde_json::json!({"hits": 0})
+    };
+    let provenance = format!(
+        "execute breakpoint hit counter at 0x{:08x}",
+        a.address.unwrap_or(0)
+    );
+    match seen.hits.get(&index) {
+        None => Evaluation {
+            outcome: Outcome::Inconclusive,
+            expected,
+            actual: Value::Null,
+            provenance,
+        },
+        Some(hits) => {
+            let holds = if a.kind == "reached" {
+                *hits >= need
+            } else {
+                *hits == 0
+            };
+            Evaluation {
+                outcome: if holds { Outcome::Pass } else { Outcome::Fail },
+                expected,
+                actual: Value::from(*hits),
+                provenance,
+            }
+        }
+    }
 }
 
 /// Result for an event capture trigger that never fired: a failed promise, not a skipped

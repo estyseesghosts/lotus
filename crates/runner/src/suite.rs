@@ -1,8 +1,7 @@
 //! Versioned regression suites built on retained scenario assessments.
-use crate::{
-    assessment::{self, Status},
-    execution, Scenario,
-};
+use crate::assessment::{self, Assessment, Status};
+use crate::execution;
+use crate::Scenario;
 use lotus_protocol::envelope::SessionUuid;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -161,63 +160,20 @@ pub(crate) async fn run_prepared(
     fs::create_dir(&root)?;
     let mut cases = Vec::with_capacity(suite.cases.len());
     for (relative, scenario) in &suite.cases {
-        let assessed = match scenario {
-            Ok((path, scenario)) => {
-                let assessed = assessment::assess_fixture(
-                    scenario,
-                    path.parent().expect("scenario directory"),
-                    &worker,
-                    &root,
-                    suite.repeats,
-                    fixture,
-                )
-                .await;
-                if let Ok(result) = &assessed {
-                    let recipe = serde_json::to_vec(scenario)?;
-                    if recipe.len() as u64 <= MAX_RECIPE_BYTES {
-                        fs::write(root.join(&result.id).join("scenario.json"), recipe)?;
-                    }
-                }
-                assessed
-            }
-            Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
-        };
-        cases.push(match assessed {
-            Ok(result) => {
-                let worker_changed = result
-                    .attempts
-                    .iter()
-                    .filter_map(|attempt| attempt.worker_sha256.as_deref())
-                    .any(|observed| observed != worker_sha256);
-                Case {
-                    scenario: relative.clone(),
-                    status: if worker_changed {
-                        Status::Incomplete
-                    } else {
-                        result.status
-                    },
-                    assessment: Some(format!("{}/assessment.json", result.id)),
-                    error: worker_changed
-                        .then(|| "worker identity changed during the suite".into()),
-                }
-            }
-
-            Err(error) => Case {
-                scenario: relative.clone(),
-                status: Status::Incomplete,
-                assessment: None,
-                error: Some(error.to_string().chars().take(512).collect()),
-            },
-        });
+        cases.push(
+            run_case(
+                relative,
+                scenario,
+                &worker,
+                &root,
+                suite.repeats,
+                fixture,
+                &worker_sha256,
+            )
+            .await,
+        );
     }
-    let status = if execution::file_hash(&worker).ok().as_deref() != Some(&worker_sha256) {
-        Status::Incomplete
-    } else {
-        [Status::Incomplete, Status::Flaky, Status::Fail]
-            .into_iter()
-            .find(|status| cases.iter().any(|case| case.status == *status))
-            .unwrap_or(Status::Pass)
-    };
+    let status = suite_status(&cases, &worker, &worker_sha256);
     let report = Report {
         version: 1,
         id,
@@ -226,13 +182,99 @@ pub(crate) async fn run_prepared(
         status,
         cases,
     };
+    write_suite(&root, &report)?;
+    Ok(report)
+}
+
+/// Assess one scenario and describe its case; a worker change invalidates the status.
+async fn run_case(
+    relative: &Path,
+    scenario: &Result<(PathBuf, Scenario), io::Error>,
+    worker: &Path,
+    root: &Path,
+    repeats: u8,
+    fixture: Option<(&Path, &str)>,
+    worker_sha256: &str,
+) -> Case {
+    let assessed = match scenario {
+        Ok((path, scenario)) => {
+            assess_and_save(scenario, path, worker, root, repeats, fixture).await
+        }
+        Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+    };
+    match assessed {
+        Ok(result) => {
+            let worker_changed = result
+                .attempts
+                .iter()
+                .filter_map(|attempt| attempt.worker_sha256.as_deref())
+                .any(|observed| observed != worker_sha256);
+            Case {
+                scenario: relative.to_path_buf(),
+                status: if worker_changed {
+                    Status::Incomplete
+                } else {
+                    result.status
+                },
+                assessment: Some(format!("{}/assessment.json", result.id)),
+                error: worker_changed.then(|| "worker identity changed during the suite".into()),
+            }
+        }
+        Err(error) => Case {
+            scenario: relative.to_path_buf(),
+            status: Status::Incomplete,
+            assessment: None,
+            error: Some(error.to_string().chars().take(512).collect()),
+        },
+    }
+}
+
+/// Assess one scenario, keeping its recipe next to the assessment when it fits.
+async fn assess_and_save(
+    scenario: &Scenario,
+    path: &Path,
+    worker: &Path,
+    root: &Path,
+    repeats: u8,
+    fixture: Option<(&Path, &str)>,
+) -> io::Result<Assessment> {
+    let assessed = assessment::assess_fixture(
+        scenario,
+        path.parent().expect("scenario directory"),
+        worker,
+        root,
+        repeats,
+        fixture,
+    )
+    .await;
+    if let Ok(result) = &assessed {
+        let recipe = serde_json::to_vec(scenario)?;
+        if recipe.len() as u64 <= MAX_RECIPE_BYTES {
+            fs::write(root.join(&result.id).join("scenario.json"), recipe)?;
+        }
+    }
+    assessed
+}
+
+/// The worst case status, or incomplete when the worker changed under the suite.
+fn suite_status(cases: &[Case], worker: &Path, worker_sha256: &str) -> Status {
+    if execution::file_hash(worker).ok().as_deref() != Some(worker_sha256) {
+        return Status::Incomplete;
+    }
+    [Status::Incomplete, Status::Flaky, Status::Fail]
+        .into_iter()
+        .find(|status| cases.iter().any(|case| case.status == *status))
+        .unwrap_or(Status::Pass)
+}
+
+/// Write the suite report atomically under its run directory.
+fn write_suite(root: &Path, report: &Report) -> io::Result<()> {
     let pending = root.join("suite.tmp");
     let file = File::create(&pending)?;
-    serde_json::to_writer_pretty(&file, &report)?;
+    serde_json::to_writer_pretty(&file, report)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(pending, root.join("suite.json"))?;
-    Ok(report)
+    fs::rename(pending, root.join("suite.json"))
 }
 
 pub fn show(output: &Path, id: &str) -> io::Result<Report> {

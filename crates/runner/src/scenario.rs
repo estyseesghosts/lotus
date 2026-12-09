@@ -269,6 +269,14 @@ impl Scenario {
 
     /// Validate the scenario against the project's execution limits.
     pub fn validate(&self) -> Result<(), ScenarioError> {
+        self.validate_limits()?;
+        self.validate_schedule()?;
+        self.validate_captures()?;
+        self.validate_version()
+    }
+
+    /// Version, name and stop budget.
+    fn validate_limits(&self) -> Result<(), ScenarioError> {
         if !matches!(self.version, 1 | 2) {
             return Err(ScenarioError::Invalid(format!(
                 "unsupported scenario version {}",
@@ -300,7 +308,11 @@ impl Scenario {
                 self.stop.wall_timeout_seconds
             )));
         }
+        Ok(())
+    }
 
+    /// Input events stay inside the stop frame and in frame order.
+    fn validate_schedule(&self) -> Result<(), ScenarioError> {
         let mut previous_frame = 0u64;
         for event in &self.input.schedule {
             if event.at_frame > self.stop.max_frames {
@@ -316,7 +328,10 @@ impl Scenario {
             }
             previous_frame = event.at_frame;
         }
+        Ok(())
+    }
 
+    fn validate_captures(&self) -> Result<(), ScenarioError> {
         for capture in &self.captures {
             if let Some(max_bytes) = capture.max_bytes {
                 if max_bytes > MAX_CAPTURE_BYTES {
@@ -326,7 +341,11 @@ impl Scenario {
                 }
             }
         }
+        Ok(())
+    }
 
+    /// Version 2 delegates to the assertion schema; version 1 keeps its legacy checks.
+    fn validate_version(&self) -> Result<(), ScenarioError> {
         if self.version == 2 {
             return assertions::validate(self);
         }
@@ -362,7 +381,6 @@ impl Scenario {
                 }
             }
         }
-
         Ok(())
     }
 }

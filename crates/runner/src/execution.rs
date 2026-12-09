@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lotus_protocol::envelope::SessionUuid;
@@ -12,8 +12,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::assertions::{
-    self, assertion_filter, AssertionResult, EventFilter, EventLedger, Observations, Outcome,
+    self, assertion_filter, AssertionResult, EventFilter, EventLedger, Observations,
 };
+use crate::run_state::{run_session, RunInputs};
 use crate::{InputEvent, Scenario};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +90,20 @@ pub fn validate_execution(scenario: &Scenario) -> io::Result<()> {
     scenario
         .validate()
         .map_err(|error| invalid(error.to_string()))?;
+    validate_profile(scenario)?;
+    validate_movie(scenario)?;
+    if scenario.input.schedule.len() > 4096 || scenario.captures.len() > 64 {
+        return Err(invalid("scenario event/capture count limit"));
+    }
+    for event in &scenario.input.schedule {
+        validate_event(event)?;
+    }
+    validate_captures(scenario)?;
+    validate_assertion_workers(scenario)
+}
+
+/// The executor needs a known worker digest and a fixed, isolated profile.
+fn validate_profile(scenario: &Scenario) -> io::Result<()> {
     if scenario
         .profile
         .worker_sha256
@@ -110,34 +125,35 @@ pub fn validate_execution(scenario: &Scenario) -> io::Result<()> {
     {
         return Err(invalid("executor requires homebrew_3dsx, old3ds|new3ds/software, discard, ticks 0, empty isolated_copy, scenario input"));
     }
-    if let Some(movie) = &scenario.movie {
-        let named = !movie.name.is_empty()
-            && movie.name.len() <= 32
-            && movie
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-        if !named || scenario.profile.worker_flavor != crate::WorkerFlavor::Experimental {
-            return Err(invalid(
-                "movies need a valid name and the experimental worker",
-            ));
-        }
-        match movie.mode.as_str() {
-            "record" if movie.path_handle.is_none() => {}
-            "play" if movie.path_handle.is_some() && scenario.input.schedule.is_empty() => {}
-            _ => {
-                return Err(invalid(
-                    "movie mode is record, or play with a path_handle and no scenario input",
-                ))
-            }
-        }
+    Ok(())
+}
+
+fn validate_movie(scenario: &Scenario) -> io::Result<()> {
+    let Some(movie) = &scenario.movie else {
+        return Ok(());
+    };
+    let named = !movie.name.is_empty()
+        && movie.name.len() <= 32
+        && movie
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !named || scenario.profile.worker_flavor != crate::WorkerFlavor::Experimental {
+        return Err(invalid(
+            "movies need a valid name and the experimental worker",
+        ));
     }
-    if scenario.input.schedule.len() > 4096 || scenario.captures.len() > 64 {
-        return Err(invalid("scenario event/capture count limit"));
+    match movie.mode.as_str() {
+        "record" if movie.path_handle.is_none() => Ok(()),
+        "play" if movie.path_handle.is_some() && scenario.input.schedule.is_empty() => Ok(()),
+        _ => Err(invalid(
+            "movie mode is record, or play with a path_handle and no scenario input",
+        )),
     }
-    for event in &scenario.input.schedule {
-        validate_event(event)?;
-    }
+}
+
+/// Captures name bounded native screens at a reachable frame or event.
+fn validate_captures(scenario: &Scenario) -> io::Result<()> {
     for capture in &scenario.captures {
         let when = capture
             .when
@@ -163,6 +179,11 @@ pub fn validate_execution(scenario: &Scenario) -> io::Result<()> {
             return Err(invalid("capture needs a frame or event trigger"));
         }
     }
+    Ok(())
+}
+
+/// Assertions beyond version 1's two kinds need version 2 and the experimental worker.
+fn validate_assertion_workers(scenario: &Scenario) -> io::Result<()> {
     if scenario.version < 2
         && scenario
             .assertions
@@ -229,7 +250,7 @@ fn validate_event(event: &InputEvent) -> io::Result<()> {
     Ok(())
 }
 
-fn apply_input(state: &mut InputState, event: &InputEvent) {
+pub(super) fn apply_input(state: &mut InputState, event: &InputEvent) {
     let pressed = event.action != "up";
     if event.button == "touch" {
         state.x = event.x.expect("validated touch x");
@@ -246,7 +267,7 @@ fn apply_input(state: &mut InputState, event: &InputEvent) {
 }
 
 /// Applies the model/determinism profile and stages the movie before loading.
-async fn prepare(
+pub(super) async fn prepare(
     session: &mut NativeSession,
     scenario: &Scenario,
     directory: &Path,
@@ -305,7 +326,7 @@ async fn prepare(
 }
 
 /// Stops the movie; a recording is kept next to the report for later playback.
-async fn finish_movie(
+pub(super) async fn finish_movie(
     session: &mut NativeSession,
     movie: &crate::Movie,
     output: &Path,
@@ -334,7 +355,7 @@ async fn finish_movie(
 }
 
 /// Filters the run must count: event assertions plus event capture triggers.
-fn event_filters(scenario: &Scenario) -> Vec<EventFilter> {
+pub(super) fn event_filters(scenario: &Scenario) -> Vec<EventFilter> {
     let mut filters: Vec<EventFilter> = Vec::new();
     let triggers = scenario.captures.iter().filter_map(|capture| {
         let when = capture.when.as_ref()?;
@@ -359,7 +380,7 @@ fn event_filters(scenario: &Scenario) -> Vec<EventFilter> {
 /// Drains the worker's event history into the ledger. The stream returns at most 128 events per
 /// page and the history holds 1024 (`debug.h` `Stream`/`Record`), so nine pages always empty it;
 /// needing more means the worker is still recording faster than we read, which counts as loss.
-async fn drain(
+pub(super) async fn drain(
     session: &mut NativeSession,
     ledger: &mut EventLedger,
     frame: u64,
@@ -383,7 +404,7 @@ async fn drain(
 }
 
 /// Memory/register reads due at `frame`.
-async fn read_values(
+pub(super) async fn read_values(
     session: &mut NativeSession,
     scenario: &Scenario,
     frame: u64,
@@ -437,7 +458,7 @@ async fn read_values(
     Ok(())
 }
 
-async fn capture_screens(
+pub(super) async fn capture_screens(
     session: &mut NativeSession,
     output: &Path,
     frame: u64,
@@ -465,7 +486,7 @@ async fn capture_screens(
 }
 
 /// Hashes the regions of `frame_hash` assertions at `frame` from that frame's capture.
-fn region_hashes(
+pub(super) fn region_hashes(
     scenario: &Scenario,
     frame: u64,
     frames: &[lotus_session::native_session::Frame],
@@ -487,7 +508,7 @@ fn region_hashes(
 }
 
 /// Sets one non-stopping execute breakpoint per coverage assertion.
-async fn arm_coverage(
+pub(super) async fn arm_coverage(
     session: &mut NativeSession,
     scenario: &Scenario,
 ) -> io::Result<BTreeMap<usize, u64>> {
@@ -530,7 +551,7 @@ async fn arm_coverage(
 
 /// Restricts history to the categories the run reads, before load. Returns whether SVC/IPC
 /// tracing is needed.
-async fn configure_events(
+pub(super) async fn configure_events(
     session: &mut NativeSession,
     filters: &[EventFilter],
 ) -> io::Result<bool> {
@@ -579,227 +600,29 @@ pub(crate) async fn run_report(
     output: &Path,
     fixture: Option<(&Path, &str)>,
 ) -> io::Result<RunReport> {
-    use lotus_protocol::debug::DebugCommand;
     validate_execution(scenario)?;
-    let content = match fixture {
-        Some((path, _)) => path.canonicalize()?,
-        None => scenario_directory
-            .join(&scenario.content.path_handle)
-            .canonicalize()?,
-    };
-    let content_hash = file_hash(&content)?;
-    if fixture.is_some_and(|(_, expected)| expected != content_hash)
-        || scenario
-            .content
-            .sha256
-            .as_ref()
-            .is_some_and(|expected| expected.to_ascii_lowercase() != content_hash)
-    {
-        return Err(invalid("fixture SHA-256 mismatch"));
-    }
-    let executable_hash = file_hash(executable)?;
-    if scenario
-        .profile
-        .worker_sha256
-        .as_ref()
-        .is_some_and(|expected| !expected.eq_ignore_ascii_case(&executable_hash))
-    {
-        return Err(invalid("worker executable SHA-256 mismatch"));
-    }
-    // create_dir rejects accidental overwrite/reuse of a prior run.
-    fs::create_dir_all(output.parent().unwrap_or(Path::new(".")))?;
-    fs::create_dir(output)?;
+    let (content, content_hash) = resolve_content(scenario, scenario_directory, fixture)?;
+    let executable_hash = check_worker(scenario, executable)?;
+    prepare_output(output)?;
     let started = Instant::now();
     let mut session = NativeSession::spawn(executable, &output.join("worker")).await?;
     let playing = scenario
         .movie
         .as_ref()
         .is_some_and(|movie| movie.mode == "play");
-    let filters = event_filters(scenario);
+    let inputs = RunInputs {
+        scenario,
+        scenario_directory,
+        output,
+        content,
+        content_hash,
+        executable_hash,
+        playing,
+        started,
+    };
     let result = tokio::time::timeout(
         Duration::from_secs(scenario.stop.wall_timeout_seconds),
-        async {
-            prepare(&mut session, scenario, scenario_directory).await?;
-            let mut ledger = None;
-            let mut trace = false;
-            if !filters.is_empty() {
-                trace = configure_events(&mut session, &filters).await?;
-                ledger = Some(EventLedger::new(filters.clone()));
-            }
-            session.load(&content).await?;
-            if trace {
-                // SVC and IPC events are only built while tracing (`debug.h` category note).
-                session
-                    .debug(&DebugCommand::Trace { enabled: true })
-                    .await?;
-            }
-            let coverage = arm_coverage(&mut session, scenario).await?;
-            if !playing {
-                session.input(InputState::default(), "scenario").await?;
-            }
-            let mut schedule: BTreeMap<u64, Vec<InputEvent>> = BTreeMap::new();
-            for event in &scenario.input.schedule {
-                schedule
-                    .entry(event.at_frame)
-                    .or_default()
-                    .push(event.clone());
-                if event.action == "press" && event.at_frame < scenario.stop.max_frames {
-                    let mut release = event.clone();
-                    release.action = "up".into();
-                    release.at_frame += 1;
-                    schedule.entry(release.at_frame).or_default().push(release);
-                }
-            }
-            let stops: Vec<u64> = scenario
-                .captures
-                .iter()
-                .filter_map(|capture| capture.when.as_ref().and_then(|when| when.frame))
-                .chain(
-                    scenario
-                        .assertions
-                        .iter()
-                        .filter_map(|assertion| assertion.at_frame),
-                )
-                .collect();
-            let mut pending: Vec<(usize, EventFilter)> = scenario
-                .captures
-                .iter()
-                .enumerate()
-                .filter_map(|(index, capture)| {
-                    let when = capture.when.as_ref()?;
-                    Some((
-                        index,
-                        EventFilter {
-                            kind: when.event.clone()?,
-                            text: when.text_contains.clone(),
-                        },
-                    ))
-                })
-                .collect();
-            let mut seen = Observations::default();
-            let mut checkpoints = Vec::new();
-            let mut frame = 0;
-            let mut input = InputState::default();
-            loop {
-                if let Some(events) = schedule.get(&frame) {
-                    for event in events {
-                        apply_input(&mut input, event);
-                    }
-                    session.input(input, "scenario").await?;
-                }
-                if frame > 0 {
-                    if let Some(ledger) = ledger.as_mut() {
-                        drain(&mut session, ledger, frame).await?;
-                        let mut fired = Vec::new();
-                        pending.retain(|(index, filter)| {
-                            let hit = ledger.count(filter).is_some_and(|count| count.count > 0);
-                            if hit {
-                                fired.push((*index, filter.kind.clone()));
-                            }
-                            !hit
-                        });
-                        for (index, kind) in fired {
-                            capture_screens(
-                                &mut session,
-                                output,
-                                frame,
-                                Some(format!("capture{index}-{kind}")),
-                                &mut checkpoints,
-                            )
-                            .await?;
-                        }
-                    }
-                    read_values(&mut session, scenario, frame, &mut seen).await?;
-                    if frame == scenario.stop.max_frames || stops.contains(&frame) {
-                        let before = checkpoints.len();
-                        let frames =
-                            capture_screens(&mut session, output, frame, None, &mut checkpoints)
-                                .await?;
-                        seen.hashes
-                            .extend(checkpoints[before..].iter().map(|point| {
-                                (point.frame, point.screen.clone(), point.sha256.clone())
-                            }));
-                        region_hashes(scenario, frame, &frames, &mut seen)?;
-                    }
-                }
-                if frame == scenario.stop.max_frames {
-                    break;
-                }
-                let next_input = schedule
-                    .range((frame + 1)..)
-                    .next()
-                    .map(|(key, _)| *key)
-                    .unwrap_or(scenario.stop.max_frames);
-                let next_stop = stops
-                    .iter()
-                    .copied()
-                    .filter(|next| *next > frame)
-                    .min()
-                    .unwrap_or(scenario.stop.max_frames);
-                // An event-triggered capture is taken at the end of the frame its event is
-                // recorded in, so the run advances one frame at a time while one is pending.
-                let step = if pending.is_empty() { 60 } else { 1 };
-                let next = (frame + step)
-                    .min(next_input)
-                    .min(next_stop)
-                    .min(scenario.stop.max_frames);
-                let status = session.advance((next - frame) as u16).await?;
-                if status["frames"].as_u64() != Some(next) {
-                    return Err(io::Error::other("worker missed exact frame checkpoint"));
-                }
-                frame = next;
-            }
-            seen.frames = frame;
-            if !coverage.is_empty() {
-                let reply = session.debug(&DebugCommand::Breakpoints).await?;
-                let listed = reply["breakpoints"].as_array().cloned().unwrap_or_default();
-                for (index, id) in &coverage {
-                    if let Some(hits) = listed
-                        .iter()
-                        .find(|entry| entry["id"].as_u64() == Some(*id))
-                        .and_then(|entry| entry["hits"].as_u64())
-                    {
-                        seen.hits.insert(*index, hits);
-                    }
-                }
-            }
-            seen.events = ledger;
-            let mut results = assertions::evaluate(scenario, &seen);
-            let lost = seen
-                .events
-                .as_ref()
-                .is_some_and(|ledger| ledger.loss.is_some());
-            results.extend(pending.iter().map(|(index, filter)| {
-                assertions::unfired_trigger(scenario.assertions.len() + index, *index, filter, lost)
-            }));
-            let movie = match &scenario.movie {
-                Some(movie) => Some(finish_movie(&mut session, movie, output).await?),
-                None => None,
-            };
-            let status = session.status().await?;
-            let first_failure = results
-                .iter()
-                .find(|result| result.outcome != Outcome::Pass)
-                .map(|result| result.index);
-            Ok(RunReport {
-                name: scenario.name.clone(),
-                backend: status["backend_name"].as_str().unwrap_or("unknown").into(),
-                content_sha256: content_hash,
-                worker_executable_sha256: executable_hash,
-                source: status["source"].as_str().unwrap_or("unknown").into(),
-                frames: frame,
-                checkpoints,
-                final_status: status,
-                host_elapsed_ms: started.elapsed().as_millis(),
-                evidence: "verified emulator; no hardware claim".into(),
-                movie,
-                schema_version: scenario.version,
-                passed: first_failure.is_none(),
-                first_failure,
-                assertions: results,
-                event_window: seen.events,
-            })
-        },
+        run_session(&mut session, inputs),
     )
     .await;
     let result = match result {
@@ -823,6 +646,51 @@ pub(crate) async fn run_report(
     stop?;
     write_report(&report, output)?;
     Ok(report)
+}
+
+/// The content file and its hash, refusing a fixture or plan mismatch.
+fn resolve_content(
+    scenario: &Scenario,
+    scenario_directory: &Path,
+    fixture: Option<(&Path, &str)>,
+) -> io::Result<(PathBuf, String)> {
+    let content = match fixture {
+        Some((path, _)) => path.canonicalize()?,
+        None => scenario_directory
+            .join(&scenario.content.path_handle)
+            .canonicalize()?,
+    };
+    let content_hash = file_hash(&content)?;
+    if fixture.is_some_and(|(_, expected)| expected != content_hash)
+        || scenario
+            .content
+            .sha256
+            .as_ref()
+            .is_some_and(|expected| expected.to_ascii_lowercase() != content_hash)
+    {
+        return Err(invalid("fixture SHA-256 mismatch"));
+    }
+    Ok((content, content_hash))
+}
+
+/// The worker executable's hash, refusing a profile mismatch.
+fn check_worker(scenario: &Scenario, executable: &Path) -> io::Result<String> {
+    let executable_hash = file_hash(executable)?;
+    if scenario
+        .profile
+        .worker_sha256
+        .as_ref()
+        .is_some_and(|expected| !expected.eq_ignore_ascii_case(&executable_hash))
+    {
+        return Err(invalid("worker executable SHA-256 mismatch"));
+    }
+    Ok(executable_hash)
+}
+
+/// create_dir rejects accidental overwrite/reuse of a prior run.
+fn prepare_output(output: &Path) -> io::Result<()> {
+    fs::create_dir_all(output.parent().unwrap_or(Path::new(".")))?;
+    fs::create_dir(output)
 }
 
 /// Retain observations and the first unsuccessful assertion for every completed attempt.

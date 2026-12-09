@@ -285,101 +285,16 @@ impl Search<'_> {
 
 pub async fn run(host: &Supervisor, path: &Path) -> io::Result<Report> {
     host.require_control()?;
-    let mut plan: Plan = serde_json::from_slice(&bounded_file(path, 32 << 10)?)?;
-    if plan.version != 1
-        || !identifier(&plan.good, &[40, 64])
-        || !identifier(&plan.bad, &[plan.good.len()])
-        || plan.good == plan.bad
-        || !plan.git.is_absolute()
-    {
-        return Err(invalid(
-            "bisect requires version 1, a local Git executable and distinct full revision IDs",
-        ));
-    }
-    plan.git = plan.git.canonicalize()?;
-    if !plan.git.is_file()
-        || !plan
-            .git
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    {
-        return Err(invalid("bisect Git executable must be a Windows .exe"));
-    }
-    let repository = plan.repository.canonicalize()?;
-    let common = common_dir(&plan.git, &repository).await?;
-    let count = format!("--max-count={MAX_REVISIONS}");
-    let history = git(
-        &plan.git,
-        &repository,
-        &["rev-list", "--first-parent", &count, &plan.bad],
-    )
-    .await?;
-    let mut revisions = Vec::new();
-    for revision in history.lines() {
-        revisions.push(revision.to_owned());
-        if revision == plan.good {
-            break;
-        }
-    }
-    if revisions.first() != Some(&plan.bad)
-        || revisions.last() != Some(&plan.good)
-        || plan.profiles.len() != revisions.len()
-        || revisions
-            .iter()
-            .any(|revision| !plan.profiles.contains_key(revision))
-    {
-        return Err(invalid(format!("supply one approved build profile for every first-parent revision in the range ({MAX_REVISIONS} maximum)")));
-    }
-    revisions.reverse();
-    let mut roots = BTreeSet::new();
-    let mut seconds = 0;
-    for profile in plan.profiles.values() {
-        let profile = host
-            .config()
-            .build_profiles
-            .get(profile)
-            .ok_or_else(|| invalid("bisect plan names an unapproved build profile"))?;
-        if !roots.insert(&profile.root) {
-            return Err(invalid("bisect profiles must use distinct worktrees"));
-        }
-        seconds += profile.timeout_secs;
-    }
-    let directory = path
-        .canonicalize()?
-        .parent()
-        .expect("plan directory")
-        .to_path_buf();
-    let suite = suite::prepare(&directory.join(&plan.suite))?;
-    if seconds + suite.seconds * revisions.len() as u64 > WALL_SECONDS
-        || suite.cases.len() * usize::from(suite.repeats) * revisions.len() > MAX_EMULATION_ATTEMPTS
-    {
-        return Err(invalid(
-            "bisect plan exceeds its aggregate wall or emulation attempt budget",
-        ));
-    }
-    let output = host.config().storage_root.join(HISTORY_DIRECTORY);
-    fs::create_dir_all(&output)?;
-    if output.canonicalize()?.parent() != Some(host.config().storage_root.as_path()) {
-        return Err(invalid(
-            "regression history resolves outside the host storage root",
-        ));
-    }
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(output.join("bisect.lock"))?;
-    lock.try_lock().map_err(io::Error::other)?;
+    let plan = load_plan(path)?;
+    let common = common_dir(&plan.git, &plan.repository).await?;
+    let revisions = first_parent_revisions(&plan).await?;
+    let seconds = profile_seconds(host, &plan)?;
+    let suite = prepare_suite(&plan, path, seconds, revisions.len())?;
+    let output = history_root(host)?;
+    let _lock = lock_history(&output)?;
     let quota = host.config().artifacts.max_bytes;
     let reserved = estimate(&suite, revisions.len())?;
-    if reserved > MAX_REPORT_BYTES
-        || regression_workspace_bytes(&output, quota)? > quota.saturating_sub(reserved)
-        || reserved > quota
-    {
-        return Err(invalid(
-            "bisect plan exceeds its retained evidence disk budget",
-        ));
-    }
+    check_disk_budget(&output, quota, reserved)?;
     let worker_hash = execution::file_hash(&host.config().worker)?;
     let mut search = Search {
         host,
@@ -405,11 +320,147 @@ pub async fn run(host: &Supervisor, path: &Path) -> io::Result<Report> {
         reason: outcome.err(),
         trials: search.trials.into_values().collect(),
     };
-    let pending = search.output.join(format!("bisect-{id}.tmp"));
+    write_report(&search.output, &report)?;
+    Ok(report)
+}
+
+/// Parse and validate the plan, resolving both paths against the working directory.
+fn load_plan(path: &Path) -> io::Result<Plan> {
+    let mut plan: Plan = serde_json::from_slice(&bounded_file(path, 32 << 10)?)?;
+    if plan.version != 1
+        || !identifier(&plan.good, &[40, 64])
+        || !identifier(&plan.bad, &[plan.good.len()])
+        || plan.good == plan.bad
+        || !plan.git.is_absolute()
+    {
+        return Err(invalid(
+            "bisect requires version 1, a local Git executable and distinct full revision IDs",
+        ));
+    }
+    plan.git = plan.git.canonicalize()?;
+    if !plan.git.is_file()
+        || !plan
+            .git
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return Err(invalid("bisect Git executable must be a Windows .exe"));
+    }
+    plan.repository = plan.repository.canonicalize()?;
+    Ok(plan)
+}
+
+/// The first-parent revisions from bad to good, oldest first, each with a profile.
+async fn first_parent_revisions(plan: &Plan) -> io::Result<Vec<String>> {
+    let count = format!("--max-count={MAX_REVISIONS}");
+    let history = git(
+        &plan.git,
+        &plan.repository,
+        &["rev-list", "--first-parent", &count, &plan.bad],
+    )
+    .await?;
+    let mut revisions = Vec::new();
+    for revision in history.lines() {
+        revisions.push(revision.to_owned());
+        if revision == plan.good {
+            break;
+        }
+    }
+    if revisions.first() != Some(&plan.bad)
+        || revisions.last() != Some(&plan.good)
+        || plan.profiles.len() != revisions.len()
+        || revisions
+            .iter()
+            .any(|revision| !plan.profiles.contains_key(revision))
+    {
+        return Err(invalid(format!("supply one approved build profile for every first-parent revision in the range ({MAX_REVISIONS} maximum)")));
+    }
+    revisions.reverse();
+    Ok(revisions)
+}
+
+/// Sum of the approved profiles' timeouts; profiles must use distinct worktrees.
+fn profile_seconds(host: &Supervisor, plan: &Plan) -> io::Result<u64> {
+    let mut roots = BTreeSet::new();
+    let mut seconds = 0;
+    for profile in plan.profiles.values() {
+        let profile = host
+            .config()
+            .build_profiles
+            .get(profile)
+            .ok_or_else(|| invalid("bisect plan names an unapproved build profile"))?;
+        if !roots.insert(&profile.root) {
+            return Err(invalid("bisect profiles must use distinct worktrees"));
+        }
+        seconds += profile.timeout_secs;
+    }
+    Ok(seconds)
+}
+
+/// Load the suite next to the plan and refuse a plan over its wall or attempt budget.
+fn prepare_suite(
+    plan: &Plan,
+    path: &Path,
+    seconds: u64,
+    revisions: usize,
+) -> io::Result<PreparedSuite> {
+    let directory = path
+        .canonicalize()?
+        .parent()
+        .expect("plan directory")
+        .to_path_buf();
+    let suite = suite::prepare(&directory.join(&plan.suite))?;
+    if seconds + suite.seconds * revisions as u64 > WALL_SECONDS
+        || suite.cases.len() * usize::from(suite.repeats) * revisions > MAX_EMULATION_ATTEMPTS
+    {
+        return Err(invalid(
+            "bisect plan exceeds its aggregate wall or emulation attempt budget",
+        ));
+    }
+    Ok(suite)
+}
+
+/// The retained regression history, which must stay inside the storage root.
+fn history_root(host: &Supervisor) -> io::Result<PathBuf> {
+    let output = host.config().storage_root.join(HISTORY_DIRECTORY);
+    fs::create_dir_all(&output)?;
+    if output.canonicalize()?.parent() != Some(host.config().storage_root.as_path()) {
+        return Err(invalid(
+            "regression history resolves outside the host storage root",
+        ));
+    }
+    Ok(output)
+}
+
+/// Hold the exclusive bisect lock for the lifetime of the returned file.
+fn lock_history(output: &Path) -> io::Result<File> {
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(output.join("bisect.lock"))?;
+    lock.try_lock().map_err(io::Error::other)?;
+    Ok(lock)
+}
+
+fn check_disk_budget(output: &Path, quota: u64, reserved: u64) -> io::Result<()> {
+    if reserved > MAX_REPORT_BYTES
+        || regression_workspace_bytes(output, quota)? > quota.saturating_sub(reserved)
+        || reserved > quota
+    {
+        return Err(invalid(
+            "bisect plan exceeds its retained evidence disk budget",
+        ));
+    }
+    Ok(())
+}
+
+/// Write the report atomically under the history directory.
+fn write_report(output: &Path, report: &Report) -> io::Result<()> {
+    let pending = output.join(format!("bisect-{}.tmp", report.id));
     let file = File::create_new(&pending)?;
-    serde_json::to_writer_pretty(&file, &report)?;
+    serde_json::to_writer_pretty(&file, report)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(pending, search.output.join(format!("bisect-{id}.json")))?;
-    Ok(report)
+    fs::rename(pending, output.join(format!("bisect-{}.json", report.id)))
 }

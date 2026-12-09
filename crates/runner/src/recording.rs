@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 
 use lotus_session::native_session::InputState;
-use lotus_session::test_recording::{RecordedInput, TestRecording};
+use lotus_session::test_recording::{RecordedInput, RecordedMark, TestRecording};
 use lotus_session::worker::WorkerFlavor;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -132,6 +132,65 @@ fn final_states(inputs: &[RecordedInput], stop: u64) -> BTreeMap<u64, &RecordedI
 /// Build the scenario and manifest. Fails for an active or invalid recording and for edits
 /// that do not fit it.
 pub fn export(recording: &TestRecording, options: &ExportOptions) -> io::Result<Export> {
+    let (stop, flavor) = export_plan(recording, options)?;
+    let mut conditions = Vec::new();
+    let schedule = replay_schedule(recording, stop, &mut conditions)?;
+    // Marks: frame hashes need the runner's software renderer; memory holds anywhere.
+    let hashes = recording.renderer == "software";
+    if !hashes {
+        conditions.push(condition(
+            "renderer",
+            format!(
+                "recorded on {}; the runner replays on software, so screen hashes were left out",
+                recording.renderer
+            ),
+        ));
+    }
+    let marks = export_marks(recording, options, stop, hashes);
+    let mut assertions = marks.assertions;
+    assertions.push(Assertion {
+        kind: "frame_count".into(),
+        minimum: Some(stop),
+        ..Assertion::default()
+    });
+    let authored = assertions.len();
+    assertions.extend(options.assertions.iter().cloned());
+    export_run_conditions(recording, &mut conditions);
+    let scenario = build_scenario(
+        recording,
+        options,
+        stop,
+        flavor,
+        schedule,
+        marks.captures,
+        assertions,
+    );
+    scenario
+        .validate()
+        .map_err(|error| invalid(error.to_string()))?;
+    crate::execution::validate_execution(&scenario)?;
+    let yaml = serde_yaml::to_string(&scenario).map_err(io::Error::other)?;
+    let manifest = manifest(
+        recording,
+        options,
+        &scenario,
+        stop,
+        &marks.marks,
+        authored,
+        &conditions,
+    );
+    Ok(Export {
+        scenario,
+        yaml,
+        manifest,
+    })
+}
+
+/// Check that the recording can be exported, returning the stop frame and worker flavor.
+fn export_plan(
+    recording: &TestRecording,
+    options: &ExportOptions,
+) -> io::Result<(u64, WorkerFlavor)> {
     if !valid_name(&options.name) {
         return Err(invalid(
             "export name must be 1 to 64 letters, digits, '_' or '-'",
@@ -167,9 +226,15 @@ pub fn export(recording: &TestRecording, options: &ExportOptions) -> io::Result<
     {
         return Err(invalid(format!("no mark {index} to omit")));
     }
-    let mut conditions = Vec::new();
+    Ok((stop, flavor))
+}
 
-    // Inputs: one transition per frame boundary, from the released state at frame 0.
+/// Input transitions: one per frame boundary, from the released state at frame 0.
+fn replay_schedule(
+    recording: &TestRecording,
+    stop: u64,
+    conditions: &mut Vec<Value>,
+) -> io::Result<Vec<InputEvent>> {
     let mut schedule = Vec::new();
     let mut held = InputState::default();
     let mut analog = Vec::new();
@@ -211,98 +276,125 @@ pub fn export(recording: &TestRecording, options: &ExportOptions) -> io::Result<
             format!("button bits {unnamed:#x} have no scenario name and are not replayed"),
         ));
     }
+    Ok(schedule)
+}
 
-    // Marks: frame hashes need the runner's software renderer; memory holds anywhere.
-    let hashes = recording.renderer == "software";
-    if !hashes {
-        conditions.push(condition(
-            "renderer",
-            format!(
-                "recorded on {}; the runner replays on software, so screen hashes were left out",
-                recording.renderer
-            ),
-        ));
-    }
-    let mut assertions = Vec::new();
-    let mut captures = Vec::new();
-    let mut marks = Vec::new();
+/// Assertions and captures generated from the recording's marks, plus their manifest rows.
+struct MarkExport {
+    assertions: Vec<Assertion>,
+    captures: Vec<Capture>,
+    marks: Vec<Value>,
+}
+
+fn export_marks(
+    recording: &TestRecording,
+    options: &ExportOptions,
+    stop: u64,
+    hashes: bool,
+) -> MarkExport {
+    let mut out = MarkExport {
+        assertions: Vec::new(),
+        captures: Vec::new(),
+        marks: Vec::new(),
+    };
     for (index, mark) in recording.marks.iter().enumerate() {
-        let omitted = options.omit_marks.contains(&index);
-        let skipped = if omitted {
-            Some("omitted")
-        } else if mark.frame == 0 {
-            Some("at frame 0, before the first frame the runner checks")
-        } else if mark.frame > stop {
-            Some("after stop_frame")
-        } else {
-            None
-        };
-        if let Some(reason) = skipped {
-            marks.push(json!({"label": mark.label, "frame": mark.frame, "skipped": reason}));
-            continue;
-        }
-        let first = assertions.len();
-        if hashes {
-            if !options.omit_screen_hashes.contains(&index) {
-                for (screen, sha256) in [("top", &mark.top_sha256), ("bottom", &mark.bottom_sha256)]
-                {
-                    assertions.push(Assertion {
-                        kind: "frame_hash".into(),
-                        at_frame: Some(mark.frame),
-                        screen: Some(screen.into()),
-                        sha256: Some(sha256.clone()),
-                        ..Assertion::default()
-                    });
-                }
-            }
-            for region in &mark.regions {
-                assertions.push(Assertion {
-                    kind: "frame_hash".into(),
-                    at_frame: Some(mark.frame),
-                    screen: Some(region.screen.clone()),
-                    sha256: Some(region.sha256.clone()),
-                    region: Some(region.region),
-                    ..Assertion::default()
-                });
-            }
-            if assertions.len() > first
-                && mark.frame != stop
-                && !captures.iter().any(|capture: &Capture| {
-                    capture.when.as_ref().and_then(|when| when.frame) == Some(mark.frame)
-                })
-            {
-                captures.push(Capture {
-                    when: Some(CaptureWhen {
-                        frame: Some(mark.frame),
-                        event: None,
-                        text_contains: None,
-                    }),
-                    include: vec!["top_raw_frame".into(), "bottom_raw_frame".into()],
-                    max_bytes: None,
-                });
-            }
-        }
-        for value in &mark.memory {
-            assertions.push(Assertion {
-                kind: "memory".into(),
+        export_mark(index, mark, options, stop, hashes, &mut out);
+    }
+    out
+}
+
+fn export_mark(
+    index: usize,
+    mark: &RecordedMark,
+    options: &ExportOptions,
+    stop: u64,
+    hashes: bool,
+    out: &mut MarkExport,
+) {
+    let omitted = options.omit_marks.contains(&index);
+    let skipped = if omitted {
+        Some("omitted")
+    } else if mark.frame == 0 {
+        Some("at frame 0, before the first frame the runner checks")
+    } else if mark.frame > stop {
+        Some("after stop_frame")
+    } else {
+        None
+    };
+    if let Some(reason) = skipped {
+        out.marks
+            .push(json!({"label": mark.label, "frame": mark.frame, "skipped": reason}));
+        return;
+    }
+    let first = out.assertions.len();
+    if hashes {
+        export_mark_hashes(index, mark, options, stop, out);
+    }
+    for value in &mark.memory {
+        out.assertions.push(Assertion {
+            kind: "memory".into(),
+            at_frame: Some(mark.frame),
+            address: Some(value.address),
+            width: Some(u32::from(value.width)),
+            equals: Some(u64::from(value.value)),
+            ..Assertion::default()
+        });
+    }
+    out.marks
+        .push(json!({"label": mark.label, "frame": mark.frame,
+        "assertions": (first..out.assertions.len()).collect::<Vec<_>>()}));
+}
+
+/// Screen, region and capture entries for one mark on a software renderer.
+fn export_mark_hashes(
+    index: usize,
+    mark: &RecordedMark,
+    options: &ExportOptions,
+    stop: u64,
+    out: &mut MarkExport,
+) {
+    let first = out.assertions.len();
+    if !options.omit_screen_hashes.contains(&index) {
+        for (screen, sha256) in [("top", &mark.top_sha256), ("bottom", &mark.bottom_sha256)] {
+            out.assertions.push(Assertion {
+                kind: "frame_hash".into(),
                 at_frame: Some(mark.frame),
-                address: Some(value.address),
-                width: Some(u32::from(value.width)),
-                equals: Some(u64::from(value.value)),
+                screen: Some(screen.into()),
+                sha256: Some(sha256.clone()),
                 ..Assertion::default()
             });
         }
-        marks.push(json!({"label": mark.label, "frame": mark.frame,
-            "assertions": (first..assertions.len()).collect::<Vec<_>>()}));
     }
-    assertions.push(Assertion {
-        kind: "frame_count".into(),
-        minimum: Some(stop),
-        ..Assertion::default()
-    });
-    let authored = assertions.len();
-    assertions.extend(options.assertions.iter().cloned());
+    for region in &mark.regions {
+        out.assertions.push(Assertion {
+            kind: "frame_hash".into(),
+            at_frame: Some(mark.frame),
+            screen: Some(region.screen.clone()),
+            sha256: Some(region.sha256.clone()),
+            region: Some(region.region),
+            ..Assertion::default()
+        });
+    }
+    if out.assertions.len() > first
+        && mark.frame != stop
+        && !out.captures.iter().any(|capture: &Capture| {
+            capture.when.as_ref().and_then(|when| when.frame) == Some(mark.frame)
+        })
+    {
+        out.captures.push(Capture {
+            when: Some(CaptureWhen {
+                frame: Some(mark.frame),
+                event: None,
+                text_contains: None,
+            }),
+            include: vec!["top_raw_frame".into(), "bottom_raw_frame".into()],
+            max_bytes: None,
+        });
+    }
+}
 
+/// Conditions for state the runner cannot reproduce from the recording.
+fn export_run_conditions(recording: &TestRecording, conditions: &mut Vec<Value>) {
     if !recording.determinism {
         conditions.push(condition(
             "determinism",
@@ -350,10 +442,20 @@ pub fn export(recording: &TestRecording, options: &ExportOptions) -> io::Result<
             ),
         ));
     }
+}
 
+fn build_scenario(
+    recording: &TestRecording,
+    options: &ExportOptions,
+    stop: u64,
+    flavor: WorkerFlavor,
+    schedule: Vec<InputEvent>,
+    captures: Vec<Capture>,
+    assertions: Vec<Assertion>,
+) -> Scenario {
     // Software renders far slower than real time; allow 10 frames per second plus boot.
     let wall_timeout_seconds = (stop.div_ceil(10) + 60).min(crate::MAX_SCENARIO_WALL_SECONDS);
-    let scenario = Scenario {
+    Scenario {
         version: 2,
         name: options.name.clone(),
         content: Content {
@@ -388,13 +490,20 @@ pub fn export(recording: &TestRecording, options: &ExportOptions) -> io::Result<
         captures,
         assertions,
         outputs: Outputs::default(),
-    };
-    scenario
-        .validate()
-        .map_err(|error| invalid(error.to_string()))?;
-    crate::execution::validate_execution(&scenario)?;
-    let yaml = serde_yaml::to_string(&scenario).map_err(io::Error::other)?;
-    let manifest = json!({
+    }
+}
+
+/// The manifest that explains what the exported scenario replays.
+fn manifest(
+    recording: &TestRecording,
+    options: &ExportOptions,
+    scenario: &Scenario,
+    stop: u64,
+    marks: &[Value],
+    authored: usize,
+    conditions: &[Value],
+) -> Value {
+    json!({
         "format": "lotus-recorded-test",
         "version": 1,
         "name": options.name,
@@ -411,16 +520,11 @@ pub fn export(recording: &TestRecording, options: &ExportOptions) -> io::Result<
         "recorded_inputs": recording.inputs.len(),
         "schedule_events": scenario.input.schedule.len(),
         "stop_frame": stop,
-        "recorded_stop_frame": stopped,
+        "recorded_stop_frame": recording.stopped_at_frame,
         "marks": marks,
         "authored_assertions": authored,
         "edited_assertions": options.assertions.len(),
         "conditions": conditions,
-    });
-    Ok(Export {
-        scenario,
-        yaml,
-        manifest,
     })
 }
 

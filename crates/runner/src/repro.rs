@@ -7,6 +7,7 @@ use crate::{
     Scenario,
 };
 use serde::Serialize;
+use std::path::PathBuf;
 use std::{
     fmt::Write as _,
     fs,
@@ -288,16 +289,7 @@ pub fn export(root: &Path, baseline: &str, candidate: &str, output: &Path) -> io
 
     fs::create_dir(output)?;
     let mut created = Vec::new();
-    let result = (|| {
-        for (name, bytes) in files {
-            let path = output.join(name);
-            let mut file = fs::File::create_new(&path)?;
-            created.push(path);
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-        }
-        Ok(())
-    })();
+    let result = write_files(output, files, &mut created);
     if result.is_err() {
         for path in created {
             let _ = fs::remove_file(path);
@@ -305,4 +297,20 @@ pub fn export(root: &Path, baseline: &str, candidate: &str, output: &Path) -> io
         let _ = fs::remove_dir(output);
     }
     result
+}
+
+/// Write each export file, recording the paths created so a failure can clean up.
+fn write_files(
+    output: &Path,
+    files: Vec<(String, Vec<u8>)>,
+    created: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    for (name, bytes) in files {
+        let path = output.join(name);
+        let mut file = fs::File::create_new(&path)?;
+        created.push(path);
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
+    Ok(())
 }
