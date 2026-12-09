@@ -379,7 +379,7 @@ impl RecordingService {
         let mut top = None;
         let mut bottom = None;
         let mut hashes = Vec::with_capacity(regions.len());
-        for captured in native.capture().await? {
+        for captured in crate::native_session::capture(native).await? {
             let hash = format!("{:x}", Sha256::digest(&captured.bgra));
             for region in regions
                 .iter()

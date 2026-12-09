@@ -17,3 +17,5 @@ mod profile;
 pub use frame::{Frame, FrameLease, InputState, ScreenRegion};
 pub(crate) use native_session::worker_hash;
 pub use native_session::{NativeSession, RUN_BUDGET};
+pub(crate) use preview::preview_with_policy;
+pub use preview::{capture, capture_scaled, preview, preview_metrics, read_lease};

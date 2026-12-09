@@ -157,7 +157,9 @@ async fn capture_matches_reference_pixels() {
     let mut reference = fx.reference;
     reference.load(&fx.fixture).await.expect("same content");
     reference.advance(60).await.expect("same checkpoint");
-    let frames = reference.capture().await.expect("reference pixels");
+    let frames = lotus_session::native_session::capture(&mut reference)
+        .await
+        .expect("reference pixels");
     for (index, link) in capture.content.iter().enumerate() {
         let resource = link
             .as_resource_link()

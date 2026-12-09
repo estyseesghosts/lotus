@@ -147,8 +147,7 @@ where
                     "matrix stopped before its aligned checkpoint",
                 ));
             }
-            let screens = native
-                .capture()
+            let screens = crate::native_session::capture(&mut native)
                 .await?
                 .into_iter()
                 .map(|frame| {

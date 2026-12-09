@@ -11,6 +11,9 @@ use super::SessionKind;
 use super::SessionState;
 use super::SessionSummary;
 use crate::artifacts::{Artifact, NewArtifact};
+use crate::native_session::capture_scaled;
+use crate::native_session::preview_metrics;
+use crate::native_session::preview_with_policy;
 use crate::native_session::Frame;
 
 #[derive(Default)]
@@ -230,12 +233,12 @@ impl SessionRegistry {
         if paused && *lock(&handle.previewed, "SessionHandle.previewed") == Some(key) {
             return None;
         }
-        let preview = native.preview_with_policy(playing).await;
-        handle.telemetry().preview = native.preview_metrics().clone();
+        let preview = preview_with_policy(&mut native, playing).await;
+        handle.telemetry().preview = preview_metrics(&native).clone();
         let (captured, shown) = preview.ok()?;
         // A tile can be shown again at the same paused frame after forget_preview.
         // The worker's ring may reuse the exact slot even though the tile has no image.
-        let deliver = native.preview_metrics().fresh
+        let deliver = preview_metrics(&native).fresh
             || (paused && shown == Some(frames) && !captured.is_empty());
         *lock(&handle.previewed, "SessionHandle.previewed") = (paused && deliver).then_some(key);
         deliver.then_some(captured)
@@ -275,7 +278,7 @@ impl SessionRegistry {
     /// Capture owned, exact pixels using the same size and lease checks as artifact capture.
     pub async fn capture_frames(&self, id: &str, scale: u32) -> io::Result<Vec<Frame>> {
         let handle = self.handle(id)?;
-        let frames = handle.native.lock().await.capture_scaled(scale).await?;
+        let frames = capture_scaled(&mut *handle.native.lock().await, scale).await?;
         Ok(frames)
     }
 

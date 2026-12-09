@@ -465,7 +465,7 @@ pub(super) async fn capture_screens(
     trigger: Option<String>,
     checkpoints: &mut Vec<Checkpoint>,
 ) -> io::Result<Vec<lotus_session::native_session::Frame>> {
-    let frames = session.capture().await?;
+    let frames = lotus_session::native_session::capture(session).await?;
     for captured in &frames {
         let prefix = trigger
             .as_ref()

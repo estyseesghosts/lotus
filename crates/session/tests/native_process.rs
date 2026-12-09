@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use lotus_protocol::envelope::SessionUuid;
-use lotus_session::native_session::{InputState, NativeSession};
+use lotus_session::native_session::{capture, preview, read_lease, InputState, NativeSession};
 use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
 use lotus_session::telemetry::Actor;
 
@@ -47,15 +47,15 @@ async fn native_lifecycle_frames_input_and_safe_reads() {
         .expect("release buttons");
     let status = session.advance(60).await.expect("bounded run");
     assert_eq!(status["frames"], 60);
-    let frames = session.capture().await.expect("native screens");
+    let frames = capture(&mut session).await.expect("native screens");
     assert_eq!(frames[0].bgra.len(), 400 * 240 * 4);
     assert_eq!(frames[1].bgra.len(), 320 * 240 * 4);
     let lease = frames[0].lease.clone();
     for _ in 0..3 {
-        session.capture().await.expect("replace ring slots");
+        capture(&mut session).await.expect("replace ring slots");
     }
     assert!(
-        session.read_lease(&lease).is_err(),
+        read_lease(&session, &lease).is_err(),
         "slot sequence invalidates lease"
     );
     session.run().await.expect("start asynchronous run");
@@ -73,17 +73,17 @@ async fn native_lifecycle_frames_input_and_safe_reads() {
         assert!(session.memory(pc, 4097).await.is_err(), "bounded read");
     }
     session.pause().await.expect("pause outside nested loop");
-    let current = session.capture().await.expect("capture after pause");
+    let current = capture(&mut session).await.expect("capture after pause");
     session.reset().await.expect("new epoch");
     assert!(
-        session.read_lease(&current[0].lease).is_err(),
+        read_lease(&session, &current[0].lease).is_err(),
         "reset invalidates leases"
     );
     session.advance(2).await.expect("run after reset");
-    let before_load = session.capture().await.expect("frame before reload");
+    let before_load = capture(&mut session).await.expect("frame before reload");
     session.load(&fixture).await.expect("reload content");
     assert!(
-        session.read_lease(&before_load[0].lease).is_err(),
+        read_lease(&session, &before_load[0].lease).is_err(),
         "load invalidates previous content leases"
     );
     session.stop().await.expect("clean shutdown");
@@ -116,19 +116,19 @@ async fn shared_previews_match_capture_per_worker_and_epoch() {
     let pixels = |frames: &[lotus_session::native_session::Frame]| {
         frames.iter().map(|f| f.bgra.clone()).collect::<Vec<_>>()
     };
-    let (preview_a, frame_a) = a.preview().await.expect("a preview");
-    let (preview_b, frame_b) = b.preview().await.expect("b preview");
+    let (preview_a, frame_a) = preview(&mut a).await.expect("a preview");
+    let (preview_b, frame_b) = preview(&mut b).await.expect("b preview");
     assert_eq!(frame_a, Some(30), "paused preview is the current frame");
     assert_eq!(frame_b, Some(12));
     assert!(
         preview_a.iter().all(|f| f.lease.path.is_empty()),
         "shared memory, not files"
     );
-    assert_eq!(pixels(&preview_a), pixels(&a.capture().await.unwrap()));
-    assert_eq!(pixels(&preview_b), pixels(&b.capture().await.unwrap()));
+    assert_eq!(pixels(&preview_a), pixels(&capture(&mut a).await.unwrap()));
+    assert_eq!(pixels(&preview_b), pixels(&capture(&mut b).await.unwrap()));
     a.run().await.expect("run");
     for _ in 0..20 {
-        let (frames, shown) = a.preview().await.expect("running preview");
+        let (frames, shown) = preview(&mut a).await.expect("running preview");
         assert_eq!(frames.len(), 2);
         assert!(frames.iter().all(|f| f.lease.epoch == a.epoch()));
         assert!(shown.is_some());
@@ -137,19 +137,25 @@ async fn shared_previews_match_capture_per_worker_and_epoch() {
     let old_epoch = a.epoch();
     a.reset().await.expect("reset");
     a.advance(2).await.expect("run after reset");
-    let (after_reset, _) = a.preview().await.expect("preview after reset");
+    let (after_reset, _) = preview(&mut a).await.expect("preview after reset");
     assert!(a.epoch() != old_epoch);
     assert!(after_reset.iter().all(|f| f.lease.epoch == a.epoch()));
-    assert_eq!(pixels(&after_reset), pixels(&a.capture().await.unwrap()));
+    assert_eq!(
+        pixels(&after_reset),
+        pixels(&capture(&mut a).await.unwrap())
+    );
     a.stop().await.expect("stop a");
     let mut restarted = NativeSession::spawn(&executable, &root)
         .await
         .expect("restart");
     restarted.load(&fixture).await.expect("reload");
     restarted.advance(5).await.expect("run");
-    let (fresh, shown) = restarted.preview().await.expect("restarted preview");
+    let (fresh, shown) = preview(&mut restarted).await.expect("restarted preview");
     assert_eq!(shown, Some(5));
-    assert_eq!(pixels(&fresh), pixels(&restarted.capture().await.unwrap()));
+    assert_eq!(
+        pixels(&fresh),
+        pixels(&capture(&mut restarted).await.unwrap())
+    );
     restarted.stop().await.expect("stop restarted");
     b.stop().await.expect("stop b");
     std::fs::remove_dir_all(root).expect("release a");
@@ -174,11 +180,13 @@ async fn four_native_workers_survive_forced_sibling_failure() {
                 .await
                 .expect("same read-only content");
             session.advance(30).await.expect("parallel emulation");
-            let frames = session.capture().await.expect("private frame artifacts");
+            let frames = capture(&mut session)
+                .await
+                .expect("private frame artifacts");
             if index == 0 {
                 session.run().await.expect("run during failure injection");
                 session.abort().await;
-                assert!(session.read_lease(&frames[0].lease).is_err());
+                assert!(read_lease(&session, &frames[0].lease).is_err());
                 assert!(session.status().await.is_err());
             } else {
                 session.advance(30).await.expect("surviving sibling");
