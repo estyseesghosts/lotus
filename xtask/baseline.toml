@@ -29,7 +29,6 @@
 "S01 crates/session/src/native_session/preview.rs NativeSession" = 1
 "S01 crates/session/src/native_session/profile.rs NativeSession" = 1
 "S01 crates/session/src/supervisor/debug_dispatch.rs Supervisor" = 1
-"S03 crates/cli/src/run.rs run" = 217
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 148
@@ -53,7 +52,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 173
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/gdb/src/connection.rs Connection::handle" = 289
 "S03 crates/mcp/src/evidence.rs export" = 155
 "S03 crates/mcp/src/server/lotus_server.rs record_test_operation" = 81
 "S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
@@ -424,7 +422,6 @@
 "clippy::struct_excessive_bools crates/session/src/supervisor/host_config.rs" = 2
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
 "clippy::struct_excessive_bools crates/settings/src/descriptor.rs" = 2
-"clippy::too_many_lines crates/cli/src/run.rs" = 2
 "clippy::too_many_lines crates/desktop/src/debugger_coverage.rs" = 2
 "clippy::too_many_lines crates/desktop/src/desktop_controller/command_executor.rs" = 6
 "clippy::too_many_lines crates/desktop/src/desktop_controller/inspector_poller.rs" = 4
@@ -446,7 +443,6 @@
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 6
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
-"clippy::too_many_lines crates/gdb/src/connection.rs" = 2
 "clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
 "clippy::too_many_lines crates/mcp/src/server/lotus_server.rs" = 3
 "clippy::too_many_lines crates/protocol/src/debug.rs" = 2

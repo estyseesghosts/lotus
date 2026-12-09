@@ -178,32 +178,72 @@ impl Connection {
     async fn handle(&mut self, packet: &[u8]) -> io::Result<Vec<u8>> {
         // Binary X packets must be handled before interpreting UTF-8.
         if packet.first() == Some(&b'X') {
-            let split = packet.iter().position(|b| *b == b':').ok_or_else(bad)?;
-            let (address, length) = pair(
-                std::str::from_utf8(&packet[1..split]).map_err(|_| bad())?,
-                ',',
-            )?;
-            if packet.len() - split - 1 != length as usize {
-                return Err(bad());
-            }
-            if length == 0 {
-                return Ok(b"OK".to_vec());
-            }
-            self.debug(D::WriteMemory {
-                address,
-                bytes: packet[split + 1..].to_vec(),
-            })
-            .await?;
-            return Ok(b"OK".to_vec());
+            return self.write_binary(packet).await;
         }
         let p = std::str::from_utf8(packet).map_err(|_| bad())?;
-        let out = if p.starts_with("qSupported") {
+        if let Some(reply) = self.handle_identity(p).await? {
+            return Ok(reply);
+        }
+        if let Some(reply) = self.handle_threads(p).await? {
+            return Ok(reply);
+        }
+        if p.starts_with("qXfer:") {
+            return self.transfer(p).await;
+        }
+        if let Some(reply) = self.handle_read_registers(p).await? {
+            return Ok(reply);
+        }
+        if let Some(reply) = self.handle_write_registers(p).await? {
+            return Ok(reply);
+        }
+        if let Some(reply) = self.handle_memory(p).await? {
+            return Ok(reply);
+        }
+        if let Some(reply) = self.handle_breakpoints(p).await? {
+            return Ok(reply);
+        }
+        if let Some(reply) = self.handle_monitor(p).await? {
+            return Ok(reply);
+        }
+        self.handle_execution(p).await
+    }
+
+    /// Binary `X` write-memory packets, handled before UTF-8 interpretation.
+    async fn write_binary(&mut self, packet: &[u8]) -> io::Result<Vec<u8>> {
+        let split = packet.iter().position(|b| *b == b':').ok_or_else(bad)?;
+        let (address, length) = pair(
+            std::str::from_utf8(&packet[1..split]).map_err(|_| bad())?,
+            ',',
+        )?;
+        if packet.len() - split - 1 != length as usize {
+            return Err(bad());
+        }
+        if length == 0 {
+            return Ok(b"OK".to_vec());
+        }
+        self.debug(D::WriteMemory {
+            address,
+            bytes: packet[split + 1..].to_vec(),
+        })
+        .await?;
+        Ok(b"OK".to_vec())
+    }
+
+    async fn handle_identity(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if p.starts_with("qSupported") {
             "PacketSize=4000;QStartNoAckMode+;qXfer:features:read+;qXfer:threads:read+;qXfer:osdata:read+;vContSupported+;swbreak+;hwbreak+;ReverseStep+;ReverseContinue+".into()
         } else if p == "QStartNoAckMode" || p == "!" {
             "OK".into()
         } else if p == "qAttached" {
             "1".into()
-        } else if p == "qC" {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_threads(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if p == "qC" {
             let r = self.debug(D::Registers { core: self.core }).await?;
             let mut id = self
                 .thread
@@ -262,9 +302,14 @@ impl Connection {
                 }
             }
             "OK".into()
-        } else if p.starts_with("qXfer:") {
-            return self.transfer(p).await;
-        } else if p == "g" || p.starts_with('p') {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_read_registers(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if p == "g" || p.starts_with('p') {
             let r = self
                 .debug(match self.thread {
                     Some(thread) => D::ThreadRegisters { thread },
@@ -278,7 +323,14 @@ impl Connection {
                 let (start, length) = register_range(number(&p[1..])?)?;
                 hex(&registers[start..start + length])
             }
-        } else if p.starts_with('G') || p.starts_with('P') {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_write_registers(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if p.starts_with('G') || p.starts_with('P') {
             let mut writes = Vec::new();
             if let Some(text) = p.strip_prefix('G') {
                 let bytes = unhex(text)?;
@@ -324,7 +376,14 @@ impl Connection {
                 }
             }
             "OK".into()
-        } else if let Some(text) = p.strip_prefix('m') {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_memory(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if let Some(text) = p.strip_prefix('m') {
             let (address, length) = pair(text, ',')?;
             let r = self.debug(D::ReadMemory { address, length }).await?;
             let bytes: Vec<u8> =
@@ -339,7 +398,14 @@ impl Connection {
             }
             self.debug(D::WriteMemory { address, bytes }).await?;
             "OK".into()
-        } else if p.starts_with('Z') || p.starts_with('z') {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_breakpoints(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if p.starts_with('Z') || p.starts_with('z') {
             let mut parts = p[1..].split(',');
             let kind = number(parts.next().ok_or_else(bad)?)?;
             let address = number(parts.next().ok_or_else(bad)?)?;
@@ -353,7 +419,7 @@ impl Connection {
                 2 => BreakpointKind::Write,
                 3 => BreakpointKind::Read,
                 4 => BreakpointKind::Access,
-                _ => return Ok(Vec::new()),
+                _ => return Ok(Some(Vec::new())),
             };
             if p.starts_with('Z') {
                 if !self.breakpoints.contains_key(&key) {
@@ -371,7 +437,14 @@ impl Connection {
                 self.debug(D::BreakpointRemove { id }).await?;
             }
             "OK".into()
-        } else if let Some(encoded) = p.strip_prefix("qRcmd,") {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_monitor(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
+        let out: String = if let Some(encoded) = p.strip_prefix("qRcmd,") {
             let bytes = unhex(encoded)?;
             let command = std::str::from_utf8(&bytes).map_err(|_| bad())?;
             let result = match command {
@@ -403,7 +476,14 @@ impl Connection {
             self.write(format!("O{}", hex(format!("{result}\n").as_bytes())).as_bytes())
                 .await?;
             "OK".into()
-        } else if p == "bs" {
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(out.into_bytes()))
+    }
+
+    async fn handle_execution(&mut self, p: &str) -> io::Result<Vec<u8>> {
+        let out: String = if p == "bs" {
             let result = self.debug(D::ReverseStep { core: self.core }).await?;
             self.last_stop = stop_reply(&result["stop"]);
             self.last_stop.clone()
@@ -466,6 +546,7 @@ impl Connection {
         };
         Ok(out.into_bytes())
     }
+
     async fn select_action_thread(&mut self, p: &str) -> io::Result<()> {
         if let Some((_, id)) = p.split_once(':') {
             let id = number(id.split(';').next().ok_or_else(bad)?)?;
