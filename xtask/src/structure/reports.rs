@@ -380,7 +380,9 @@ mod tests {
             .map(|row| row.message)
             .collect();
         assert!(
-            items.iter().any(|item| item.starts_with("Owner.shared: Arc")),
+            items
+                .iter()
+                .any(|item| item.starts_with("Owner.shared: Arc")),
             "an Arc field is listed under its owner: {items:?}"
         );
         assert!(

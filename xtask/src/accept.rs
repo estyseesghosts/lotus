@@ -679,7 +679,10 @@ pub(crate) fn mutants(root: &Path) -> Result<bool> {
 #[derive(serde::Deserialize)]
 struct Equivalent {
     mutant: String,
-    #[expect(dead_code, reason = "the reason documents the review; matching uses the name")]
+    #[expect(
+        dead_code,
+        reason = "the reason documents the review; matching uses the name"
+    )]
     reason: String,
 }
 
@@ -698,11 +701,7 @@ fn load_mutation_allow(root: &Path) -> Result<BTreeMap<String, Vec<Equivalent>>>
 }
 
 /// Whether a survived mutant is listed as equivalent for its file.
-fn mutant_allowed(
-    allowed: &BTreeMap<String, Vec<Equivalent>>,
-    file: &str,
-    name: &str,
-) -> bool {
+fn mutant_allowed(allowed: &BTreeMap<String, Vec<Equivalent>>, file: &str, name: &str) -> bool {
     allowed
         .get(file)
         .is_some_and(|list| list.iter().any(|entry| name.contains(&entry.mutant)))
