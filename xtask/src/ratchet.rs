@@ -15,9 +15,9 @@ use crate::report::Finding;
 /// `xtask/baseline.toml`.
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct Baseline {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) structure: BTreeMap<String, u64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) clippy: BTreeMap<String, u64>,
     #[serde(default)]
     pub(crate) coverage: BTreeMap<String, f64>,
