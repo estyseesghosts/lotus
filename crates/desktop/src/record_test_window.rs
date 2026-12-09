@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::{io, sync::Arc, time::Duration};
 
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Div, Entity, Window, WindowHandle};
+use gpui::{div, prelude::*, px, size, App, Bounds, Context, Entity, Window, WindowHandle};
 use lotus_mcp::server::record_test_operation;
 use lotus_mcp::tool_arguments::{RecordTestOperation, RecordTestRead, RecordTestRegion};
 use lotus_session::{supervisor::Supervisor, telemetry::Actor};
@@ -395,7 +395,7 @@ impl Render for RecordTestWindow {
 
 impl RecordTestWindow {
     /// Session identity, recording state and what would not be replayed.
-    fn header(&self, theme: crate::theme::Palette) -> Div {
+    fn header(&self, theme: crate::theme::Palette) -> gpui::Div {
         let summary = &self.summary;
         let recorded = !summary.is_null();
         let invalid = summary["invalid"].as_str();
@@ -449,7 +449,7 @@ impl RecordTestWindow {
     }
 
     /// Start, stop and discard.
-    fn recording_buttons(&mut self, cx: &mut Context<'_, Self>) -> Div {
+    fn recording_buttons(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
         let control = self.host.allows_control() && !self.busy;
         let active = self.is_active();
         let recorded = !self.summary.is_null();
@@ -481,7 +481,7 @@ impl RecordTestWindow {
     }
 
     /// The checkpoint fields and their button.
-    fn checkpoint_controls(&mut self, cx: &mut Context<'_, Self>) -> Div {
+    fn checkpoint_controls(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
         let control = self.host.allows_control() && !self.busy;
         let active = self.is_active();
         div()
@@ -499,7 +499,7 @@ impl RecordTestWindow {
     }
 
     /// Recorded marks with their omit toggles.
-    fn marks_list(&mut self, cx: &mut Context<'_, Self>) -> Div {
+    fn marks_list(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
         let control = self.host.allows_control() && !self.busy;
         let mut marks = div().flex().flex_col().gap_1();
         for (index, mark) in self.summary["marks"]
@@ -546,7 +546,7 @@ impl RecordTestWindow {
     }
 
     /// Export fields and their button.
-    fn export_controls(&mut self, cx: &mut Context<'_, Self>) -> Div {
+    fn export_controls(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
         let control = self.host.allows_control() && !self.busy;
         let exportable = !self.summary.is_null()
             && self.summary["invalid"].as_str().is_none()

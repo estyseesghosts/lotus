@@ -1,4 +1,4 @@
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Div, Stateful, Window, WindowHandle};
+use gpui::{div, prelude::*, px, size, App, Bounds, Context, Window, WindowHandle};
 use lotus_runner::{
     assertions::AssertionResult,
     assessment::Status,
@@ -198,7 +198,11 @@ impl Render for RegressionWindow {
 
 impl RegressionWindow {
     /// One button per retained suite, selected when it is shown.
-    fn record_list(&self, selected: Option<&String>, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn record_list(
+        &self,
+        selected: Option<&String>,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let mut list = div()
             .id("regression-list")
             .flex()
@@ -231,7 +235,7 @@ impl RegressionWindow {
         selected: Option<&String>,
         can_compare: bool,
         cx: &mut Context<'_, Self>,
-    ) -> Div {
+    ) -> gpui::Div {
         div()
             .flex()
             .flex_wrap()
@@ -257,8 +261,8 @@ impl RegressionWindow {
     fn body(
         &self,
         theme: crate::theme::Palette,
-        list: Stateful<Div>,
-        details: Stateful<Div>,
+        list: gpui::Stateful<gpui::Div>,
+        details: gpui::Stateful<gpui::Div>,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         silvestris::chrome::WindowFrame::new("Regression History")
@@ -292,7 +296,10 @@ impl RegressionWindow {
 }
 
 /// One line per compared case with its checkpoint and assertion changes.
-fn comparison_details(mut details: Stateful<Div>, comparison: &Comparison) -> Stateful<Div> {
+fn comparison_details(
+    mut details: gpui::Stateful<gpui::Div>,
+    comparison: &Comparison,
+) -> gpui::Stateful<gpui::Div> {
     for case in &comparison.cases {
         let old = case.baseline.map(status).unwrap_or("Absent");
         let new = case.candidate.map(status).unwrap_or("Absent");
@@ -341,7 +348,10 @@ fn comparison_details(mut details: Stateful<Div>, comparison: &Comparison) -> St
 }
 
 /// Every case of one suite with its failure and error.
-fn selected_details(mut details: Stateful<Div>, detail: &Detail) -> Stateful<Div> {
+fn selected_details(
+    mut details: gpui::Stateful<gpui::Div>,
+    detail: &Detail,
+) -> gpui::Stateful<gpui::Div> {
     for case in &detail.cases {
         details = details.child(format!(
             "{} · {}",

@@ -1,6 +1,4 @@
-use gpui::{
-    div, prelude::*, px, size, App, Bounds, Context, Div, Entity, Stateful, Window, WindowHandle,
-};
+use gpui::{div, prelude::*, px, size, App, Bounds, Context, Entity, Window, WindowHandle};
 use lotus_mcp::tool_arguments::EvidenceTraceSlice;
 use lotus_session::{
     investigation::{
@@ -252,7 +250,7 @@ impl InvestigationWindow {
         ready: bool,
         selected: Option<&InvestigationView>,
         cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
+    ) -> gpui::Stateful<gpui::Div> {
         let mut list = div()
             .id("investigation-list")
             .flex()
@@ -274,11 +272,11 @@ impl InvestigationWindow {
     /// Append one archive button per saved trace with its live state.
     fn trace_details(
         &self,
-        mut details: Stateful<Div>,
+        mut details: gpui::Stateful<gpui::Div>,
         view: &InvestigationView,
         editable: bool,
         cx: &mut Context<'_, Self>,
-    ) -> Stateful<Div> {
+    ) -> gpui::Stateful<gpui::Div> {
         for (trace, state) in view.record.details.traces.iter().zip(&view.trace_states) {
             let uri = trace.uri.clone();
             let available = matches!(state, ArtifactState::Available | ArtifactState::Pinned);
@@ -305,9 +303,9 @@ impl InvestigationWindow {
     /// Append one line per pending session reference with its live state.
     fn session_details(
         &self,
-        mut details: Stateful<Div>,
+        mut details: gpui::Stateful<gpui::Div>,
         selected: Option<&InvestigationView>,
-    ) -> Stateful<Div> {
+    ) -> gpui::Stateful<gpui::Div> {
         for (index, target) in self.draft.sessions.iter().enumerate() {
             let state = selected.and_then(|view| view.session_states.get(index));
             let label = match state {
@@ -322,7 +320,7 @@ impl InvestigationWindow {
     }
 
     /// Save, add-session and export buttons.
-    fn controls(&self, editable: bool, cx: &mut Context<'_, Self>) -> Div {
+    fn controls(&self, editable: bool, cx: &mut Context<'_, Self>) -> gpui::Div {
         let can_reference = self
             .target
             .as_ref()
@@ -359,8 +357,8 @@ impl InvestigationWindow {
     fn body(
         &self,
         theme: crate::theme::Palette,
-        list: Stateful<Div>,
-        details: Stateful<Div>,
+        list: gpui::Stateful<gpui::Div>,
+        details: gpui::Stateful<gpui::Div>,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let editable = !self.busy && self.host.allows_control();
