@@ -19,7 +19,7 @@ serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-md-5 = "=0.10.6"
+md5 = { package = "md-5", version = "=0.10.6" }
 sha2 = { workspace = true }
 # GPUI-free tiling model, pinned to the same exact revision as the desktop widget.
 # See config/pins.toml [silvestris].
