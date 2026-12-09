@@ -72,6 +72,10 @@ impl Debug {
         self.units[unit].unit_ref(&self.dwarf)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the attribute value is matched by value so its offset moves out"
+    )]
     pub(super) fn reference(
         &self,
         unit: usize,

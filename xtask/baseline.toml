@@ -58,18 +58,6 @@
 "S18 crates/mcp/src/evidence.rs hex" = 3
 
 [clippy]
-"clippy::needless_pass_by_value crates/debugger/src/variables/dwarf.rs" = 2
-"clippy::needless_pass_by_value crates/desktop/src/inspection/decode.rs" = 2
-"clippy::needless_pass_by_value crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 2
-"clippy::needless_pass_by_value crates/desktop/src/main.rs" = 2
-"clippy::needless_pass_by_value crates/desktop/src/workspace_bridge.rs" = 2
-"clippy::needless_pass_by_value crates/desktop/tests/native_inspector.rs" = 2
-"clippy::needless_pass_by_value crates/mcp/src/evidence.rs" = 2
-"clippy::needless_pass_by_value crates/mcp/src/server/investigations.rs" = 4
-"clippy::needless_pass_by_value crates/runner/src/assertions.rs" = 1
-"clippy::needless_pass_by_value crates/runner/src/recording.rs" = 2
-"clippy::needless_pass_by_value crates/session/src/host_resolve.rs" = 2
-"clippy::needless_pass_by_value crates/session/src/investigation.rs" = 2
 "dead_code crates/desktop/src/desktop_controller/controller_handle.rs" = 2
 "dead_code crates/desktop/src/layout.rs" = 3
 "dead_code crates/desktop/src/shared_host/bridge.rs" = 2

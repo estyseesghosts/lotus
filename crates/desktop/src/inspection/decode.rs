@@ -672,6 +672,10 @@ impl Inspection {
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the caller's error is consumed to build the panel"
+    )]
     pub(crate) fn failed(error: io::Error) -> Self {
         Self {
             rows: Arc::default(),

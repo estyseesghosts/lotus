@@ -50,6 +50,10 @@ pub struct Selections<'a> {
 }
 
 /// Write an evidence bundle from the investigation at `expected_revision`.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the selections are the request for one export"
+)]
 pub fn export(
     host: &Supervisor,
     id: &str,

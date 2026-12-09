@@ -75,6 +75,10 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the detail is a fresh message with no later owner"
+)]
 fn condition(code: &str, detail: String) -> Value {
     json!({"code": code, "detail": detail})
 }

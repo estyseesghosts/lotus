@@ -87,7 +87,7 @@ fn main() {
     }
     let config = resolved.config;
     if args.mode == LaunchMode::Bridge {
-        bridge_stdio(config, backend_kind);
+        bridge_stdio(&config, backend_kind);
         return;
     }
     // Ordinary, packaged and --mcp-host launches share one host;
@@ -212,8 +212,8 @@ fn wait_for_release(root: &Path) {
 }
 
 /// Bridge this process's stdin/stdout to the shared desktop, starting it when necessary.
-fn bridge_stdio(config: HostConfig, backend_kind: shared_host::BackendKind) {
-    let endpoint = shared_host::Endpoint::for_config(&config).unwrap_or_else(|error| {
+fn bridge_stdio(config: &HostConfig, backend_kind: shared_host::BackendKind) {
+    let endpoint = shared_host::Endpoint::for_config(config).unwrap_or_else(|error| {
         eprintln!("LOTUS shared MCP: {error}");
         std::process::exit(1);
     });
@@ -231,7 +231,7 @@ fn bridge_stdio(config: HostConfig, backend_kind: shared_host::BackendKind) {
         eprintln!("LOTUS shared MCP: {error}");
         std::process::exit(1);
     });
-    if let Err(error) = endpoint.bridge(&config, &executable, &arguments, backend_kind) {
+    if let Err(error) = endpoint.bridge(config, &executable, &arguments, backend_kind) {
         eprintln!("LOTUS shared MCP: {error}");
         std::process::exit(1);
     }

@@ -347,6 +347,10 @@ impl InvestigationStore {
         operation(catalog)
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the catalog is serialized once and not used afterwards"
+    )]
     fn save(&self, catalog: Catalog) -> io::Result<()> {
         let bytes = serde_json::to_vec(&catalog).map_err(io::Error::other)?;
         if bytes.len() as u64 > MAX_CATALOG_BYTES {

@@ -173,7 +173,7 @@ pub(crate) fn invoke_session(
     use super::routing::RootAction;
     match action {
         RootAction::Controller(command) => view.send(command),
-        RootAction::OpenLoadMenu(target) => open_load_menu(view, target, window, cx),
+        RootAction::OpenLoadMenu(target) => open_load_menu(view, &target, window, cx),
         RootAction::ConfirmSession(command, target) => {
             confirm_session_action(view, command, &target, window, cx)
         }
@@ -414,12 +414,12 @@ pub(crate) fn open_inspector_utilities_at(
 
 pub(crate) fn open_load_menu(
     view: &mut LotusWindow,
-    target: SessionTarget,
+    target: &SessionTarget,
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) {
     clear_popup_commands(view, cx);
-    let entries = load_menu_entries(view, &target, cx);
+    let entries = load_menu_entries(view, target, cx);
     let model = MenuModel {
         label: "Load Content".into(),
         entries,

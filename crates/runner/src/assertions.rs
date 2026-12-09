@@ -721,6 +721,10 @@ mod tests {
         .expect("example scenario")
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the helper assembles one event page from the given value"
+    )]
     fn page(events: Value, lost: u64, pending: u64, gap: bool, latest: u64) -> Value {
         serde_json::json!({"events": events, "lost_total": lost, "pending_lost_total": pending,
             "history_gap": gap, "latest": latest})

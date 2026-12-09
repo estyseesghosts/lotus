@@ -132,6 +132,10 @@ pub fn resolve(launch: Launch, locations: &Locations) -> io::Result<Resolved> {
 
 /// Resolve a launch. `Ok(None)` is the intentionally unconfigured MCP tooling mode: no
 /// explicit configuration and no packaged worker, so the server answers status only.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the launch is a one-shot input consumed by the public resolver"
+)]
 pub fn resolve_optional(launch: Launch, locations: &Locations) -> io::Result<Option<Resolved>> {
     let backend = launch.backend.unwrap_or(Backend::CitnLo);
     let package = package_root(&locations.executable);

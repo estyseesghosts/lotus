@@ -42,8 +42,8 @@ pub(super) async fn lotus_gdb(server: &LotusServer, args: GdbArgs) -> CallToolRe
                 .ok_or_else(|| io::Error::other("GDB service is unavailable"))?;
             let target = lotus_gdb::Target::resolve(host, &args.session)?;
             match args.operation {
-                GdbOperation::Start => Ok(gdb_status(gdb.start(target, args.port).await?)),
-                GdbOperation::Status => Ok(gdb_status(gdb.status(&target)?)),
+                GdbOperation::Start => Ok(gdb_status(&gdb.start(target, args.port).await?)),
+                GdbOperation::Status => Ok(gdb_status(&gdb.status(&target)?)),
                 GdbOperation::Stop => {
                     gdb.stop(&target).await?;
                     Ok(serde_json::json!({"stopped": true}))
@@ -200,6 +200,10 @@ pub(super) fn export_recording(
     crate::evidence::export(host, id, expected_revision, selections)
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the replay path is the caller's optional input"
+)]
 fn investigation_operation(
     host: &Supervisor,
     attached: &Mutex<Option<String>>,
@@ -277,7 +281,7 @@ fn investigation_operation(
     }
 }
 
-fn gdb_status(status: lotus_gdb::Status) -> Value {
+fn gdb_status(status: &lotus_gdb::Status) -> Value {
     serde_json::json!({
         "state": status.state.name(),
         "address": status.address.map(|address| address.to_string()),

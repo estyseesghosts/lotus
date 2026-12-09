@@ -366,6 +366,10 @@ impl WorkspaceBridge {
 
     /// Turns the widget's committed result into one proposal, or refuses while a
     /// previous proposal is outstanding.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the gesture describes one committed local change"
+    )]
     pub(crate) fn propose(
         &mut self,
         local: &WorkspaceController,
