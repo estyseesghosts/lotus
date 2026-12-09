@@ -1,5 +1,6 @@
 //! Opt-in loopback RSP adapter. All target operations use the shared debug lease.
 
+#![warn(missing_docs)]
 mod connection;
 mod manager;
 mod packet;

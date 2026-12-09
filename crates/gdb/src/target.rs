@@ -10,13 +10,18 @@ use lotus_session::supervisor::Supervisor;
 use super::packet::bad;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A session creation the listener is bound to.
 pub struct Target {
+    /// Session ID.
     pub session: String,
+    /// Creation time; a reused ID gets a new one.
     pub created_unix_ms: u64,
+    /// Content epoch.
     pub epoch: u64,
 }
 
 impl Target {
+    /// Resolve a live session into a target.
     pub fn resolve(host: &Supervisor, session: &str) -> io::Result<Self> {
         let summary = host.session_registry().summary(session)?;
         Ok(Self {
@@ -26,6 +31,7 @@ impl Target {
         })
     }
 
+    /// Whether the session still has this creation and epoch.
     pub fn current(&self, host: &Supervisor) -> bool {
         debug_target_current(host, &self.session, (self.created_unix_ms, self.epoch))
     }

@@ -11,13 +11,18 @@ use std::sync::Mutex;
 type Slot = tokio::sync::Mutex<Option<Server>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Listener state for one session.
 pub enum State {
+    /// No listener.
     Stopped,
+    /// Starting or stopping.
     Changing,
+    /// Accepting GDB connections.
     Listening,
 }
 
 impl State {
+    /// Lowercase name for status JSON.
     pub fn name(self) -> &'static str {
         match self {
             Self::Stopped => "stopped",
@@ -28,12 +33,17 @@ impl State {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Listener status for one session.
 pub struct Status {
+    /// Current listener state.
     pub state: State,
+    /// Bound address while listening.
     pub address: Option<SocketAddr>,
     /// A connected RSP client holds the target's exclusive mutation lease.
     pub leased: bool,
+    /// Worker backend name.
     pub backend: String,
+    /// Last start or stop error.
     pub error: Option<String>,
 }
 
@@ -65,6 +75,7 @@ struct Registry {
 }
 
 impl Manager {
+    /// Manager for a host, using the current Tokio runtime if any.
     pub fn new(host: Arc<Supervisor>) -> Self {
         Self {
             host,
@@ -73,6 +84,7 @@ impl Manager {
         }
     }
 
+    /// Manager for a host on an explicit runtime.
     pub fn with_runtime(host: Arc<Supervisor>, runtime: tokio::runtime::Handle) -> Self {
         Self {
             runtime: Some(runtime),
@@ -80,11 +92,13 @@ impl Manager {
         }
     }
 
+    /// The supervisor it serves.
     #[must_use]
     pub fn host(&self) -> &Arc<Supervisor> {
         &self.host
     }
 
+    /// Listener status for a target.
     pub fn status(&self, target: &Target) -> io::Result<Status> {
         target.check(&self.host)?;
         let mut status = Status {
@@ -123,6 +137,7 @@ impl Manager {
         Ok(status)
     }
 
+    /// Start or move the listener for a target on `port`; 0 picks a free port.
     pub async fn start(&self, target: Target, port: u16) -> io::Result<Status> {
         self.host.require_control()?;
         target.check(&self.host)?;
@@ -173,6 +188,7 @@ impl Manager {
         self.status(&target)
     }
 
+    /// Stop the listener for a target.
     pub async fn stop(&self, target: &Target) -> io::Result<()> {
         self.host.require_control()?;
         target.check(&self.host)?;

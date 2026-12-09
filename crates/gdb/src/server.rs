@@ -16,7 +16,9 @@ use super::connection::listen;
 use super::packet::bad;
 use super::target::Target;
 
+/// One session's GDB listener and its lease binding.
 pub struct Server {
+    /// Bound TCP address.
     pub address: SocketAddr,
     shutdown: tokio::sync::watch::Sender<bool>,
     done: tokio::sync::watch::Receiver<Option<Result<(), Failure>>>,
@@ -28,6 +30,7 @@ pub struct Server {
 struct Failure(io::ErrorKind, String);
 
 impl Server {
+    /// Listen for a session on `port`; 0 picks a free port.
     pub async fn start(host: Arc<Supervisor>, session: String, port: u16) -> io::Result<Self> {
         let target = Target::resolve(&host, &session)?;
         Self::start_at(host, target, port).await
@@ -92,6 +95,7 @@ impl Server {
         })
     }
 
+    /// Stop the listener and wait for its tasks.
     pub async fn stop(&self) -> io::Result<()> {
         self.shutdown.send_replace(true);
         self.done
