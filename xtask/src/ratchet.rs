@@ -3,6 +3,7 @@
 //! baseline is lowered with `cargo xtask ratchet --update`.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -72,14 +73,14 @@ struct ExceptionsFile {
     exceptions: Vec<Exception>,
 }
 
-fn style_guide_anchors(root: &Path) -> Result<std::collections::BTreeSet<String>> {
+fn style_guide_anchors(root: &Path) -> Result<BTreeSet<String>> {
     for candidate in [
         "docs/reference/rust_style_guide.html",
         "rust_style_guide.html",
     ] {
         let path = root.join(candidate);
         if let Ok(text) = std::fs::read_to_string(&path) {
-            let mut anchors = std::collections::BTreeSet::new();
+            let mut anchors = BTreeSet::new();
             for part in text.split("id=\"") {
                 if let Some(end) = part.find('"') {
                     anchors.insert(part[..end].to_string());
@@ -91,9 +92,8 @@ fn style_guide_anchors(root: &Path) -> Result<std::collections::BTreeSet<String>
     bail!("style guide copy not found (docs/reference/rust_style_guide.html)");
 }
 
-/// Validate `xtask/exceptions.toml`: every `gsg` must be an anchor in the
-/// style-guide copy, and no entry may excuse S01.
-pub(crate) fn check_exceptions(root: &Path) -> Result<Vec<Finding>> {
+/// Read `xtask/exceptions.toml`, or an empty list.
+fn load_exceptions(root: &Path) -> Result<Vec<Exception>> {
     let path = root.join("xtask/exceptions.toml");
     if !path.is_file() {
         return Ok(Vec::new());
@@ -102,9 +102,35 @@ pub(crate) fn check_exceptions(root: &Path) -> Result<Vec<Finding>> {
         .with_context(|| format!("cannot read {}", path.display()))?;
     let file: ExceptionsFile =
         toml::from_str(&text).with_context(|| format!("cannot parse {}", path.display()))?;
+    Ok(file.exceptions)
+}
+
+/// The reviewed exceptions as ratchet keys: `RULE file item` for structure
+/// findings, `lint file` for clippy entries (whose item is documentation; the
+/// clippy ratchet counts one lint per file).
+fn exception_keys(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    Ok(exception_keys_from(&load_exceptions(root)?))
+}
+
+fn exception_keys_from(entries: &[Exception]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut structure = BTreeSet::new();
+    let mut clippy = BTreeSet::new();
+    for entry in entries {
+        if entry.rule.starts_with("clippy::") {
+            clippy.insert(format!("{} {}", entry.rule, entry.file));
+        } else {
+            structure.insert(format!("{} {} {}", entry.rule, entry.file, entry.item));
+        }
+    }
+    (structure, clippy)
+}
+
+/// Validate `xtask/exceptions.toml`: every `gsg` must be an anchor in the
+/// style-guide copy, and no entry may excuse S01.
+pub(crate) fn check_exceptions(root: &Path) -> Result<Vec<Finding>> {
     let anchors = style_guide_anchors(root)?;
     let mut out = Vec::new();
-    for entry in &file.exceptions {
+    for entry in &load_exceptions(root)? {
         if entry.rule == "S01" {
             out.push(Finding::new(
                 "RATCHET",
@@ -135,7 +161,12 @@ pub(crate) fn check_exceptions(root: &Path) -> Result<Vec<Finding>> {
 /// Keep only the findings the baseline does not already excuse, and report
 /// baselined findings that are gone or smaller.
 pub(crate) fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
-    let findings = &baseline_findings(findings);
+    let (excepted, _) = exception_keys(root)?;
+    let findings: Vec<Finding> = baseline_findings(findings)
+        .into_iter()
+        .filter(|finding| !excepted.contains(&finding.key()))
+        .collect();
+    let findings = &findings;
     let baseline = load(root)?;
     let current: BTreeMap<String, u64> = findings
         .iter()
@@ -161,6 +192,9 @@ pub(crate) fn gate(root: &Path, findings: &[Finding]) -> Result<Vec<Finding>> {
         }
     }
     for (key, value) in &baseline.structure {
+        if excepted.contains(key) {
+            continue;
+        }
         match current.get(key) {
             None => failures.push(Finding::new(
                 "RATCHET",
@@ -228,9 +262,13 @@ pub(crate) fn run(root: &Path, mode: Mode) -> Result<bool> {
             }
             return Ok(false);
         }
+        let (excepted_structure, excepted_clippy) = exception_keys(root)?;
         let mut structure = BTreeMap::new();
         for finding in &baseline_findings(&findings) {
             let key = finding.key();
+            if excepted_structure.contains(&key) {
+                continue;
+            }
             if !old.structure.contains_key(&key) {
                 bail!("refusing to add {key}; a ratchet update may only remove or lower entries");
             }
@@ -241,6 +279,9 @@ pub(crate) fn run(root: &Path, mode: Mode) -> Result<bool> {
         }
         let mut clippy_baseline = BTreeMap::new();
         for (key, value) in clippy {
+            if excepted_clippy.contains(&key) {
+                continue;
+            }
             if !old.clippy.contains_key(&key) {
                 bail!("refusing to add clippy {key}");
             }
@@ -325,12 +366,16 @@ pub(crate) fn clippy_counts(root: &Path) -> Result<(BTreeMap<String, u64>, Vec<S
 /// Compare clippy against `[clippy]` in the baseline.
 pub(crate) fn check_clippy(root: &Path) -> Result<Vec<Finding>> {
     let baseline = load(root)?;
+    let (_, excepted) = exception_keys(root)?;
     let (counts, errors) = clippy_counts(root)?;
     let mut failures = Vec::new();
     for error in errors {
         failures.push(Finding::new("X-CLIPPY", ".", 0, "compiler-error", 1, error));
     }
     for (key, count) in &counts {
+        if excepted.contains(key) {
+            continue;
+        }
         let (lint, file) = key.split_once(' ').unwrap_or((key.as_str(), ""));
         match baseline.clippy.get(key) {
             Some(base) if count > base => failures.push(Finding::new(
@@ -353,6 +398,9 @@ pub(crate) fn check_clippy(root: &Path) -> Result<Vec<Finding>> {
         }
     }
     for (key, base) in &baseline.clippy {
+        if excepted.contains(key) {
+            continue;
+        }
         let (lint, file) = key.split_once(' ').unwrap_or((key.as_str(), ""));
         match counts.get(key) {
             None => failures.push(Finding::new(
@@ -396,6 +444,24 @@ mod tests {
         assert_eq!(
             parsed.exceptions[0].reason, "facade",
             "the reason is retained for review"
+        );
+    }
+
+    #[test]
+    fn exceptions_become_ratchet_keys() {
+        let text = r#"exceptions = [
+            { rule = "S04", file = "x.rs", item = "T", reason = "facade", gsg = "apply-api-design-rules-in-context" },
+            { rule = "clippy::too_many_lines", file = "y.rs", item = "render", reason = "one match", gsg = "apply-api-design-rules-in-context" },
+        ]"#;
+        let parsed: ExceptionsFile = toml::from_str(text).expect("exception file parses");
+        let (structure, clippy) = exception_keys_from(&parsed.exceptions);
+        assert!(
+            structure.contains("S04 x.rs T"),
+            "structure key is rule, file and item"
+        );
+        assert!(
+            clippy.contains("clippy::too_many_lines y.rs"),
+            "clippy key is lint and file"
         );
     }
 
