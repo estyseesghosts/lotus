@@ -6,7 +6,6 @@
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{Item, TypePath, UseTree};
 
