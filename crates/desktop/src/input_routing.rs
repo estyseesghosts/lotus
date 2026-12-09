@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use lotus_input::layout::Mapping;
+#[cfg(any(test, feature = "test-support"))]
+use lotus_input::router::TouchPoint;
 use lotus_input::router::{GuestState, PadStatus, Remembered, Router};
 use lotus_input::{ControllerService, DeviceId, Event, EventKind};
 use lotus_session::native_session::InputState;
@@ -140,6 +142,16 @@ pub struct Controllers {
     pub identifications: u64,
 }
 
+/// One pointer publication, recorded for the F3 order tests.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PointerEvent {
+    /// Session the publication targets, if any.
+    pub(crate) target: Option<String>,
+    /// Touch coordinates published, if any.
+    pub(crate) touch: Option<TouchPoint>,
+}
+
 /// Shared by the window (keyboard, pointer) and the controller thread.
 pub struct InputRouting {
     router: Mutex<Router>,
@@ -149,6 +161,9 @@ pub struct InputRouting {
     /// Input layouts given to the router (lotus#63), by session, and the settings revision
     /// they were resolved at. Lock order: `router`, then `layouts`.
     layouts: Mutex<Layouts>,
+    /// Every pointer publication, bounded; test-support only (F3 order tests).
+    #[cfg(any(test, feature = "test-support"))]
+    pointer_trace: Mutex<VecDeque<PointerEvent>>,
 }
 
 #[derive(Default)]
@@ -210,6 +225,8 @@ impl InputRouting {
             metrics: Mutex::default(),
             devices: Mutex::default(),
             layouts: Mutex::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            pointer_trace: Mutex::default(),
         })
     }
 
@@ -348,7 +365,33 @@ impl InputRouting {
 
     /// Pointer touch in bottom-screen pixels for the session the pointer targets, if any.
     pub fn pointer(&self, session: Option<&str>, touch: Option<(u16, u16)>) {
+        self.record_pointer(session, touch);
         self.route(|router| router.pointer(session, touch));
+    }
+
+    /// Append one pointer publication to the bounded test log.
+    #[cfg(any(test, feature = "test-support"))]
+    fn record_pointer(&self, session: Option<&str>, touch: Option<(u16, u16)>) {
+        let mut trace = lock(&self.pointer_trace, "InputRouting.pointer_trace");
+        if trace.len() == 64 {
+            trace.pop_front();
+        }
+        trace.push_back(PointerEvent {
+            target: session.map(str::to_string),
+            touch: touch.map(|(x, y)| TouchPoint { x, y }),
+        });
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn record_pointer(&self, _session: Option<&str>, _touch: Option<(u16, u16)>) {}
+
+    /// The bounded pointer publication log, oldest first (test-support).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pointer_events(&self) -> Vec<PointerEvent> {
+        lock(&self.pointer_trace, "InputRouting.pointer_trace")
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Assign a controller to a running session, or unassign it with `None` (lotus#62).

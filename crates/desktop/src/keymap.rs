@@ -788,14 +788,14 @@ mod tests {
         assert_eq!(trace.guest_state(&b).buttons, 0);
     }
 
-    /// F3: a touch moved A→B releases A and lands on B (the B-no-contact
-    /// intermediate is synchronous inside `touch_at` and not observable
-    /// in final trace state; the retarget unit test pins the clear).
-    /// An unmoved drag publishes the new coordinates on B.
+    /// F3: a touch moved A→B publishes A target/contact, then B with no
+    /// contact (the router releases A on that target change), then B
+    /// contact. An unmoved drag publishes the new coordinates on B.
     #[test]
     fn touch_moved_between_consoles_releases_the_old_target() {
         let (view, cx, test_host, (a, b)) = live_two();
         let trace = test_host.handle().input().clone();
+        let before = trace.pointer_events().len();
         cx.update(|_, cx| touch_at(&view, cx, &a, Some((10, 10))));
         cx.run_until_parked();
         assert_eq!(
@@ -819,6 +819,29 @@ mod tests {
             "unmoved drag updates coordinates"
         );
         assert_eq!(trace.guest_state(&a).touch, None, "A stays released");
+        assert_eq!(
+            trace.pointer_events()[before..]
+                .iter()
+                .map(|event| (event.target.clone(), event.touch))
+                .collect::<Vec<_>>(),
+            [
+                (Some(a.clone()), None),
+                (
+                    Some(a.clone()),
+                    Some(lotus_input::router::TouchPoint { x: 10, y: 10 })
+                ),
+                (Some(b.clone()), None),
+                (
+                    Some(b.clone()),
+                    Some(lotus_input::router::TouchPoint { x: 20, y: 20 })
+                ),
+                (
+                    Some(b.clone()),
+                    Some(lotus_input::router::TouchPoint { x: 21, y: 21 })
+                ),
+            ],
+            "A target/contact, then B with no contact, then B contact, then the moved contact"
+        );
     }
 
     /// D6: `ctrl-shift-q` reaches the Quit handler only when installed in
