@@ -27,6 +27,6 @@ pub mod bits;
 mod router;
 
 pub use router::{
-    default_button, AssignError, GuestState, PadStatus, Remembered, Router, RouterMetrics, Source,
-    MAX_ASSIGNED,
+    default_button, AssignError, AssignMode, GuestState, Identification, PadStatus, Remembered,
+    Router, RouterMetrics, Source, TouchPoint, MAX_ASSIGNED,
 };

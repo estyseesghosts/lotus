@@ -11,11 +11,14 @@ use crate::build_record::{BuildRecord, BuiltFile};
 const MAX_ELF: u64 = 128 << 20;
 const MAX_MAP: u64 = 16 << 20;
 
-fn copy_hashed(
-    source: &Path,
-    destination: &Path,
-    limit: u64,
-) -> io::Result<(String, u64, Vec<u8>)> {
+/// A copied build output: its hash, size and bytes.
+struct CopiedOutput {
+    sha256: String,
+    bytes: u64,
+    data: Vec<u8>,
+}
+
+fn copy_hashed(source: &Path, destination: &Path, limit: u64) -> io::Result<CopiedOutput> {
     let mut data = Vec::new();
     std::fs::File::open(source)?
         .take(limit + 1)
@@ -28,11 +31,11 @@ fn copy_hashed(
         )));
     }
     std::fs::write(destination, &data)?;
-    Ok((
-        format!("{:x}", Sha256::digest(&data)),
-        data.len() as u64,
+    Ok(CopiedOutput {
+        sha256: format!("{:x}", Sha256::digest(&data)),
+        bytes: data.len() as u64,
         data,
-    ))
+    })
 }
 
 /// Copy a finished build's outputs into the store, refusing paths that leave the root.
@@ -55,7 +58,11 @@ pub(super) fn collect(
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let (sha256, bytes, data) = copy_hashed(&output, &store.join(&file), max_output)?;
+    let CopiedOutput {
+        sha256,
+        bytes,
+        data,
+    } = copy_hashed(&output, &store.join(&file), max_output)?;
     if kind == "3dsx" && (data.len() < 32 || !data.starts_with(b"3DSX")) {
         return Err(invalid("build output is missing its 3DSX header"));
     }
@@ -136,7 +143,11 @@ fn collect_elf(
     } else {
         elf_file
     };
-    let (sha256, bytes, data) = copy_hashed(&source, &store.join(&elf_file), MAX_ELF)?;
+    let CopiedOutput {
+        sha256,
+        bytes,
+        data,
+    } = copy_hashed(&source, &store.join(&elf_file), MAX_ELF)?;
     let producers = lotus_debugger::symbols::producers(&data).unwrap_or_default();
     let build_id = lotus_debugger::symbols::Symbols::parse(&data)
         .ok()
@@ -164,7 +175,7 @@ fn collect_map(
     };
     let source = project_file(&profile.root, relative)?;
     let file = "linker.map".to_string();
-    let (sha256, bytes, _) = copy_hashed(&source, &store.join(&file), MAX_MAP)?;
+    let CopiedOutput { sha256, bytes, .. } = copy_hashed(&source, &store.join(&file), MAX_MAP)?;
     Ok(Some(BuiltFile {
         asset: format!("build:{name}:{job}:map"),
         file,

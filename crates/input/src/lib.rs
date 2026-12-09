@@ -15,6 +15,7 @@
 //! `--no-default-features --features xinput`) uses XInput instead. The two are mutually
 //! exclusive in gilrs-core (`platform/mod.rs`).
 mod axis;
+mod bindings;
 mod button;
 mod controller_backend;
 mod controller_service;
@@ -34,6 +35,7 @@ pub mod router;
 pub mod synthetic;
 
 pub use axis::Axis;
+pub use bindings::ActionBindings;
 pub use button::Button;
 pub use controller_backend::ControllerBackend;
 pub use controller_service::{ControllerService, QUEUE, WAIT};

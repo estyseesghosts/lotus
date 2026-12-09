@@ -114,8 +114,15 @@ pub(crate) struct ScanView {
     pub(crate) width: u32,
     pub(crate) offset: u64,
     pub(crate) paused: bool,
-    pub(crate) matches: Vec<(u32, u64)>,
+    pub(crate) matches: Vec<SearchMatch>,
     pub(crate) failed: Option<String>,
+}
+
+/// One scan hit: guest address and the value found there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SearchMatch {
+    pub(crate) address: u32,
+    pub(crate) value: u64,
 }
 
 /// What the pointer-chain view shows.
@@ -180,10 +187,10 @@ pub(crate) fn scan_view_model(
             .map(|rows| {
                 rows.iter()
                     .filter_map(|row| {
-                        Some((
-                            u32::try_from(row["address"].as_u64()?).ok()?,
-                            row["value"].as_u64()?,
-                        ))
+                        Some(SearchMatch {
+                            address: u32::try_from(row["address"].as_u64()?).ok()?,
+                            value: row["value"].as_u64()?,
+                        })
                     })
                     .collect()
             })
@@ -479,7 +486,7 @@ pub(super) fn matches_view(
             let matches = matches_rc.clone();
             range
                 .map(|index| {
-                    let (address, value) = matches[index];
+                    let SearchMatch { address, value } = matches[index];
                     let (weak, _target_a, target_b) =
                         (weak.clone(), target.clone(), target.clone());
                     let weak_watch = weak.clone();
@@ -581,7 +588,13 @@ mod tests {
         assert_eq!(view.total, 900);
         assert_eq!(view.offset, 256, "the page offset comes from the request");
         assert!(view.paused);
-        assert_eq!(view.matches, vec![(4096, 3)]);
+        assert_eq!(
+            view.matches,
+            vec![SearchMatch {
+                address: 4096,
+                value: 3
+            }]
+        );
     }
 
     #[test]

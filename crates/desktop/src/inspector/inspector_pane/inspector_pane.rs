@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use gpui::{AppContext, Context, Entity, EventEmitter, IntoElement, Render, Subscription, Window};
 use lotus_protocol::debug::DebugCommand;
-use serde_json::Value;
 
 use crate::desktop_controller::{ControllerHandle, DebugRequest, DebugStatus};
 use crate::desktop_preferences::DesktopPreferences;
@@ -44,7 +43,7 @@ pub(crate) struct InspectorInput {
     pub(crate) inspected: String,
     pub(crate) sessions: Arc<[lotus_session::supervisor::SessionSummary]>,
     pub(crate) control: bool,
-    pub(crate) registers: Option<(SessionTarget, Arc<Value>)>,
+    pub(crate) registers: Option<crate::desktop_controller::RegisterSnapshot>,
     pub(crate) history: Arc<VecDeque<DebugRequest>>,
     pub(crate) background: Option<InspectionSnapshot>,
     pub(crate) assets: Arc<[String]>,
@@ -72,12 +71,30 @@ impl InspectorInput {
     }
 }
 
+/// One button in a panel's command row. `disruptive` marks a command that
+/// replaces or rewinds guest state.
+pub(super) struct PanelCommand {
+    pub(super) label: &'static str,
+    pub(super) command: DebugCommand,
+    pub(super) disruptive: bool,
+}
+
+impl From<(&'static str, DebugCommand, bool)> for PanelCommand {
+    fn from((label, command, disruptive): (&'static str, DebugCommand, bool)) -> Self {
+        Self {
+            label,
+            command,
+            disruptive,
+        }
+    }
+}
+
 /// Commands that belong to the selected view. `true` marks a command that
 /// replaces or rewinds guest state.
-pub(super) fn panel_commands(panel: Panel) -> Vec<(&'static str, DebugCommand, bool)> {
+pub(super) fn panel_commands(panel: Panel) -> Vec<PanelCommand> {
     // `draws` snapshots registers and shader state of the next 8 draws without resource
     // copies; `full` copies every draw's resources (lotus#24).
-    match panel {
+    let commands = match panel {
         Panel::Gpu => vec![
             ("Record CiTrace", DebugCommand::CitraceStart, false),
             ("Finish trace", DebugCommand::CitraceStop, false),
@@ -102,7 +119,8 @@ pub(super) fn panel_commands(panel: Panel) -> Vec<(&'static str, DebugCommand, b
             ),
         ],
         _ => vec![],
-    }
+    };
+    commands.into_iter().map(PanelCommand::from).collect()
 }
 
 /// The ten panel entities and their intent subscriptions, grouped so the
@@ -182,7 +200,7 @@ pub(crate) struct InspectorPane {
     pub(super) inspector_state: InspectorState,
     pub(super) inspection: Option<InspectionSnapshot>,
     pub(super) debug_request: Option<DebugRequest>,
-    pub(super) registers: Option<(SessionTarget, Arc<Value>)>,
+    pub(super) registers: Option<crate::desktop_controller::RegisterSnapshot>,
     pub(super) toggled_debug_details: BTreeSet<u64>,
     pub(super) surface_image: Option<Arc<gpui::RenderImage>>,
     pub(super) surface_target: Option<SessionTarget>,
@@ -506,7 +524,7 @@ impl InspectorPane {
         self.registers = self
             .registers
             .take()
-            .filter(|(target, _)| target.is_current(inspected, sessions));
+            .filter(|snapshot| snapshot.target.is_current(inspected, sessions));
         self.inspection = self
             .inspection
             .take()
@@ -686,7 +704,7 @@ impl InspectorPane {
         &self.input.sessions
     }
     #[cfg(test)]
-    pub(crate) fn registers(&self) -> &Option<(SessionTarget, Arc<Value>)> {
+    pub(crate) fn registers(&self) -> &Option<crate::desktop_controller::RegisterSnapshot> {
         &self.registers
     }
     #[cfg(test)]
@@ -759,7 +777,7 @@ impl InspectorPane {
     }
     /// The retained reply data for a finished request.
     #[cfg(test)]
-    pub(crate) fn reply_data(request: &DebugRequest) -> Option<&Value> {
+    pub(crate) fn reply_data(request: &DebugRequest) -> Option<&serde_json::Value> {
         match &request.status {
             DebugStatus::Finished { view, .. } => view.data.as_deref(),
             _ => None,

@@ -18,7 +18,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-use crate::supervisor::HostConfig;
+use crate::supervisor::{AssetDir, HostConfig};
 
 /// Worker backend selected by `--backend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +84,7 @@ pub struct Launch {
     /// First `.3dsx` positional argument; applied to this launch only.
     pub fixture: Option<PathBuf>,
     /// `--asset-dir handle=path`; applied to this launch only.
-    pub asset_dirs: Vec<(String, PathBuf)>,
+    pub asset_dirs: Vec<AssetDir>,
 }
 
 /// A resolved host: the configuration to build a supervisor from, and what it came from.
@@ -426,11 +426,11 @@ fn apply_launch_overrides(config: &mut HostConfig, launch: &Launch) -> io::Resul
         }
         config.assets.insert("homebrew".into(), fixture);
     }
-    for (handle, path) in &launch.asset_dirs {
+    for dir in &launch.asset_dirs {
         config.asset_directories.insert(
-            handle.clone(),
-            std::path::absolute(path).map_err(|error| {
-                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            dir.handle.clone(),
+            std::path::absolute(&dir.path).map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", dir.path.display()))
             })?,
         );
     }
@@ -741,7 +741,10 @@ mod tests {
         fs::write(&rom, b"3DSX").unwrap();
         let request = Launch {
             fixture: Some(rom.clone()),
-            asset_dirs: vec![("built".into(), durable.clone())],
+            asset_dirs: vec![AssetDir {
+                handle: "built".into(),
+                path: durable.clone(),
+            }],
             ..Launch::default()
         };
         let resolved = resolve(request, &fixture.locations).expect("fixture launch");

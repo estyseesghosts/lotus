@@ -17,6 +17,12 @@ pub(crate) struct UseRecord {
     pub(crate) line: usize,
 }
 
+/// A public child module and the line that declares it.
+pub(crate) struct PublicModule {
+    pub(crate) name: String,
+    pub(crate) line: usize,
+}
+
 /// What one module holds.
 pub(crate) struct ModuleInfo {
     pub(crate) path: Vec<String>,
@@ -25,7 +31,7 @@ pub(crate) struct ModuleInfo {
     pub(crate) public_uses: BTreeSet<String>,
     pub(crate) private_uses: BTreeSet<String>,
     pub(crate) uses: Vec<UseRecord>,
-    pub(crate) pub_mods: Vec<(String, usize)>,
+    pub(crate) pub_mods: Vec<PublicModule>,
 }
 
 /// Modules reached from one crate root.
@@ -238,8 +244,10 @@ fn collect_items(
                     }
                     None => {
                         if is_unrestricted(&module.vis) {
-                            info.pub_mods
-                                .push((name.clone(), module.ident.span().start().line));
+                            info.pub_mods.push(PublicModule {
+                                name: name.clone(),
+                                line: module.ident.span().start().line,
+                            });
                         }
                         if let Some(path) = source::resolve_mod_file(&info.file, &name) {
                             walk_file(

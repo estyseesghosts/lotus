@@ -24,7 +24,11 @@ impl SettingsWindow {
         let host = self.host.clone()?;
         let theme = theme::palette(cx);
         let service = host.asset_service();
-        let (approvals, listed, unavailable) = asset_listing(&host);
+        let AssetListing {
+            approvals,
+            assets: listed,
+            unavailable,
+        } = asset_listing(&host);
         let files = approvals.files();
         let folders = approvals.directories();
         // Handles the refresh worker has not listed yet read as pending
@@ -214,19 +218,20 @@ fn is_listed(listed: &[String], handle: &str) -> bool {
 }
 
 /// Approvals, cached listing, and unavailable directories for the assets pane.
-fn asset_listing(
-    host: &lotus_session::supervisor::Supervisor,
-) -> (
-    lotus_session::supervisor::LocalApprovals<'_>,
-    Vec<String>,
-    std::collections::BTreeMap<String, String>,
-) {
+fn asset_listing(host: &lotus_session::supervisor::Supervisor) -> AssetListing<'_> {
     let service = host.asset_service();
-    (
-        service.local_approvals(),
-        service.assets(),
-        service.unavailable_asset_directories(),
-    )
+    AssetListing {
+        approvals: service.local_approvals(),
+        assets: service.assets(),
+        unavailable: service.unavailable_asset_directories(),
+    }
+}
+
+/// Approvals, cached listing, and unavailable directories for the assets pane.
+struct AssetListing<'a> {
+    approvals: lotus_session::supervisor::LocalApprovals<'a>,
+    assets: Vec<String>,
+    unavailable: std::collections::BTreeMap<String, String>,
 }
 
 /// One approved handle with its remove button; unlisted handles read as pending.

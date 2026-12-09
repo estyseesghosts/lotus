@@ -101,6 +101,7 @@ pub(crate) fn findings(root: &Path) -> Result<Vec<Finding>> {
     out.extend(super::s16::check(&context)?);
     out.extend(super::s17::check(&context)?);
     out.extend(super::s18::check(&context)?);
+    out.extend(super::s19::check(&context)?);
     out.sort_by(|a, b| (&a.rule, &a.path, &a.item).cmp(&(&b.rule, &b.path, &b.item)));
     out.dedup_by(|a, b| a.key() == b.key());
     Ok(out)

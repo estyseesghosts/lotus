@@ -102,12 +102,16 @@ fn main() {
     run_window(config, mcp, host_root, args.theme, preferences_path);
 }
 
+/// Storage root, request policy and ownership lock for this host.
+struct PreparedHost {
+    root: PathBuf,
+    policy: RequestPolicy,
+    ownership: HostLock,
+}
+
 /// Resolve the shared host for this storage root, activating a live one or claiming the
 /// root for a new host. A second desktop never touches the first host's stores.
-fn prepare_host(
-    config: &HostConfig,
-    backend_kind: shared_host::BackendKind,
-) -> (PathBuf, RequestPolicy, HostLock) {
+fn prepare_host(config: &HostConfig, backend_kind: shared_host::BackendKind) -> PreparedHost {
     let policy = RequestPolicy::of(config, backend_kind);
     let endpoint = shared_host::Endpoint::for_config(config).unwrap_or_else(|error| {
         eprintln!("LOTUS: {error}");
@@ -162,7 +166,11 @@ fn prepare_host(
                     );
                     std::process::exit(1);
                 }
-                return (root, policy, ownership);
+                return PreparedHost {
+                    root,
+                    policy,
+                    ownership,
+                };
             }
             Err(error) if error.kind() == std::io::ErrorKind::ResourceBusy => {
                 // A raced launch may have won the root just after the state check. Give it
@@ -230,7 +238,7 @@ fn bridge_stdio(config: HostConfig, backend_kind: shared_host::BackendKind) {
 fn run_window(
     config: HostConfig,
     mcp: McpMode,
-    host: Option<(PathBuf, RequestPolicy, HostLock)>,
+    host: Option<PreparedHost>,
     initial_theme: Option<InitialTheme>,
     preferences_path: PathBuf,
 ) {
@@ -257,7 +265,11 @@ fn run_window(
         // a larger measured minimum that must survive role adoption.
         options.window_min_size = Some(gpui::size(gpui::px(720.), gpui::px(560.)));
         let (root, policy, ownership) = match host {
-            Some((root, policy, ownership)) => (Some(root), Some(policy), Some(ownership)),
+            Some(PreparedHost {
+                root,
+                policy,
+                ownership,
+            }) => (Some(root), Some(policy), Some(ownership)),
             None => (None, None, None),
         };
         let build = |window: &mut gpui::Window, cx: &mut App| match ownership {

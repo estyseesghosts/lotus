@@ -123,18 +123,25 @@ fn start_input_stack(
     host: &Arc<Supervisor>,
     runtime: &tokio::runtime::Runtime,
     shutdown: Arc<AtomicBool>,
-) -> (
-    Arc<InputRouting>,
-    Option<Arc<Controllers>>,
-    Arc<lotus_gdb::Manager>,
-) {
+) -> InputStack {
     let routing = InputRouting::new(host.clone());
     let controllers = Controllers::start(routing.clone(), shutdown);
     let gdb = Arc::new(lotus_gdb::Manager::with_runtime(
         host.clone(),
         runtime.handle().clone(),
     ));
-    (routing, controllers, gdb)
+    InputStack {
+        routing,
+        controllers,
+        gdb,
+    }
+}
+
+/// Device routing and the GDB manager for one host.
+struct InputStack {
+    routing: Arc<InputRouting>,
+    controllers: Option<Arc<Controllers>>,
+    gdb: Arc<lotus_gdb::Manager>,
 }
 
 /// The published policy is authoritative for the handshake; recompute
@@ -235,7 +242,7 @@ pub(super) fn start_host(
     config: HostConfig,
     mcp: McpMode,
     ownership: Option<lotus_session::root_lock::HostLock>,
-) -> io::Result<(tokio::runtime::Runtime, Arc<Supervisor>, Option<LocalHost>)> {
+) -> io::Result<StartedHost> {
     let runtime = tokio::runtime::Runtime::new()?;
     let endpoint = if mcp == McpMode::Shared {
         Some(crate::shared_host::Endpoint::for_config(&config)?)
@@ -246,7 +253,18 @@ pub(super) fn start_host(
     // The endpoint may only clear a stale socket/pipe while the root is
     // ours, which the supervisor has just established.
     let local = listen_endpoint(endpoint, &runtime, &host)?;
-    Ok((runtime, host, local))
+    Ok(StartedHost {
+        runtime,
+        host,
+        local,
+    })
+}
+
+/// Runtime, root-owning supervisor and shared-host endpoint.
+pub(super) struct StartedHost {
+    pub runtime: tokio::runtime::Runtime,
+    pub host: Arc<Supervisor>,
+    pub local: Option<LocalHost>,
 }
 
 /// Handles every background loop shares with the status ticker.
@@ -357,7 +375,11 @@ fn start_channels(host: &Arc<Supervisor>, runtime: &tokio::runtime::Runtime) -> 
     let ui = Arc::new(UiMetrics::default());
     let preview_visible = Arc::new(AtomicBool::new(true));
     let visible = Arc::new(Mutex::new(VisibleSet::default()));
-    let (routing, controllers, gdb) = start_input_stack(host, runtime, shutdown.clone());
+    let InputStack {
+        routing,
+        controllers,
+        gdb,
+    } = start_input_stack(host, runtime, shutdown.clone());
     let (window_updates_tx, window_updates) = tokio::sync::watch::channel(());
     let (selected_tx, selected_rx) = tokio::sync::watch::channel(String::new());
     let (inspected_tx, inspected_rx) = tokio::sync::watch::channel(String::new());

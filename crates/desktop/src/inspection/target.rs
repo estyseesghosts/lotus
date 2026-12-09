@@ -47,10 +47,17 @@ impl SessionTarget {
     }
 }
 
+/// An address in the CPU view and whether it is Thumb code.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CpuAddress {
+    pub address: u32,
+    pub thumb: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CpuQuery {
     pub core: u32,
-    pub address: Option<(u32, bool)>,
+    pub address: Option<CpuAddress>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

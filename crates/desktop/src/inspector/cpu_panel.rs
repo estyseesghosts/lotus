@@ -10,7 +10,7 @@ use lotus_protocol::debug::{DebugCommand, SourceStepMode};
 use super::inspector_intent::InspectorIntent;
 use super::panel_input::{EditGate, PanelInput};
 use crate::desktop_controller::DebugStatus;
-use crate::inspection::{self, Panel, SessionTarget};
+use crate::inspection::{self, CpuAddress, Panel, SessionTarget};
 use crate::theme;
 
 /// The open CPU form.
@@ -218,7 +218,7 @@ impl CpuPanel {
         query: inspection::CpuQuery,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        if let Some((address, thumb)) = query.address {
+        if let Some(CpuAddress { address, thumb }) = query.address {
             let span = 64.min(4096 - address % 4096);
             let mut navigation = div().flex().flex_wrap().gap_1();
             for (id, label, destination) in [
@@ -235,7 +235,10 @@ impl CpuPanel {
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         if let Some(destination) = destination {
                             let mut next = panel.query;
-                            next.address = Some((destination, thumb));
+                            next.address = Some(CpuAddress {
+                                address: destination,
+                                thumb,
+                            });
                             panel.select_query(next, cx);
                             cx.notify();
                         }
@@ -264,7 +267,12 @@ impl CpuPanel {
                 controls.child("Run to address requires the core's current instruction mode");
         }
         let mut actions = div().flex().flex_wrap().gap_1();
-        for (label, command, enabled) in commands {
+        for StepCommand {
+            label,
+            command,
+            enabled,
+        } in commands
+        {
             let query_at_render = query;
             actions = actions.child(
                 crate::lotus_window::small_button_helper(
@@ -297,7 +305,7 @@ impl CpuPanel {
         query: inspection::CpuQuery,
         cx: &mut Context<'_, Self>,
     ) -> Option<silvestris::controls::Button> {
-        let address = query.address.map(|(address, _)| address).or_else(|| {
+        let address = query.address.map(|location| location.address).or_else(|| {
             cpu_view.as_ref().and_then(|snap| {
                 snap.view
                     .rows
@@ -382,7 +390,9 @@ impl CpuPanel {
                             move |panel, _, window, cx| {
                                 let (text, thumb) = panel.query.address.map_or_else(
                                     || (String::new(), thumb.unwrap_or(false)),
-                                    |(address, thumb)| (format!("0x{address:08x}"), thumb),
+                                    |CpuAddress { address, thumb }| {
+                                        (format!("0x{address:08x}"), thumb)
+                                    },
                                 );
                                 panel.form = Some(CpuForm::Address {
                                     input: super::Input::new(window, cx, "Guest address", text),
@@ -410,12 +420,19 @@ impl CpuPanel {
             )
             .child(query.address.map_or_else(
                 || "Following PC".into(),
-                |(address, thumb)| {
+                |CpuAddress { address, thumb }| {
                     format!("0x{address:08x} · {}", if thumb { "Thumb" } else { "ARM" })
                 },
             ));
         seg
     }
+}
+
+/// One CPU action button, with whether it can run now.
+struct StepCommand {
+    label: &'static str,
+    command: DebugCommand,
+    enabled: bool,
 }
 
 /// The step-family commands for the actions row, plus whether the query
@@ -425,7 +442,7 @@ fn step_commands(
     executable: bool,
     thumb: Option<bool>,
     query: inspection::CpuQuery,
-) -> (Vec<(&'static str, DebugCommand, bool)>, bool) {
+) -> (Vec<StepCommand>, bool) {
     let core = query.core;
     let mut commands = vec![
         (
@@ -458,7 +475,11 @@ fn step_commands(
         ));
     }
     let mut mismatched = false;
-    if let Some((address, address_thumb)) = query.address {
+    if let Some(CpuAddress {
+        address,
+        thumb: address_thumb,
+    }) = query.address
+    {
         commands.push((
             "Run to address",
             DebugCommand::RunTo { core, address },
@@ -466,7 +487,17 @@ fn step_commands(
         ));
         mismatched = thumb.is_some_and(|current| current != address_thumb);
     }
-    (commands, mismatched)
+    (
+        commands
+            .into_iter()
+            .map(|(label, command, enabled)| StepCommand {
+                label,
+                command,
+                enabled,
+            })
+            .collect(),
+        mismatched,
+    )
 }
 
 impl Render for CpuPanel {
@@ -574,7 +605,7 @@ impl CpuPanel {
         input: &super::Input,
         thumb: bool,
         cx: &mut Context<'_, Self>,
-    ) -> (Div, Result<(u32, bool), String>) {
+    ) -> (Div, Result<CpuAddress, String>) {
         let body = body.child(input.render("Guest address", cx)).child(
             silvestris::controls::PopUpButton::new(
                 "cpu-address-mode",
@@ -592,7 +623,7 @@ impl CpuPanel {
         );
         let outcome = match input.number::<u32>("Address", cx) {
             Ok(address) if address.is_multiple_of(if thumb { 2 } else { 4 }) => {
-                Ok((address, thumb))
+                Ok(CpuAddress { address, thumb })
             }
             Ok(_) => Err("Align the address to the selected instruction mode".into()),
             Err(error) => Err(error),
@@ -602,7 +633,7 @@ impl CpuPanel {
 
     fn form_buttons(
         &self,
-        jump: Option<(u32, bool)>,
+        jump: Option<CpuAddress>,
         command: Option<DebugCommand>,
         kind: FormKind,
         valid: bool,

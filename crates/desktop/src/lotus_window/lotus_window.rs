@@ -291,8 +291,11 @@ fn subscribe_children(
     let scale_observation = Some(cx.observe(&shared_commands.registry, |view, _, cx| {
         shared_shell::adopt_runtime_scale(view, cx)
     }));
-    let (inspector_entity, inspector_events, inspector_reveal) =
-        shared_navigation::make_inspector(preferences, inspector_panel, window, cx);
+    let shared_navigation::InspectorWiring {
+        entity: inspector_entity,
+        events: inspector_events,
+        reveal: inspector_reveal,
+    } = shared_navigation::make_inspector(preferences, inspector_panel, window, cx);
     let workspace_entity = cx.new(|_| crate::workspace_pane::WorkspacePane::new());
     let workspace_events = Some(cx.subscribe(&workspace_entity, |view, _, intent, cx| {
         shared_commands::apply_workspace_intent(view, intent, cx);
@@ -2090,7 +2093,7 @@ mod tests {
             &|view: &LotusWindow, _cx: &App| {
                 view.controller
                     .as_ref()
-                    .is_some_and(|controller| controller.visible_sessions().0.len() == 1)
+                    .is_some_and(|controller| controller.visible_sessions().sessions.len() == 1)
             },
         );
     }
@@ -2574,7 +2577,7 @@ mod tests {
                     .as_ref()
                     .expect("controller")
                     .visible_sessions()
-                    .0
+                    .sessions
                     .len(),
                 2,
                 "both sessions visible after grow"

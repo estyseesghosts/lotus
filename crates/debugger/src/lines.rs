@@ -37,6 +37,13 @@ pub struct SourceFile {
     pub md5: Option<[u8; 16]>,
 }
 
+/// Half-open address range of a line-table row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineRange {
+    pub start: u32,
+    pub end: u32,
+}
+
 /// The line row covering an address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LineAt {
@@ -47,7 +54,7 @@ pub struct LineAt {
     /// The address is the first address of an `is_stmt` row.
     pub statement_start: bool,
     /// `[start, end)` of the line-table row covering the address.
-    pub range: (u32, u32),
+    pub range: LineRange,
 }
 
 #[derive(Default)]
@@ -229,7 +236,10 @@ impl LineTable {
             column: row.column,
             discriminator: row.discriminator,
             statement_start,
-            range: (row.address, end),
+            range: LineRange {
+                start: row.address,
+                end,
+            },
         })
     }
 

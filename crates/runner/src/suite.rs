@@ -29,9 +29,21 @@ struct Manifest {
     scenarios: Vec<PathBuf>,
 }
 
+/// One scenario prepared from a suite manifest.
+pub(crate) struct PreparedCase {
+    pub(crate) path: PathBuf,
+    pub(crate) scenario: Scenario,
+}
+
+/// A suite entry and the outcome of preparing it.
+pub(crate) struct SuiteCase {
+    pub(crate) path: PathBuf,
+    pub(crate) prepared: io::Result<PreparedCase>,
+}
+
 pub(crate) struct PreparedSuite {
     pub(crate) repeats: u8,
-    pub(crate) cases: Vec<(PathBuf, io::Result<(PathBuf, Scenario)>)>,
+    pub(crate) cases: Vec<SuiteCase>,
     /// Wall-clock budget; only the Windows-only bisect search reads it.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) seconds: u64,
@@ -125,13 +137,16 @@ pub(crate) fn prepare(manifest_path: &Path) -> io::Result<PreparedSuite> {
             let scenario: Scenario = serde_yaml::from_slice(&bounded_file(&path, MAX_INPUT_BYTES)?)
                 .map_err(io::Error::other)?;
             execution::validate_execution(&scenario)?;
-            Ok((path, scenario))
+            Ok(PreparedCase { path, scenario })
         };
         let scenario = load();
-        if let Ok((_, scenario)) = &scenario {
-            seconds += scenario.stop.wall_timeout_seconds * u64::from(manifest.repeats);
+        if let Ok(case) = &scenario {
+            seconds += case.scenario.stop.wall_timeout_seconds * u64::from(manifest.repeats);
         }
-        prepared.push((relative, scenario));
+        prepared.push(SuiteCase {
+            path: relative,
+            prepared: scenario,
+        });
     }
     if seconds > MAX_SUITE_SECONDS {
         return Err(invalid(
@@ -164,11 +179,11 @@ pub(crate) async fn run_prepared(
     let root = output.join(&id);
     fs::create_dir(&root)?;
     let mut cases = Vec::with_capacity(suite.cases.len());
-    for (relative, scenario) in &suite.cases {
+    for case in &suite.cases {
         cases.push(
             run_case(
-                relative,
-                scenario,
+                &case.path,
+                &case.prepared,
                 &worker,
                 &root,
                 suite.repeats,
@@ -194,7 +209,7 @@ pub(crate) async fn run_prepared(
 /// Assess one scenario and describe its case; a worker change invalidates the status.
 async fn run_case(
     relative: &Path,
-    scenario: &Result<(PathBuf, Scenario), io::Error>,
+    scenario: &Result<PreparedCase, io::Error>,
     worker: &Path,
     root: &Path,
     repeats: u8,
@@ -202,8 +217,8 @@ async fn run_case(
     worker_sha256: &str,
 ) -> Case {
     let assessed = match scenario {
-        Ok((path, scenario)) => {
-            assess_and_save(scenario, path, worker, root, repeats, fixture).await
+        Ok(case) => {
+            assess_and_save(&case.scenario, &case.path, worker, root, repeats, fixture).await
         }
         Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
     };

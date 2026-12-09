@@ -501,15 +501,12 @@ pub(crate) fn assign_controller(
     view: &mut LotusWindow,
     device: lotus_input::DeviceId,
     session: &Option<String>,
-    replace: bool,
+    mode: lotus_input::router::AssignMode,
 ) {
     let Some(controller) = &view.controller else {
         return;
     };
-    if let Err(error) = controller
-        .input()
-        .assign(device, session.as_deref(), replace)
-    {
+    if let Err(error) = controller.input().assign(device, session.as_deref(), mode) {
         view.status.report_error(format!("Controller: {error}"));
     }
 }
@@ -568,7 +565,12 @@ pub(crate) fn open_confirmation(
     }
     let name = session_tree::session_label(&summary.info);
     let primary = matches!(summary.info.kind, SessionKind::Primary { .. });
-    let Some((title, message, action_label)) = confirmation_text(command, &name, primary) else {
+    let Some(Confirmation {
+        title,
+        message,
+        action: action_label,
+    }) = confirmation_text(command, &name, primary)
+    else {
         return;
     };
     view.workspace
@@ -619,13 +621,20 @@ pub(crate) fn open_confirmation(
         },
     );
 }
+/// Title, message and action label for a confirmation (D5).
+struct Confirmation {
+    title: String,
+    message: &'static str,
+    action: &'static str,
+}
+
 /// Title/message/action label for a confirmation (D5).
 fn confirmation_text(
     command: &ConfirmationAction,
     name: &str,
     primary: bool,
-) -> Option<(String, &'static str, &'static str)> {
-    Some(match command {
+) -> Option<Confirmation> {
+    let (title, message, action) = match command {
         ConfirmationAction::Session(SessionCommand::Reset) => (
             format!("Reset {name}?"),
             "The current guest restarts.",
@@ -645,6 +654,11 @@ fn confirmation_text(
             (format!("{label} on {name}?"), *warning, *label)
         }
         _ => return None,
+    };
+    Some(Confirmation {
+        title,
+        message,
+        action,
     })
 }
 /// Dispatch an accepted confirmation after re-resolving its target

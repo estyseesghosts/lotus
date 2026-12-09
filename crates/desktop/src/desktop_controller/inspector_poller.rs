@@ -25,6 +25,7 @@ use super::Panel;
 use super::SessionState;
 use super::SessionTarget;
 use super::Value;
+use crate::inspection::CpuAddress;
 
 use lotus_session::supervisor::Supervisor;
 
@@ -32,10 +33,19 @@ use super::debug::ActiveDebug;
 use super::operation::OperationSlots;
 use super::Update;
 
+/// One inspector view: the session, the selected panel/frame and the
+/// worker frame generation it was requested at.
+#[derive(Clone, PartialEq, Eq)]
+struct InspectionRequest {
+    target: SessionTarget,
+    selection: InspectionSelection,
+    generation: u64,
+}
+
 /// Inspector refresh keys, updated by the poll's own tasks.
 pub(super) struct InspectorKeys {
     registers: Option<(SessionTarget, u64)>,
-    inspection: Option<(SessionTarget, InspectionSelection, u64)>,
+    inspection: Option<InspectionRequest>,
     inspected_at: Instant,
     last_view: Option<(InspectionReply, Arc<Inspection>)>,
     cpu_model: Option<(SessionTarget, u32)>,
@@ -134,7 +144,10 @@ impl InspectorPoller {
                 if loops.current_reply(&target, generation, &value)
                     && target.is_current(&update.inspected, &update.sessions)
                 {
-                    update.registers = Some((target, Arc::new(value)));
+                    update.registers = Some(super::RegisterSnapshot {
+                        target,
+                        registers: Arc::new(value),
+                    });
                     lock(
                         &state,
                         "state mutex poisoned: a thread panicked while holding it",
@@ -191,7 +204,11 @@ impl InspectorPoller {
             let panel = selection.panel;
             let offset = selection.offset_for(&target);
             let cpu = selection.cpu_for(&target);
-            let view_key = (target.clone(), selection, telemetry.frames);
+            let view_key = InspectionRequest {
+                target: target.clone(),
+                selection,
+                generation: telemetry.frames,
+            };
             if !inspection_due(&state, &target, &view_key, panel, offset, paused) {
                 continue;
             }
@@ -359,10 +376,13 @@ impl InspectorPoller {
         let pc = value["registers"][15]
             .as_u64()
             .and_then(|pc| u32::try_from(pc).ok());
-        let location = cpu
-            .address
-            .or_else(|| pc.map(|pc| (pc, value["cpsr"].as_u64().unwrap_or(0) & 32 != 0)));
-        if let Some((address, thumb)) = location {
+        let location = cpu.address.or_else(|| {
+            pc.map(|pc| CpuAddress {
+                address: pc,
+                thumb: value["cpsr"].as_u64().unwrap_or(0) & 32 != 0,
+            })
+        });
+        if let Some(CpuAddress { address, thumb }) = location {
             // Keep the automatic preview inside the guest page containing
             // the PC. The neighboring page may not be mapped.
             const PAGE_SIZE: u32 = 4096;
@@ -463,7 +483,7 @@ struct InspectRequest {
     offset: u64,
     cpu: CpuQuery,
     command: DebugCommand,
-    view_key: (SessionTarget, InspectionSelection, u64),
+    view_key: InspectionRequest,
     generation: u64,
 }
 
@@ -471,7 +491,7 @@ struct InspectRequest {
 fn inspection_due(
     state: &Mutex<InspectorKeys>,
     target: &SessionTarget,
-    view_key: &(SessionTarget, InspectionSelection, u64),
+    view_key: &InspectionRequest,
     panel: Panel,
     offset: u64,
     paused: bool,
@@ -482,13 +502,13 @@ fn inspection_due(
     );
     match &keys.inspection {
         None => true,
-        Some((old_target, old_selection, frame)) => {
-            (old_target, old_selection) != (target, &view_key.1)
+        Some(request) => {
+            (&request.target, &request.selection) != (target, &view_key.selection)
                 || if panel.live() {
                     keys.inspected_at.elapsed() >= INSPECT_PERIOD
                 } else {
                     paused
-                        && (*frame != view_key.2
+                        && (request.generation != view_key.generation
                             || panel == Panel::Memory
                                 && offset != 0
                                 && keys.inspected_at.elapsed() >= INSPECT_PERIOD)
@@ -598,8 +618,9 @@ fn cached_view(
     );
     keys.inspection
         .as_ref()
-        .filter(|(old_target, old_selection, _)| {
-            old_target == &request.target && old_selection == &request.view_key.1
+        .filter(|request_key| {
+            request_key.target == request.target
+                && request_key.selection == request.view_key.selection
         })
         .and(keys.last_view.as_ref())
         .filter(|(previous, _)| previous == reply)

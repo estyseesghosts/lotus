@@ -47,7 +47,7 @@ fn push_builds_gdb_snapshots(pane: &mut InspectorPane, cx: &mut Context<'_, Insp
     let states_error = states_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.view.error.as_ref())
-        .map(|(_, message)| message.clone());
+        .map(|error| error.message.clone());
     let defaults = pane
         .input
         .controller
@@ -139,7 +139,7 @@ fn push_gpu_breakpoints_cpu_palette(pane: &mut InspectorPane, cx: &mut Context<'
     let bp_error = bp_snapshot
         .as_ref()
         .and_then(|snapshot| snapshot.view.error.as_ref())
-        .map(|(_, message)| message.clone());
+        .map(|error| error.message.clone());
     pane.panels.breakpoints.update(cx, |panel, cx| {
         panel.set_snapshot(input.clone(), bp_list, bp_error, cx);
     });

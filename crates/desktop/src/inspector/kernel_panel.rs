@@ -17,7 +17,7 @@ use super::inspector_intent::InspectorIntent;
 use super::kernel_view::{kernel_view_model, KernelState, KernelView};
 use super::panel_input::PanelInput;
 use crate::desktop_controller::Command;
-use crate::inspection::{self, Panel, SessionTarget};
+use crate::inspection::{self, CpuAddress, Panel, SessionTarget};
 use crate::inspector::Input;
 use crate::theme;
 
@@ -142,7 +142,7 @@ impl EventEmitter<InspectorIntent> for KernelPanel {}
 
 fn list(
     title: &'static str,
-    rows: &[(u32, String)],
+    rows: &[super::kernel_view::NamedRow],
     selected: Option<u32>,
     cx: &mut Context<'_, KernelPanel>,
     on_select: impl Fn(&mut KernelPanel, u32, &mut Context<'_, KernelPanel>) + 'static,
@@ -157,8 +157,9 @@ fn list(
         let _selected2 = selected;
         range
             .map(|index| {
-                let (id, text) = &rows[index];
-                let (id, select) = (*id, select.clone());
+                let row = &rows[index];
+                let (id, text) = (row.id, row.name.clone());
+                let select = select.clone();
                 let select = select.clone();
                 let weak = weak.clone();
                 silvestris::controls::table::code_row((title, index), 26.0, cx)
@@ -292,7 +293,7 @@ impl Render for KernelPanel {
                 .into_any_element();
         };
         body = body.child(format!("{} · epoch {}", target.id, target.epoch));
-        if let Some((_, error)) = self
+        if let Some(error) = self
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.view.error.as_ref())
@@ -302,7 +303,7 @@ impl Render for KernelPanel {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .child(body.child(error.clone()))
+                .child(body.child(error.message.clone()))
                 .into_any_element();
         }
         let Some(_data) = self
@@ -458,15 +459,16 @@ impl KernelPanel {
             )
             .on_click(cx.listener(move |panel, _, window, cx| {
                 if access.permitted {
-                    panel.state.edit = Some((
-                        Input::new(window, cx, "Register index", "0".into()),
-                        Input::new(window, cx, "Register value", String::new()),
-                    ));
+                    panel.state.edit = Some(super::kernel_view::EditFields {
+                        index: Input::new(window, cx, "Register index", "0".into()),
+                        value: Input::new(window, cx, "Register value", String::new()),
+                    });
                     cx.notify();
                 }
             })),
         );
-        if let Some((index, value)) = self.state.edit() {
+        if let Some(edit) = self.state.edit() {
+            let (index, value) = (&edit.index, &edit.value);
             body = body
                 .child(index.render(
                     "Register index (0–15; 16 CPSR; 17–80 VFP; 81 FPSCR; 82 FPEXC)",
@@ -537,7 +539,10 @@ impl KernelPanel {
                                         target,
                                         inspection::CpuQuery {
                                             core: frame.core.unwrap_or(0),
-                                            address: Some((frame.pc & !1, frame.thumb)),
+                                            address: Some(CpuAddress {
+                                                address: frame.pc & !1,
+                                                thumb: frame.thumb,
+                                            }),
                                         },
                                     ),
                                 ));
@@ -581,7 +586,13 @@ impl KernelPanel {
             selected,
             cx,
             move |panel, id, cx| {
-                panel.state.object = objects.get(&id).map(|object| (u64::from(id), *object));
+                panel.state.object =
+                    objects
+                        .get(&id)
+                        .map(|object| super::kernel_view::ObjectSelection {
+                            handle: u64::from(id),
+                            object: *object,
+                        });
                 cx.notify();
             },
         ));
@@ -592,8 +603,8 @@ impl KernelPanel {
                 .view
                 .handles
                 .iter()
-                .find(|(id, _)| *id as u64 == handle)
-                .map(|(_, text)| text.clone())
+                .find(|row| u64::from(row.id) == handle)
+                .map(|row| row.name.clone())
             {
                 body = body.child(text);
             }
@@ -664,7 +675,7 @@ mod tests {
             1,
             "only the selected process's thread shows"
         );
-        assert_eq!(view.threads[0].0, 10);
+        assert_eq!(view.threads[0].id, 10);
         assert!(
             view.thread_line
                 .as_deref()

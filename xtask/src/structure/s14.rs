@@ -21,11 +21,11 @@ pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
         let external = external_files(context, krate, lib);
         let referenced = referenced_modules(context, krate, &external);
         for (path, module) in &lib.modules {
-            for (name, line) in &module.pub_mods {
+            for public in &module.pub_mods {
                 let full = path
                     .iter()
                     .cloned()
-                    .chain([name.clone()])
+                    .chain([public.name.clone()])
                     .collect::<Vec<_>>()
                     .join("::");
                 if referenced.contains(&full) {
@@ -34,12 +34,12 @@ pub(crate) fn check(context: &Context<'_>) -> Result<Vec<Finding>> {
                 out.push(Finding::new(
                     "S14",
                     relative(context.root, &module.file),
-                    *line,
+                    public.line,
                     format!("{}::{full}", krate.crate_name),
                     1,
                     format!(
-                        "pub mod {name} in {} is never used outside the library target",
-                        krate.package_name
+                        "pub mod {} in {} is never used outside the library target",
+                        public.name, krate.package_name
                     ),
                 ));
             }

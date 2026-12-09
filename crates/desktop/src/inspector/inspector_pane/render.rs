@@ -11,6 +11,7 @@ use gpui::{
 
 use super::inspector_pane::InspectorPane;
 use crate::desktop_controller::{Command, DebugStatus};
+use crate::inspection::InspectionError;
 use crate::inspection::{self, InspectionSnapshot, Panel, SessionTarget};
 use crate::inspector::inspector_intent::InspectorIntent;
 use crate::lotus_window::Tone;
@@ -153,7 +154,12 @@ fn actions_row(
         .py_2()
         .border_b_1()
         .border_color(palette.border);
-    for (label, command, disruptive) in commands {
+    for super::inspector_pane::PanelCommand {
+        label,
+        command,
+        disruptive,
+    } in commands
+    {
         let target = target.clone();
         let tone = if disruptive {
             Tone::Danger
@@ -306,13 +312,15 @@ fn status_or_rows(
         None if target.is_none() => Some("Select a session to inspect".into()),
         None => Some(format!("Loading {}…", current.label())),
         Some(snapshot) => match &snapshot.view.error {
-            Some((std::io::ErrorKind::Unsupported, message)) => {
-                Some(format!("Unsupported · {message}"))
-            }
-            Some((std::io::ErrorKind::PermissionDenied, message)) => {
-                Some(format!("Read-only · {message}"))
-            }
-            Some((_, message)) => Some(message.clone()),
+            Some(InspectionError {
+                kind: std::io::ErrorKind::Unsupported,
+                message,
+            }) => Some(format!("Unsupported · {message}")),
+            Some(InspectionError {
+                kind: std::io::ErrorKind::PermissionDenied,
+                message,
+            }) => Some(format!("Read-only · {message}")),
+            Some(error) => Some(error.message.clone()),
             None if snapshot.view.rows.is_empty()
                 && snapshot
                     .view

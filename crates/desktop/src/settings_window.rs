@@ -36,4 +36,4 @@ use gpui::Window;
 use gpui::{ClickEvent, Context, SharedString};
 use lotus_settings::{Descriptor, Group, Kind, Owner, Registry};
 use serde_json::Value;
-use settings_window::{choice_text, choices, display, reset_label, stepper, Opened};
+use settings_window::{choice_text, choices, display, reset_label, Opened};

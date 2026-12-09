@@ -1,4 +1,4 @@
-//! Structural rules S01-S18. This file declares the leaves and re-exports the
+//! Structural rules S01-S19. This file declares the leaves and re-exports the
 //! command entry points; every rule lives in its own file.
 
 mod context;
@@ -23,6 +23,7 @@ mod s15;
 mod s16;
 mod s17;
 mod s18;
+mod s19;
 mod source;
 
 pub(crate) use context::Config;

@@ -8,7 +8,7 @@
 //! storage under the build's ID and hashed there, so a session keeps the exact files it
 //! loaded while later builds of any profile run.
 use crate::build_profile::{invalid, BuildProfile, BuildTool};
-use crate::build_record::BuildRecord;
+use crate::build_record::{BuildLogLine, BuildRecord};
 use crate::poison::lock;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -103,7 +103,7 @@ impl State {
 
 #[derive(Default)]
 struct Log {
-    lines: VecDeque<(u64, &'static str, String)>,
+    lines: VecDeque<BuildLogLine>,
     bytes: usize,
     next: u64,
     dropped: u64,
@@ -120,10 +120,15 @@ impl Log {
             line.push('\u{2026}');
         }
         self.bytes += line.len();
-        self.lines.push_back((self.next, stream, line));
+        self.lines.push_back(BuildLogLine {
+            sequence: self.next,
+            stream,
+            text: line,
+        });
         self.next += 1;
         while self.lines.len() > LOG_LINES || self.bytes > LOG_BYTES {
-            if let Some((_, _, old)) = self.lines.pop_front() {
+            if let Some(old) = self.lines.pop_front() {
+                let old = old.text;
                 self.bytes -= old.len();
                 self.dropped += 1;
             }
@@ -716,13 +721,13 @@ impl Builds {
         let lines: Vec<Value> = log
             .lines
             .iter()
-            .filter(|(seq, _, _)| *seq >= log_from)
+            .filter(|line| line.sequence >= log_from)
             .take(PAGE_LINES)
-            .map(|(seq, stream, text)| json!({"line": seq, "stream": stream, "text": text}))
+            .map(|line| json!({"line": line.sequence, "stream": line.stream, "text": line.text}))
             .collect();
         value["log"] = json!({
             "lines": lines,
-            "next": log.lines.iter().find(|(seq, _, _)| *seq >= log_from).map_or(log.next, |(seq, _, _)| (seq + PAGE_LINES as u64).min(log.next)),
+            "next": log.lines.iter().find(|line| line.sequence >= log_from).map_or(log.next, |line| (line.sequence + PAGE_LINES as u64).min(log.next)),
             "dropped_lines": log.dropped,
         });
         Ok(value)
@@ -755,7 +760,9 @@ impl Builds {
                 |symbols: &lotus_debugger::symbols::Symbols| -> BTreeMap<String, (u32, u64)> {
                     symbols
                         .functions()
-                        .map(|(n, s, z)| (n.to_string(), (s, z)))
+                        .map(|function| {
+                            (function.name.to_string(), (function.start, function.size))
+                        })
                         .collect()
                 };
             let (fx, fy) = (functions(&x), functions(&y));

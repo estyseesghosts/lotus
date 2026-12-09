@@ -508,7 +508,7 @@ fn reset_invalidates_cached_inspection_without_waiting_for_a_replacement_panel()
         assert!(update
             .registers
             .as_ref()
-            .is_none_or(|(target, _)| target.epoch != before.epoch));
+            .is_none_or(|snapshot| snapshot.target.epoch != before.epoch));
     }
     controller
         .commands

@@ -432,6 +432,14 @@ fn expected_bounds(assertion: &Assertion) -> Value {
     }
 }
 
+/// Hash of one captured screen at a frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameHash {
+    pub frame: u64,
+    pub screen: String,
+    pub sha256: String,
+}
+
 /// Everything the runner observed, for evaluation after the run.
 #[derive(Debug, Default)]
 pub struct Observations {
@@ -439,7 +447,7 @@ pub struct Observations {
     /// Values read for memory/register assertions, by assertion index.
     pub values: std::collections::BTreeMap<usize, u64>,
     /// `(frame, screen, sha256)` of every frame-triggered capture.
-    pub hashes: Vec<(u64, String, String)>,
+    pub hashes: Vec<FrameHash>,
     /// Region hashes for `frame_hash` assertions with a region, by assertion index.
     pub region_hashes: std::collections::BTreeMap<usize, String>,
     pub events: Option<EventLedger>,
@@ -555,8 +563,8 @@ fn frame_hash_evaluation(index: usize, a: &Assertion, seen: &Observations) -> Ev
     } else {
         seen.hashes
             .iter()
-            .find(|(at, name, _)| *at == frame && *name == screen)
-            .map(|(_, _, hash)| hash.clone())
+            .find(|hash| hash.frame == frame && hash.screen == screen)
+            .map(|hash| hash.sha256.clone())
     };
     let expected = a.sha256.clone().unwrap_or_default().to_ascii_lowercase();
     Evaluation {

@@ -132,13 +132,13 @@ impl SettingsWindow {
     pub(super) fn bindings(&self, descriptor: &Descriptor) -> &[Binding] {
         action(descriptor)
             .and_then(|action| self.binding_editor.layout.as_ref()?.bindings.get(&action))
-            .map_or(&[], |(bindings, _)| bindings)
+            .map_or(&[], |entry| entry.bindings.as_slice())
     }
 
     pub(super) fn binding_source(&self, descriptor: &Descriptor) -> String {
         let source = action(descriptor)
             .and_then(|action| self.binding_editor.layout.as_ref()?.bindings.get(&action))
-            .map(|(_, source)| source);
+            .map(|entry| entry.layer);
         match source {
             Some(Layer::Preset) => "From selected preset",
             Some(Layer::Global) if self.target == Target::Global => "Global override",
@@ -559,6 +559,7 @@ mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
     use gpui::{px, KeyBinding, Modifiers, TestAppContext, VisualTestContext};
+    use lotus_input::router::AssignMode;
     use lotus_input::{DeviceId, DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
     use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
@@ -665,7 +666,7 @@ mod tests {
             time: SystemTime::now(),
         });
         input
-            .assign(device, Some(&secondary), false)
+            .assign(device, Some(&secondary), AssignMode::KeepExisting)
             .expect("pad assigned");
 
         let shortcut_count = Rc::new(Cell::new(0));

@@ -7,6 +7,7 @@
 //! with the settings store choosing the winning layer per action ([`resolve`]).
 //! See `docs/30-sessions-and-interface.md` "Input layouts (#57, #63)".
 
+use crate::bindings::{ActionBindings, AxisPress};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -515,13 +516,27 @@ pub fn resolve(library: &[Preset], preset: Option<&str>, overrides: &Overrides) 
             problems.push(Problem::MissingPreset(name.into()));
             Preset::builtin()
         });
-    let mut bindings: BTreeMap<Action, (Vec<Binding>, Layer)> = base
+    let mut bindings: BTreeMap<Action, ActionBindings> = base
         .bindings
         .iter()
-        .map(|(a, list)| (*a, (list.clone(), Layer::Preset)))
+        .map(|(a, list)| {
+            (
+                *a,
+                ActionBindings {
+                    bindings: list.clone(),
+                    layer: Layer::Preset,
+                },
+            )
+        })
         .collect();
     for (action, entry) in overrides {
-        bindings.insert(*action, entry.clone());
+        bindings.insert(
+            *action,
+            ActionBindings {
+                bindings: entry.0.clone(),
+                layer: entry.1,
+            },
+        );
     }
     Resolved {
         preset: base.name,
@@ -535,7 +550,7 @@ pub fn resolve(library: &[Preset], preset: Option<&str>, overrides: &Overrides) 
 pub struct Resolved {
     /// Name of the preset the overrides apply to.
     pub preset: String,
-    pub bindings: BTreeMap<Action, (Vec<Binding>, Layer)>,
+    pub bindings: BTreeMap<Action, ActionBindings>,
     pub problems: Vec<Problem>,
 }
 
@@ -546,7 +561,7 @@ impl Resolved {
         let wanted = Binding::Keyboard { key: key.into() };
         self.bindings
             .iter()
-            .filter(|(_, (list, _))| list.contains(&wanted))
+            .filter(|(_, entry)| entry.bindings.contains(&wanted))
             .filter_map(|(action, _)| action.bit())
             .fold(0, |bits, bit| bits | bit)
     }
@@ -556,8 +571,8 @@ impl Resolved {
     #[must_use]
     pub fn conflicts(&self) -> Vec<(Binding, Vec<Action>)> {
         let mut by_binding: BTreeMap<&Binding, Vec<Action>> = BTreeMap::new();
-        for (action, (list, _)) in &self.bindings {
-            for binding in list {
+        for (action, entry) in &self.bindings {
+            for binding in &entry.bindings {
                 by_binding.entry(binding).or_default().push(*action);
             }
         }
@@ -573,7 +588,7 @@ impl Resolved {
     pub fn unbound(&self) -> Vec<Action> {
         self.bindings
             .iter()
-            .filter(|(_, (list, _))| list.is_empty())
+            .filter(|(_, entry)| entry.bindings.is_empty())
             .map(|(action, _)| *action)
             .collect()
     }
@@ -640,13 +655,13 @@ const DIRECTION_DELTA: [[i8; 2]; 4] = [[0, 1], [0, -1], [-1, 0], [1, 0]];
 
 /// What one digital input does: button bits plus a push on each 3DS stick.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Press {
+pub(crate) struct Press {
     bits: u32,
     sticks: [[i8; 2]; 2],
 }
 
 impl Press {
-    fn add(&mut self, action: Action) {
+    pub(crate) fn add(&mut self, action: Action) {
         if let Some(bit) = action.bit() {
             self.bits |= bit;
             return;
@@ -659,7 +674,7 @@ impl Press {
         }
     }
 
-    fn merge(&mut self, other: &Press) {
+    pub(crate) fn merge(&mut self, other: &Press) {
         self.bits |= other.bits;
         for stick in 0..2 {
             for c in 0..2 {
@@ -681,7 +696,7 @@ pub struct Mapping {
     /// Analog source per 3DS stick and component (x, y): axis and sign.
     analog: [[Option<(Axis, f32)>; 2]; 2],
     /// Axis bindings that act digitally past the threshold.
-    axis_presses: Vec<(Axis, Direction, Press)>,
+    axis_presses: Vec<AxisPress>,
     keys: BTreeMap<String, Press>,
     profile: Profile,
 }
@@ -709,7 +724,7 @@ impl Mapping {
             layout
                 .bindings
                 .get(&action)
-                .map_or(&[], |(list, _)| list.as_slice())
+                .map_or(&[], |entry| entry.bindings.as_slice())
         };
         let first_axis = |action: Action, flip: f32| {
             list(action).iter().find_map(|b| match b {
@@ -733,10 +748,10 @@ impl Mapping {
             })
         };
         let mut buttons = [Press::default(); 17];
-        let mut axis_presses: Vec<(Axis, Direction, Press)> = Vec::new();
+        let mut axis_presses: Vec<AxisPress> = Vec::new();
         let mut keys: BTreeMap<String, Press> = BTreeMap::new();
-        for (action, (bindings, _)) in &layout.bindings {
-            for binding in bindings {
+        for (action, entry) in &layout.bindings {
+            for binding in &entry.bindings {
                 match binding {
                     Binding::Keyboard { key } => keys.entry(key.clone()).or_default().add(*action),
                     Binding::Button { button } => buttons[button.index()].add(*action),
@@ -746,12 +761,16 @@ impl Mapping {
                         }
                         let index = axis_presses
                             .iter()
-                            .position(|(a, d, _)| a == axis && d == direction)
+                            .position(|entry| entry.axis == *axis && entry.direction == *direction)
                             .unwrap_or_else(|| {
-                                axis_presses.push((*axis, *direction, Press::default()));
+                                axis_presses.push(AxisPress {
+                                    axis: *axis,
+                                    direction: *direction,
+                                    press: Press::default(),
+                                });
                                 axis_presses.len() - 1
                             });
-                        axis_presses[index].2.add(*action);
+                        axis_presses[index].press.add(*action);
                     }
                 }
             }
@@ -779,9 +798,9 @@ impl Mapping {
                 digital.merge(&self.buttons[button.index()]);
             }
         }
-        for (a, direction, press) in &self.axis_presses {
-            if axis(*a) * sign(*direction) > self.profile.threshold {
-                digital.merge(press);
+        for entry in &self.axis_presses {
+            if axis(entry.axis) * sign(entry.direction) > self.profile.threshold {
+                digital.merge(&entry.press);
             }
         }
         let mut sticks = [[0.0f32; 2]; 2];
@@ -879,7 +898,7 @@ mod tests {
             let bound: Vec<Action> = resolved
                 .bindings
                 .iter()
-                .filter(|(_, (l, _))| l.contains(&Binding::Button { button }))
+                .filter(|(_, entry)| entry.bindings.contains(&Binding::Button { button }))
                 .map(|(a, _)| *a)
                 .collect();
             assert_eq!(bound.len(), 1, "{button:?}");
@@ -888,7 +907,7 @@ mod tests {
         assert!(!resolved
             .bindings
             .values()
-            .any(|(l, _)| l.contains(&pad(Button::LeftThumb))));
+            .any(|entry| entry.bindings.contains(&pad(Button::LeftThumb))));
     }
 
     #[test]
@@ -1007,16 +1026,19 @@ mod tests {
             (Action::Start, vec![], Layer::Card),
         ]);
         let resolved = resolve(&[], None, &overrides);
-        assert_eq!(resolved.bindings[&Action::A].1, Layer::Global);
+        assert_eq!(resolved.bindings[&Action::A].layer, Layer::Global);
         assert_eq!(resolved.key_bits("j"), bits::A);
         assert_eq!(resolved.key_bits("z"), 0, "A replaced, not added to");
         assert_eq!(
             resolved.bindings[&Action::B],
-            (vec![key("l")], Layer::Session)
+            ActionBindings {
+                bindings: vec![key("l")],
+                layer: Layer::Session
+            }
         );
         assert_eq!(resolved.key_bits("enter"), 0, "unbound by an empty list");
         assert_eq!(resolved.unbound(), vec![Action::Start]);
-        assert_eq!(resolved.bindings[&Action::Y].1, Layer::Preset);
+        assert_eq!(resolved.bindings[&Action::Y].layer, Layer::Preset);
     }
 
     #[test]

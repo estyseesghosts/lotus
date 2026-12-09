@@ -196,11 +196,17 @@ impl RunState {
             let before = self.checkpoints.len();
             let frames =
                 capture_screens(session, output, self.frame, None, &mut self.checkpoints).await?;
-            self.seen.hashes.extend(
-                self.checkpoints[before..]
-                    .iter()
-                    .map(|point| (point.frame, point.screen.clone(), point.sha256.clone())),
-            );
+            self.seen
+                .hashes
+                .extend(
+                    self.checkpoints[before..]
+                        .iter()
+                        .map(|point| assertions::FrameHash {
+                            frame: point.frame,
+                            screen: point.screen.clone(),
+                            sha256: point.sha256.clone(),
+                        }),
+                );
             region_hashes(scenario, self.frame, &frames, &mut self.seen)?;
         }
         Ok(())

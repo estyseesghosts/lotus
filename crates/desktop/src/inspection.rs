@@ -16,7 +16,7 @@ mod state_flatten;
 mod target;
 mod trace;
 
-pub use decode::{Inspection, Row};
+pub use decode::{Inspection, InspectionError, Row};
 pub use gpu::{DrawArtifact, DrawHeader, GpuActivity, GpuCounters};
 pub use inspection_snapshot::InspectionSnapshot;
 use lotus_session::supervisor::SessionSummary;
@@ -28,7 +28,7 @@ pub(crate) use state::{
     memory_address, memory_length, InspectorState, MemoryInspection, MemoryPage, PanelState,
     MEMORY_PAGE_BYTES,
 };
-pub(crate) use target::CpuQuery;
+pub(crate) use target::{CpuAddress, CpuQuery};
 
 pub fn snapshot_current(
     snapshot: &InspectionSnapshot,

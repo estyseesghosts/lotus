@@ -112,12 +112,12 @@ impl<'a> VariableInspector<'a> {
                 ),
             )
         })?;
-        let Some(frame) = &selected.0 else {
+        let Some(frame) = &selected.frame else {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!(
                     "frame {} at 0x{:08x} has no DWARF debugging information",
-                    request.frame, cx.frames[selected.1].pc
+                    request.frame, cx.frames[selected.concrete].pc
                 ),
             ));
         };
@@ -161,15 +161,21 @@ impl<'a> VariableInspector<'a> {
 fn describe_frame(
     symbols: &Symbols,
     frames: &[Concrete],
-    frame: &(Option<Virtual>, usize, u32),
+    frame: &ListedFrame,
     index: usize,
 ) -> io::Result<Value> {
-    let (frame, concrete, level) = frame;
+    let ListedFrame {
+        frame,
+        concrete,
+        level,
+    } = frame;
     let pc = frames[*concrete].pc;
     let lookup = frames[*concrete].lookup();
     let function = match frame {
         Some(frame) => symbols.debug.name(frame.unit, frame.function)?,
-        None => symbols.function_at(pc).map(|(_, _, name)| name.to_string()),
+        None => symbols
+            .function_at(pc)
+            .map(|location| location.name.to_string()),
     };
     let position = symbols.frame_view(lookup, *level)?;
     Ok(json!({
@@ -184,6 +190,14 @@ fn describe_frame(
     }))
 }
 
+/// One listed frame: its inline frame (if any), the concrete frame it came
+/// from and the inline level.
+struct ListedFrame {
+    frame: Option<Virtual>,
+    concrete: usize,
+    level: u32,
+}
+
 /// Frames as a user counts them: each inlined subroutine is a frame.
 ///  inlined frames are dropped at the innermost concrete frame.
 /// Returns (frame, concrete index, level) per listed frame. Never panics.
@@ -191,9 +205,9 @@ fn listed_frames(
     symbols: &Symbols,
     frames: &[Concrete],
     hidden: u32,
-) -> io::Result<Vec<(Option<Virtual>, usize, u32)>> {
+) -> io::Result<Vec<ListedFrame>> {
     // Frames as a user counts them: each inlined subroutine is a frame.
-    let mut listed: Vec<(Option<Virtual>, usize, u32)> = Vec::new();
+    let mut listed: Vec<ListedFrame> = Vec::new();
     for (index, concrete) in frames.iter().enumerate() {
         let chain = symbols.debug.chain(u64::from(concrete.lookup()))?;
         match chain {
@@ -205,10 +219,18 @@ fn listed_frames(
                 }
                 listed.extend(frames.into_iter().map(|frame| {
                     let level = frame.level;
-                    (Some(frame), index, level)
+                    ListedFrame {
+                        frame: Some(frame),
+                        concrete: index,
+                        level,
+                    }
                 }));
             }
-            None => listed.push((None, index, 0)),
+            None => listed.push(ListedFrame {
+                frame: None,
+                concrete: index,
+                level: 0,
+            }),
         }
     }
     Ok(listed)

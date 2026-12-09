@@ -92,6 +92,12 @@ pub(crate) fn test_files(files: &[RustFile]) -> BTreeSet<PathBuf> {
         if file.rel.contains("/tests/") {
             set.insert(file.path.clone());
         }
+        // `foo/tests.rs` is the usual `#[cfg(test)] mod tests;` child. An
+        // inception parent (`foo.rs`) declares it as `mod tests;`, which the
+        // resolver above cannot follow, so treat the conventional name as test.
+        if file.rel.ends_with("/tests.rs") {
+            set.insert(file.path.clone());
+        }
         collect_cfg_test_mods(&file.syntax.items, &file.path, &mut set);
     }
     set

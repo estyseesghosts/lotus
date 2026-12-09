@@ -322,6 +322,11 @@ pub(super) fn controller_row(
     {
         // The selected session has another controller: offer to replace it.
         let replace = occupant.is_some();
+        let mode = if replace {
+            lotus_input::router::AssignMode::ReplaceExisting
+        } else {
+            lotus_input::router::AssignMode::KeepExisting
+        };
         let (label, tip) = if replace {
             (
                 "Replace",
@@ -334,7 +339,7 @@ pub(super) fn controller_row(
             small_button_helper(format!("assign-{device}"), label, Tone::Plain, true)
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
                     let session = Some(session.clone());
-                    super::shared_commands::assign_controller(view, device, &session, replace);
+                    super::shared_commands::assign_controller(view, device, &session, mode);
                 }))
                 .tooltip(tip),
         );
@@ -343,7 +348,12 @@ pub(super) fn controller_row(
         row = row.child(
             small_button_helper(format!("unassign-{device}"), "Unassign", Tone::Plain, true)
                 .on_click(cx.listener(move |view, _: &ClickEvent, _, _| {
-                    super::shared_commands::assign_controller(view, device, &None, false);
+                    super::shared_commands::assign_controller(
+                        view,
+                        device,
+                        &None,
+                        lotus_input::router::AssignMode::KeepExisting,
+                    );
                 })),
         );
     }

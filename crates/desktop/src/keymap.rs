@@ -424,7 +424,7 @@ mod tests {
         let guest_keys: Vec<String> = resolved
             .bindings
             .values()
-            .flat_map(|(bindings, _)| bindings.iter())
+            .flat_map(|entry| entry.bindings.iter())
             .filter_map(|binding| match binding {
                 lotus_input::layout::Binding::Keyboard { key } => Some(key.clone()),
                 _ => None,
@@ -800,7 +800,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             trace.guest_state(&a).touch,
-            Some((10, 10)),
+            Some(lotus_input::router::TouchPoint { x: 10, y: 10 }),
             "touch held on A"
         );
         cx.update(|_, cx| touch_at(&view, cx, &b, Some((20, 20))));
@@ -808,14 +808,14 @@ mod tests {
         assert_eq!(trace.guest_state(&a).touch, None, "A released on move");
         assert_eq!(
             trace.guest_state(&b).touch,
-            Some((20, 20)),
+            Some(lotus_input::router::TouchPoint { x: 20, y: 20 }),
             "touch landed on B"
         );
         cx.update(|_, cx| touch_at(&view, cx, &b, Some((21, 21))));
         cx.run_until_parked();
         assert_eq!(
             trace.guest_state(&b).touch,
-            Some((21, 21)),
+            Some(lotus_input::router::TouchPoint { x: 21, y: 21 }),
             "unmoved drag updates coordinates"
         );
         assert_eq!(trace.guest_state(&a).touch, None, "A stays released");

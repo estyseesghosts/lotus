@@ -182,7 +182,7 @@ mod tests {
                 snapshot
                     .cpu
                     .address
-                    .is_some_and(|(selected, _)| selected == address)
+                    .is_some_and(|location| location.address == address)
                     && snapshot.view.rows.iter().any(|row| {
                         row.key == "instruction"
                             && inspection::instruction_address(&row.value) == Some(address)

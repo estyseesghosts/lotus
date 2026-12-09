@@ -778,45 +778,6 @@ pub(super) fn choice_text(descriptor: &Descriptor, value: &Value) -> String {
         .map_or_else(|| display(value), str::to_string)
 }
 
-/// Step, bounds and integer-ness of a numeric setting.
-pub(super) fn stepper(kind: &Kind) -> Option<(f64, Option<f64>, Option<f64>, bool)> {
-    match kind {
-        Kind::Integer {
-            min,
-            max,
-            choices: None,
-            ..
-        } => Some((1.0, min.map(|v| v as f64), max.map(|v| v as f64), true)),
-        Kind::Float { min, max } => {
-            let step = match (min, max) {
-                (Some(low), Some(high)) => nice_step((high - low) / 100.0),
-                _ => 0.1,
-            };
-            Some((step, *min, *max, false))
-        }
-        _ => None,
-    }
-}
-
-/// `raw` rounded up to 1, 2 or 5 times a power of ten.
-fn nice_step(raw: f64) -> f64 {
-    if raw <= 0.0 || !raw.is_finite() {
-        return 0.1;
-    }
-    let power = 10f64.powf(raw.log10().floor());
-    let mantissa = raw / power;
-    let nice = if mantissa <= 1.0 {
-        1.0
-    } else if mantissa <= 2.0 {
-        2.0
-    } else if mantissa <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    nice * power
-}
-
 pub(super) fn display(value: &Value) -> String {
     match value {
         Value::Bool(true) => "On".into(),
@@ -872,6 +833,7 @@ pub(super) fn saved_read_only(view: &SettingsWindow) -> bool {
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
+    use crate::settings_window::editors::{nice_step, stepper};
     use crate::theme;
     use gpui::px;
 
@@ -1298,15 +1260,15 @@ mod tests {
         assert_eq!(nice_step(0.019), 0.02);
         assert_eq!(nice_step(0.03), 0.05);
         assert_eq!(nice_step(3.0), 5.0);
-        let (step, min, max, integer) = stepper(&Kind::Float {
+        let stepper = stepper(&Kind::Float {
             min: Some(0.0),
             max: Some(0.99),
         })
         .unwrap();
-        assert_eq!(
-            (step, min, max, integer),
-            (0.01, Some(0.0), Some(0.99), false)
-        );
+        assert_eq!(stepper.step, 0.01);
+        assert_eq!(stepper.min, Some(0.0));
+        assert_eq!(stepper.max, Some(0.99));
+        assert!(!stepper.integer);
     }
 
     #[test]

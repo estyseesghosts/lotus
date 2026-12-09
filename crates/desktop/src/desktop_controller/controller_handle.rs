@@ -116,15 +116,16 @@ impl ControllerHandle {
 
     /// Measured visible set (test diagnostic, mirrors the controller).
     #[cfg(test)]
-    pub(crate) fn visible_sessions(&self) -> (Vec<String>, u64, bool) {
+    pub(crate) fn visible_sessions(&self) -> VisibleSessions {
         let measured = super::operation::lock(
             &self.visible,
             "visible mutex poisoned: a thread panicked while holding it",
         );
         if measured.measured {
-            return (measured.sessions.clone(), measured.generation, true);
+            return VisibleSessions {
+                sessions: measured.sessions.clone(),
+            };
         }
-        let generation = measured.generation;
         drop(measured);
         let logical = self
             .host
@@ -136,8 +137,14 @@ impl ControllerHandle {
             .into_iter()
             .map(str::to_string)
             .collect();
-        (logical, generation, false)
+        VisibleSessions { sessions: logical }
     }
+}
+
+/// Visible session ids for a controller test.
+#[cfg(test)]
+pub(crate) struct VisibleSessions {
+    pub sessions: Vec<String>,
 }
 
 #[cfg(any(test, feature = "test-support"))]

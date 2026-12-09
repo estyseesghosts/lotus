@@ -66,7 +66,7 @@ pub use open_target::OpenTarget;
 pub use operation_stats::OperationStats;
 pub use pending_operation::PendingOperation;
 pub use preview::Preview;
-pub use update::Update;
+pub use update::{RegisterSnapshot, Update};
 pub(crate) use visible_set::VisibleSet;
 pub use workspace_rejection::WorkspaceRejection;
 
@@ -171,7 +171,10 @@ mod tests {
                 update.publish_inspection(reply(&target)),
                 "current reply accepted"
             );
-            update.registers = Some((target.clone(), Arc::new(serde_json::json!({"r0":1}))));
+            update.registers = Some(RegisterSnapshot {
+                target: target.clone(),
+                registers: Arc::new(serde_json::json!({"r0":1})),
+            });
             Arc::make_mut(&mut update.debug_requests).push_back(surface_request(&target));
             match transition {
                 0 => Arc::make_mut(&mut update.sessions)[0].telemetry.epoch += 1,

@@ -97,11 +97,11 @@ impl SourceBreakpoint {
 /// Set worker execute breakpoints at every statement start of `file:line`.
 async fn arm(
     native: &mut NativeSession,
-    image: (&lotus_debugger::symbols::Symbols, u64, u64),
+    image: &DebugImage,
     file: &str,
     line: u32,
 ) -> io::Result<Armed> {
-    let (index, epoch, generation) = image;
+    let (index, epoch, generation) = (&image.index, image.epoch, image.generation());
     let (source, statements) = index.source_statements(file, line)?;
     let path = source.path.clone();
     let mut sites = Vec::new();
@@ -146,10 +146,6 @@ async fn disarm(native: &mut NativeSession, sites: &[Site]) {
             tracing::debug!(%error, "could not remove a stale source breakpoint");
         }
     }
-}
-
-fn image_parts(image: &DebugImage) -> (&lotus_debugger::symbols::Symbols, u64, u64) {
-    (&image.index, image.epoch, image.generation())
 }
 
 /// The validated binding, or why there is none. The caller holds the native lock, so
@@ -210,7 +206,7 @@ async fn set_bound(
     line: u32,
     expected_hashes: Option<(String, String)>,
 ) -> io::Result<Value> {
-    let armed = arm(native, image_parts(image), file, line).await?;
+    let armed = arm(native, image, file, line).await?;
     let mut registry = lock(registry, REGISTRY);
     registry.next += 1;
     let id = registry.next;
@@ -304,7 +300,7 @@ pub(crate) async fn rearm(
             disarm(native, &previous.sites).await;
         }
         let armed = if matching_image {
-            arm(native, image_parts(&image), &file, line).await
+            arm(native, &image, &file, line).await
         } else {
             Err(investigation_image_mismatch())
         };
@@ -508,9 +504,9 @@ fn location(
         "line": shown.as_ref().map(|v| v.line),
         "column": shown.as_ref().map(|v| v.column).filter(|column| *column != 0),
         "discriminator": row.map(|(_, at)| at.discriminator).filter(|d| *d != 0),
-        "range": row.map(|(_, at)| [at.range.0, at.range.1]),
+        "range": row.map(|(_, at)| [at.range.start, at.range.end]),
         "certainty": certainty,
-        "function": index.function_at(pc).map(|(_, _, name)| name.to_string()),
+        "function": index.function_at(pc).map(|location| location.name.to_string()),
         "inline_depth": shown.as_ref().map(|v| v.depth),
         "hidden_inline_frames": shown.as_ref().map_or(0, |v| v.hidden),
     }))
@@ -605,7 +601,9 @@ impl<'a> Walk<'a> {
                 ),
             ));
         };
-        let start_function = index.function_at(start.pc).map(|(s, e, _)| (s, e));
+        let start_function = index
+            .function_at(start.pc)
+            .map(|location| (location.start, location.end));
         let start_pc = start.pc;
         let epoch = native.epoch();
         Ok(Self {
@@ -847,10 +845,11 @@ impl<'a> Walk<'a> {
                 if same_line && in_start {
                     return Ok(None);
                 }
-                if let (Some(target), Some((low, high, _))) = (
+                if let (Some(target), Some(location)) = (
                     self.index.after_prologue(current.pc),
                     self.index.function_at(current.pc),
                 ) {
+                    let (low, high) = (location.start, location.end);
                     *prologue = Some((target, low, high));
                     return Ok(None);
                 }

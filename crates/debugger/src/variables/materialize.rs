@@ -35,8 +35,8 @@ fn address_of(base: Lvalue) -> io::Result<Lvalue> {
 fn register_rule(row: &UnwindRow, register: u16) -> Option<RegisterRule> {
     row.rules
         .iter()
-        .find(|(r, _)| *r == register)
-        .map(|(_, rule)| *rule)
+        .find(|entry| entry.register == register)
+        .map(|entry| entry.rule)
 }
 
 /// The caller's return address from the row's column rule and recovered core.
@@ -190,8 +190,8 @@ impl<M: Memory> Cx<'_, '_, M> {
         let rule = |register: u16| {
             row.rules
                 .iter()
-                .find(|(r, _)| *r == register)
-                .map(|(_, rule)| *rule)
+                .find(|entry| entry.register == register)
+                .map(|entry| entry.rule)
         };
         let mut core = [None; 16];
         for (index, slot) in core.iter_mut().enumerate() {

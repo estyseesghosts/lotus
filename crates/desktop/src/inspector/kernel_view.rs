@@ -28,14 +28,21 @@ impl KernelFlags {
     }
 }
 
+/// A process, thread or handle row: numeric id and display text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NamedRow {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+}
+
 /// What the kernel view shows for the current selection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct KernelView {
     pub(crate) flags: KernelFlags,
     pub(crate) paused: bool,
     pub(crate) running: bool,
-    pub(crate) processes: Vec<(u32, String)>,
-    pub(crate) threads: Vec<(u32, String)>,
+    pub(crate) processes: Vec<NamedRow>,
+    pub(crate) threads: Vec<NamedRow>,
     pub(crate) process: Option<u32>,
     pub(crate) thread: Option<u32>,
     pub(crate) thread_line: Option<String>,
@@ -44,7 +51,7 @@ pub(crate) struct KernelView {
     pub(crate) register_line: Option<String>,
     pub(crate) core: Option<u32>,
     pub(crate) frames: Vec<FrameRow>,
-    pub(crate) handles: Vec<(u32, String)>,
+    pub(crate) handles: Vec<NamedRow>,
     pub(crate) handle_objects: std::collections::BTreeMap<u32, u64>,
     pub(crate) selected_handle: Option<u64>,
     pub(crate) selected_object: Option<u64>,
@@ -103,8 +110,12 @@ fn panel_history<'a>(
         .filter(move |request| request.panel == panel && &request.target == target)
 }
 
-/// Process/thread rows resolved against the retained selection.
-type ProcessThreadRows = (Vec<(u32, String)>, Option<u32>, Vec<(u32, String)>);
+/// Process and thread rows resolved against the retained selection.
+struct ProcessThreadRows {
+    processes: Vec<NamedRow>,
+    selected_process: Option<u32>,
+    threads: Vec<NamedRow>,
+}
 
 /// Resolve the kernel view from a Threads reply, the pending selection and
 /// the panel history. `state` is the retained per-target selection.
@@ -113,28 +124,28 @@ fn process_thread_rows(
     threads: &[Value],
     state: &KernelState,
 ) -> ProcessThreadRows {
-    let process_rows: Vec<(u32, String)> = processes
+    let process_rows: Vec<NamedRow> = processes
         .iter()
         .filter_map(|row| {
-            Some((
-                id(row, "id")?,
-                format!(
+            Some(NamedRow {
+                id: id(row, "id")?,
+                name: format!(
                     "PID {} · {} · status {}",
                     row["id"], row["name"], row["status"]
                 ),
-            ))
+            })
         })
         .collect();
     let process = state
         .process
         .filter(|pid| processes.iter().any(|row| id(row, "id") == Some(*pid)));
-    let thread_rows: Vec<(u32, String)> = threads
+    let thread_rows: Vec<NamedRow> = threads
         .iter()
         .filter(|row| process.is_some() && id(row, "process") == process)
         .filter_map(|row| {
-            Some((
-                id(row, "id")?,
-                format!(
+            Some(NamedRow {
+                id: id(row, "id")?,
+                name: format!(
                     "TID {} · {} · core {} · priority {} · {}",
                     row["id"],
                     row["name"],
@@ -142,10 +153,14 @@ fn process_thread_rows(
                     row["priority"],
                     status_label(&row["status"])
                 ),
-            ))
+            })
         })
         .collect();
-    (process_rows, process, thread_rows)
+    ProcessThreadRows {
+        processes: process_rows,
+        selected_process: process,
+        threads: thread_rows,
+    }
 }
 
 pub(crate) fn kernel_view_model(
@@ -180,14 +195,32 @@ pub(crate) fn kernel_view_model(
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let (process_rows, process, thread_rows) = process_thread_rows(processes, threads, state);
+    let ProcessThreadRows {
+        processes: process_rows,
+        selected_process: process,
+        threads: thread_rows,
+    } = process_thread_rows(processes, threads, state);
     let thread = state
         .thread
-        .filter(|tid| thread_rows.iter().any(|row| row.0 == *tid));
-    let (thread_line, edge_lines, registers, register_line, core, frames) =
-        thread_view(process, thread, threads, data, history, target);
-    let (handle_rows, handle_objects, handles_truncated) = handles_view(process, history, target);
-    let (deadlock_scope, deadlock_cycles, deadlock_raw) = deadlock_view(history, target);
+        .filter(|tid| thread_rows.iter().any(|row| row.id == *tid));
+    let ThreadDetail {
+        thread_line,
+        edge_lines,
+        registers,
+        register_line,
+        core,
+        frames,
+    } = thread_view(process, thread, threads, data, history, target);
+    let HandlesView {
+        rows: handle_rows,
+        objects: handle_objects,
+        truncated: handles_truncated,
+    } = handles_view(process, history, target);
+    let DeadlockView {
+        scope: deadlock_scope,
+        cycles: deadlock_cycles,
+        raw: deadlock_raw,
+    } = deadlock_view(history, target);
     if handles_truncated {
         flags.insert(KernelFlags::HANDLES_TRUNCATED);
     }
@@ -207,8 +240,8 @@ pub(crate) fn kernel_view_model(
         frames,
         handles: handle_rows,
         handle_objects,
-        selected_handle: state.object.map(|(handle, _)| handle),
-        selected_object: state.object.map(|(_, object)| object),
+        selected_handle: state.object.map(|selection| selection.handle),
+        selected_object: state.object.map(|selection| selection.object),
         deadlock_scope,
         deadlock_cycles,
         deadlock_raw,
@@ -220,7 +253,7 @@ fn registers_frames(
     thread: u32,
     history: &[DebugRequest],
     target: &SessionTarget,
-) -> (Option<Value>, Option<String>, Option<u32>, Vec<FrameRow>) {
+) -> RegisterFrames {
     let mut frames = Vec::new();
     let mut register_line: Option<String> = None;
     let mut core: Option<u32> = None;
@@ -272,18 +305,32 @@ fn registers_frames(
         }
     }
 
-    (registers, register_line, core, frames)
+    RegisterFrames {
+        registers,
+        register_line,
+        core,
+        frames,
+    }
+}
+
+/// Register and frame data for the selected thread.
+struct RegisterFrames {
+    registers: Option<Value>,
+    register_line: Option<String>,
+    core: Option<u32>,
+    frames: Vec<FrameRow>,
 }
 
 /// Thread detail resolved for one selected thread.
-type ThreadDetail = (
-    Option<String>,
-    Vec<String>,
-    Option<Value>,
-    Option<String>,
-    Option<u32>,
-    Vec<FrameRow>,
-);
+#[derive(Default)]
+struct ThreadDetail {
+    thread_line: Option<String>,
+    edge_lines: Vec<String>,
+    registers: Option<Value>,
+    register_line: Option<String>,
+    core: Option<u32>,
+    frames: Vec<FrameRow>,
+}
 
 fn thread_view(
     process: Option<u32>,
@@ -294,7 +341,7 @@ fn thread_view(
     target: &SessionTarget,
 ) -> ThreadDetail {
     let (Some(process), Some(thread)) = (process, thread) else {
-        return (None, Vec::new(), None, None, None, Vec::new());
+        return ThreadDetail::default();
     };
     let mut edge_lines = Vec::new();
     let mut thread_line = None;
@@ -324,27 +371,34 @@ fn thread_view(
             })
             .collect();
     }
-    let (registers, register_line, core, frames) =
-        registers_frames(process, thread, history, target);
-    (
+    let RegisterFrames {
+        registers,
+        register_line,
+        core,
+        frames,
+    } = registers_frames(process, thread, history, target);
+    ThreadDetail {
         thread_line,
         edge_lines,
         registers,
         register_line,
         core,
         frames,
-    )
+    }
+}
+
+/// Handles resolved for the selected process.
+struct HandlesView {
+    rows: Vec<NamedRow>,
+    objects: std::collections::BTreeMap<u32, u64>,
+    truncated: bool,
 }
 
 fn handles_view(
     process: Option<u32>,
     history: &[DebugRequest],
     target: &SessionTarget,
-) -> (
-    Vec<(u32, String)>,
-    std::collections::BTreeMap<u32, u64>,
-    bool,
-) {
+) -> HandlesView {
     let handles_reply = panel_history(history, target, Panel::Threads)
         .find(|request| matches!(request.native_command(), Some(DebugCommand::Handles)))
         .and_then(reply_data);
@@ -368,25 +422,33 @@ fn handles_view(
             .filter(|row| id(row, "process") == Some(process))
             .take(256)
             .filter_map(|row| {
-                Some((
-                    id(row, "handle")?,
-                    format!(
+                Some(NamedRow {
+                    id: id(row, "handle")?,
+                    name: format!(
                         "{} · {} · {}",
                         crate::lotus_window::hex_string(&row["handle"]),
                         row["type"],
                         row["name"]
                     ),
-                ))
+                })
             })
             .collect();
     }
-    (handle_rows, handle_objects, handles_truncated)
+    HandlesView {
+        rows: handle_rows,
+        objects: handle_objects,
+        truncated: handles_truncated,
+    }
 }
 
-fn deadlock_view(
-    history: &[DebugRequest],
-    target: &SessionTarget,
-) -> (Option<String>, Vec<String>, Option<String>) {
+/// Deadlock information resolved for the selected target.
+struct DeadlockView {
+    scope: Option<String>,
+    cycles: Vec<String>,
+    raw: Option<String>,
+}
+
+fn deadlock_view(history: &[DebugRequest], target: &SessionTarget) -> DeadlockView {
     let deadlocks = panel_history(history, target, Panel::Threads)
         .find(|request| matches!(request.native_command(), Some(DebugCommand::Deadlocks)))
         .and_then(reply_data);
@@ -407,7 +469,11 @@ fn deadlock_view(
                 .collect()
         })
         .unwrap_or_default();
-    (deadlock_scope, deadlock_cycles, deadlock_raw)
+    DeadlockView {
+        scope: deadlock_scope,
+        cycles: deadlock_cycles,
+        raw: deadlock_raw,
+    }
 }
 
 /// Retained per-target kernel selection.
@@ -415,12 +481,25 @@ fn deadlock_view(
 pub(crate) struct KernelState {
     pub(crate) process: Option<u32>,
     pub(crate) thread: Option<u32>,
-    pub(crate) object: Option<(u64, u64)>,
-    pub(crate) edit: Option<(Input, Input)>,
+    pub(crate) object: Option<ObjectSelection>,
+    pub(crate) edit: Option<EditFields>,
+}
+
+/// A selected kernel object: its handle and the object it names.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ObjectSelection {
+    pub(crate) handle: u64,
+    pub(crate) object: u64,
+}
+
+/// The register edit form's index and value inputs.
+pub(crate) struct EditFields {
+    pub(crate) index: Input,
+    pub(crate) value: Input,
 }
 
 impl KernelState {
-    pub(crate) fn edit(&self) -> Option<&(Input, Input)> {
+    pub(crate) fn edit(&self) -> Option<&EditFields> {
         self.edit.as_ref()
     }
 }

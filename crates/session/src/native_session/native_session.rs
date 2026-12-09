@@ -665,10 +665,23 @@ struct Stamp {
     version: FileVersion,
 }
 
+/// Identity and change time of an open file, per platform query.
 #[cfg(windows)]
-type FileVersion = (u64, [u8; 16], i64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileVersion {
+    volume_serial: u64,
+    file_id: [u8; 16],
+    change_time: i64,
+}
+
 #[cfg(unix)]
-type FileVersion = (u64, u64, i64, i64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileVersion {
+    device: u64,
+    inode: u64,
+    changed: i64,
+    changed_nanos: i64,
+}
 
 #[cfg(windows)]
 fn file_version(file: &File) -> Option<FileVersion> {
@@ -693,22 +706,22 @@ fn file_version(file: &File) -> Option<FileVersion> {
                 size_of::<FILE_ID_INFO>() as u32,
             ) != 0
     };
-    (available && basic.ChangeTime != 0 && id.FileId.Identifier != [0; 16]).then_some((
-        id.VolumeSerialNumber,
-        id.FileId.Identifier,
-        basic.ChangeTime,
-    ))
+    (available && basic.ChangeTime != 0 && id.FileId.Identifier != [0; 16]).then_some(FileVersion {
+        volume_serial: id.VolumeSerialNumber,
+        file_id: id.FileId.Identifier,
+        change_time: basic.ChangeTime,
+    })
 }
 
 #[cfg(unix)]
 fn file_version(metadata: &fs::Metadata) -> FileVersion {
     use std::os::unix::fs::MetadataExt;
-    (
-        metadata.dev(),
-        metadata.ino(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    )
+    FileVersion {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        changed: metadata.ctime(),
+        changed_nanos: metadata.ctime_nsec(),
+    }
 }
 
 fn stamp(file: &File) -> io::Result<Option<Stamp>> {

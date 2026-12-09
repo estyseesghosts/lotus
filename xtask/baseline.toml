@@ -44,7 +44,6 @@
 "S17 crates/desktop/src/lotus_window/shared_commands/dispatch.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/shared_commands/intents.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/shared_commands/shared_commands.rs LotusWindow" = 1
-"S17 crates/desktop/src/lotus_window/shared_commands/tests.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/shared_navigation.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/shared_shell.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/shared_toolbar.rs LotusWindow" = 1

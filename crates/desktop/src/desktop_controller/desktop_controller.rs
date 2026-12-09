@@ -17,6 +17,7 @@ use std::sync::mpsc::SyncSender;
 
 use super::lifecycle::assemble_controller;
 use super::lifecycle::start_host;
+use super::lifecycle::StartedHost;
 use super::status_ticker::windowed_mcp;
 use super::Arc;
 use super::AtomicBool;
@@ -79,7 +80,11 @@ impl DesktopController {
         mcp: McpMode,
         ownership: Option<lotus_session::root_lock::HostLock>,
     ) -> io::Result<Self> {
-        let (runtime, host, local) = start_host(config, mcp, ownership)?;
+        let StartedHost {
+            runtime,
+            host,
+            local,
+        } = start_host(config, mcp, ownership)?;
         host.start_asset_refresh();
         // A desktop host has a window; previews follow what its workspace shows. The window
         // replaces these defaults with the saved ones.

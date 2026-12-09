@@ -174,7 +174,8 @@ fn lock<'a, T>(mutex: &'a Mutex<T>, what: &'static str) -> MutexGuard<'a, T> {
 }
 
 fn input_state(state: GuestState) -> InputState {
-    let (x, y) = state.touch.unwrap_or_default();
+    let touch = state.touch.unwrap_or_default();
+    let (x, y) = (touch.x, touch.y);
     InputState {
         buttons: state.buttons,
         x,
@@ -336,13 +337,13 @@ impl InputRouting {
     }
 
     /// Assign a controller to a running session, or unassign it with `None` (lotus#62).
-    /// See [`Router::assign`] for the policy; `replace` takes the session from the controller
-    /// it has. The error is shown to the person as is.
+    /// See [`Router::assign`] for the policy; `mode` decides whether the session may be
+    /// taken from the controller it has. The error is shown to the person as is.
     pub fn assign(
         &self,
         device: DeviceId,
         session: Option<&str>,
-        replace: bool,
+        mode: lotus_input::router::AssignMode,
     ) -> Result<(), String> {
         if let Some(session) = session {
             if !self
@@ -362,7 +363,7 @@ impl InputRouting {
         }
         let mut router = lock(&self.router, ROUTER_POISONED);
         let changed = router
-            .assign(device, session, replace)
+            .assign(device, session, mode)
             .map_err(|error| error.to_string())?;
         self.submit(&mut router, changed);
         Ok(())
@@ -377,13 +378,13 @@ impl InputRouting {
     #[must_use]
     pub fn controllers(&self) -> Controllers {
         let router = lock(&self.router, ROUTER_POISONED);
-        let (identifying, identified, identifications) = router.identification();
+        let identification = router.identification();
         Controllers {
             pads: router.pads(),
             remembered: router.remembered().to_vec(),
-            identifying,
-            identified,
-            identifications,
+            identifying: identification.armed,
+            identified: identification.device,
+            identifications: identification.completed,
         }
     }
 

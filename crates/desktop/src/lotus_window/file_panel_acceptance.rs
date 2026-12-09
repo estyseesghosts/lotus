@@ -92,14 +92,7 @@ fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn present(
-    app: &mut TestAppContext,
-) -> (
-    Entity<FilePanel>,
-    Outcome,
-    Rc<MemoryPanelStateStore>,
-    VisualTestContext,
-) {
+fn present(app: &mut TestAppContext) -> Present {
     install(app);
     let (_owner, cx) = app.add_window_view(|_, cx| Owner {
         body: cx.new(|_| Body),
@@ -122,7 +115,18 @@ fn present(
             .begin_sheet(owner, window, cx)
     });
     draw(cx);
-    (panel, outcome, store, cx.clone())
+    Present {
+        panel,
+        outcome,
+        cx: cx.clone(),
+    }
+}
+
+/// The mounted file panel and the handles a test needs.
+struct Present {
+    panel: Entity<FilePanel>,
+    outcome: Outcome,
+    cx: VisualTestContext,
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -137,7 +141,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 #[test]
 fn all_three_views_share_one_selection_at_the_panel_minimum() {
     let mut app = TestAppContext::single();
-    let (panel, _outcome, _store, mut cx) = present(&mut app);
+    let Present { panel, mut cx, .. } = present(&mut app);
 
     // The framework opens in Columns; every view is reachable from the toolbar.
     assert_eq!(
@@ -225,7 +229,9 @@ fn open_dialog_at_the_minimum_does_not_clip_the_toolbar_or_buttons() {
 #[test]
 fn cancellation_never_accepts_a_selection() {
     let mut app = TestAppContext::single();
-    let (_panel, outcome, _store, mut cx) = present(&mut app);
+    let Present {
+        outcome, mut cx, ..
+    } = present(&mut app);
     click(&mut cx, "table-row-note");
     cx.simulate_keystrokes("escape");
     draw(&mut cx);

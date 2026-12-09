@@ -106,13 +106,21 @@ impl HostConfig {
 }
 
 /// Parse a `--asset-dir handle=path` command-line override.
-pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
+pub fn parse_asset_dir(argument: &str) -> Result<AssetDir, String> {
     match argument.split_once('=') {
-        Some((handle, path)) if !handle.is_empty() && !path.is_empty() => {
-            Ok((handle.to_string(), PathBuf::from(path)))
-        }
+        Some((handle, path)) if !handle.is_empty() && !path.is_empty() => Ok(AssetDir {
+            handle: handle.to_string(),
+            path: PathBuf::from(path),
+        }),
         _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
     }
+}
+
+/// One `--asset-dir handle=path` entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetDir {
+    pub handle: String,
+    pub path: PathBuf,
 }
 
 impl HostConfig {

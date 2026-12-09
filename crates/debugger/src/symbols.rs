@@ -96,7 +96,38 @@ pub struct UnwindRow {
     pub cfa_register: u16,
     pub cfa_offset: i64,
     pub return_address: u16,
-    pub rules: Vec<(u16, RegisterRule)>,
+    pub rules: Vec<RegisterRuleEntry>,
+}
+
+/// One row of an unwind row's register rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegisterRuleEntry {
+    pub register: u16,
+    pub rule: RegisterRule,
+}
+
+/// One sized function symbol: name, start address and byte size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FunctionSymbol<'a> {
+    pub name: &'a str,
+    pub start: u32,
+    pub size: u64,
+}
+
+/// Source line for an address, with whether it starts a statement.
+#[derive(Debug, Clone, Copy)]
+pub struct LineLocation<'a> {
+    pub file: &'a SourceFile,
+    pub line: u32,
+    pub statement_start: bool,
+}
+
+/// The sized function containing an address.
+#[derive(Debug, Clone, Copy)]
+pub struct FunctionLocation<'a> {
+    pub start: u32,
+    pub end: u32,
+    pub name: &'a str,
 }
 
 /// One allocated ELF section at its link address.
@@ -143,10 +174,14 @@ impl Symbols {
     }
 
     /// Sized `STT_FUNC` symbols: name, start and size.
-    pub fn functions(&self) -> impl Iterator<Item = (&str, u32, u64)> {
+    pub fn functions(&self) -> impl Iterator<Item = FunctionSymbol<'_>> {
         self.functions
             .iter()
-            .map(|(start, (end, name))| (name.as_str(), *start as u32, end - start))
+            .map(|(start, (end, name))| FunctionSymbol {
+                name,
+                start: *start as u32,
+                size: end - start,
+            })
     }
 
     /// GNU build ID note, when the linker emitted one.
@@ -251,9 +286,13 @@ impl Symbols {
     }
 
     /// Source file, line and whether `address` starts a statement, from the line table.
-    pub fn line_at(&self, address: u32) -> Option<(&SourceFile, u32, bool)> {
+    pub fn line_at(&self, address: u32) -> Option<LineLocation<'_>> {
         let (file, at) = self.line_row(address)?;
-        Some((file, at.line, at.statement_start))
+        Some(LineLocation {
+            file,
+            line: at.line,
+            statement_start: at.statement_start,
+        })
     }
 
     /// The line-table row covering `address` in an executable section.
@@ -264,13 +303,17 @@ impl Symbols {
     }
 
     /// `[start, end)` and name of the sized function symbol containing `address`.
-    pub fn function_at(&self, address: u32) -> Option<(u32, u32, &str)> {
+    pub fn function_at(&self, address: u32) -> Option<FunctionLocation<'_>> {
         let pc = u64::from(address & !1);
         self.functions
             .range(..=pc)
             .next_back()
             .filter(|(_, (end, _))| pc < *end)
-            .map(|(start, (end, name))| (*start as u32, *end as u32, name.as_str()))
+            .map(|(start, (end, name))| FunctionLocation {
+                start: *start as u32,
+                end: *end as u32,
+                name,
+            })
     }
 
     /// The ELF symbol containing `address` and the offset into it. A Thumb function
@@ -289,7 +332,7 @@ impl Symbols {
     /// The post-prologue stop for a function entered at `address`, when `address` is a
     /// sized function's first instruction and the line table places it later.
     pub fn after_prologue(&self, address: u32) -> Option<u32> {
-        let (start, end, _) = self.function_at(address)?;
+        let FunctionLocation { start, end, .. } = self.function_at(address)?;
         (start == address & !1)
             .then(|| self.lines.after_prologue(start, end))?
             .filter(|target| *target != start)
@@ -409,7 +452,7 @@ impl Symbols {
         let mut sites = Vec::new();
         for (address, hidden) in candidates {
             let key = (
-                self.function_at(address).map(|(start, _, _)| start),
+                self.function_at(address).map(|location| location.start),
                 self.inline_context(address, hidden)?,
             );
             if !seen.contains(&key) {
@@ -495,7 +538,10 @@ impl Symbols {
                     gimli::RegisterRule::Register(other) => RegisterRule::Register(other.0),
                     _ => RegisterRule::Unsupported,
                 };
-                (register.0, rule)
+                RegisterRuleEntry {
+                    register: register.0,
+                    rule,
+                }
             })
             .collect();
         Ok(Some(UnwindRow {

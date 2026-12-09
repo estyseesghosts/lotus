@@ -13,7 +13,7 @@ use super::SharedString;
 use super::Target;
 use super::Value;
 use super::Window;
-use super::{choice_text, choices, display, reset_label, stepper};
+use super::{choice_text, choices, display, reset_label};
 use crate::lotus_window::with_tooltip;
 use gpui::prelude::FluentBuilder;
 use gpui::{div, px, AnyElement, AppContext, Div, Entity, Focusable};
@@ -25,6 +25,65 @@ use silvestris::preferences::{self as prefs, FormRow};
 use silvestris::ActiveTheme;
 
 use super::SettingsWindow;
+
+/// Step, bounds and integer-ness of a numeric setting.
+pub(super) fn stepper(kind: &Kind) -> Option<StepSpec> {
+    match kind {
+        Kind::Integer {
+            min,
+            max,
+            choices: None,
+            ..
+        } => Some(StepSpec {
+            step: 1.0,
+            min: min.map(|v| v as f64),
+            max: max.map(|v| v as f64),
+            integer: true,
+        }),
+        Kind::Float { min, max } => {
+            let step = match (min, max) {
+                (Some(low), Some(high)) => nice_step((high - low) / 100.0),
+                _ => 0.1,
+            };
+            Some(StepSpec {
+                step,
+                min: *min,
+                max: *max,
+                integer: false,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Step, bounds and integer-ness of a numeric setting.
+#[derive(Clone, Copy)]
+pub(super) struct StepSpec {
+    pub(super) step: f64,
+    pub(super) min: Option<f64>,
+    pub(super) max: Option<f64>,
+    pub(super) integer: bool,
+}
+
+/// `raw` rounded up to 1, 2 or 5 times a power of ten.
+pub(super) fn nice_step(raw: f64) -> f64 {
+    if raw <= 0.0 || !raw.is_finite() {
+        return 0.1;
+    }
+    let power = 10f64.powf(raw.log10().floor());
+    let mantissa = raw / power;
+    let nice = if mantissa <= 1.0 {
+        1.0
+    } else if mantissa <= 2.0 {
+        2.0
+    } else if mantissa <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    nice * power
+}
+
 use crate::settings_window::settings_window::{saved_editable, saved_read_only};
 
 /// Rich Presence connection text for a root-pushed status snapshot.
@@ -413,7 +472,17 @@ fn number_row(
     cx: &mut Context<'_, SettingsWindow>,
 ) -> AnyElement {
     let key = descriptor.key.clone();
-    let (step, min, max, integer) = stepper(&descriptor.kind).unwrap_or((1.0, None, None, true));
+    let StepSpec {
+        step,
+        min,
+        max,
+        integer,
+    } = stepper(&descriptor.kind).unwrap_or(StepSpec {
+        step: 1.0,
+        min: None,
+        max: None,
+        integer: true,
+    });
     let current = value.as_f64().unwrap_or(0.0);
     let field = view.value_field(descriptor, value, enabled, window, cx);
     let clamp = move |next: f64| {

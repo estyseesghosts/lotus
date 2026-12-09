@@ -252,17 +252,19 @@ impl Render for MemoryPanel {
             return body.into_any_element();
         }
         body = self.address_entry(body, cx);
-        if let Some((kind, error)) = self
+        if let Some(error) = self
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.view.error.as_ref())
         {
-            let label = if *kind == std::io::ErrorKind::Unsupported {
+            let label = if error.kind == std::io::ErrorKind::Unsupported {
                 "Unsupported · "
             } else {
                 ""
             };
-            return body.child(format!("{label}{error}")).into_any_element();
+            return body
+                .child(format!("{label}{}", error.message))
+                .into_any_element();
         }
         let Some(memory) = memory else {
             return body.child("Loading memory…").into_any_element();

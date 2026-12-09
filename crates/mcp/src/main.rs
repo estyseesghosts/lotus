@@ -51,7 +51,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let server = match resolved {
         Some(mut resolved) => {
-            resolved.config.asset_directories.extend(asset_dirs);
+            resolved
+                .config
+                .asset_directories
+                .extend(asset_dirs.into_iter().map(|dir| (dir.handle, dir.path)));
             let scenarios = resolved.config.scenarios.clone();
             LotusServer::configured(resolved.config, scenarios)?
         }

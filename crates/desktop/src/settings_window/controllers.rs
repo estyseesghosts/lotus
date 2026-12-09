@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{div, ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled};
+use lotus_input::router::AssignMode;
 use lotus_input::DeviceId;
 use silvestris::controls::{Button, ControlSize, PopUpButton};
 use silvestris::preferences::{Form, FormRow};
@@ -67,7 +68,9 @@ impl SettingsWindow {
             return;
         }
         if let Some(input) = &self.controllers.routing {
-            self.controllers.error = input.assign(device, session, false).err();
+            self.controllers.error = input
+                .assign(device, session, AssignMode::KeepExisting)
+                .err();
             self.refresh_controllers(cx);
             cx.notify();
         }

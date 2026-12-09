@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use lotus_desktop::input_routing::InputRouting;
 use lotus_input::router::bits;
+use lotus_input::router::AssignMode;
 use lotus_input::synthetic::{Script, Synthetic};
 use lotus_input::{Axis, Button, ControllerService, DeviceId, DeviceInfo, InputSnapshot};
 use lotus_protocol::envelope::SessionUuid;
@@ -245,8 +246,12 @@ fn keyboard_and_pad_share_session_a_while_pad_2_holds_b() {
     let fx = open_two_session_routing();
     let (one, two) = (fx.one, fx.two);
     let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
-    fx.routing.assign(one, Some(&a), false).expect("assign");
-    fx.routing.assign(two, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&a), AssignMode::KeepExisting)
+        .expect("assign");
+    fx.routing
+        .assign(two, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     // Pad 2 holds B's A button while the keyboard plays session A.
     fx.script.button(1, Button::East, true);
     until("pad 2 on B", || {
@@ -280,8 +285,12 @@ fn unplugging_pad_releases_only_its_session() {
     let fx = open_two_session_routing();
     let (one, two) = (fx.one, fx.two);
     let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
-    fx.routing.assign(one, Some(&a), false).expect("assign");
-    fx.routing.assign(two, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&a), AssignMode::KeepExisting)
+        .expect("assign");
+    fx.routing
+        .assign(two, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     fx.script.button(1, Button::East, true);
     until("pad 2 on B", || {
         buttons(&fx.root(&b)) == [u64::from(bits::A)]
@@ -311,8 +320,12 @@ fn reassigning_held_pad_neutralizes_old_session_only() {
     let fx = open_two_session_routing();
     let (one, two) = (fx.one, fx.two);
     let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
-    fx.routing.assign(one, Some(&a), false).expect("assign");
-    fx.routing.assign(two, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&a), AssignMode::KeepExisting)
+        .expect("assign");
+    fx.routing
+        .assign(two, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     fx.script.button(1, Button::East, true);
     until("pad 2 on B", || {
         buttons(&fx.root(&b)) == [u64::from(bits::A)]
@@ -330,7 +343,9 @@ fn reassigning_held_pad_neutralizes_old_session_only() {
     // Reassigning pad 1 to B while it holds B and the stick: A is neutralized, B gets
     // nothing from the old hold.
     let before = buttons(&fx.root(&b)).len();
-    fx.routing.assign(one, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     until("A neutral", || {
         inputs(&fx.root(&a)).last() == Some(&(0, serde_json::json!([0.0, 0.0])))
     });
@@ -352,7 +367,9 @@ fn stalled_worker_a_does_not_block_b_input() {
     let fx = open_two_session_routing();
     let one = fx.one;
     let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
-    fx.routing.assign(one, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     fx.script.button(0, Button::North, true);
     until("fresh press on B", || {
         buttons(&fx.root(&b)).last() == Some(&u64::from(bits::X))
@@ -383,7 +400,9 @@ fn scenario_ownership_refuses_live_input_until_reset() {
     let fx = open_two_session_routing();
     let one = fx.one;
     let b = fx.ids[1].clone();
-    fx.routing.assign(one, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     // Scenario ownership (#48): live input to a scenario-owned worker is refused by the
     // worker and never replayed once control returns.
     fx.host
@@ -424,7 +443,9 @@ fn stopping_session_unassigns_its_pad() {
     let fx = open_two_session_routing();
     let one = fx.one;
     let b = fx.ids[1].clone();
-    fx.routing.assign(one, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(one, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     // Stopping B unassigns pad 1; its input goes nowhere afterwards.
     fx.runtime
         .block_on(fx.host.stop(&b, Actor::Host))
@@ -488,10 +509,10 @@ fn open_pairing_fixture() -> (RoutingFixture, Vec<DeviceId>) {
 
 fn assign_pair(fx: &RoutingFixture, pads: &[DeviceId]) {
     fx.routing
-        .assign(pads[0], Some(&fx.ids[0]), false)
+        .assign(pads[0], Some(&fx.ids[0]), AssignMode::KeepExisting)
         .expect("pad 1 to A");
     fx.routing
-        .assign(pads[1], Some(&fx.ids[1]), false)
+        .assign(pads[1], Some(&fx.ids[1]), AssignMode::KeepExisting)
         .expect("pad 2 to B");
 }
 
@@ -517,21 +538,21 @@ fn third_pad_cannot_bypass_pairing_policy() {
     // The third pad is listed but cannot take an occupied session or exceed two pairs.
     assert!(
         fx.routing
-            .assign(pads[2], Some(&fx.ids[0]), false)
+            .assign(pads[2], Some(&fx.ids[0]), AssignMode::KeepExisting)
             .unwrap_err()
             .contains("already has"),
         "occupied session refused"
     );
     assert!(
         fx.routing
-            .assign(pads[2], Some(&fx.ids[2]), false)
+            .assign(pads[2], Some(&fx.ids[2]), AssignMode::KeepExisting)
             .unwrap_err()
             .contains("already assigned"),
         "third pair refused"
     );
     assert!(
         fx.routing
-            .assign(pads[2], Some("gone"), false)
+            .assign(pads[2], Some("gone"), AssignMode::KeepExisting)
             .unwrap_err()
             .contains("not running"),
         "stopped session refused"
@@ -626,7 +647,7 @@ fn disconnect_reconnect_waits_for_choice_and_unique_model_reattaches() {
 fn stopping_sessions_unassigns_and_forgets_pads() {
     let (fx, pads) = open_pairing_fixture();
     fx.routing
-        .assign(pads[0], Some(&fx.ids[0]), false)
+        .assign(pads[0], Some(&fx.ids[0]), AssignMode::KeepExisting)
         .expect("pad 1 to A");
     // The pro pad drops and uniquely reattaches to A, as in the reconnect scenario.
     fx.script.button(0, Button::East, true);
@@ -937,8 +958,12 @@ fn open_soak_fixture() -> (RoutingFixture, SoakState) {
     };
     let a = fx.ids[0].clone();
     let b = fx.ids[1].clone();
-    fx.routing.assign(fx.one, Some(&a), false).expect("assign");
-    fx.routing.assign(fx.two, Some(&b), false).expect("assign");
+    fx.routing
+        .assign(fx.one, Some(&a), AssignMode::KeepExisting)
+        .expect("assign");
+    fx.routing
+        .assign(fx.two, Some(&b), AssignMode::KeepExisting)
+        .expect("assign");
     fx.routing.keyboard(Some(&a), bits::L);
     (fx, SoakState::new(seconds))
 }
@@ -1010,7 +1035,9 @@ fn runtime_layout_override_reaches_routing() {
     pad(&script, 0);
     until("pad", || routing.controllers().pads.len() == 1);
     let one = routing.controllers().pads[0].id;
-    routing.assign(one, Some(a), false).expect("assign");
+    routing
+        .assign(one, Some(a), AssignMode::KeepExisting)
+        .expect("assign");
     let last = |id: &str| buttons(&root(id)).last().copied();
 
     // Builtin layout: South is 3DS B.
@@ -1076,6 +1103,20 @@ fn runtime_layout_override_reaches_routing() {
 
 /// lotus#111: a stopped session loses its pad within a bounded time even while another
 /// pad streams events faster than the maintenance period, so the receiver never times out.
+/// Stops the feeder and the router even if an assertion fails.
+struct StreamStop {
+    streaming: Arc<AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+}
+
+impl Drop for StreamStop {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::Release;
+        self.streaming.store(false, Release);
+        self.shutdown.store(true, Release);
+    }
+}
+
 #[test]
 fn a_stopped_session_is_forgotten_under_a_steady_event_stream() {
     let base = std::env::temp_dir().join(format!("lotus-stream-{}", SessionUuid::generate()));
@@ -1126,8 +1167,12 @@ fn a_stopped_session_is_forgotten_under_a_steady_event_stream() {
     until("two pads", || routing.controllers().pads.len() == 2);
     let devices: Vec<DeviceId> = service.devices().iter().map(|d| d.id).collect();
     let (one, two) = (devices[0], devices[1]);
-    routing.assign(one, Some(a), false).expect("pad 1 to A");
-    routing.assign(two, Some(b), false).expect("pad 2 to B");
+    routing
+        .assign(one, Some(a), AssignMode::KeepExisting)
+        .expect("pad 1 to A");
+    routing
+        .assign(two, Some(b), AssignMode::KeepExisting)
+        .expect("pad 2 to B");
 
     // Pad 2 moves every 5 ms, well inside the 250 ms maintenance period.
     let streaming = Arc::new(AtomicBool::new(true));
@@ -1142,19 +1187,7 @@ fn a_stopped_session_is_forgotten_under_a_steady_event_stream() {
             }
         })
     };
-    // Stops the feeder and the router even if an assertion fails, so a failure ends the test.
-    struct Stop {
-        streaming: Arc<AtomicBool>,
-        shutdown: Arc<AtomicBool>,
-    }
-    impl Drop for Stop {
-        fn drop(&mut self) {
-            use std::sync::atomic::Ordering::Release;
-            self.streaming.store(false, Release);
-            self.shutdown.store(true, Release);
-        }
-    }
-    let stop = Stop {
+    let stop = StreamStop {
         streaming: streaming.clone(),
         shutdown: shutdown.clone(),
     };

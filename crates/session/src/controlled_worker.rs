@@ -142,7 +142,11 @@ impl ControlledWorker {
         let mut command = Command::new(&spec.executable);
         command
             .args(&spec.args)
-            .envs(spec.env.iter().cloned())
+            .envs(
+                spec.env
+                    .iter()
+                    .map(|var| (var.name.clone(), var.value.clone())),
+            )
             .env("LOTUS_STORAGE_ROOT", &spec.storage_root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

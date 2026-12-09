@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::ui_framework::parse_theme;
 use lotus_session::host_resolve::Backend;
 use lotus_session::supervisor::parse_asset_dir;
+use lotus_session::supervisor::AssetDir;
 
 /// Which process role this launch is. Exactly one mode flag may appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +32,7 @@ pub struct LaunchArgs {
     pub backend: Option<Backend>,
     pub fixture: Option<PathBuf>,
     pub configure_only: bool,
-    pub asset_dirs: Vec<(String, PathBuf)>,
+    pub asset_dirs: Vec<AssetDir>,
     pub theme: Option<silvestris::ThemeId>,
 }
 
@@ -108,7 +109,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<LaunchArgs, Usa
     let mut backend: Option<Backend> = None;
     let mut fixture: Option<PathBuf> = None;
     let mut configure_only = false;
-    let mut asset_dirs: Vec<(String, PathBuf)> = Vec::new();
+    let mut asset_dirs: Vec<AssetDir> = Vec::new();
     let mut theme: Option<silvestris::ThemeId> = None;
     let mut arguments = args.into_iter();
     while let Some(argument) = arguments.next() {

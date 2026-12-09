@@ -26,6 +26,13 @@ use crate::ui_metrics::RenderedBounds;
 use gpui::prelude::FluentBuilder;
 use lotus_session::workspace::{self, Axis};
 
+/// The console arrangement the layout chose and the scale it draws at.
+struct ScreenPlan {
+    screens: workspace::ScreenLayout,
+    gpui_screens: ScreenLayout,
+    scale: f32,
+}
+
 fn focus_and_release(
     view: &mut ConsoleView,
     window: &mut Window,
@@ -313,7 +320,11 @@ impl ConsoleView {
             ),
             GaugeSide::None => (width, height),
         };
-        let (screens, gpui_screens, scale) = self.layout(tile_width, tile_height, metrics);
+        let ScreenPlan {
+            screens,
+            gpui_screens,
+            scale,
+        } = self.layout(tile_width, tile_height, metrics);
         let header = self.header(gpui_screens, metrics, cx);
         let body = self.body(gpui_screens, scale, metrics, cx);
 
@@ -406,15 +417,11 @@ impl ConsoleView {
             .into_any_element()
     }
 
-    /// The arrangement and scale this console actually draws. Explicit axes
+    /// The arrangement and scale this console actually draws.
+    /// Explicit axes
     /// are never second-guessed; only `Auto` compares candidates, and it keeps
     /// its previous choice inside the hysteresis band.
-    fn layout(
-        &mut self,
-        width: f32,
-        height: f32,
-        metrics: Metrics,
-    ) -> (workspace::ScreenLayout, ScreenLayout, f32) {
+    fn layout(&mut self, width: f32, height: f32, metrics: Metrics) -> ScreenPlan {
         let (chosen, fit) = super::console_policy::screen_choice(
             self.data.screens,
             width,
@@ -428,7 +435,11 @@ impl ConsoleView {
             ConsoleZoom::Double => 2.0,
             ConsoleZoom::Fit => fit,
         };
-        (chosen, gpui_screens(chosen), scale)
+        ScreenPlan {
+            screens: chosen,
+            gpui_screens: gpui_screens(chosen),
+            scale,
+        }
     }
 
     /// The header button switching this tile's screen arrangement.

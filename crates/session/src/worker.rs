@@ -40,6 +40,13 @@ pub enum WorkerLaunchError {
     Launch(#[source] std::io::Error),
 }
 
+/// One environment variable for a worker process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvVar {
+    pub name: String,
+    pub value: String,
+}
+
 /// How a worker process should be started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerSpec {
@@ -50,7 +57,7 @@ pub struct WorkerSpec {
     /// Additional command line arguments.
     pub args: Vec<String>,
     /// Environment variables added to the worker environment.
-    pub env: Vec<(String, String)>,
+    pub env: Vec<EnvVar>,
 }
 
 impl WorkerSpec {
@@ -72,7 +79,10 @@ impl WorkerSpec {
 
     /// Add an environment variable.
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.env.push((key.into(), value.into()));
+        self.env.push(EnvVar {
+            name: key.into(),
+            value: value.into(),
+        });
         self
     }
 }
@@ -104,7 +114,11 @@ impl WorkerProcess {
         let mut command = Command::new(&spec.executable);
         command
             .args(&spec.args)
-            .envs(spec.env.iter().cloned())
+            .envs(
+                spec.env
+                    .iter()
+                    .map(|var| (var.name.clone(), var.value.clone())),
+            )
             .env("LOTUS_STORAGE_ROOT", &spec.storage_root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

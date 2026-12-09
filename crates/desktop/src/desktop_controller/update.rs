@@ -46,7 +46,7 @@ pub struct Update {
     /// Sessions no longer shown are removed. Independent per session (lotus#65).
     pub previews: BTreeMap<String, Preview>,
     /// Registers of the inspected session at its last paused frame, with provenance.
-    pub registers: Option<(SessionTarget, Arc<Value>)>,
+    pub registers: Option<RegisterSnapshot>,
     pub inspection: Option<InspectionSnapshot>,
     pub debug_requests: Arc<VecDeque<DebugRequest>>,
     pub gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
@@ -62,6 +62,13 @@ pub struct Update {
     pub mcp: McpLink,
     /// Commands still in flight.
     pub pending: usize,
+}
+
+/// Registers of one session at a paused frame, with the target that produced them.
+#[derive(Clone)]
+pub struct RegisterSnapshot {
+    pub target: SessionTarget,
+    pub registers: Arc<Value>,
 }
 
 impl Update {
@@ -80,7 +87,7 @@ impl Update {
         self.registers = self
             .registers
             .take()
-            .filter(|(target, _)| target.is_current(&self.inspected, &self.sessions));
+            .filter(|snapshot| snapshot.target.is_current(&self.inspected, &self.sessions));
         self.inspection = self.inspection.take().filter(|snapshot| {
             inspection::snapshot_current(snapshot, &self.inspected, &self.sessions)
         });

@@ -155,8 +155,12 @@ async fn check_worktree(
 
 fn estimate(suite: &PreparedSuite, revisions: usize) -> io::Result<u64> {
     let mut bytes = 0;
-    for (_, case) in &suite.cases {
-        let (_, scenario) = case.as_ref().map_err(|error| invalid(error.to_string()))?;
+    for case in &suite.cases {
+        let case = case
+            .prepared
+            .as_ref()
+            .map_err(|error| invalid(error.to_string()))?;
+        let scenario = &case.scenario;
         if scenario.content.sha256.is_some() || scenario.movie.is_some() {
             return Err(invalid(
                 "bisect scenarios use the built fixture and cannot pin content or use movies",

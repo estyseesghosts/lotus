@@ -101,7 +101,7 @@ fn actions_menu_shares_toolbar_commands_and_drops_a_replaced_target() {
 
 #[test]
 fn destructive_commands_use_a_keyboard_modal_sheet() {
-    let (view, cx, _detached) = detached_stop_window();
+    let StopWindow { view, cx, .. } = detached_stop_window();
     // Modal activation is deferred; wait for it after opening the sheet.
     let open_sheet = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
@@ -300,11 +300,7 @@ fn load_opens_the_shared_menu_with_target_scoped_assets() {
 }
 
 /// View-scale fixture (G3): preview window plus the application registry.
-fn open_view_scale() -> (
-    gpui::Entity<LotusWindow>,
-    &'static mut VisualTestContext,
-    gpui::Entity<silvestris::command::CommandRegistry>,
-) {
+fn open_view_scale() -> ViewScale {
     let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
     app.update(|cx| cx.set_reduce_motion(true));
     app.update(|cx| {
@@ -319,7 +315,14 @@ fn open_view_scale() -> (
     let registry = cx
         .update(|_, cx| silvestris::command::application_registry(cx))
         .expect("application registry");
-    (view, cx, registry)
+    ViewScale { view, cx, registry }
+}
+
+/// The preview window, its context and the application command registry.
+struct ViewScale {
+    view: gpui::Entity<LotusWindow>,
+    cx: &'static mut VisualTestContext,
+    registry: gpui::Entity<silvestris::command::CommandRegistry>,
 }
 
 fn set_scale_percent(
@@ -363,7 +366,7 @@ fn scale_enabled(
 /// View entries and the suggested chords share the application registry.
 #[test]
 fn view_menu_lists_every_scale_command() {
-    let (view, cx, registry) = open_view_scale();
+    let ViewScale { view, cx, registry } = open_view_scale();
     let menus = cx.update(|_, cx| super::command_menus(view.read(cx), cx));
     let view_menu = menus
         .iter()
@@ -387,7 +390,7 @@ fn view_menu_lists_every_scale_command() {
 #[test]
 fn scale_chord_persists_through_registry_completion() {
     use silvestris::core::scale_preferences::ScalePercent;
-    let (view, cx, _registry) = open_view_scale();
+    let ViewScale { view, cx, .. } = open_view_scale();
     cx.simulate_keystrokes("ctrl-=");
     draw(cx);
     cx.update(|_, cx| {
@@ -407,7 +410,7 @@ fn scale_chord_persists_through_registry_completion() {
 #[test]
 fn ui_scale_boundaries_disable_the_matching_direction() {
     use silvestris::core::scale_preferences::ScalePercent;
-    let (view, cx, registry) = open_view_scale();
+    let ViewScale { view, cx, registry } = open_view_scale();
     let increase = CommandId::new(silvestris::scale_commands::UI_INCREASE);
     let decrease = CommandId::new(silvestris::scale_commands::UI_DECREASE);
     set_scale_percent(&registry, cx, true, ScalePercent::MAX);
@@ -433,7 +436,7 @@ fn ui_scale_boundaries_disable_the_matching_direction() {
 #[test]
 fn font_scale_boundaries_disable_the_matching_direction() {
     use silvestris::core::scale_preferences::ScalePercent;
-    let (view, cx, registry) = open_view_scale();
+    let ViewScale { view, cx, registry } = open_view_scale();
     let font_increase = CommandId::new(silvestris::scale_commands::FONT_INCREASE);
     let font_decrease = CommandId::new(silvestris::scale_commands::FONT_DECREASE);
     set_scale_percent(&registry, cx, false, ScalePercent::MAX);
@@ -460,7 +463,7 @@ fn font_scale_boundaries_disable_the_matching_direction() {
 #[test]
 fn reset_all_restores_baseline_and_persists() {
     use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
-    let (view, cx, registry) = open_view_scale();
+    let ViewScale { view, cx, registry } = open_view_scale();
     set_scale_percent(&registry, cx, true, ScalePercent::MAX);
     set_scale_percent(&registry, cx, false, ScalePercent::MAX);
     cx.update(|window, cx| {
@@ -646,11 +649,7 @@ fn the_inspector_opens_from_the_toolbar_and_the_keyboard() {
 }
 
 /// Detached window with one controlled session a, ready for Stop sheets.
-fn detached_stop_window() -> (
-    gpui::Entity<LotusWindow>,
-    &'static mut VisualTestContext,
-    crate::desktop_controller::DetachedController,
-) {
+fn detached_stop_window() -> StopWindow {
     use std::sync::Mutex;
 
     use crate::desktop_controller::DetachedController;
@@ -678,14 +677,21 @@ fn detached_stop_window() -> (
         .take()
         .expect("detached ends");
     draw(cx);
-    (view, cx, detached)
+    StopWindow { view, cx, detached }
+}
+
+/// A detached window with one controlled session and its controller.
+struct StopWindow {
+    view: gpui::Entity<LotusWindow>,
+    cx: &'static mut VisualTestContext,
+    detached: crate::desktop_controller::DetachedController,
 }
 
 /// D5: with the Stop sheet open, chords and toolbar commands resolve
 /// Disabled and change nothing; Escape rejects and the session stays.
 #[test]
 fn confirmation_sheet_blocks_commands_until_answered() {
-    let (view, cx, detached) = detached_stop_window();
+    let StopWindow { view, cx, detached } = detached_stop_window();
     let open_sheet = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             let stop = session_command_id(view.read(cx), SessionCommand::Stop, cx);
@@ -761,7 +767,7 @@ fn confirmation_sheet_blocks_commands_until_answered() {
 /// D5: closing the window with the sheet open delivers Cancelled.
 #[test]
 fn closing_window_with_sheet_open_cancels_without_dispatch() {
-    let (view, cx, detached) = detached_stop_window();
+    let StopWindow { view, cx, detached } = detached_stop_window();
     cx.update(|window, cx| {
         let stop = session_command_id(view.read(cx), SessionCommand::Stop, cx);
         let registry = view.read(cx).shared_commands.registry.clone();
@@ -784,7 +790,7 @@ fn closing_window_with_sheet_open_cancels_without_dispatch() {
 /// the Shutdown sequence, and finishing it terminates the quit.
 #[test]
 fn quit_command_runs_the_coordinator_sequence() {
-    let (view, cx, _detached) = detached_stop_window();
+    let StopWindow { view, cx, .. } = detached_stop_window();
     let shutdown = std::rc::Rc::new(std::cell::RefCell::new(crate::shutdown::Shutdown::new()));
     let (detached_handle, _ends) = crate::desktop_controller::ControllerHandle::detached();
     shutdown.borrow_mut().set_controller(detached_handle);

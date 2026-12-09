@@ -92,12 +92,34 @@ pub enum Source {
     Pad(DeviceId),
 }
 
+/// Whether a controller assignment may take the session from its current controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssignMode {
+    KeepExisting,
+    ReplaceExisting,
+}
+
+/// One touch contact in native bottom-screen pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct TouchPoint {
+    pub x: u16,
+    pub y: u16,
+}
+
+/// Controller identification state for a UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identification {
+    pub armed: bool,
+    pub device: Option<DeviceId>,
+    pub completed: u64,
+}
+
 /// Complete guest input for one session: buttons in Azahar `Settings::NativeButton` bit
 /// order, touch in native bottom-screen pixels, sticks `[x, y]` in -1..=1, x right, y up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct GuestState {
     pub buttons: u32,
-    pub touch: Option<(u16, u16)>,
+    pub touch: Option<TouchPoint>,
     pub circle_pad: [f32; 2],
     pub c_stick: [f32; 2],
 }
@@ -280,8 +302,12 @@ impl Router {
     /// Whether identification is armed, the last controller identified, and how many
     /// identifications completed (so a UI can tell a repeat of the same controller).
     #[must_use]
-    pub fn identification(&self) -> (bool, Option<DeviceId>, u64) {
-        (self.identifying, self.identified, self.identifications)
+    pub fn identification(&self) -> Identification {
+        Identification {
+            armed: self.identifying,
+            device: self.identified,
+            completed: self.identifications,
+        }
     }
 
     /// Sessions the keyboard and the pointer target.
@@ -362,7 +388,7 @@ impl Router {
         };
         GuestState {
             buttons: contributions.iter().fold(0, |bits, c| bits | c.buttons),
-            touch,
+            touch: touch.map(|(x, y)| TouchPoint { x, y }),
             circle_pad: pick(|c| c.circle_pad),
             c_stick: pick(|c| c.c_stick),
         }
@@ -440,14 +466,14 @@ impl Router {
     ///
     /// Policy (lotus#62 v1): one controller per session, one session per controller, at most
     /// [`MAX_ASSIGNED`] pairs. A session that already has another controller is refused
-    /// unless `replace`, which unassigns that one first. Moving an assigned controller to
+    /// unless [`AssignMode::ReplaceExisting`], which unassigns that one first. Moving an assigned controller to
     /// another session is always allowed. Assigning clears what was remembered for that
     /// session, so a later reconnect does not take it back.
     pub fn assign(
         &mut self,
         device: DeviceId,
         session: Option<&str>,
-        replace: bool,
+        mode: AssignMode,
     ) -> Result<Vec<(String, GuestState)>, AssignError> {
         let Some(pad) = self.pads.get(&device) else {
             return Err(AssignError::UnknownDevice(device));
@@ -463,7 +489,7 @@ impl Router {
             .iter()
             .find(|(id, pad)| **id != device && pad.session.as_deref() == Some(target))
             .map(|(id, _)| *id);
-        if let Some(occupant) = occupant.filter(|_| !replace) {
+        if let Some(occupant) = occupant.filter(|_| mode == AssignMode::KeepExisting) {
             return Err(AssignError::SessionOccupied(occupant));
         }
         let others = self
@@ -510,7 +536,7 @@ impl Router {
         if twins {
             return Vec::new();
         }
-        self.assign(device, Some(&session), false)
+        self.assign(device, Some(&session), AssignMode::KeepExisting)
             .unwrap_or_default()
     }
 
@@ -737,10 +763,10 @@ mod tests {
         connect(&mut router, 1);
         connect(&mut router, 2);
         router
-            .assign(DeviceId(1), Some("a"), false)
+            .assign(DeviceId(1), Some("a"), AssignMode::KeepExisting)
             .expect("assign");
         router
-            .assign(DeviceId(2), Some("b"), false)
+            .assign(DeviceId(2), Some("b"), AssignMode::KeepExisting)
             .expect("assign");
         router
     }
@@ -824,7 +850,10 @@ mod tests {
     fn pointer_owns_touch_and_follows_its_target() {
         let mut router = two_pads();
         router.pointer(Some("a"), Some((100, 50)));
-        assert_eq!(router.compose("a").touch, Some((100, 50)));
+        assert_eq!(
+            router.compose("a").touch,
+            Some(TouchPoint { x: 100, y: 50 })
+        );
         // Retargeting releases A's touch and gives B none until it is touched.
         let out = router.pointer(Some("b"), None);
         assert_eq!(out, vec![("a".into(), GuestState::default())]);
@@ -837,7 +866,7 @@ mod tests {
         button(&mut router, 1, Button::East, true);
         axis(&mut router, 1, Axis::LeftX, 1.0);
         let out = router
-            .assign(DeviceId(1), Some("b"), true)
+            .assign(DeviceId(1), Some("b"), AssignMode::ReplaceExisting)
             .expect("replace");
         // A is released; B gains nothing from what was held at the moment of assignment.
         assert_eq!(out, vec![("a".into(), GuestState::default())]);
@@ -863,7 +892,7 @@ mod tests {
         connect(&mut router, 2);
         assert!(button(&mut router, 1, Button::East, true).is_empty());
         router
-            .assign(DeviceId(2), Some("a"), false)
+            .assign(DeviceId(2), Some("a"), AssignMode::KeepExisting)
             .expect("assign");
         // Pad 1 holds A but is unassigned; only pad 2 reaches the session.
         button(&mut router, 2, Button::South, true);
@@ -881,7 +910,7 @@ mod tests {
         // Input for the ended session goes nowhere and is not replayed later.
         assert!(button(&mut router, 1, Button::South, true).is_empty());
         router
-            .assign(DeviceId(1), Some("c"), false)
+            .assign(DeviceId(1), Some("c"), AssignMode::KeepExisting)
             .expect("assign");
         assert_eq!(router.compose("c"), GuestState::default());
         // A dropped release is repaired from the service snapshot.
@@ -948,33 +977,35 @@ mod tests {
         connect(&mut router, 3);
         // A third pad is listed but cannot take an occupied session without `replace`.
         assert_eq!(
-            router.assign(DeviceId(3), Some("a"), false),
+            router.assign(DeviceId(3), Some("a"), AssignMode::KeepExisting),
             Err(AssignError::SessionOccupied(DeviceId(1)))
         );
         // Nor a third session past the cap.
         assert_eq!(
-            router.assign(DeviceId(3), Some("c"), false),
+            router.assign(DeviceId(3), Some("c"), AssignMode::KeepExisting),
             Err(AssignError::CapReached)
         );
         assert_eq!(
-            router.assign(DeviceId(9), Some("c"), false),
+            router.assign(DeviceId(9), Some("c"), AssignMode::KeepExisting),
             Err(AssignError::UnknownDevice(DeviceId(9)))
         );
         // Replacing frees pad 1 and keeps the cap.
         button(&mut router, 1, Button::East, true);
         let out = router
-            .assign(DeviceId(3), Some("a"), true)
+            .assign(DeviceId(3), Some("a"), AssignMode::ReplaceExisting)
             .expect("replace");
         assert_eq!(out, vec![("a".into(), GuestState::default())]);
         assert_eq!(router.assignments()[&DeviceId(1)], None);
         assert_eq!(router.assignments()[&DeviceId(3)].as_deref(), Some("a"));
         // An assigned pad may move to a free session; the cap counts pairs, not moves.
-        router.assign(DeviceId(2), None, false).expect("unassign");
         router
-            .assign(DeviceId(1), Some("c"), false)
+            .assign(DeviceId(2), None, AssignMode::KeepExisting)
+            .expect("unassign");
+        router
+            .assign(DeviceId(1), Some("c"), AssignMode::KeepExisting)
             .expect("assign c");
         router
-            .assign(DeviceId(1), Some("b"), false)
+            .assign(DeviceId(1), Some("b"), AssignMode::KeepExisting)
             .expect("move to b");
         assert_eq!(
             router.pads().iter().filter(|p| p.session.is_some()).count(),
@@ -986,18 +1017,46 @@ mod tests {
     fn identify_reports_the_next_controller_to_press() {
         let mut router = two_pads();
         button(&mut router, 1, Button::East, true);
-        assert_eq!(router.identification(), (false, None, 0));
+        assert_eq!(
+            router.identification(),
+            Identification {
+                armed: false,
+                device: None,
+                completed: 0
+            }
+        );
         router.identify();
         // Releases and sticks do not identify; the next press does, once.
         button(&mut router, 1, Button::East, false);
         axis(&mut router, 1, Axis::LeftX, 0.5);
-        assert_eq!(router.identification(), (true, None, 0));
+        assert_eq!(
+            router.identification(),
+            Identification {
+                armed: true,
+                device: None,
+                completed: 0
+            }
+        );
         button(&mut router, 2, Button::South, true);
-        assert_eq!(router.identification(), (false, Some(DeviceId(2)), 1));
+        assert_eq!(
+            router.identification(),
+            Identification {
+                armed: false,
+                device: Some(DeviceId(2)),
+                completed: 1
+            }
+        );
         // The press was routed as usual.
         assert_eq!(router.compose("b").buttons, bits::B);
         button(&mut router, 1, Button::South, true);
-        assert_eq!(router.identification(), (false, Some(DeviceId(2)), 1));
+        assert_eq!(
+            router.identification(),
+            Identification {
+                armed: false,
+                device: Some(DeviceId(2)),
+                completed: 1
+            }
+        );
     }
 
     #[test]
@@ -1005,8 +1064,12 @@ mod tests {
         let mut router = Router::default();
         connect_model(&mut router, 1, "pro");
         connect_model(&mut router, 2, "pad");
-        router.assign(DeviceId(1), Some("a"), false).expect("a");
-        router.assign(DeviceId(2), Some("b"), false).expect("b");
+        router
+            .assign(DeviceId(1), Some("a"), AssignMode::KeepExisting)
+            .expect("a");
+        router
+            .assign(DeviceId(2), Some("b"), AssignMode::KeepExisting)
+            .expect("b");
         // A unique model reconnects (as a new connection ID) to its live session.
         router.event(&event(1, EventKind::Disconnected));
         assert_eq!(router.remembered().len(), 1);
@@ -1018,8 +1081,12 @@ mod tests {
         let mut router = Router::default();
         connect_model(&mut router, 1, "same");
         connect_model(&mut router, 2, "same");
-        router.assign(DeviceId(1), Some("a"), false).expect("a");
-        router.assign(DeviceId(2), Some("b"), false).expect("b");
+        router
+            .assign(DeviceId(1), Some("a"), AssignMode::KeepExisting)
+            .expect("a");
+        router
+            .assign(DeviceId(2), Some("b"), AssignMode::KeepExisting)
+            .expect("b");
         router.event(&event(1, EventKind::Disconnected));
         router.event(&event(2, EventKind::Disconnected));
         connect_model(&mut router, 3, "same");
@@ -1027,7 +1094,7 @@ mod tests {
         assert_eq!(router.remembered().len(), 2);
         // Choosing explicitly clears that session's entry; the other still waits.
         router
-            .assign(DeviceId(3), Some("b"), false)
+            .assign(DeviceId(3), Some("b"), AssignMode::KeepExisting)
             .expect("choice");
         assert_eq!(router.remembered().len(), 1);
         // With one entry left, the next pad of the model resolves, unless an unassigned twin
@@ -1043,7 +1110,9 @@ mod tests {
         // A session that ended is forgotten; its controller returns unassigned.
         let mut router = Router::default();
         connect_model(&mut router, 1, "pro");
-        router.assign(DeviceId(1), Some("a"), false).expect("a");
+        router
+            .assign(DeviceId(1), Some("a"), AssignMode::KeepExisting)
+            .expect("a");
         router.event(&event(1, EventKind::Disconnected));
         router.remove_session("a");
         connect_model(&mut router, 2, "pro");
@@ -1053,10 +1122,12 @@ mod tests {
         let mut router = Router::default();
         connect_model(&mut router, 1, "pro");
         connect_model(&mut router, 2, "pad");
-        router.assign(DeviceId(1), Some("a"), false).expect("a");
+        router
+            .assign(DeviceId(1), Some("a"), AssignMode::KeepExisting)
+            .expect("a");
         router.event(&event(1, EventKind::Disconnected));
         router
-            .assign(DeviceId(2), Some("a"), false)
+            .assign(DeviceId(2), Some("a"), AssignMode::KeepExisting)
             .expect("other pad");
         connect_model(&mut router, 3, "pro");
         assert_eq!(router.assignments()[&DeviceId(3)], None);
@@ -1082,12 +1153,16 @@ mod tests {
         assert_eq!(router.compose("a").buttons, bits::B);
         button(&mut router, 1, Button::South, false);
         // The same pad moved to B (xbox-labels): South is 3DS A; A keeps its own layout.
-        router.assign(DeviceId(1), Some("b"), true).expect("move");
+        router
+            .assign(DeviceId(1), Some("b"), AssignMode::ReplaceExisting)
+            .expect("move");
         button(&mut router, 1, Button::South, true);
         assert_eq!(router.compose("b").buttons, bits::A);
         assert_eq!(router.compose("a"), GuestState::default());
         button(&mut router, 1, Button::South, false);
-        router.assign(DeviceId(1), Some("a"), true).expect("back");
+        router
+            .assign(DeviceId(1), Some("a"), AssignMode::ReplaceExisting)
+            .expect("back");
         button(&mut router, 1, Button::South, true);
         assert_eq!(router.compose("a").buttons, bits::B, "A's layout untouched");
     }

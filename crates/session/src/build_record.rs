@@ -27,3 +27,10 @@ pub(crate) struct BuildRecord {
     pub args: Vec<String>,
     pub duration_ms: u64,
 }
+
+/// One captured build-output line.
+pub(crate) struct BuildLogLine {
+    pub(crate) sequence: u64,
+    pub(crate) stream: &'static str,
+    pub(crate) text: String,
+}

@@ -7,8 +7,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use serde_json::Value;
-
 use gpui::AppContext;
 use gpui::Context;
 use gpui::Window;
@@ -540,7 +538,7 @@ pub(crate) fn push_workspace_input(view: &mut LotusWindow, cx: &mut Context<'_, 
 
 pub(crate) fn push_inspector_snapshot(
     view: &mut LotusWindow,
-    registers: Option<(SessionTarget, Arc<Value>)>,
+    registers: Option<crate::desktop_controller::RegisterSnapshot>,
     history: Arc<std::collections::VecDeque<crate::desktop_controller::DebugRequest>>,
     background: Option<InspectionSnapshot>,
     gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
@@ -570,11 +568,7 @@ pub(crate) fn make_inspector(
     inspector_panel: &str,
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
-) -> (
-    gpui::Entity<crate::inspector::InspectorPane>,
-    gpui::Subscription,
-    gpui::Subscription,
-) {
+) -> InspectorWiring {
     let entity = cx.new(|cx| {
         crate::inspector::InspectorPane::new(
             Panel::from_id(inspector_panel).unwrap_or(Panel::Cpu),
@@ -590,7 +584,18 @@ pub(crate) fn make_inspector(
         let crate::inspector::InspectorPaneIntent::Reveal(panel) = intent;
         super::shared_commands::reveal_inspector(view, *panel, cx);
     });
-    (entity, events, reveal)
+    InspectorWiring {
+        entity,
+        events,
+        reveal,
+    }
+}
+
+/// The inspector entity and the two subscriptions the window keeps.
+pub(crate) struct InspectorWiring {
+    pub(crate) entity: gpui::Entity<crate::inspector::InspectorPane>,
+    pub(crate) events: gpui::Subscription,
+    pub(crate) reveal: gpui::Subscription,
 }
 
 /// Run `action` on this window outside the current update: intent

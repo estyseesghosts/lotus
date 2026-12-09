@@ -23,6 +23,13 @@ pub(crate) fn instruction_address(text: &str) -> Option<u32> {
     let (address, _) = text.trim_start().split_once(':')?;
     u32::from_str_radix(address, 16).ok()
 }
+/// Failure of one inspection request, with its I/O kind for the UI.
+#[derive(Debug, Clone)]
+pub struct InspectionError {
+    pub kind: io::ErrorKind,
+    pub message: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Inspection {
     pub data: Option<Arc<Value>>,
@@ -30,7 +37,7 @@ pub struct Inspection {
     pub source: String,
     pub next: Option<u64>,
     pub lost: u64,
-    pub error: Option<(io::ErrorKind, String)>,
+    pub error: Option<InspectionError>,
     pub gpu: Option<GpuActivity>,
     pub draws: Option<Arc<[DrawHeader]>>,
     pub draw_artifact: Option<DrawArtifact>,
@@ -654,7 +661,10 @@ impl Inspection {
             source: String::new(),
             next: None,
             lost: 0,
-            error: Some((error.kind(), error.to_string())),
+            error: Some(InspectionError {
+                kind: error.kind(),
+                message: error.to_string(),
+            }),
             gpu: None,
             draws: None,
             draw_artifact: None,

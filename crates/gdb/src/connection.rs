@@ -70,6 +70,14 @@ pub(super) async fn listen(
     }
 }
 
+/// One GDB breakpoint as the protocol states it: kind, address and byte length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BreakpointKey {
+    kind: u32,
+    address: u32,
+    length: u32,
+}
+
 struct Connection {
     socket: TcpStream,
     lifetime: Lifetime,
@@ -77,7 +85,7 @@ struct Connection {
     no_ack: bool,
     thread: Option<u32>,
     core: u32,
-    breakpoints: BTreeMap<(u32, u32, u32), u64>,
+    breakpoints: BTreeMap<BreakpointKey, u64>,
     last_stop: String,
 }
 
@@ -426,7 +434,11 @@ impl Connection {
             if parts.next().is_some() {
                 return Err(bad());
             }
-            let key = (kind, address, length);
+            let key = BreakpointKey {
+                kind,
+                address,
+                length,
+            };
             let bp = match kind {
                 0 | 1 => BreakpointKind::Execute,
                 2 => BreakpointKind::Write,

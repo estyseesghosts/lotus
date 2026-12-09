@@ -115,7 +115,15 @@ pub struct Telemetry {
     #[serde(skip)]
     started: Instant,
     #[serde(skip)]
-    window: Option<(Instant, u64, u64)>,
+    window: Option<RateWindow>,
+}
+
+/// The sampling window for event rates.
+#[derive(Debug, Clone, Copy)]
+struct RateWindow {
+    started: Instant,
+    frames: u64,
+    samples: u64,
 }
 
 impl Telemetry {
@@ -284,25 +292,45 @@ impl Telemetry {
     /// Recompute FPS, speed and audio rate once per window; a frame counter that
     /// went backwards means the worker loaded or reset and the window restarts.
     fn observe_window(&mut self, frames: u64, samples: u64, now: Instant) {
-        match self.window {
-            Some((_, start_frames, start_samples))
-                if frames < start_frames || samples < start_samples =>
-            {
-                self.window = Some((now, frames, samples));
+        match self.window.as_mut() {
+            Some(RateWindow {
+                frames: start_frames,
+                samples: start_samples,
+                ..
+            }) if frames < *start_frames || samples < *start_samples => {
+                self.window = Some(RateWindow {
+                    started: now,
+                    frames,
+                    samples,
+                });
             }
-            Some((start, start_frames, start_samples)) if now.duration_since(start) >= WINDOW => {
-                let seconds = now.duration_since(start).as_secs_f64();
-                self.fps = (frames - start_frames) as f64 / seconds;
+            Some(RateWindow {
+                started,
+                frames: start_frames,
+                samples: start_samples,
+            }) if now.duration_since(*started) >= WINDOW => {
+                let seconds = now.duration_since(*started).as_secs_f64();
+                self.fps = (frames - *start_frames) as f64 / seconds;
                 self.speed = self.fps / GUEST_REFRESH_HZ;
-                self.audio_rate = (samples - start_samples) as f64 / seconds;
+                self.audio_rate = (samples - *start_samples) as f64 / seconds;
                 if self.fps_history.len() == HISTORY {
                     self.fps_history.pop_front();
                 }
                 self.fps_history.push_back(self.fps as f32);
-                self.window = Some((now, frames, samples));
+                self.window = Some(RateWindow {
+                    started: now,
+                    frames,
+                    samples,
+                });
             }
             Some(_) => {}
-            None => self.window = Some((now, frames, samples)),
+            None => {
+                self.window = Some(RateWindow {
+                    started: now,
+                    frames,
+                    samples,
+                })
+            }
         }
     }
 

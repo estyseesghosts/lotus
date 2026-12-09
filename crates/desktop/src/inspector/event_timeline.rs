@@ -57,6 +57,13 @@ impl TimelineForm {
     }
 }
 
+/// One timeline row: guest event sequence and its rendered text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TimelineRow {
+    pub(crate) sequence: u64,
+    pub(crate) text: String,
+}
+
 /// What a timeline page shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TimelineView {
@@ -67,7 +74,7 @@ pub(crate) struct TimelineView {
     pub(crate) pending_lost_total: String,
     pub(crate) history_gap: bool,
     pub(crate) gaps: usize,
-    pub(crate) rows: Vec<(u64, String)>,
+    pub(crate) rows: Vec<TimelineRow>,
     pub(crate) selected_raw: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) loading: bool,
@@ -86,9 +93,9 @@ pub(crate) fn timeline_view_model(
             ..TimelineView::default()
         };
     };
-    if let Some((_, message)) = &snapshot.view.error {
+    if let Some(error) = &snapshot.view.error {
         return TimelineView {
-            error: Some(message.clone()),
+            error: Some(error.message.clone()),
             ..TimelineView::default()
         };
     }
@@ -125,10 +132,10 @@ pub(crate) fn timeline_view_model(
                 || format!("tick {}", event["guest_ticks"]),
                 |frame| format!("frame {frame} · tick {}", event["guest_ticks"]),
             );
-            Some((
-                event["sequence"].as_u64()?,
-                format!("#{} · {} · {context}", event["sequence"], kind),
-            ))
+            Some(TimelineRow {
+                sequence: event["sequence"].as_u64()?,
+                text: format!("#{} · {} · {context}", event["sequence"], kind),
+            })
         })
         .collect::<Vec<_>>();
     let gaps = events
@@ -397,7 +404,10 @@ impl EventTimelinePanel {
                     let weak_panel = weak_panel.clone();
                     range
                         .map(|index| {
-                            let (seq, text) = rows[index].clone();
+                            let TimelineRow {
+                                sequence: seq,
+                                text,
+                            } = rows[index].clone();
                             let weak_panel_row = weak_panel.clone();
                             silvestris::controls::table::code_row(("event", index), 26.0, cx)
                                 .cursor_pointer()
@@ -832,14 +842,17 @@ mod tests {
         let all = timeline_view_model(Some(&snap), 0, "");
         assert_eq!(all.rows.len(), 3, "all events match the empty filter");
         assert_eq!(all.gaps, 1, "one sequence gap (2 -> 5)");
-        assert!(all.rows[0].1.contains("tick 10"), "no frame names the tick");
         assert!(
-            all.rows[1].1.contains("frame 3"),
+            all.rows[0].text.contains("tick 10"),
+            "no frame names the tick"
+        );
+        assert!(
+            all.rows[1].text.contains("frame 3"),
             "a frame names frame and tick"
         );
         let svc = timeline_view_model(Some(&snap), 4, "");
         assert_eq!(svc.rows.len(), 1, "the SVC filter keeps one row");
-        assert_eq!(svc.rows[0].0, 2);
+        assert_eq!(svc.rows[0].sequence, 2);
         let searched = timeline_view_model(Some(&snap), 0, "teleport");
         assert_eq!(
             searched.rows.len(),

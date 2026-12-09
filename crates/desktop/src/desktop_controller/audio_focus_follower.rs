@@ -1,14 +1,13 @@
 //! Audio focus scheduling: only the inspected target can hold focus.
 
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lotus_session::supervisor::Supervisor;
 
 use super::operation::lock;
 use super::operation::{begin, timed};
-use super::Mutex;
 
 /// Exclusive audio follows the selection, latest selection wins.
 #[derive(Clone)]
