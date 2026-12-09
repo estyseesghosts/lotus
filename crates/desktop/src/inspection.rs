@@ -16,6 +16,8 @@ mod state_flatten;
 mod target;
 mod trace;
 
+pub(crate) use trace::load_trace;
+
 pub use decode::{Inspection, InspectionError, Row};
 pub use gpu::{DrawArtifact, DrawHeader, GpuActivity, GpuCounters};
 pub use inspection_snapshot::InspectionSnapshot;
@@ -88,7 +90,7 @@ mod tests {
         for _ in 0..100001 {
             data.extend_from_slice(line);
         }
-        let trace = Inspection::parse_trace(io::Cursor::new(data)).unwrap();
+        let trace = trace::parse_trace(io::Cursor::new(data)).unwrap();
         assert_eq!(trace.rows.len(), 100000);
         assert_eq!(trace.lost, 1);
         assert_eq!(trace.rows[0].lane, "kernel");

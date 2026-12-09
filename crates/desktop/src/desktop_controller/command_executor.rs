@@ -45,6 +45,7 @@ use super::TryRecvError;
 use super::Update;
 use super::Value;
 use super::WorkspaceRejection;
+use crate::inspection::load_trace;
 
 /// Executes window commands and the debug requests they dispatch.
 /// Cloned into each spawned operation; every field is a shared handle.
@@ -389,7 +390,7 @@ impl CommandExecutor {
     }
 
     async fn open_trace(&self, path: PathBuf, trace_generation: Option<u64>) -> io::Result<()> {
-        let view = tokio::task::spawn_blocking(move || Inspection::load_trace(&path)).await;
+        let view = tokio::task::spawn_blocking(move || load_trace(&path)).await;
         let mut update = lock(&self.published, PUBLISHED_POISONED);
         if trace_generation == Some(self.result_generation.load(Ordering::Acquire))
             && self.inspection_selection.borrow().panel == Panel::Result

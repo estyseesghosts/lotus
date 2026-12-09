@@ -140,7 +140,7 @@ impl<'a> VariableInspector<'a> {
         match &request.query {
             Query::Frame => {
                 let mut variables = Vec::new();
-                for found in self.symbols.debug.frame_variables(frame)? {
+                for found in super::materialize::frame_variables(&self.symbols.debug, frame)? {
                     let node = cx.variable(frame, &found, request.depth).await;
                     variables.push(node);
                 }
