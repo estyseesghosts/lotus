@@ -1,4 +1,5 @@
 //! Local MCP adapter for shared native session operations.
+#![warn(missing_docs)]
 pub mod evidence;
 mod screenshot;
 pub mod server;

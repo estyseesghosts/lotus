@@ -33,7 +33,9 @@ use crate::tool_arguments::{
 /// Which frontend hosts this server; reported to clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frontend {
+    /// No window; workspace changes are refused.
     Headless,
+    /// The desktop window hosts this server.
     Windowed,
 }
 
@@ -46,6 +48,8 @@ impl Frontend {
     }
 }
 
+/// The MCP server for one connection: tools, host resources and its
+/// selected investigation.
 #[derive(Clone)]
 pub struct LotusServer {
     tool_router: ToolRouter<Self>,
@@ -129,11 +133,13 @@ impl LotusServer {
             .collect()
     }
 
+    /// The shared supervisor, when this server has a host.
     #[must_use]
     pub fn host(&self) -> Option<&Arc<Supervisor>> {
         self.host.as_ref()
     }
 
+    /// The GDB manager, when the frontend started one.
     #[must_use]
     pub fn gdb(&self) -> Option<&Arc<lotus_gdb::Manager>> {
         self.gdb.as_ref()
@@ -148,6 +154,7 @@ impl LotusServer {
         }
     }
 
+    /// Read one artifact resource by URI.
     pub async fn resource_bytes(&self, uri: &str) -> io::Result<Vec<u8>> {
         self.require_host()?.asset_service().read_artifact(uri)
     }
@@ -289,30 +296,35 @@ pub(crate) fn json<T: serde::Serialize>(value: &T) -> io::Result<Value> {
 
 #[tool_router(router = tool_router)]
 impl LotusServer {
+    /// The `lotus_gdb` tool: starts, stops or reports the GDB listener.
     #[tool(
         description = "Start, stop, or report the shared loopback GDB listener for this session. Port 0 selects a free port. GDB exclusively leases mutation control while attached."
     )]
     pub async fn lotus_gdb(&self, Parameters(args): Parameters<GdbArgs>) -> CallToolResult {
         investigations::lotus_gdb(self, args).await
     }
+    /// The `lotus_status` tool: frontend, protocol, sessions, cards, assets, limits and workspace.
     #[tool(
         description = "Report LOTUS frontend (headless/windowed), protocol, session tree, cards, approved asset handles, limits and the window workspace layout (workspace.available is false headless)."
     )]
     pub async fn lotus_status(&self) -> String {
         workspace::lotus_status(self).await
     }
+    /// The `lotus_list_sessions` tool: owned sessions and their gauges.
     #[tool(
         description = "List owned sessions: id, kind (primary/secondary), card or parent, loaded asset, and gauges (state, playing, fps, speed, frames, audio, memory, last actor). Never waits on a busy worker."
     )]
     pub async fn lotus_list_sessions(&self) -> CallToolResult {
         workspace::lotus_list_sessions(self).await
     }
+    /// The `lotus_list_cards` tool: persistent cards and their mounting sessions.
     #[tool(
         description = "List persistent cards (primary SD/NAND roots) and which session mounts each."
     )]
     pub async fn lotus_list_cards(&self) -> CallToolResult {
         workspace::lotus_list_cards(self).await
     }
+    /// The `lotus_settings_schema` tool: the settings registry with bounds and availability.
     #[tool(
         description = "Settings registry: every Lotus host/desktop and Azahar worker setting with label, group, type and bounds, default, scopes, apply class (live, renderer, boot, cfg_savedata, ...), availability per worker branch with exclusion reasons, and consumer citations. Optional scope: global, primary or secondary_runtime. Read-only."
     )]
@@ -322,6 +334,7 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_settings_schema(self, args).await
     }
+    /// The `lotus_settings` tool: saved or effective settings and pending changes.
     #[tool(
         description = "Read saved global or card settings, or effective settings reported by a session. Mounted cards and sessions list desired settings and pending changes with the current value and next action. Ignored entries and unreadable files appear under problems."
     )]
@@ -331,6 +344,7 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_settings(self, args).await
     }
+    /// The `lotus_settings_change` tool: saves or applies one settings change.
     #[tool(
         description = "Save global or card overrides and apply live settings to affected mounted primary workers. Boot, renderer and guest CFG changes take effect at the next card start. Secondary session overrides are temporary and the worker refuses non-live changes while loaded. Input layouts update at once. Returns per-setting applied, pending or rejected outcomes. Requires host control permission."
     )]
@@ -340,6 +354,7 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_settings_change(self, args).await
     }
+    /// The `lotus_input_presets` tool: the input-layout preset library.
     #[tool(
         description = "Input-layout preset library (lotus#63): list builtin and saved presets, export one as JSON, import exported JSON (a taken name gets a -N suffix), duplicate, rename or delete a saved preset. Builtin presets (default, xbox-labels) are read-only. Select one with the lotus.input.preset setting. Changes need host control permission."
     )]
@@ -349,6 +364,7 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_input_presets(self, args).await
     }
+    /// The `lotus_validate_scenario` tool: checks an approved scenario handle.
     #[tool(description = "Validate a host-approved scenario handle; no filesystem paths accepted.")]
     pub async fn lotus_validate_scenario(
         &self,
@@ -370,6 +386,7 @@ impl LotusServer {
         )
     }
 
+    /// The `lotus_create_session` tool: starts a primary or secondary worker.
     #[tool(
         description = "Start a session in its own worker process. Handles expire when this server exits; primary cards retain guest storage across restarts. kind=primary mounts a persistent card (one primary per card); kind=secondary (default) is disposable: empty, or a point-in-time copy of `card`, deleted on stop. Optional asset loads paused. Requires host control permission."
     )]
@@ -379,12 +396,14 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_create_session(self, args).await
     }
+    /// The `lotus_load` tool: loads approved content into a session, paused.
     #[tool(
         description = "Load an approved asset into an owned session, replacing its content; leaves it paused. Requires control permission."
     )]
     pub async fn lotus_load(&self, Parameters(args): Parameters<LoadArgs>) -> CallToolResult {
         workspace::lotus_load(self, args).await
     }
+    /// The `lotus_run_until` tool: advances a bounded frame count.
     #[tool(
         description = "Advance an owned session by exactly 1–600 frames and leave it paused (20-second native deadline). Stops continuous running."
     )]
@@ -394,12 +413,14 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_run_until(self, args).await
     }
+    /// The `lotus_control` tool: runs, pauses, resets or stops a session.
     #[tool(
         description = "run (continuous, returns immediately), pause, reset or stop an owned session. Requires host control permission."
     )]
     pub async fn lotus_control(&self, Parameters(args): Parameters<ControlArgs>) -> CallToolResult {
         workspace::lotus_control(self, args).await
     }
+    /// The `lotus_session_status` tool: worker status and gauges at a safe point.
     #[tool(
         description = "Query an owned worker at a safe point; returns worker status plus gauges."
     )]
@@ -409,12 +430,14 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_session_status(self, args).await
     }
+    /// The `lotus_debug` tool: typed debugger commands with bounded replies.
     #[tool(
         description = "Inspect settings with consumer sources, full CPU/VFP registers, threads/waits, processes, memory map, profiler, and frame-pointer backtraces. CITnLO supports paused register/memory editing and named checkpoints checked against the source pin and settings. Commands are typed and bounded; mutations require host control permission."
     )]
     pub async fn lotus_debug(&self, Parameters(args): Parameters<DebugArgs>) -> CallToolResult {
         investigations::lotus_debug(self, args).await
     }
+    /// The `lotus_registers` tool: one core's r0-r15 and CPSR.
     #[tool(
         description = "Read r0–r15 and CPSR of one CPU core at a safe point. Values describe the instant of the reply only."
     )]
@@ -424,6 +447,7 @@ impl LotusServer {
     ) -> CallToolResult {
         investigations::lotus_registers(self, args).await
     }
+    /// The `lotus_read_memory` tool: reads mapped guest bytes.
     #[tool(
         description = "Read 1–4096 mapped bytes from an owned worker at a safe point. No writes."
     )]
@@ -433,18 +457,21 @@ impl LotusServer {
     ) -> CallToolResult {
         investigations::lotus_read_memory(self, args).await
     }
+    /// The `lotus_input` tool: sets one complete input state.
     #[tool(
         description = "Set complete buttons/touch/Circle Pad/C-stick state on an owned session (sticks need a worker listing analog_input); scenario ownership excludes live input. Requires control permission."
     )]
     pub async fn lotus_input(&self, Parameters(args): Parameters<InputArgs>) -> CallToolResult {
         workspace::lotus_input(self, args).await
     }
+    /// The `lotus_capture` tool: two screens as artifact resources.
     #[tool(
         description = "Capture two native screens; return immutable bounded artifact resources, not inline pixels."
     )]
     pub async fn lotus_capture(&self, Parameters(args): Parameters<SessionArgs>) -> CallToolResult {
         resources::lotus_capture(self, args).await
     }
+    /// The `lotus_capture_image` tool: two screens as inline PNGs.
     #[tool(
         description = "Capture both screens of an owned session as inline lossless PNG images, top then bottom, each preceded by its label and dimensions. Scale defaults to 1 (400×240 and 320×240) and accepts 1–4. Use lotus_capture for raw BGRA artifact links."
     )]
@@ -454,6 +481,7 @@ impl LotusServer {
     ) -> CallToolResult {
         resources::lotus_capture_image(self, args).await
     }
+    /// The `lotus_release_artifacts` tool: deletes artifacts now.
     #[tool(
         description = "Delete artifacts now and free their quota. Evicted or released URIs later read as expired. Requires control permission."
     )]
@@ -463,6 +491,7 @@ impl LotusServer {
     ) -> CallToolResult {
         resources::lotus_release_artifacts(self, args).await
     }
+    /// The `lotus_pin_artifact` tool: pins or unpins one artifact.
     #[tool(
         description = "Pin an artifact so eviction never removes it (a session may pin up to its guaranteed share, see lotus_status.artifacts.floor_*), or unpin it. New artifacts are otherwise leased for lease_seconds, then evictable least-recently-used first. Requires control permission."
     )]
@@ -472,6 +501,7 @@ impl LotusServer {
     ) -> CallToolResult {
         resources::lotus_pin_artifact(self, args).await
     }
+    /// The `lotus_investigation` tool: reads or changes saved records.
     #[tool(
         description = "List, read, create or update persistent investigation records. Attach selects one record for this connection; detach clears the selection. Create and update require host control. Update replaces details at an expected revision."
     )]
@@ -481,6 +511,7 @@ impl LotusServer {
     ) -> CallToolResult {
         investigations::lotus_investigation(self, args).await
     }
+    /// The `lotus_regression_history` tool: lists, inspects or compares regression suites.
     #[tool(
         description = "Read recent completed regression suites, inspect a suite by ID, or compare two suite IDs. Reads only the configured host's regression history."
     )]
@@ -490,6 +521,7 @@ impl LotusServer {
     ) -> CallToolResult {
         investigations::lotus_regression_history(self, args).await
     }
+    /// The `lotus_record_test` tool: records a live session as a scenario.
     #[tool(
         description = "Record a live session as a scenario test (lotus#95). start reloads the content and records accepted inputs from frame 0; mark pauses at a frame boundary, keeps both screen hashes and the listed memory values, and resumes; stop ends at the current frame; export writes recorded-tests/<name>/scenario.yaml and manifest.json under the storage root, listing anything the scenario runner cannot replay. Requires host control and the debugger lease if one is held."
     )]
@@ -499,6 +531,7 @@ impl LotusServer {
     ) -> CallToolResult {
         investigations::lotus_record_test(self, args).await
     }
+    /// The `lotus_investigation_restore_breakpoint` tool: re-arms one saved breakpoint.
     #[tool(
         description = "Restore one saved logical source breakpoint onto a paused session. Requires the saved investigation revision, current session identity and an approved ELF already verified against the guest. Its content and ELF hashes must match the saved definition. Requires host control and the debugger lease."
     )]
@@ -508,6 +541,7 @@ impl LotusServer {
     ) -> CallToolResult {
         investigations::lotus_investigation_restore_breakpoint(self, args).await
     }
+    /// The `lotus_workspace` tool: reads or changes the window's layout.
     #[tool(
         description = "Read or change what the LOTUS window shows (lotus#72), the same workspace the person changes in the window. operation.op: get (read-only), tile (two different sessions; axis auto/horizontal/vertical, ratio 0.2-0.8, screens per tile), single, untile (keep one), swap, set_axis, set_ratio, set_screen_layout, focus_viewport (keyboard target). A change commits all or nothing and returns the new revision; with expected_revision it is refused if the workspace changed since. Presentation only: never starts, stops or reconfigures a worker, the inspector target, audio focus or controllers. Changes need control permission. Headless: get reports available=false and every change fails as Unsupported."
     )]
@@ -517,6 +551,7 @@ impl LotusServer {
     ) -> CallToolResult {
         workspace::lotus_workspace(self, args).await
     }
+    /// The `lotus_focus_session` tool: makes a session the inspector target.
     #[tool(
         description = "Make a session the LOTUS window's inspector target (inspector, gauges, audio). Outside a split the window also shows it; a split is never collapsed, reordered or changed, and controller assignment never moves. No effect when headless."
     )]

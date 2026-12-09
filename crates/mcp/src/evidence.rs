@@ -1,3 +1,6 @@
+//! Evidence bundles: selected screenshots, trace slices and notes with the
+//! investigation metadata, written under the storage root.
+
 use crate::tool_arguments::EvidenceTraceSlice;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -33,14 +36,20 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+/// What an evidence export includes.
 #[derive(Default)]
 pub struct Selections<'a> {
+    /// Saved screenshot URIs to include.
     pub screenshots: &'a [String],
+    /// CiTrace ranges to include.
     pub trace_slices: &'a [EvidenceTraceSlice],
+    /// Whether client notes are included.
     pub include_notes: bool,
+    /// Approved scenario to include, when any.
     pub replay_scenario: Option<&'a Path>,
 }
 
+/// Write an evidence bundle from the investigation at `expected_revision`.
 pub fn export(
     host: &Supervisor,
     id: &str,
@@ -449,6 +458,7 @@ fn verify(path: &Path, id: &str) -> io::Result<Value> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Read a bundle by ID, verifying its hash.
 pub fn read(host: &Supervisor, id: &str) -> io::Result<Value> {
     let id = id.strip_prefix("lotus://evidence/").unwrap_or(id);
     if id.len() != 64
@@ -461,6 +471,7 @@ pub fn read(host: &Supervisor, id: &str) -> io::Result<Value> {
     verify(&archive(host).join(format!("{id}.json")), id)
 }
 
+/// Read a bundle's metadata and Markdown summary.
 pub fn summary(host: &Supervisor, id: &str) -> io::Result<Value> {
     let value = read(host, id)?;
     let mut report = value.clone();
