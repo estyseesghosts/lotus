@@ -1,18 +1,5 @@
 [structure]
-"D02 crates/cli/Cargo.toml tracing" = 1
-"D02 crates/cli/Cargo.toml tracing-subscriber" = 1
-"D02 crates/desktop/Cargo.toml lotus-debugger" = 1
-"D02 crates/desktop/Cargo.toml lotus-hardware" = 1
-"D02 crates/desktop/Cargo.toml lotus-trace" = 1
-"D02 crates/mcp/Cargo.toml lotus-debugger" = 1
-"D02 crates/mcp/Cargo.toml lotus-trace" = 1
-"D02 crates/mcp/Cargo.toml thiserror" = 1
-"D02 crates/mcp/Cargo.toml tracing" = 1
-"D02 crates/runner/Cargo.toml lotus-hardware" = 1
 "D02 crates/session/Cargo.toml md-5" = 1
-"D02 crates/trace/Cargo.toml lotus-protocol" = 1
-"D02 crates/trace/Cargo.toml thiserror" = 1
-"D03 crates/desktop/Cargo.toml gpui_platform" = 1
 "H03 docs/41-silvestris-migration-record.md 7085bc9a" = 1
 "H03 docs/silvestris-0.2.1/evidence/decomposition.md 7085bc9a" = 1
 "S01 crates/debugger/src/variables/materialize.rs Cx" = 1
@@ -35,9 +22,6 @@
 "S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 54
 "S05 crates/session/src/source_debug.rs production-lines" = 900
 "S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1149
-"S14 crates/desktop/src/lib.rs lotus_desktop::shutdown" = 1
-"S16 crates/mcp/src/server/lotus_server.rs default" = 1
-"S16 crates/session/src/telemetry.rs default" = 1
 "S17 crates/desktop/src/lotus_app.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/preview.rs LotusWindow" = 1
 "S17 crates/desktop/src/lotus_window/shared_commands/descriptors.rs LotusWindow" = 1
@@ -55,7 +39,6 @@
 "S17 crates/desktop/src/settings_window/editors.rs SettingsWindow" = 1
 "S17 crates/desktop/src/settings_window/scope.rs SettingsWindow" = 1
 "S17 crates/desktop/src/settings_window/shared.rs SettingsWindow" = 1
-"S18 crates/mcp/src/evidence.rs hex" = 3
 
 [clippy]
 

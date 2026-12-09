@@ -9,10 +9,8 @@ repository.workspace = true
 description = "Bounded structured event capture and timelines."
 
 [dependencies]
-lotus-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
 
 [lints]
 workspace = true

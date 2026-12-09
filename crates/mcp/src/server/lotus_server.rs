@@ -61,15 +61,13 @@ pub struct LotusServer {
     pub(super) attached_investigation: Arc<Mutex<Option<String>>>,
 }
 
-impl Default for LotusServer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl LotusServer {
     /// Status-only server: cannot spawn workers or read files.
     #[must_use]
+    #[expect(
+        clippy::new_without_default,
+        reason = "new() is the only constructor; a Default impl would just forward to it"
+    )]
     pub fn new() -> Self {
         Self {
             tool_router: Self::tool_router(),

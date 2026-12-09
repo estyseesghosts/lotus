@@ -361,10 +361,10 @@ fn parse_citrace_slice(
         .0
     {
         events.push(match word(event, 0) {
-            0xE1 => json!({"kind": "frame_marker"}),
-            0xE2 => json!({"kind": "memory_load", "bytes": word(event, 8),
+            0xe1 => json!({"kind": "frame_marker"}),
+            0xe2 => json!({"kind": "memory_load", "bytes": word(event, 8),
                           "physical_address": word(event, 12)}),
-            0xE3 => json!({"kind": "register_write", "physical_address": word(event, 4),
+            0xe3 => json!({"kind": "register_write", "physical_address": word(event, 4),
                           "value": word(event, 8)}),
             _ => return Ok(None),
         });

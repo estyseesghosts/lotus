@@ -18,20 +18,16 @@ path = "src/main.rs"
 
 [dependencies]
 lotus-gdb.workspace = true
-lotus-debugger = { workspace = true }
 lotus-protocol = { workspace = true }
 lotus-input = { workspace = true }
 lotus-settings = { workspace = true }
 lotus-runner = { workspace = true }
 lotus-session = { workspace = true }
-lotus-trace = { workspace = true }
 rmcp = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true }
 base64 = "=0.22.1"
 png = "=0.17.16"
 sha2.workspace = true

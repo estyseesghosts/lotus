@@ -181,6 +181,10 @@ impl Telemetry {
 
     /// Empty telemetry in the idle state.
     #[must_use]
+    #[expect(
+        clippy::new_without_default,
+        reason = "new() is the only constructor; a Default impl would just forward to it"
+    )]
     pub fn new() -> Self {
         Self {
             state: SessionState::Idle,
@@ -517,12 +521,6 @@ impl InputMetrics {
         // Nearest-rank p95.
         let rank = (sorted.len() * 95).div_ceil(100).max(1) - 1;
         self.latency_p95_ms = f64::from(sorted[rank]);
-    }
-}
-
-impl Default for Telemetry {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

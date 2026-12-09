@@ -9,7 +9,6 @@ repository.workspace = true
 description = "Scenario definition and validation for repeatable, bounded emulation runs."
 
 [dependencies]
-lotus-hardware = { workspace = true }
 lotus-session = { workspace = true }
 lotus-trace = { workspace = true }
 serde = { workspace = true }

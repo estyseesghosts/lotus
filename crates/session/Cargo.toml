@@ -19,8 +19,8 @@ serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-sha2 = { workspace = true }
 md-5 = "=0.10.6"
+sha2 = { workspace = true }
 # GPUI-free tiling model, pinned to the same exact revision as the desktop widget.
 # See config/pins.toml [silvestris].
 silvestris-tiling-model = { git = "https://github.com/estyseesghosts/silvestris", rev = "cb3fd8a558d7fddc5791085959fd9d2a96ab65a0", default-features = false }
