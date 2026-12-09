@@ -179,16 +179,19 @@ pub(crate) fn catalogue() -> &'static [Operation] {
     CATALOGUE.get_or_init(|| {
         let schema = debug_schema::schema();
         let mut catalogue = Vec::new();
-        for variant in schema["oneOf"].as_array().expect("command union") {
+        for variant in schema["oneOf"]
+            .as_array()
+            .expect("the debug schema lists command variants")
+        {
             let properties = variant["properties"]
                 .as_object()
-                .expect("command properties");
+                .expect("each command variant has properties");
             let name = properties["operation"]["const"]
                 .as_str()
-                .expect("operation tag");
+                .expect("each command variant has an operation tag");
             let required = variant["required"]
                 .as_array()
-                .expect("required operation tag");
+                .expect("each command variant requires its operation tag");
             let [_, _, route, permission, feature, note, _] = INVENTORY
                 .lines()
                 .find_map(|line| {
@@ -228,13 +231,18 @@ fn field_kind(schema: &Value, property: &Value) -> Kind {
         .as_str()
         .and_then(|path| path.strip_prefix('#'))
     {
-        return field_kind(schema, schema.pointer(reference).expect("local definition"));
+        return field_kind(
+            schema,
+            schema
+                .pointer(reference)
+                .expect("a local $ref points into the schema"),
+        );
     }
     if let Some(options) = property["enum"].as_array() {
         return Kind::Choice(
             options
                 .iter()
-                .map(|v| v.as_str().expect("string enum").into())
+                .map(|v| v.as_str().expect("each enum option is a string").into())
                 .collect(),
         );
     }

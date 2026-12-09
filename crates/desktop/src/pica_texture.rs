@@ -150,13 +150,21 @@ fn etc1(tile: &[u8], x: usize, y: usize, alpha: bool) -> [u8; 4] {
     let y = y % 4;
     let texel = x * 4 + y;
     let alpha_value = if alpha {
-        let packed = u64::from_le_bytes(tile[subtile..subtile + 8].try_into().unwrap());
+        let packed = u64::from_le_bytes(
+            *tile[subtile..]
+                .first_chunk::<8>()
+                .expect("a subtile holds 8 bytes"),
+        );
         four(((packed >> (4 * texel)) & 15) as u8)
     } else {
         255
     };
     let offset = subtile + usize::from(alpha) * 8;
-    let block = u64::from_le_bytes(tile[offset..offset + 8].try_into().unwrap());
+    let block = u64::from_le_bytes(
+        *tile[offset..]
+            .first_chunk::<8>()
+            .expect("a PICA block holds 8 bytes"),
+    );
     let second = if block & (1 << 32) != 0 {
         y >= 2
     } else {

@@ -396,7 +396,11 @@ impl EventEmitter<InspectorIntent> for SnapshotsPanel {}
 impl SnapshotsPanel {
     fn header(&self, body: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
         let mut body = body;
-        let target = self.view.target.clone().expect("header needs a target");
+        let target = self
+            .view
+            .target
+            .clone()
+            .expect("the snapshots header is rendered only with a target");
         body = body.child(format!("{} · epoch {}", target.id, target.epoch));
         if let Some(message) = &self.snapshot_error {
             body = body.child(message.clone());
@@ -621,7 +625,10 @@ impl Render for SnapshotsPanel {
                 .child(body)
                 .into_any_element();
         }
-        let form = self.form.as_ref().expect("form checked above");
+        let form = self
+            .form
+            .as_ref()
+            .expect("the form was checked as some just above");
         let body = self.rewind_section(form, body, cx);
         let body = self.checkpoints_section(&target, form, body, cx);
         let body = self.movie_section(form, body, cx);

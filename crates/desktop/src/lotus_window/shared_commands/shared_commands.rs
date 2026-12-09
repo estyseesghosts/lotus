@@ -45,7 +45,7 @@ impl SharedCommands {
                         },
                         cx,
                     )
-                    .expect("unique global UI command")
+                    .expect("each global UI command is registered once")
             });
         }
         for command in [SessionCommand::Run, SessionCommand::Step] {
@@ -80,7 +80,8 @@ impl SharedCommands {
         // and View edits the same descriptors as the keyboard chords.
         silvestris::command::set_application_registry(registry.clone(), cx);
         silvestris::scale_commands::install(&registry, cx);
-        crate::keymap::install(&registry, cx, shared_host).expect("keymap installs");
+        crate::keymap::install(&registry, cx, shared_host)
+            .expect("the keymap registry accepts its default bindings");
         let menu = cx.new(|cx| {
             PopupMenu::new(
                 MenuModel {

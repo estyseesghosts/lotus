@@ -482,7 +482,11 @@ impl Publisher<'_> {
     }
 
     fn send(&mut self, target: Option<Activity>) {
-        let link = &mut self.connection.as_mut().expect("connected above").link;
+        let link = &mut self
+            .connection
+            .as_mut()
+            .expect("the connection exists while the presence thread runs")
+            .link;
         match link.send(target.as_ref()) {
             Ok(()) => {
                 set_status(self.shared, Status::Shown(target.clone()));

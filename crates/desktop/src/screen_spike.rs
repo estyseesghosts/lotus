@@ -100,7 +100,7 @@ fn main() {
             },
             |_, cx| cx.new(ScreenSpike::new),
         )
-        .expect("open screen spike window");
+        .expect("the screen spike window options are valid");
         cx.activate(true);
     });
 }

@@ -293,7 +293,7 @@ pub(crate) fn popup_action(
                 },
                 cx,
             )
-            .expect("unique popup command");
+            .expect("each popup command name is registered once");
     });
     view.shared_commands.popup_ids.push(id.clone());
     MenuEntry::Command(id)
@@ -463,7 +463,7 @@ fn register_load_asset(
             },
             cx,
         )
-        .expect("unique asset command")
+        .expect("each asset command name is registered once")
     });
     view.shared_commands.popup_ids.push(id.clone());
     id
@@ -493,7 +493,7 @@ fn load_menu_entries(
                 |_, _, _| {},
                 cx,
             )
-            .expect("unique asset placeholder")
+            .expect("each asset placeholder is registered once")
         });
         view.shared_commands.popup_ids.push(id.clone());
         entries.push(MenuEntry::Command(id));

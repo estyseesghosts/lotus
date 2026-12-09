@@ -61,7 +61,7 @@ pub struct PolicyDigest(pub [u8; 32]);
 impl PolicyDigest {
     #[must_use]
     pub fn of(policy: &RequestPolicy) -> Self {
-        let bytes = serde_json::to_vec(policy).expect("policy serializes");
+        let bytes = serde_json::to_vec(policy).expect("RequestPolicy is a plain serde struct");
         Self(Sha256::digest(bytes).into())
     }
 }

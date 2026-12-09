@@ -93,7 +93,10 @@ impl NativeSession {
                 reply.bytes,
             )?);
         }
-        let ring = self.preview_ring.as_ref().expect("opened above");
+        let ring = self
+            .preview_ring
+            .as_ref()
+            .expect("the preview ring was mapped just above");
         let epoch = self.epoch();
         let mut frames = Vec::with_capacity(2);
         for lease in reply.frames {

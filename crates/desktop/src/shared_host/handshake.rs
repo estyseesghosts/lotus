@@ -208,7 +208,7 @@ pub(crate) async fn write_hello<W: AsyncWrite + Unpin>(
     writer: &mut W,
     hello: &Hello,
 ) -> Result<(), HandshakeError> {
-    let line = serde_json::to_string(hello).expect("hello serializes");
+    let line = serde_json::to_string(hello).expect("Hello is a plain serde struct");
     write_line(writer, &line).await
 }
 
@@ -248,7 +248,7 @@ pub(crate) async fn write_intent<W: AsyncWrite + Unpin>(
             request: None,
         },
     };
-    let line = serde_json::to_string(&wire).expect("intent serializes");
+    let line = serde_json::to_string(&wire).expect("BridgeIntent is a plain serde struct");
     write_line(writer, &line).await
 }
 
@@ -290,7 +290,7 @@ pub(crate) async fn write_incompatible<W: AsyncWrite + Unpin>(
         error: Some("incompatible".to_string()),
         detail: Some(detail.to_string()),
     })
-    .expect("reply serializes");
+    .expect("HandshakeReply is a plain serde struct");
     write_line(writer, &line).await
 }
 

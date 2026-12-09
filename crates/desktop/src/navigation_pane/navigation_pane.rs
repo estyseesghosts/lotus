@@ -204,7 +204,8 @@ impl NavigationPane {
     }
 
     pub(crate) fn new(cx: &mut Context<'_, Self>) -> Self {
-        let sources = cx.new(|cx| SourceList::new(Vec::new(), cx).expect("empty source list"));
+        let sources =
+            cx.new(|cx| SourceList::new(Vec::new(), cx).expect("an empty source list is valid"));
         let icons = cx.weak_entity();
         let accessories = cx.weak_entity();
         let decoration = cx.weak_entity();
@@ -231,18 +232,13 @@ impl NavigationPane {
                 cx,
             );
             list.set_row_decorator(
-                move |row, element, _, cx| {
-                    // Move the element only after upgrading the owner.
-                    let mut element = Some(element);
-                    decoration
-                        .update(cx, |view, cx| {
-                            view.decorate_source_row(
-                                row,
-                                element.take().expect("decorator element present"),
-                                cx,
-                            )
-                        })
-                        .unwrap_or_else(|_| element.expect("element retained on decorator failure"))
+                move |row, element, _, cx| match decoration.upgrade() {
+                    // The element is moved exactly once: into the decorator when
+                    // the owner is alive, otherwise back to the row unchanged.
+                    Some(view) => {
+                        view.update(cx, |view, cx| view.decorate_source_row(row, element, cx))
+                    }
+                    None => element,
                 },
                 cx,
             );
@@ -290,7 +286,7 @@ impl NavigationPane {
         self.context = context;
         self.source_list.update(cx, |list, cx| {
             list.replace(self.rows.nodes.clone(), cx)
-                .expect("namespaced source IDs");
+                .expect("source IDs are namespaced and unique");
             // Previously every copy was visible. Open newly introduced branches once;
             // later polling preserves explicit disclosure choices.
             for id in first {

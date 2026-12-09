@@ -218,7 +218,10 @@ fn specialized_body(
         return None;
     }
     let detail_hidden = pane.debug_request.as_ref().is_some_and(|request| {
-        request.target == *target.as_ref().expect("target checked")
+        request.target
+            == *target
+                .as_ref()
+                .expect("the target was checked as some just above")
             && pane.debug_details_visible(request)
     });
     if detail_hidden {

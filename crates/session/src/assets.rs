@@ -29,12 +29,14 @@ pub fn mount(root: &Path, source: &Path, kind: AssetKind) -> io::Result<()> {
     }
     let root = root.canonicalize()?;
     let destination = root.join(relative);
-    let parent = destination.parent().expect("fixed path has parent");
+    let parent = destination
+        .parent()
+        .expect("a joined asset path has a parent directory");
     // Check each existing component before creating anything under it.
     let mut checked = root.clone();
     for component in Path::new(relative)
         .parent()
-        .expect("fixed parent")
+        .expect("the asset path is non-empty")
         .components()
     {
         checked.push(component);

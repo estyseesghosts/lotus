@@ -474,7 +474,7 @@ impl StatusTicker {
             .shutdown
             .report
             .lock()
-            .expect("shutdown report lock")
+            .expect("shutdown.report mutex poisoned: a thread panicked while holding it")
             .take();
         if let Some(report) = report {
             drop(report.send(crate::shutdown::ControllerShutdown { failures, phase }));

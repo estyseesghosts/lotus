@@ -206,9 +206,9 @@ fn document(mut rows: [Vec<(String, String)>; 3]) -> String {
         writeln!(
             text,
             "\n## {header}\n\n| Operation | Desktop route | Permission | Extra worker feature | Coverage notes | Verification |\n| --- | --- | --- | --- | --- | --- |"
-        ).expect("write to String");
+        ).expect("writing to a String cannot fail");
         for (_, row) in section {
-            writeln!(text, "{row}").expect("write to String");
+            writeln!(text, "{row}").expect("writing to a String cannot fail");
         }
     }
     text

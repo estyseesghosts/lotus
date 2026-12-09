@@ -429,7 +429,10 @@ fn spawn_loops(
         ch.slots.clone(),
     );
     let executor = build_executor(&ch, &shared);
-    let shutdown_tx = ch.shutdown_tx.take().expect("shutdown report channel");
+    let shutdown_tx = ch
+        .shutdown_tx
+        .take()
+        .expect("the controller builder takes the shutdown sender once");
     let ticker = build_ticker(shared.clone(), &ch, shutdown_tx);
     let follower = build_follower(host, ch.selected_rx, ch.slots.clone());
     let scheduler = build_scheduler(&shared, ch.preview_sequence.clone());

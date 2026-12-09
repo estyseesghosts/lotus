@@ -476,7 +476,10 @@ impl ArtifactStore {
                 ));
             }
         }
-        let entry = self.entries.get_mut(uri).expect("checked above");
+        let entry = self
+            .entries
+            .get_mut(uri)
+            .expect("the artifact is catalogued after the share check");
         entry.artifact.pinned = pinned;
         Ok(entry.artifact.clone())
     }

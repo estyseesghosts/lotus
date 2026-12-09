@@ -70,7 +70,7 @@ impl ControllerHandle {
         let taken = self
             .shutdown_rx
             .lock()
-            .expect("shutdown report lock")
+            .expect("shutdown_rx mutex poisoned: a thread panicked while holding it")
             .take();
         match taken {
             Some(receiver) => receiver,

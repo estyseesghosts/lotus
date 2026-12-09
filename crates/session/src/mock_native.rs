@@ -350,7 +350,9 @@ impl Machine {
 }
 
 fn main() -> io::Result<()> {
-    let root = PathBuf::from(std::env::var_os("LOTUS_STORAGE_ROOT").expect("supervisor root"));
+    let root = PathBuf::from(
+        std::env::var_os("LOTUS_STORAGE_ROOT").expect("the supervisor sets LOTUS_STORAGE_ROOT"),
+    );
     let mut machine = Machine {
         root: root.clone(),
         session: None,

@@ -337,7 +337,7 @@ pub(crate) async fn retire(registry: &Mutex<SourceBreakpoints>, native: &mut Nat
                 .as_ref()
                 .is_some_and(|armed| armed.epoch != epoch)
             {
-                let armed = entry.armed.take().expect("checked");
+                let armed = entry.armed.take().expect("the armed entry is stale");
                 stale.extend(armed.sites);
                 entry.pending = Some(format!(
                     "guest epoch {epoch} replaced the armed build; load the matching ELF to re-arm"

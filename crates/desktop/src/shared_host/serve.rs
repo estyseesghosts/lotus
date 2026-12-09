@@ -149,7 +149,9 @@ fn publish_fatal(
             super::state_document::state_path(root).display()
         );
     }
-    let mut update = published.lock().expect("published update lock");
+    let mut update = published
+        .lock()
+        .expect("published update mutex poisoned: a thread panicked while holding it");
     update.error = format!("Local MCP stopped: {error}");
     update.mcp = crate::desktop_controller::McpLink::Closed;
     drop(update);

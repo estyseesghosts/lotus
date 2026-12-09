@@ -64,10 +64,10 @@ fn compare_rows(rows: &[serde_json::Value]) -> Vec<serde_json::Value> {
         for right in left + 1..rows.len() {
             let a = rows[left]["runs"][0]["checkpoints"]
                 .as_array()
-                .expect("owned snapshots");
+                .expect("each owned snapshot row has a checkpoint array");
             let b = rows[right]["runs"][0]["checkpoints"]
                 .as_array()
-                .expect("owned snapshots");
+                .expect("each owned snapshot row has a checkpoint array");
             let earliest = a
                 .iter()
                 .zip(b)

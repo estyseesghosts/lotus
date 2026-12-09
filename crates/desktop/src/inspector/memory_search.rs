@@ -257,7 +257,11 @@ pub(super) fn search_body(
     {
         return div().child("Memory scans and pointer chains require the CITnLO worker.");
     }
-    let target = panel.input.target.clone().expect("search needs a target");
+    let target = panel
+        .input
+        .target
+        .clone()
+        .expect("the search form is shown only with a target");
     let history: Vec<_> = panel.input.history.iter().cloned().collect();
     let scan = scan_view_model(&history, &target);
     let chain = chain_view_model(&history, &target);

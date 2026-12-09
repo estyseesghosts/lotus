@@ -258,7 +258,8 @@ pub(crate) fn json_preview(value: &Value, limit: usize) -> String {
     let written = limit - remaining.len();
     buffer.truncate(written);
     if !truncated {
-        return String::from_utf8(buffer).expect("JSON is UTF-8");
+        return String::from_utf8(buffer)
+            .expect("the truncated JSON buffer ends on a UTF-8 boundary");
     }
     if let Err(incomplete) = std::str::from_utf8(&buffer) {
         buffer.truncate(incomplete.valid_up_to());

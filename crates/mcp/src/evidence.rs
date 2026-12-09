@@ -317,7 +317,12 @@ fn parse_citrace_slice(
     // Packed little-endian CiTrace v1, src/core/tracer/citrace.h on the worker pin.
     const HEADER_BYTES: u32 = 100;
     const EVENT_BYTES: usize = 20;
-    let word = |data: &[u8], i| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+    let word = |data: &[u8], i| {
+        let bytes = data[i..]
+            .first_chunk::<4>()
+            .expect("a CiTrace word holds 4 bytes");
+        u32::from_le_bytes(*bytes)
+    };
     if bytes.len() < HEADER_BYTES as usize
         || &bytes[..8] != b"CiTr\x01\0\0\0"
         || word(bytes, 8) != HEADER_BYTES
