@@ -43,6 +43,7 @@ gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
+gpui_platform = { workspace = true }
 lotus-runner = { workspace = true }
 # Extra recorded-test assertions in scenario YAML (record_test_window.rs).
 serde_yaml = { workspace = true }
