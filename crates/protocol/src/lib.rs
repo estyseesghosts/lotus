@@ -4,8 +4,10 @@
 //! built from. Every cross-process integer is fixed width and every struct
 //! that crosses the IPC boundary is plain data: no `std::string`, no
 //! `std::vector`, no host pointers and no `Core::System` internals.
+#![warn(missing_docs)]
 
 pub mod capabilities;
+pub(crate) mod debug_types;
 pub mod envelope;
 pub(crate) mod error;
 pub(crate) mod ffi;

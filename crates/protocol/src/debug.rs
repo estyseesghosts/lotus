@@ -2,81 +2,120 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::debug_types::{default_true, inspect_depth, settings_page_size, state_hash_chunk_kib};
+pub use crate::debug_types::{
+    AssetKind, BreakpointKind, Condition, EventCategory, GpuCapture, MatrixProfile,
+    PeripheralInput, Predicate, ScanMode, SettingValue, SourceStepMode, StorageArea,
+};
 use crate::debug_validation;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum SettingValue {
-    Boolean(bool),
-    Integer(i64),
-    Number(f64),
-    Text(String),
-    Array(Vec<SettingValue>),
-    Object(std::collections::BTreeMap<String, SettingValue>),
-}
-
+/// A worker setting value; its JSON shape is the tag.
 /// Unknown operations and fields fail before reaching a worker.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DebugCommand {
+    /// Current worker status, gauges and pending stop.
     Status,
+    /// Load approved content.
     Load {
+        /// Approved content handle.
         asset: String,
     },
+    /// Reset the guest.
     Reset,
+    /// Stop the worker.
     Stop,
+    /// Page through the worker's settings.
     SettingsList {
+        /// First entry to return.
         #[serde(default)]
         offset: u32,
+        /// Most entries to return.
         #[serde(default = "settings_page_size")]
         limit: u32,
     },
+    /// Read one worker setting.
     SettingsGet {
+        /// Registry key.
         name: String,
     },
+    /// Write one worker setting.
     SettingsSet {
+        /// Registry key.
         name: String,
+        /// New value, checked against the registry type.
         value: SettingValue,
     },
+    /// Settings that differ from the worker's startup defaults.
     SettingsDiff,
+    /// Read the core's registers.
     Registers {
+        /// CPU core.
         core: u32,
     },
+    /// Write one core register.
     WriteRegister {
+        /// CPU core.
         core: u32,
+        /// Register number.
         register: u32,
+        /// New value.
         value: u32,
     },
+    /// Read guest memory.
     ReadMemory {
+        /// Guest address.
         address: u32,
+        /// Bytes to read.
         length: u32,
     },
+    /// Write guest memory.
     WriteMemory {
+        /// Guest address.
         address: u32,
+        /// Bytes to write.
         bytes: Vec<u8>,
     },
+    /// Step instructions.
     Step {
+        /// CPU core.
         core: u32,
+        /// Instructions to step.
         count: u32,
     },
+    /// Run to an address.
     RunTo {
+        /// CPU core.
         core: u32,
+        /// Guest address to stop at.
         address: u32,
     },
+    /// Step over the next call.
     StepOver {
+        /// CPU core.
         core: u32,
     },
+    /// Run out of the current function.
     StepOut {
+        /// CPU core.
         core: u32,
     },
+    /// List the process's kernel handles.
     Handles,
+    /// Disassemble guest code.
     Disassemble {
+        /// Guest address.
         address: u32,
+        /// Range length, in the worker's unit for the mode.
         length: u32,
+        /// Decode as Thumb.
         thumb: bool,
     },
+    /// Configure GPU capture.
     GpuConfigure {
+        /// Whether capture runs.
         enabled: bool,
+        /// PICA event IDs that stop the capture.
         stop_events: Vec<u32>,
         /// Emulation-thread cost of capture (worker default `full`). `counters` keeps the
         /// batched PICA command path and accepts no stop events.
@@ -93,207 +132,339 @@ pub enum DebugCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resources: Option<bool>,
     },
+    /// List captured GPU draws.
     GpuDraws,
+    /// Start a CiTrace recording.
     CitraceStart,
+    /// Stop the CiTrace recording.
     CitraceStop,
+    /// Report CiTrace state.
     CitraceStatus,
+    /// Replay the last CiTrace capture.
     CitraceReplay,
+    /// Inspect one captured draw.
     GpuDraw {
+        /// Draw ID.
         draw: u64,
     },
+    /// Trace one vertex of a draw's shader.
     ShaderTrace {
+        /// Draw ID.
         draw: u64,
+        /// Vertex index.
         vertex: u32,
     },
+    /// Inspect a GPU surface.
     Surface {
+        /// Guest address of the surface.
         address: u32,
+        /// Surface width.
         width: u32,
+        /// Surface height.
         height: u32,
+        /// Pixel format.
         format: u32,
     },
+    /// Bind an approved ELF to this session.
     LoadSymbols {
+        /// Approved ELF handle.
         asset: String,
     },
+    /// Symbolize addresses from the bound ELF.
     Symbolize {
+        /// Addresses to resolve.
         addresses: Vec<u32>,
     },
+    /// Resolve a symbol name or address query.
     ResolveSymbol {
+        /// Name or address text.
         query: String,
     },
     /// Execute breakpoints at every statement start of `file:line` in the bound ELF.
     /// The host keeps the source location and re-resolves it for each new binding.
     SourceBreakpointSet {
+        /// Source file path relative to an approved root.
         file: String,
+        /// One-based source line.
         line: u32,
     },
+    /// Remove a host-kept source breakpoint.
     SourceBreakpointRemove {
+        /// Breakpoint ID from `source_breakpoint_set`.
         id: u64,
     },
+    /// List host-kept source breakpoints.
     SourceBreakpoints,
     /// Step to the next statement start of a different line, within an instruction budget.
     SourceStep {
+        /// CPU core.
         core: u32,
+        /// Step direction.
         mode: SourceStepMode,
+        /// Instruction budget.
         max_instructions: u32,
     },
     /// Lines of a bound ELF's source file, read only below a configured source root.
     SourceExcerpt {
+        /// Source file path.
         file: String,
+        /// One-based source line.
         line: u32,
+        /// Lines of context on each side.
         context: u32,
     },
     /// Parameters and locals of a stopped frame from the bound ELF's DWARF, or one
     /// variable by name (a local in scope, else a global). Read-only (lotus#78).
     InspectVariable {
+        /// CPU core.
         core: u32,
+        /// Frame index; 0 is innermost.
         #[serde(default)]
         frame: u32,
+        /// Variable name; all parameters and locals when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// Maximum expansion depth.
         #[serde(default = "inspect_depth")]
         depth: u32,
     },
     /// A restricted typed expression over variables: names, `.`, `->`, `[n]`, unary `*`
     /// and `&`, and parentheses. Nothing is executed in the host or the guest.
     InspectExpression {
+        /// CPU core.
         core: u32,
+        /// Frame index; 0 is innermost.
         #[serde(default)]
         frame: u32,
+        /// Restricted typed expression.
         expression: String,
+        /// Maximum expansion depth.
         #[serde(default = "inspect_depth")]
         depth: u32,
     },
     /// Run a configured build profile (lotus#79). Clients name a profile only; the
     /// program, arguments and paths come from host configuration.
     Build {
+        /// Configured build profile name.
         profile: String,
     },
     /// Profiles and build jobs, or one job with its log from line `log_from`.
     BuildStatus {
+        /// Build job ID; the latest job when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         job: Option<u64>,
+        /// First log line to return.
         #[serde(default)]
         log_from: u64,
     },
+    /// Cancel a build job.
     BuildCancel {
+        /// Build job ID.
         job: u64,
     },
     /// Load a successful build's 3DSX into this session and bind its ELF.
     RelaunchBuild {
+        /// Build job whose 3DSX is loaded.
         job: u64,
     },
     /// Output and ELF identity of two builds, with function and section differences.
     CompareBuilds {
+        /// First build job ID.
         a: u64,
+        /// Second build job ID.
         b: u64,
     },
+    /// Report process/thread wait edges and mutex cycles.
     Deadlocks,
+    /// Report the last crash of a core.
     CrashReport {
+        /// CPU core.
         core: u32,
     },
+    /// Start a memory scan.
     Scan {
+        /// First guest address.
         address: u32,
+        /// Bytes to scan.
         length: u32,
+        /// Value width in bytes.
         width: u32,
+        /// Value to find.
         value: u64,
     },
+    /// Narrow the previous scan.
     ScanNarrow {
+        /// Narrowing comparison.
         mode: ScanMode,
+        /// Exact value, for exact mode.
         value: Option<u64>,
+        /// Upper bound, for range mode.
         upper: Option<u64>,
     },
+    /// Page through the last scan's results.
     ScanResults {
+        /// First result to return.
         offset: u32,
+        /// Most results to return.
         limit: u32,
     },
+    /// Resolve a pointer chain.
     PointerChain {
+        /// Base guest address.
         base: u32,
+        /// Signed offsets applied in order.
         offsets: Vec<i32>,
     },
+    /// Change one breakpoint's condition, log or hit count.
     BreakpointConfigure {
+        /// Breakpoint ID.
         id: u64,
+        /// Process to match; any process when omitted.
         process: Option<u32>,
+        /// Hits to skip before stopping.
         hit_after: u64,
+        /// Extra stop condition.
         condition: Option<Condition>,
+        /// Log message instead of stopping.
         log: Option<String>,
     },
+    /// List guest threads.
     Threads,
+    /// Read one thread's registers.
     ThreadRegisters {
+        /// Thread ID.
         thread: u32,
     },
+    /// Write one thread register.
     WriteThreadRegister {
+        /// Thread ID.
         thread: u32,
+        /// Register number.
         register: u32,
+        /// New value.
         value: u32,
     },
+    /// Enable or disable HIO forwarding.
     HioForward {
+        /// Whether HIO requests are forwarded.
         enabled: bool,
     },
+    /// Answer the pending HIO request.
     HioReply {
+        /// Value to return to the guest.
         value: i64,
+        /// Error number to return.
         errno: u32,
+        /// Whether the call reports interruption.
         interrupted: bool,
     },
+    /// List guest processes.
     Processes,
+    /// List the guest memory map.
     MemoryMap,
+    /// Suspend or resume threads.
     Suspend {
+        /// Thread ID; every thread when omitted.
         thread: Option<u32>,
+        /// Whether to suspend.
         suspended: bool,
     },
+    /// Backtrace a core.
     Backtrace {
+        /// CPU core.
         core: u32,
+        /// Maximum frames.
         limit: u32,
     },
+    /// Set a breakpoint.
     BreakpointSet {
+        /// Guest address.
         address: u32,
+        /// What to break on.
         kind: BreakpointKind,
+        /// Bytes covered.
         length: u32,
     },
+    /// Remove a breakpoint.
     BreakpointRemove {
+        /// Breakpoint ID.
         id: u64,
     },
+    /// List breakpoints.
     Breakpoints,
+    /// Save a guest state under `name`.
     SaveState {
+        /// State name.
         name: String,
     },
+    /// Load a saved guest state.
     LoadState {
+        /// State name.
         name: String,
     },
+    /// List saved states.
     States,
+    /// Page through the worker log.
     Logs {
+        /// First sequence number to return.
         after: u64,
+        /// Most lines to return.
         limit: u32,
     },
+    /// Page through worker events.
     Events {
+        /// First sequence number to return.
         after: u64,
+        /// Most events to return.
         limit: u32,
     },
+    /// Report performance counters.
     Perf,
+    /// Give or take audio focus.
     AudioFocus {
+        /// Whether this session owns audio.
         enabled: bool,
     },
+    /// Start or stop WAV capture.
     AudioCapture {
+        /// Whether capture runs.
         enabled: bool,
     },
+    /// Deliver a peripheral input state.
     InputState {
+        /// Input owner.
         owner: String,
+        /// Complete peripheral state.
         state: PeripheralInput,
     },
+    /// Mount an approved asset directory as a kind.
     AssetMount {
+        /// Approved handle.
         asset: String,
+        /// What the asset is.
         kind: AssetKind,
     },
+    /// Remove the NFC tag.
     NfcRemove,
+    /// Inspect DSP state.
     DspInspect,
+    /// Load the configured DSP firmware.
     DspLoadFirmware,
+    /// Fork the session into `count` children.
     Fork {
+        /// Number of children.
         count: u8,
+        /// Settings overridden in the children.
         #[serde(default)]
         overrides: std::collections::BTreeMap<String, SettingValue>,
     },
+    /// Configure rewind checkpoints.
     RewindConfigure {
+        /// Whether rewind keeps checkpoints.
         enabled: bool,
+        /// Checkpoints kept.
         capacity: u32,
+        /// Memory budget in MiB.
         budget_mib: u32,
         /// Frames between continuous-run checkpoints (1..=60, default 1). Larger values cut
         /// savestate cost; reverse replay then re-executes longer windows. Input changes
@@ -311,93 +482,158 @@ pub enum DebugCommand {
         #[schemars(range(max = 4))]
         compression_queue: Option<u8>,
     },
+    /// Report rewind state.
     RewindStatus,
+    /// Step one instruction backwards.
     ReverseStep {
+        /// CPU core.
         core: u32,
     },
+    /// Run backwards to the previous checkpoint.
     ReverseContinue,
+    /// Run until a predicate, a frame count or a timeout.
     RunUntil {
+        /// Stop condition.
         predicate: Predicate,
+        /// Frame budget.
         frames: u16,
+        /// Host millisecond deadline.
         timeout_ms: u32,
     },
+    /// Capture both screens at a scale.
     CaptureScaled {
+        /// Scale factor, 1-4.
         scale: u32,
     },
+    /// Record a movie.
     MovieRecord {
+        /// Movie name.
         name: String,
     },
+    /// Play a movie.
     MoviePlay {
+        /// Movie name.
         name: String,
+        /// Do not write guest changes back.
         read_only: bool,
     },
+    /// Stop the movie.
     MovieStop,
+    /// Report movie state.
     MovieStatus,
+    /// Run a profile matrix.
     Matrix {
+        /// Profiles to run.
         profiles: Vec<MatrixProfile>,
+        /// Frames per run.
         frames: u16,
+        /// Frames to checkpoint at.
         checkpoints: Vec<u16>,
+        /// Repeats per profile.
         repeats: u8,
     },
+    /// Browse guest storage.
     StorageBrowse {
+        /// NAND or SDMC.
         area: StorageArea,
+        /// Directory path inside the area.
         path: String,
+        /// First entry to return.
         offset: u32,
+        /// Most entries to return.
         limit: u32,
     },
+    /// Install an approved CIA.
     InstallCia {
+        /// Approved CIA handle.
         asset: String,
     },
+    /// Compress or decompress an approved content file.
     ContentTransform {
+        /// Approved handle.
         asset: String,
+        /// Compress when true, decompress otherwise.
         compress: bool,
     },
+    /// Boot the home menu.
     BootHomeMenu {
+        /// Region code.
         region: u32,
     },
+    /// List installed titles.
     Titles {
+        /// Media type.
         media: u32,
+        /// First entry to return.
         offset: u32,
+        /// Most entries to return.
         limit: u32,
     },
+    /// Regenerate system files.
     SystemRegenerate {
+        /// Regenerate the console ID.
         console_id: bool,
+        /// Regenerate the MAC address.
         mac: bool,
     },
+    /// List cheats.
     Cheats,
+    /// Add a cheat.
     CheatAdd {
+        /// Cheat name.
         name: String,
+        /// Cheat code.
         code: String,
+        /// Free-text notes.
         comments: String,
+        /// Whether it is enabled.
         enabled: bool,
     },
+    /// Enable or disable a cheat.
     CheatEnable {
+        /// Cheat index.
         index: u32,
+        /// Whether it is enabled.
         enabled: bool,
     },
+    /// Remove a cheat.
     CheatRemove {
+        /// Cheat index.
         index: u32,
     },
+    /// Resume running.
     Continue,
+    /// Pause the worker.
     Pause,
+    /// Advance a frame count.
     Advance {
+        /// Frames to advance.
         frames: u16,
     },
+    /// Take the debugger mutation lease.
     LeaseAcquire {
+        /// Lease owner name.
         owner: String,
     },
+    /// Release the mutation lease.
     LeaseRelease {
+        /// Lease owner name.
         owner: String,
     },
+    /// Turn instruction tracing on or off.
     Trace {
+        /// Whether tracing runs.
         enabled: bool,
     },
     /// Which event categories the worker pushes as notifications and keeps for `events`/`logs`
     /// (CITnLO, lotus#26). An omitted field keeps the worker's current set; stops are always
     /// kept. Unsubscribed categories are not built at all.
+    /// Configure pushed event categories.
     EventsConfigure {
+        /// Categories pushed as notifications.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notify: Option<Vec<EventCategory>>,
+        /// Categories kept for `events`/`logs`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         history: Option<Vec<EventCategory>>,
     },
@@ -405,181 +641,18 @@ pub enum DebugCommand {
     /// pending) each `System::serialize` section, for finding where two sessions diverge
     /// (CITnLO, lotus#29). Paused only. `dump` also writes the serialized bytes and section
     /// offsets to `<root>/state-dumps/<dump>.bin` and `.json`.
+    /// Hash the guest state for divergence hunting.
     StateHash {
+        /// Chunk size in KiB.
         #[serde(default = "state_hash_chunk_kib")]
         chunk_kib: u32,
+        /// Whether to hash serialized sections.
         #[serde(default = "default_true")]
         sections: bool,
+        /// Write the serialized bytes under this name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dump: Option<String>,
     },
-}
-
-/// Worker event categories (CITnLO `debug.h` `DebugTools::CATEGORIES`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum EventCategory {
-    /// `stopped`: debug stops, including the per-run `frame` stop.
-    Stopped,
-    /// `guest_log` (svcOutputDebugString), `hio_stdout`, `logpoint`.
-    Log,
-    /// Emulator log entries that pass the log filter.
-    NativeLog,
-    /// `svc_enter`/`svc_exit` while `trace` or an SVC predicate is active.
-    Svc,
-    /// `ipc` while `trace` is enabled.
-    Ipc,
-    /// `pica` while `gpu_configure` captures `events` or more.
-    Pica,
-}
-
-/// How much a GPU capture records per draw (CITnLO `debug_gpu.h`, lotus#24).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GpuCapture {
-    /// PicaCore command-list, draw and fast-path counters; no debug context.
-    Counters,
-    /// Per-command PICA events and draw metadata.
-    Events,
-    /// Events plus register/shader snapshots of selected draws.
-    Draws,
-    /// Every draw snapshotted with its resources.
-    Full,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceStepMode {
-    /// Stop at the next statement, entering calls that have line information.
-    Into,
-    /// Stop at the next statement in this frame or a caller; calls run to their return.
-    Over,
-    /// Run to the caller, then report its location.
-    Out,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BreakpointKind {
-    Execute,
-    Read,
-    Write,
-    Access,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Condition {
-    RegisterEquals {
-        register: u32,
-        value: u32,
-        mask: u32,
-    },
-    MemoryEquals {
-        address: u32,
-        width: u32,
-        value: u64,
-    },
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ScanMode {
-    Exact,
-    Changed,
-    Unchanged,
-    Range,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AssetKind {
-    DspFirmware,
-    Otp,
-    SecureInfo,
-    LocalFriendCodeSeed,
-    Movable,
-    MicWav,
-    CameraBmp,
-    Nfc,
-    Cia,
-    Rom,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum StorageArea {
-    Nand,
-    Sdmc,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Predicate {
-    Pc {
-        core: u32,
-        address: u32,
-    },
-    Memory {
-        core: u32,
-        address: u32,
-        width: u32,
-        value: u64,
-    },
-    Svc {
-        id: u32,
-        enter: bool,
-    },
-    Log {
-        regex: String,
-    },
-    Frame {
-        frame: u64,
-    },
-    Draw {
-        draw: u64,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MatrixProfile {
-    pub name: String,
-    /// A configured worker handle; never an executable path.
-    pub backend: Option<String>,
-    pub settings: std::collections::BTreeMap<String, SettingValue>,
-}
-
-/// Native input units: analog [-1,1], acceleration g, gyro degrees/second.
-/// Motion axes are +left, +out of touchscreen, +up (core/frontend/input.h).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PeripheralInput {
-    pub buttons: u32,
-    pub x: u16,
-    pub y: u16,
-    pub touch: bool,
-    pub circle_pad: [f32; 2],
-    pub c_stick: [f32; 2],
-    pub acceleration: [f32; 3],
-    pub gyroscope: [f32; 3],
-    pub slider_3d: f32,
-    pub volume: f32,
-}
-
-fn settings_page_size() -> u32 {
-    32
-}
-
-fn inspect_depth() -> u32 {
-    2
-}
-
-fn state_hash_chunk_kib() -> u32 {
-    1024
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl DebugCommand {
@@ -607,6 +680,7 @@ impl DebugCommand {
 }
 
 impl DebugCommand {
+    /// Check the command's limits; the error names the refused bound.
     #[rustfmt::skip]
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {
@@ -652,6 +726,7 @@ impl DebugCommand {
         }
     }
 
+    /// Whether the command changes guest or worker state.
     pub fn mutates(&self) -> bool {
         matches!(
             self,

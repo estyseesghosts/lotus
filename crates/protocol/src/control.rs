@@ -11,25 +11,38 @@ pub const MAX_CONTROL_BYTES: u32 = 65_536;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
+    /// Open the connection and report the worker identity.
     Hello,
+    /// Run a typed debug command; `params` carries it.
     Debug,
+    /// Report worker status and gauges.
     Status,
     /// Explicitly refresh a Vulkan worker's GPU budget telemetry (#159).
     GpuMemoryRefresh,
+    /// Stop the worker.
     Stop,
+    /// Load content.
     Load,
+    /// Run a bounded batch.
     Run,
+    /// Run until a frame count.
     RunUntil,
+    /// Pause the worker.
     Pause,
+    /// Reset the guest.
     Reset,
+    /// Capture both screens.
     Capture,
     /// Live preview into the worker's shared-memory ring (`preview` in the hello reply).
     Preview,
     /// Flush guest file buffers so the card on disk matches guest writes (paused worker,
     /// no pending FS operation); `not_ready` with `reason` otherwise.
     FlushStorage,
+    /// Deliver an input state.
     Input,
+    /// Read guest memory.
     ReadMemory,
+    /// Read core registers.
     Registers,
 }
 
@@ -37,11 +50,17 @@ pub enum Method {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
+    /// Completed.
     Ok,
+    /// A field failed validation.
     InvalidArgument,
+    /// The worker lacks the capability.
     Unsupported,
+    /// The worker cannot serve the request in its state.
     NotReady,
+    /// The request names an old content epoch.
     StaleEpoch,
+    /// The caller lacks control permission.
     PermissionDenied,
 }
 
@@ -49,12 +68,19 @@ pub enum Status {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    /// Protocol major version.
     pub version_major: u16,
+    /// Protocol minor version.
     pub version_minor: u16,
+    /// Matches the reply to this request.
     pub request_id: u64,
+    /// Session the request is for.
     pub session: String,
+    /// Content epoch the caller saw.
     pub epoch: u64,
+    /// What to do.
     pub method: Method,
+    /// Method arguments.
     #[serde(default)]
     pub params: serde_json::Value,
 }
@@ -63,14 +89,23 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reply {
+    /// Protocol major version.
     pub version_major: u16,
+    /// Protocol minor version.
     pub version_minor: u16,
+    /// Matches the request.
     pub request_id: u64,
+    /// Session the reply is for.
     pub session: String,
+    /// Content epoch of the reply.
     pub epoch: u64,
+    /// Completion status.
     pub status: Status,
+    /// Lifecycle state after the request.
     pub state: String,
+    /// Worker backend name.
     pub backend: String,
+    /// Method result.
     #[serde(default)]
     pub data: serde_json::Value,
 }

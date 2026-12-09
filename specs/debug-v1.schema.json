@@ -1,49 +1,110 @@
 {
   "$defs": {
     "AssetKind": {
-      "enum": [
-        "dsp_firmware",
-        "otp",
-        "secure_info",
-        "local_friend_code_seed",
-        "movable",
-        "mic_wav",
-        "camera_bmp",
-        "nfc",
-        "cia",
-        "rom"
-      ],
-      "type": "string"
+      "description": "Kind of an approved asset.",
+      "oneOf": [
+        {
+          "const": "dsp_firmware",
+          "description": "DSP firmware.",
+          "type": "string"
+        },
+        {
+          "const": "otp",
+          "description": "OTP image.",
+          "type": "string"
+        },
+        {
+          "const": "secure_info",
+          "description": "SecureInfo image.",
+          "type": "string"
+        },
+        {
+          "const": "local_friend_code_seed",
+          "description": "Local friend code seed.",
+          "type": "string"
+        },
+        {
+          "const": "movable",
+          "description": "Movable.sed.",
+          "type": "string"
+        },
+        {
+          "const": "mic_wav",
+          "description": "Microphone WAV.",
+          "type": "string"
+        },
+        {
+          "const": "camera_bmp",
+          "description": "Camera BMP.",
+          "type": "string"
+        },
+        {
+          "const": "nfc",
+          "description": "NFC tag data.",
+          "type": "string"
+        },
+        {
+          "const": "cia",
+          "description": "CIA package.",
+          "type": "string"
+        },
+        {
+          "const": "rom",
+          "description": "Game ROM.",
+          "type": "string"
+        }
+      ]
     },
     "BreakpointKind": {
-      "enum": [
-        "execute",
-        "read",
-        "write",
-        "access"
-      ],
-      "type": "string"
+      "description": "What a breakpoint watches.",
+      "oneOf": [
+        {
+          "const": "execute",
+          "description": "Instruction fetch.",
+          "type": "string"
+        },
+        {
+          "const": "read",
+          "description": "Memory read.",
+          "type": "string"
+        },
+        {
+          "const": "write",
+          "description": "Memory write.",
+          "type": "string"
+        },
+        {
+          "const": "access",
+          "description": "Read or write.",
+          "type": "string"
+        }
+      ]
     },
     "Condition": {
+      "description": "Extra condition for a breakpoint.",
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "Register value reached.",
           "properties": {
             "kind": {
               "const": "register_equals",
               "type": "string"
             },
             "mask": {
+              "description": "Bits that must match.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "register": {
+              "description": "Register number.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "value": {
+              "description": "Value to match.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -59,8 +120,10 @@
         },
         {
           "additionalProperties": false,
+          "description": "Memory value reached.",
           "properties": {
             "address": {
+              "description": "Guest address.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -70,11 +133,13 @@
               "type": "string"
             },
             "value": {
+              "description": "Value to match.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "width": {
+              "description": "Value width in bytes.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -152,6 +217,7 @@
     },
     "MatrixProfile": {
       "additionalProperties": false,
+      "description": "One profile column of a matrix run.",
       "properties": {
         "backend": {
           "description": "A configured worker handle; never an executable path.",
@@ -161,12 +227,14 @@
           ]
         },
         "name": {
+          "description": "Profile name.",
           "type": "string"
         },
         "settings": {
           "additionalProperties": {
             "$ref": "#/$defs/SettingValue"
           },
+          "description": "Settings this profile runs with.",
           "type": "object"
         }
       },
@@ -181,6 +249,7 @@
       "description": "Native input units: analog [-1,1], acceleration g, gyro degrees/second.\nMotion axes are +left, +out of touchscreen, +up (core/frontend/input.h).",
       "properties": {
         "acceleration": {
+          "description": "Accelerometer `[x, y, z]` in g.",
           "items": {
             "format": "float",
             "type": "number"
@@ -190,11 +259,13 @@
           "type": "array"
         },
         "buttons": {
+          "description": "Pressed buttons.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "c_stick": {
+          "description": "C stick `[x, y]`.",
           "items": {
             "format": "float",
             "type": "number"
@@ -204,6 +275,7 @@
           "type": "array"
         },
         "circle_pad": {
+          "description": "Circle pad `[x, y]`.",
           "items": {
             "format": "float",
             "type": "number"
@@ -213,6 +285,7 @@
           "type": "array"
         },
         "gyroscope": {
+          "description": "Gyroscope `[x, y, z]` in degrees/second.",
           "items": {
             "format": "float",
             "type": "number"
@@ -222,23 +295,28 @@
           "type": "array"
         },
         "slider_3d": {
+          "description": "3D slider, 0-1.",
           "format": "float",
           "type": "number"
         },
         "touch": {
+          "description": "Whether the touchscreen is pressed.",
           "type": "boolean"
         },
         "volume": {
+          "description": "Volume, 0-1.",
           "format": "float",
           "type": "number"
         },
         "x": {
+          "description": "Touch x.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
         },
         "y": {
+          "description": "Touch y.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -260,16 +338,20 @@
       "type": "object"
     },
     "Predicate": {
+      "description": "What `run_until` waits for.",
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "Program counter reached.",
           "properties": {
             "address": {
+              "description": "Guest address.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "core": {
+              "description": "CPU core.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -288,13 +370,16 @@
         },
         {
           "additionalProperties": false,
+          "description": "Memory value reached.",
           "properties": {
             "address": {
+              "description": "Guest address.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
             "core": {
+              "description": "CPU core.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -304,11 +389,13 @@
               "type": "string"
             },
             "value": {
+              "description": "Value to match.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
             },
             "width": {
+              "description": "Value width in bytes.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -325,11 +412,14 @@
         },
         {
           "additionalProperties": false,
+          "description": "SVC entered or left.",
           "properties": {
             "enter": {
+              "description": "True on entry, false on return.",
               "type": "boolean"
             },
             "id": {
+              "description": "SVC number.",
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -348,12 +438,14 @@
         },
         {
           "additionalProperties": false,
+          "description": "Log line matched.",
           "properties": {
             "kind": {
               "const": "log",
               "type": "string"
             },
             "regex": {
+              "description": "Regular expression.",
               "type": "string"
             }
           },
@@ -365,8 +457,10 @@
         },
         {
           "additionalProperties": false,
+          "description": "Frame reached.",
           "properties": {
             "frame": {
+              "description": "Frame number.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -384,8 +478,10 @@
         },
         {
           "additionalProperties": false,
+          "description": "Draw submitted.",
           "properties": {
             "draw": {
+              "description": "Draw ID.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -404,31 +500,52 @@
       ]
     },
     "ScanMode": {
-      "enum": [
-        "exact",
-        "changed",
-        "unchanged",
-        "range"
-      ],
-      "type": "string"
+      "description": "How a narrowed scan compares values.",
+      "oneOf": [
+        {
+          "const": "exact",
+          "description": "Equal to the value.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "Different from the previous scan.",
+          "type": "string"
+        },
+        {
+          "const": "unchanged",
+          "description": "Same as the previous scan.",
+          "type": "string"
+        },
+        {
+          "const": "range",
+          "description": "Between the lower and upper bound.",
+          "type": "string"
+        }
+      ]
     },
     "SettingValue": {
       "anyOf": [
         {
+          "description": "A boolean setting.",
           "type": "boolean"
         },
         {
+          "description": "A signed integer setting.",
           "format": "int64",
           "type": "integer"
         },
         {
+          "description": "A floating-point setting.",
           "format": "double",
           "type": "number"
         },
         {
+          "description": "A string setting.",
           "type": "string"
         },
         {
+          "description": "A list of setting values.",
           "items": {
             "$ref": "#/$defs/SettingValue"
           },
@@ -438,11 +555,14 @@
           "additionalProperties": {
             "$ref": "#/$defs/SettingValue"
           },
+          "description": "A string-keyed map of setting values.",
           "type": "object"
         }
-      ]
+      ],
+      "description": "A worker setting value; its JSON shape is the tag."
     },
     "SourceStepMode": {
+      "description": "How a source step treats calls.",
       "oneOf": [
         {
           "const": "into",
@@ -462,18 +582,27 @@
       ]
     },
     "StorageArea": {
-      "enum": [
-        "nand",
-        "sdmc"
-      ],
-      "type": "string"
+      "description": "Guest storage area.",
+      "oneOf": [
+        {
+          "const": "nand",
+          "description": "NAND.",
+          "type": "string"
+        },
+        {
+          "const": "sdmc",
+          "description": "SD card.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Unknown operations and fields fail before reaching a worker.",
+  "description": "A worker setting value; its JSON shape is the tag.\nUnknown operations and fields fail before reaching a worker.",
   "oneOf": [
     {
       "additionalProperties": false,
+      "description": "Current worker status, gauges and pending stop.",
       "properties": {
         "operation": {
           "const": "status",
@@ -487,8 +616,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Load approved content.",
       "properties": {
         "asset": {
+          "description": "Approved content handle.",
           "type": "string"
         },
         "operation": {
@@ -504,6 +635,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Reset the guest.",
       "properties": {
         "operation": {
           "const": "reset",
@@ -517,6 +649,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Stop the worker.",
       "properties": {
         "operation": {
           "const": "stop",
@@ -530,15 +663,18 @@
     },
     {
       "additionalProperties": false,
+      "description": "Page through the worker's settings.",
       "properties": {
         "limit": {
           "default": 32,
+          "description": "Most entries to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "offset": {
           "default": 0,
+          "description": "First entry to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -555,8 +691,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Read one worker setting.",
       "properties": {
         "name": {
+          "description": "Registry key.",
           "type": "string"
         },
         "operation": {
@@ -572,8 +710,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Write one worker setting.",
       "properties": {
         "name": {
+          "description": "Registry key.",
           "type": "string"
         },
         "operation": {
@@ -581,7 +721,8 @@
           "type": "string"
         },
         "value": {
-          "$ref": "#/$defs/SettingValue"
+          "$ref": "#/$defs/SettingValue",
+          "description": "New value, checked against the registry type."
         }
       },
       "required": [
@@ -593,6 +734,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Settings that differ from the worker's startup defaults.",
       "properties": {
         "operation": {
           "const": "settings_diff",
@@ -606,8 +748,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Read the core's registers.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -625,8 +769,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Write one core register.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -636,11 +782,13 @@
           "type": "string"
         },
         "register": {
+          "description": "Register number.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "value": {
+          "description": "New value.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -656,13 +804,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Read guest memory.",
       "properties": {
         "address": {
+          "description": "Guest address.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "length": {
+          "description": "Bytes to read.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -681,13 +832,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Write guest memory.",
       "properties": {
         "address": {
+          "description": "Guest address.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "bytes": {
+          "description": "Bytes to write.",
           "items": {
             "format": "uint8",
             "maximum": 255,
@@ -710,13 +864,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Step instructions.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "count": {
+          "description": "Instructions to step.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -735,13 +892,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Run to an address.",
       "properties": {
         "address": {
+          "description": "Guest address to stop at.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -760,8 +920,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Step over the next call.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -779,8 +941,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Run out of the current function.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -798,6 +962,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List the process's kernel handles.",
       "properties": {
         "operation": {
           "const": "handles",
@@ -811,13 +976,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Disassemble guest code.",
       "properties": {
         "address": {
+          "description": "Guest address.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "length": {
+          "description": "Range length, in the worker's unit for the mode.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -827,6 +995,7 @@
           "type": "string"
         },
         "thumb": {
+          "description": "Decode as Thumb.",
           "type": "boolean"
         }
       },
@@ -840,6 +1009,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Configure GPU capture.",
       "properties": {
         "capture": {
           "anyOf": [
@@ -867,6 +1037,7 @@
           ]
         },
         "enabled": {
+          "description": "Whether capture runs.",
           "type": "boolean"
         },
         "max_draws": {
@@ -890,6 +1061,7 @@
           ]
         },
         "stop_events": {
+          "description": "PICA event IDs that stop the capture.",
           "items": {
             "format": "uint32",
             "minimum": 0,
@@ -907,6 +1079,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List captured GPU draws.",
       "properties": {
         "operation": {
           "const": "gpu_draws",
@@ -920,6 +1093,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Start a CiTrace recording.",
       "properties": {
         "operation": {
           "const": "citrace_start",
@@ -933,6 +1107,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Stop the CiTrace recording.",
       "properties": {
         "operation": {
           "const": "citrace_stop",
@@ -946,6 +1121,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Report CiTrace state.",
       "properties": {
         "operation": {
           "const": "citrace_status",
@@ -959,6 +1135,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Replay the last CiTrace capture.",
       "properties": {
         "operation": {
           "const": "citrace_replay",
@@ -972,8 +1149,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Inspect one captured draw.",
       "properties": {
         "draw": {
+          "description": "Draw ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -991,8 +1170,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Trace one vertex of a draw's shader.",
       "properties": {
         "draw": {
+          "description": "Draw ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1002,6 +1183,7 @@
           "type": "string"
         },
         "vertex": {
+          "description": "Vertex index.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1016,18 +1198,22 @@
     },
     {
       "additionalProperties": false,
+      "description": "Inspect a GPU surface.",
       "properties": {
         "address": {
+          "description": "Guest address of the surface.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "format": {
+          "description": "Pixel format.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "height": {
+          "description": "Surface height.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1037,6 +1223,7 @@
           "type": "string"
         },
         "width": {
+          "description": "Surface width.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1053,8 +1240,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Bind an approved ELF to this session.",
       "properties": {
         "asset": {
+          "description": "Approved ELF handle.",
           "type": "string"
         },
         "operation": {
@@ -1070,8 +1259,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Symbolize addresses from the bound ELF.",
       "properties": {
         "addresses": {
+          "description": "Addresses to resolve.",
           "items": {
             "format": "uint32",
             "minimum": 0,
@@ -1092,12 +1283,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Resolve a symbol name or address query.",
       "properties": {
         "operation": {
           "const": "resolve_symbol",
           "type": "string"
         },
         "query": {
+          "description": "Name or address text.",
           "type": "string"
         }
       },
@@ -1112,9 +1305,11 @@
       "description": "Execute breakpoints at every statement start of `file:line` in the bound ELF.\nThe host keeps the source location and re-resolves it for each new binding.",
       "properties": {
         "file": {
+          "description": "Source file path relative to an approved root.",
           "type": "string"
         },
         "line": {
+          "description": "One-based source line.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1133,8 +1328,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Remove a host-kept source breakpoint.",
       "properties": {
         "id": {
+          "description": "Breakpoint ID from `source_breakpoint_set`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1152,6 +1349,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List host-kept source breakpoints.",
       "properties": {
         "operation": {
           "const": "source_breakpoints",
@@ -1168,17 +1366,20 @@
       "description": "Step to the next statement start of a different line, within an instruction budget.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "max_instructions": {
+          "description": "Instruction budget.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "mode": {
-          "$ref": "#/$defs/SourceStepMode"
+          "$ref": "#/$defs/SourceStepMode",
+          "description": "Step direction."
         },
         "operation": {
           "const": "source_step",
@@ -1198,14 +1399,17 @@
       "description": "Lines of a bound ELF's source file, read only below a configured source root.",
       "properties": {
         "context": {
+          "description": "Lines of context on each side.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "file": {
+          "description": "Source file path.",
           "type": "string"
         },
         "line": {
+          "description": "One-based source line.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1228,23 +1432,27 @@
       "description": "Parameters and locals of a stopped frame from the bound ELF's DWARF, or one\nvariable by name (a local in scope, else a global). Read-only (lotus#78).",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "depth": {
           "default": 2,
+          "description": "Maximum expansion depth.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "frame": {
           "default": 0,
+          "description": "Frame index; 0 is innermost.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "name": {
+          "description": "Variable name; all parameters and locals when omitted.",
           "type": [
             "string",
             "null"
@@ -1266,21 +1474,25 @@
       "description": "A restricted typed expression over variables: names, `.`, `->`, `[n]`, unary `*`\nand `&`, and parentheses. Nothing is executed in the host or the guest.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "depth": {
           "default": 2,
+          "description": "Maximum expansion depth.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "expression": {
+          "description": "Restricted typed expression.",
           "type": "string"
         },
         "frame": {
           "default": 0,
+          "description": "Frame index; 0 is innermost.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1306,6 +1518,7 @@
           "type": "string"
         },
         "profile": {
+          "description": "Configured build profile name.",
           "type": "string"
         }
       },
@@ -1320,6 +1533,7 @@
       "description": "Profiles and build jobs, or one job with its log from line `log_from`.",
       "properties": {
         "job": {
+          "description": "Build job ID; the latest job when omitted.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1329,6 +1543,7 @@
         },
         "log_from": {
           "default": 0,
+          "description": "First log line to return.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1345,8 +1560,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Cancel a build job.",
       "properties": {
         "job": {
+          "description": "Build job ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1367,6 +1584,7 @@
       "description": "Load a successful build's 3DSX into this session and bind its ELF.",
       "properties": {
         "job": {
+          "description": "Build job whose 3DSX is loaded.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1387,11 +1605,13 @@
       "description": "Output and ELF identity of two builds, with function and section differences.",
       "properties": {
         "a": {
+          "description": "First build job ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "b": {
+          "description": "Second build job ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1410,6 +1630,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Report process/thread wait edges and mutex cycles.",
       "properties": {
         "operation": {
           "const": "deadlocks",
@@ -1423,8 +1644,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Report the last crash of a core.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1442,13 +1665,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Start a memory scan.",
       "properties": {
         "address": {
+          "description": "First guest address.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "length": {
+          "description": "Bytes to scan.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1458,11 +1684,13 @@
           "type": "string"
         },
         "value": {
+          "description": "Value to find.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "width": {
+          "description": "Value width in bytes.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1479,15 +1707,18 @@
     },
     {
       "additionalProperties": false,
+      "description": "Narrow the previous scan.",
       "properties": {
         "mode": {
-          "$ref": "#/$defs/ScanMode"
+          "$ref": "#/$defs/ScanMode",
+          "description": "Narrowing comparison."
         },
         "operation": {
           "const": "scan_narrow",
           "type": "string"
         },
         "upper": {
+          "description": "Upper bound, for range mode.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1496,6 +1727,7 @@
           ]
         },
         "value": {
+          "description": "Exact value, for exact mode.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1512,13 +1744,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Page through the last scan's results.",
       "properties": {
         "limit": {
+          "description": "Most results to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "offset": {
+          "description": "First result to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1537,13 +1772,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Resolve a pointer chain.",
       "properties": {
         "base": {
+          "description": "Base guest address.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "offsets": {
+          "description": "Signed offsets applied in order.",
           "items": {
             "format": "int32",
             "type": "integer"
@@ -1564,6 +1802,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Change one breakpoint's condition, log or hit count.",
       "properties": {
         "condition": {
           "anyOf": [
@@ -1573,19 +1812,23 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Extra stop condition."
         },
         "hit_after": {
+          "description": "Hits to skip before stopping.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "id": {
+          "description": "Breakpoint ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "log": {
+          "description": "Log message instead of stopping.",
           "type": [
             "string",
             "null"
@@ -1596,6 +1839,7 @@
           "type": "string"
         },
         "process": {
+          "description": "Process to match; any process when omitted.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1613,6 +1857,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List guest threads.",
       "properties": {
         "operation": {
           "const": "threads",
@@ -1626,12 +1871,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Read one thread's registers.",
       "properties": {
         "operation": {
           "const": "thread_registers",
           "type": "string"
         },
         "thread": {
+          "description": "Thread ID.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1645,22 +1892,26 @@
     },
     {
       "additionalProperties": false,
+      "description": "Write one thread register.",
       "properties": {
         "operation": {
           "const": "write_thread_register",
           "type": "string"
         },
         "register": {
+          "description": "Register number.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "thread": {
+          "description": "Thread ID.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "value": {
+          "description": "New value.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1676,8 +1927,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Enable or disable HIO forwarding.",
       "properties": {
         "enabled": {
+          "description": "Whether HIO requests are forwarded.",
           "type": "boolean"
         },
         "operation": {
@@ -1693,13 +1946,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Answer the pending HIO request.",
       "properties": {
         "errno": {
+          "description": "Error number to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "interrupted": {
+          "description": "Whether the call reports interruption.",
           "type": "boolean"
         },
         "operation": {
@@ -1707,6 +1963,7 @@
           "type": "string"
         },
         "value": {
+          "description": "Value to return to the guest.",
           "format": "int64",
           "type": "integer"
         }
@@ -1721,6 +1978,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List guest processes.",
       "properties": {
         "operation": {
           "const": "processes",
@@ -1734,6 +1992,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List the guest memory map.",
       "properties": {
         "operation": {
           "const": "memory_map",
@@ -1747,15 +2006,18 @@
     },
     {
       "additionalProperties": false,
+      "description": "Suspend or resume threads.",
       "properties": {
         "operation": {
           "const": "suspend",
           "type": "string"
         },
         "suspended": {
+          "description": "Whether to suspend.",
           "type": "boolean"
         },
         "thread": {
+          "description": "Thread ID; every thread when omitted.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1772,13 +2034,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Backtrace a core.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "limit": {
+          "description": "Maximum frames.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1797,16 +2062,20 @@
     },
     {
       "additionalProperties": false,
+      "description": "Set a breakpoint.",
       "properties": {
         "address": {
+          "description": "Guest address.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "kind": {
-          "$ref": "#/$defs/BreakpointKind"
+          "$ref": "#/$defs/BreakpointKind",
+          "description": "What to break on."
         },
         "length": {
+          "description": "Bytes covered.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1826,8 +2095,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Remove a breakpoint.",
       "properties": {
         "id": {
+          "description": "Breakpoint ID.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -1845,6 +2116,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List breakpoints.",
       "properties": {
         "operation": {
           "const": "breakpoints",
@@ -1858,8 +2130,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Save a guest state under `name`.",
       "properties": {
         "name": {
+          "description": "State name.",
           "type": "string"
         },
         "operation": {
@@ -1875,8 +2149,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Load a saved guest state.",
       "properties": {
         "name": {
+          "description": "State name.",
           "type": "string"
         },
         "operation": {
@@ -1892,6 +2168,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List saved states.",
       "properties": {
         "operation": {
           "const": "states",
@@ -1905,13 +2182,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Page through the worker log.",
       "properties": {
         "after": {
+          "description": "First sequence number to return.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "limit": {
+          "description": "Most lines to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1930,13 +2210,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Page through worker events.",
       "properties": {
         "after": {
+          "description": "First sequence number to return.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "limit": {
+          "description": "Most events to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1955,6 +2238,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Report performance counters.",
       "properties": {
         "operation": {
           "const": "perf",
@@ -1968,8 +2252,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Give or take audio focus.",
       "properties": {
         "enabled": {
+          "description": "Whether this session owns audio.",
           "type": "boolean"
         },
         "operation": {
@@ -1985,8 +2271,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Start or stop WAV capture.",
       "properties": {
         "enabled": {
+          "description": "Whether capture runs.",
           "type": "boolean"
         },
         "operation": {
@@ -2002,16 +2290,19 @@
     },
     {
       "additionalProperties": false,
+      "description": "Deliver a peripheral input state.",
       "properties": {
         "operation": {
           "const": "input_state",
           "type": "string"
         },
         "owner": {
+          "description": "Input owner.",
           "type": "string"
         },
         "state": {
-          "$ref": "#/$defs/PeripheralInput"
+          "$ref": "#/$defs/PeripheralInput",
+          "description": "Complete peripheral state."
         }
       },
       "required": [
@@ -2023,12 +2314,15 @@
     },
     {
       "additionalProperties": false,
+      "description": "Mount an approved asset directory as a kind.",
       "properties": {
         "asset": {
+          "description": "Approved handle.",
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/AssetKind"
+          "$ref": "#/$defs/AssetKind",
+          "description": "What the asset is."
         },
         "operation": {
           "const": "asset_mount",
@@ -2044,6 +2338,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Remove the NFC tag.",
       "properties": {
         "operation": {
           "const": "nfc_remove",
@@ -2057,6 +2352,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Inspect DSP state.",
       "properties": {
         "operation": {
           "const": "dsp_inspect",
@@ -2070,6 +2366,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Load the configured DSP firmware.",
       "properties": {
         "operation": {
           "const": "dsp_load_firmware",
@@ -2083,8 +2380,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Fork the session into `count` children.",
       "properties": {
         "count": {
+          "description": "Number of children.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -2099,6 +2398,7 @@
             "$ref": "#/$defs/SettingValue"
           },
           "default": {},
+          "description": "Settings overridden in the children.",
           "type": "object"
         }
       },
@@ -2110,13 +2410,16 @@
     },
     {
       "additionalProperties": false,
+      "description": "Configure rewind checkpoints.",
       "properties": {
         "budget_mib": {
+          "description": "Memory budget in MiB.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "capacity": {
+          "description": "Checkpoints kept.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2142,6 +2445,7 @@
           ]
         },
         "enabled": {
+          "description": "Whether rewind keeps checkpoints.",
           "type": "boolean"
         },
         "interval_frames": {
@@ -2168,6 +2472,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Report rewind state.",
       "properties": {
         "operation": {
           "const": "rewind_status",
@@ -2181,8 +2486,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Step one instruction backwards.",
       "properties": {
         "core": {
+          "description": "CPU core.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2200,6 +2507,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Run backwards to the previous checkpoint.",
       "properties": {
         "operation": {
           "const": "reverse_continue",
@@ -2213,8 +2521,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Run until a predicate, a frame count or a timeout.",
       "properties": {
         "frames": {
+          "description": "Frame budget.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -2225,9 +2535,11 @@
           "type": "string"
         },
         "predicate": {
-          "$ref": "#/$defs/Predicate"
+          "$ref": "#/$defs/Predicate",
+          "description": "Stop condition."
         },
         "timeout_ms": {
+          "description": "Host millisecond deadline.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2243,12 +2555,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Capture both screens at a scale.",
       "properties": {
         "operation": {
           "const": "capture_scaled",
           "type": "string"
         },
         "scale": {
+          "description": "Scale factor, 1-4.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2262,8 +2576,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Record a movie.",
       "properties": {
         "name": {
+          "description": "Movie name.",
           "type": "string"
         },
         "operation": {
@@ -2279,8 +2595,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Play a movie.",
       "properties": {
         "name": {
+          "description": "Movie name.",
           "type": "string"
         },
         "operation": {
@@ -2288,6 +2606,7 @@
           "type": "string"
         },
         "read_only": {
+          "description": "Do not write guest changes back.",
           "type": "boolean"
         }
       },
@@ -2300,6 +2619,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Stop the movie.",
       "properties": {
         "operation": {
           "const": "movie_stop",
@@ -2313,6 +2633,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Report movie state.",
       "properties": {
         "operation": {
           "const": "movie_status",
@@ -2326,8 +2647,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Run a profile matrix.",
       "properties": {
         "checkpoints": {
+          "description": "Frames to checkpoint at.",
           "items": {
             "format": "uint16",
             "maximum": 65535,
@@ -2337,6 +2660,7 @@
           "type": "array"
         },
         "frames": {
+          "description": "Frames per run.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -2347,12 +2671,14 @@
           "type": "string"
         },
         "profiles": {
+          "description": "Profiles to run.",
           "items": {
             "$ref": "#/$defs/MatrixProfile"
           },
           "type": "array"
         },
         "repeats": {
+          "description": "Repeats per profile.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -2370,16 +2696,20 @@
     },
     {
       "additionalProperties": false,
+      "description": "Browse guest storage.",
       "properties": {
         "area": {
-          "$ref": "#/$defs/StorageArea"
+          "$ref": "#/$defs/StorageArea",
+          "description": "NAND or SDMC."
         },
         "limit": {
+          "description": "Most entries to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "offset": {
+          "description": "First entry to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2389,6 +2719,7 @@
           "type": "string"
         },
         "path": {
+          "description": "Directory path inside the area.",
           "type": "string"
         }
       },
@@ -2403,8 +2734,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Install an approved CIA.",
       "properties": {
         "asset": {
+          "description": "Approved CIA handle.",
           "type": "string"
         },
         "operation": {
@@ -2420,11 +2753,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Compress or decompress an approved content file.",
       "properties": {
         "asset": {
+          "description": "Approved handle.",
           "type": "string"
         },
         "compress": {
+          "description": "Compress when true, decompress otherwise.",
           "type": "boolean"
         },
         "operation": {
@@ -2441,12 +2777,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Boot the home menu.",
       "properties": {
         "operation": {
           "const": "boot_home_menu",
           "type": "string"
         },
         "region": {
+          "description": "Region code.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2460,18 +2798,22 @@
     },
     {
       "additionalProperties": false,
+      "description": "List installed titles.",
       "properties": {
         "limit": {
+          "description": "Most entries to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "media": {
+          "description": "Media type.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "offset": {
+          "description": "First entry to return.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2491,11 +2833,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Regenerate system files.",
       "properties": {
         "console_id": {
+          "description": "Regenerate the console ID.",
           "type": "boolean"
         },
         "mac": {
+          "description": "Regenerate the MAC address.",
           "type": "boolean"
         },
         "operation": {
@@ -2512,6 +2857,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "List cheats.",
       "properties": {
         "operation": {
           "const": "cheats",
@@ -2525,17 +2871,22 @@
     },
     {
       "additionalProperties": false,
+      "description": "Add a cheat.",
       "properties": {
         "code": {
+          "description": "Cheat code.",
           "type": "string"
         },
         "comments": {
+          "description": "Free-text notes.",
           "type": "string"
         },
         "enabled": {
+          "description": "Whether it is enabled.",
           "type": "boolean"
         },
         "name": {
+          "description": "Cheat name.",
           "type": "string"
         },
         "operation": {
@@ -2554,11 +2905,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Enable or disable a cheat.",
       "properties": {
         "enabled": {
+          "description": "Whether it is enabled.",
           "type": "boolean"
         },
         "index": {
+          "description": "Cheat index.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2577,8 +2931,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Remove a cheat.",
       "properties": {
         "index": {
+          "description": "Cheat index.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -2596,6 +2952,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Resume running.",
       "properties": {
         "operation": {
           "const": "continue",
@@ -2609,6 +2966,7 @@
     },
     {
       "additionalProperties": false,
+      "description": "Pause the worker.",
       "properties": {
         "operation": {
           "const": "pause",
@@ -2622,8 +2980,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Advance a frame count.",
       "properties": {
         "frames": {
+          "description": "Frames to advance.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -2642,12 +3002,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Take the debugger mutation lease.",
       "properties": {
         "operation": {
           "const": "lease_acquire",
           "type": "string"
         },
         "owner": {
+          "description": "Lease owner name.",
           "type": "string"
         }
       },
@@ -2659,12 +3021,14 @@
     },
     {
       "additionalProperties": false,
+      "description": "Release the mutation lease.",
       "properties": {
         "operation": {
           "const": "lease_release",
           "type": "string"
         },
         "owner": {
+          "description": "Lease owner name.",
           "type": "string"
         }
       },
@@ -2676,8 +3040,10 @@
     },
     {
       "additionalProperties": false,
+      "description": "Turn instruction tracing on or off.",
       "properties": {
         "enabled": {
+          "description": "Whether tracing runs.",
           "type": "boolean"
         },
         "operation": {
@@ -2693,9 +3059,10 @@
     },
     {
       "additionalProperties": false,
-      "description": "Which event categories the worker pushes as notifications and keeps for `events`/`logs`\n(CITnLO, lotus#26). An omitted field keeps the worker's current set; stops are always\nkept. Unsubscribed categories are not built at all.",
+      "description": "Which event categories the worker pushes as notifications and keeps for `events`/`logs`\n(CITnLO, lotus#26). An omitted field keeps the worker's current set; stops are always\nkept. Unsubscribed categories are not built at all.\nConfigure pushed event categories.",
       "properties": {
         "history": {
+          "description": "Categories kept for `events`/`logs`.",
           "items": {
             "$ref": "#/$defs/EventCategory"
           },
@@ -2705,6 +3072,7 @@
           ]
         },
         "notify": {
+          "description": "Categories pushed as notifications.",
           "items": {
             "$ref": "#/$defs/EventCategory"
           },
@@ -2725,15 +3093,17 @@
     },
     {
       "additionalProperties": false,
-      "description": "Hashes of physical memory, per-core context and ticks, and (when no async HLE work is\npending) each `System::serialize` section, for finding where two sessions diverge\n(CITnLO, lotus#29). Paused only. `dump` also writes the serialized bytes and section\noffsets to `<root>/state-dumps/<dump>.bin` and `.json`.",
+      "description": "Hashes of physical memory, per-core context and ticks, and (when no async HLE work is\npending) each `System::serialize` section, for finding where two sessions diverge\n(CITnLO, lotus#29). Paused only. `dump` also writes the serialized bytes and section\noffsets to `<root>/state-dumps/<dump>.bin` and `.json`.\nHash the guest state for divergence hunting.",
       "properties": {
         "chunk_kib": {
           "default": 1024,
+          "description": "Chunk size in KiB.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "dump": {
+          "description": "Write the serialized bytes under this name.",
           "type": [
             "string",
             "null"
@@ -2745,6 +3115,7 @@
         },
         "sections": {
           "default": true,
+          "description": "Whether to hash serialized sections.",
           "type": "boolean"
         }
       },
