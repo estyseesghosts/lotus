@@ -729,29 +729,45 @@ pub(super) fn render_shared_shell(
     )
     .geometry(SHELL_GEOMETRY)
     .on_sidebar_change(cx.listener(|view, preference: &SidebarPreference, _, cx| {
-        let state = PaneState {
-            open: preference.expanded,
-            width: preference.width,
-        };
-        set_pane(view, Pane::Sessions, state, cx);
-        cx.notify();
+        apply_sidebar_preference(view, preference, cx);
     }))
     .on_inspector_change(
         cx.listener(|view, preference: &InspectorPreference, _, cx| {
-            view.preferences.update(cx, |prefs, cx| {
-                prefs.mutate(cx, |store| {
-                    store.ui.inspector_pinned = preference.pinned;
-                });
-            });
-            let state = PaneState {
-                open: preference.visible,
-                width: preference.width,
-            };
-            set_pane(view, Pane::Inspector, state, cx);
-            cx.notify();
+            apply_inspector_preference(view, preference, cx);
         }),
     )
     .into_any_element()
+}
+
+fn apply_sidebar_preference(
+    view: &mut LotusWindow,
+    preference: &SidebarPreference,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    let state = PaneState {
+        open: preference.expanded,
+        width: preference.width,
+    };
+    set_pane(view, Pane::Sessions, state, cx);
+    cx.notify();
+}
+
+fn apply_inspector_preference(
+    view: &mut LotusWindow,
+    preference: &InspectorPreference,
+    cx: &mut Context<'_, LotusWindow>,
+) {
+    view.preferences.update(cx, |prefs, cx| {
+        prefs.mutate(cx, |store| {
+            store.ui.inspector_pinned = preference.pinned;
+        });
+    });
+    let state = PaneState {
+        open: preference.visible,
+        width: preference.width,
+    };
+    set_pane(view, Pane::Inspector, state, cx);
+    cx.notify();
 }
 
 #[cfg(test)]

@@ -527,7 +527,7 @@ impl SettingsWindow {
     }
 
     pub(super) fn reset_card(&mut self, target: Target, cx: &mut Context<Self>) {
-        if self.target != target || !matches!(target, Target::Card(_)) || !self.saved_editable() {
+        if self.target != target || !matches!(target, Target::Card(_)) || !saved_editable(self) {
             return;
         }
         let Some(host) = self.host.clone() else {
@@ -644,7 +644,7 @@ impl SettingsWindow {
                     Err("This host is read-only (allow_control is off).")
                 } else if self.report_state.report.is_none() {
                     Err("Saved settings are unavailable.")
-                } else if self.saved_read_only() {
+                } else if saved_read_only(self) {
                     Err("The saved settings file is read-only until it can be repaired.")
                 } else if source == "managed" {
                     Err("Managed by the host configuration profile.")
@@ -655,29 +655,6 @@ impl SettingsWindow {
                 }
             }
         }
-    }
-
-    pub(super) fn saved_editable(&self) -> bool {
-        self.control && self.report_state.report.is_some() && !self.saved_read_only()
-    }
-
-    pub(super) fn saved_read_only(&self) -> bool {
-        let name = match self.target {
-            Target::Global => "global.json",
-            Target::Card(_) => "lotus-settings.json",
-            Target::Secondary(_) => return false,
-        };
-        self.report_state
-            .report
-            .as_ref()
-            .and_then(|report| report["read_only"].as_array())
-            .is_some_and(|paths| {
-                paths.iter().filter_map(Value::as_str).any(|path| {
-                    std::path::Path::new(path)
-                        .file_name()
-                        .is_some_and(|file| file == name)
-                })
-            })
     }
 
     pub(super) fn unavailable_on_mounted_worker(&self, descriptor: &Descriptor) -> bool {
@@ -864,6 +841,29 @@ pub(super) fn reset_label(target: &Target, descriptor: &Descriptor) -> &'static 
         (Target::Card(_), _) => "Reset to Global",
         (Target::Secondary(_), _) => "Use inherited binding",
     }
+}
+
+pub(super) fn saved_editable(view: &SettingsWindow) -> bool {
+    view.control && view.report_state.report.is_some() && !saved_read_only(view)
+}
+
+pub(super) fn saved_read_only(view: &SettingsWindow) -> bool {
+    let name = match view.target {
+        Target::Global => "global.json",
+        Target::Card(_) => "lotus-settings.json",
+        Target::Secondary(_) => return false,
+    };
+    view.report_state
+        .report
+        .as_ref()
+        .and_then(|report| report["read_only"].as_array())
+        .is_some_and(|paths| {
+            paths.iter().filter_map(Value::as_str).any(|path| {
+                std::path::Path::new(path)
+                    .file_name()
+                    .is_some_and(|file| file == name)
+            })
+        })
 }
 
 #[cfg(test)]

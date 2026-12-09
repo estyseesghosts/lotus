@@ -356,90 +356,138 @@ fn await_desired(
     }
 }
 
-fn run(shared: &Shared, mut connector: Box<dyn Connector>, retry_min: Duration) {
-    let mut connection: Option<Connection> = None;
-    // What Discord currently shows, as last confirmed.
-    let mut shown: Option<Option<Activity>> = None;
-    let mut retry = retry_min;
-    let mut retry_at: Option<std::time::Instant> = None;
-    let mut warned = false;
-    let mut desired = Desired::default();
-    loop {
-        let Some(next) = await_desired(shared, &desired, retry_at) else {
-            return;
-        };
-        desired = next;
-        if desired.shutdown {
-            close(connection.take(), true);
-            return;
+fn run(shared: &Shared, connector: Box<dyn Connector>, retry_min: Duration) {
+    Publisher {
+        shared,
+        connector,
+        connection: None,
+        shown: None,
+        retry_min,
+        retry: retry_min,
+        retry_at: None,
+        warned: false,
+    }
+    .run();
+}
+
+/// Discord presence publisher: one connection and what it last showed.
+struct Publisher<'a> {
+    shared: &'a Shared,
+    connector: Box<dyn Connector>,
+    connection: Option<Connection>,
+    /// What Discord currently shows, as last confirmed.
+    shown: Option<Option<Activity>>,
+    retry_min: Duration,
+    retry: Duration,
+    retry_at: Option<std::time::Instant>,
+    warned: bool,
+}
+
+impl Publisher<'_> {
+    fn run(mut self) {
+        let mut desired = Desired::default();
+        loop {
+            let Some(next) = await_desired(self.shared, &desired, self.retry_at) else {
+                return;
+            };
+            desired = next;
+            if desired.shutdown {
+                close(self.connection.take(), true);
+                return;
+            }
+            match desired.application.clone() {
+                Some(application) => self.publish(&application, &desired),
+                None => self.disable(),
+            }
         }
-        let Some(application) = desired.application.clone() else {
-            // Disabled: clear what we set and disconnect; never connect.
-            close(
-                connection.take(),
-                shown.as_ref().is_some_and(Option::is_some),
-            );
-            shown = None;
-            retry_at = None;
-            set_status(shared, Status::Off);
-            continue;
-        };
-        if connection
+    }
+
+    /// Disabled: clear what we set and disconnect; never connect.
+    fn disable(&mut self) {
+        close(
+            self.connection.take(),
+            self.shown.as_ref().is_some_and(Option::is_some),
+        );
+        self.shown = None;
+        self.retry_at = None;
+        set_status(self.shared, Status::Off);
+    }
+
+    /// One update for a connected (or to-be-connected) application.
+    fn publish(&mut self, application: &str, desired: &Desired) {
+        if self
+            .connection
             .as_ref()
             .is_some_and(|c| c.application != application)
         {
-            close(connection.take(), true);
-            shown = None;
+            close(self.connection.take(), true);
+            self.shown = None;
         }
         let target = derive(&desired.content, desired.hide_titles);
-        if connection.is_none() {
-            if retry_at.is_some_and(|at| at > std::time::Instant::now()) {
-                continue;
-            }
-            match connector.connect(&application) {
-                Ok(link) => {
-                    tracing::info!("Discord Rich Presence connected");
-                    connection = Some(Connection { link, application });
-                    // A fresh connection shows nothing; recording the clear
-                    // avoids sending one when the target is also empty.
-                    shown = Some(None);
-                    retry = retry_min;
-                    retry_at = None;
-                    warned = false;
-                }
-                Err(error) => {
-                    if warned {
-                        tracing::debug!(%error, "Discord IPC still unavailable");
-                    } else {
-                        tracing::warn!(%error, "Discord IPC unavailable; retrying with backoff");
-                        warned = true;
-                    }
-                    set_status(shared, Status::Waiting(error));
-                    retry_at = Some(std::time::Instant::now() + retry);
-                    retry = (retry * 2).min(RETRY_MAX);
-                    continue;
-                }
-            }
+        if self.connection.is_none() && !self.connect(application) {
+            return;
         }
-        if shown.as_ref() == Some(&target) {
-            continue;
+        if self.shown.as_ref() == Some(&target) {
+            return;
         }
-        let link = &mut connection.as_mut().expect("connected above").link;
-        match link.send(target.as_ref()) {
-            Ok(()) => {
-                set_status(shared, Status::Shown(target.clone()));
-                shown = Some(target);
+        self.send(target);
+    }
+
+    /// Connect with backoff; false while a retry is pending or the connect failed.
+    fn connect(&mut self, application: &str) -> bool {
+        if self
+            .retry_at
+            .is_some_and(|at| at > std::time::Instant::now())
+        {
+            return false;
+        }
+        match self.connector.connect(application) {
+            Ok(link) => {
+                tracing::info!("Discord Rich Presence connected");
+                self.connection = Some(Connection {
+                    link,
+                    application: application.to_string(),
+                });
+                // A fresh connection shows nothing; recording the clear
+                // avoids sending one when the target is also empty.
+                self.shown = Some(None);
+                self.retry = self.retry_min;
+                self.retry_at = None;
+                self.warned = false;
+                true
             }
             Err(error) => {
-                set_status(shared, Status::Waiting(error.clone()));
+                if self.warned {
+                    tracing::debug!(%error, "Discord IPC still unavailable");
+                } else {
+                    tracing::warn!(%error, "Discord IPC unavailable; retrying with backoff");
+                    self.warned = true;
+                }
+                set_status(self.shared, Status::Waiting(error));
+                self.retry_at = Some(std::time::Instant::now() + self.retry);
+                self.retry = (self.retry * 2).min(RETRY_MAX);
+                false
+            }
+        }
+    }
+
+    fn send(&mut self, target: Option<Activity>) {
+        let link = &mut self.connection.as_mut().expect("connected above").link;
+        match link.send(target.as_ref()) {
+            Ok(()) => {
+                set_status(self.shared, Status::Shown(target.clone()));
+                self.shown = Some(target);
+            }
+            Err(error) => {
+                set_status(self.shared, Status::Waiting(error.clone()));
                 tracing::warn!(%error, "Discord Rich Presence update failed; reconnecting");
-                if let Some(mut dead) = connection.take() {
+                if let Some(mut dead) = self.connection.take() {
                     dead.link.close();
                 }
-                shown = None;
-                warned = true;
-                retry_at = Some(std::time::Instant::now() + retry);
-                retry = (retry * 2).min(RETRY_MAX);
+                self.shown = None;
+                self.warned = true;
+                self.retry_at = Some(std::time::Instant::now() + self.retry);
+                self.retry = (self.retry * 2).min(RETRY_MAX);
             }
         }
     }

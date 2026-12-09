@@ -134,7 +134,7 @@ impl RecordTestWindow {
         runtime: tokio::runtime::Handle,
         session: String,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Self {
         let mut field = |label, placeholder| {
             cx.new(|cx| {
@@ -183,7 +183,7 @@ impl RecordTestWindow {
         self.summary["active"].as_bool() == Some(true)
     }
 
-    fn retarget(&mut self, session: String, cx: &mut Context<Self>) {
+    fn retarget(&mut self, session: String, cx: &mut Context<'_, Self>) {
         if session == self.session {
             return;
         }
@@ -206,8 +206,8 @@ impl RecordTestWindow {
     fn spawn(
         &self,
         operation: RecordTestOperation,
-        cx: &mut Context<Self>,
-        done: impl FnOnce(&mut Self, io::Result<Value>, &mut Context<Self>) + 'static,
+        cx: &mut Context<'_, Self>,
+        done: impl FnOnce(&mut Self, io::Result<Value>, &mut Context<'_, Self>) + 'static,
     ) {
         let (host, session) = (self.host.clone(), self.session.clone());
         let task = self.runtime.spawn(async move {
@@ -227,7 +227,7 @@ impl RecordTestWindow {
         .detach();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         if self.polling {
             return;
         }
@@ -245,8 +245,8 @@ impl RecordTestWindow {
     fn run(
         &mut self,
         operation: RecordTestOperation,
-        cx: &mut Context<Self>,
-        apply: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static,
+        cx: &mut Context<'_, Self>,
+        apply: impl FnOnce(&mut Self, Value, &mut Context<'_, Self>) + 'static,
     ) {
         if self.busy {
             return;
@@ -265,7 +265,7 @@ impl RecordTestWindow {
         cx.notify();
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    fn start(&mut self, cx: &mut Context<'_, Self>) {
         self.omit.clear();
         self.screens_omitted.clear();
         self.run(RecordTestOperation::Start, cx, |view, _, _| {
@@ -273,7 +273,7 @@ impl RecordTestWindow {
         });
     }
 
-    fn mark(&mut self, cx: &mut Context<Self>) {
+    fn mark(&mut self, cx: &mut Context<'_, Self>) {
         let label = self.mark_label.read(cx).text().trim().to_string();
         let parsed = parse_reads(self.mark_memory.read(cx).text())
             .and_then(|memory| Ok((memory, parse_regions(self.mark_regions.read(cx).text())?)));
@@ -306,7 +306,7 @@ impl RecordTestWindow {
         );
     }
 
-    fn export(&mut self, cx: &mut Context<Self>) {
+    fn export(&mut self, cx: &mut Context<'_, Self>) {
         let name = self.export_name.read(cx).text().trim().to_string();
         let stop = self.export_stop.read(cx).text().trim().to_string();
         let stop_frame = if stop.is_empty() {
@@ -362,15 +362,42 @@ impl RecordTestWindow {
 }
 
 impl Render for RecordTestWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = crate::theme::palette(cx);
-        let control = self.host.allows_control() && !self.busy;
+        let header = self.header(theme);
+        let recording = self.recording_buttons(cx);
+        let checkpoint = self.checkpoint_controls(cx);
+        let marks = self.marks_list(cx);
+        let export = self.export_controls(cx);
+        silvestris::chrome::WindowFrame::new("Record Test")
+            .role(silvestris::window_role::WindowRole::Document)
+            .child(
+                div()
+                    .id("record-test")
+                    .size_full()
+                    // The document surface under the window chrome.
+                    .bg(theme.content)
+                    .text_color(theme.text)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_4()
+                    .overflow_y_scroll()
+                    .child(header)
+                    .child(recording)
+                    .child(checkpoint)
+                    .child(marks)
+                    .child(export)
+                    .child(self.status.clone()),
+            )
+    }
+
+    /// Session identity, recording state and what would not be replayed.
+    fn header(&self, theme: crate::theme::Palette) -> Div {
         let summary = &self.summary;
         let recorded = !summary.is_null();
-        let active = self.is_active();
         let invalid = summary["invalid"].as_str();
         let stopped = summary["stopped_at_frame"].as_u64();
-
         let state = match (recorded, invalid, stopped) {
             (false, _, _) => "No recording. Reload and Record restarts the content from frame 0 and records live input.".to_string(),
             (true, Some(reason), _) => format!("Invalid: {reason}"),
@@ -383,39 +410,48 @@ impl Render for RecordTestWindow {
             .gap_1()
             .child(format!("Session {}", self.session))
             .child(state);
-        if recorded {
-            header = header.child(div().text_color(theme.text_secondary).child(format!(
-                    "{} inputs, last at frame {} · {} · {} · determinism {}",
-                    summary["inputs"],
-                    summary["last_input_frame"]
-                        .as_u64()
-                        .map_or("-".into(), |frame| frame.to_string()),
-                    summary["model"].as_str().unwrap_or_default(),
-                    summary["renderer"].as_str().unwrap_or_default(),
-                    if summary["determinism"].as_bool() == Some(true) {
-                        "on"
-                    } else {
-                        "off"
-                    },
-                )));
-            let interventions = summary["interventions"].as_array().map_or(0, Vec::len) as u64
-                + summary["interventions_dropped"].as_u64().unwrap_or(0);
-            if interventions > 0 {
-                header = header.child(div().text_color(theme.warning).child(format!(
-                    "{interventions} debugger change(s) while recording will not be replayed."
-                )));
-            }
-            if summary["card_storage"]
-                .as_array()
-                .is_some_and(|files| !files.is_empty())
-            {
-                header = header.child(div().text_color(theme.warning).child(
+        if !recorded {
+            return header;
+        }
+        header = header.child(div().text_color(theme.text_secondary).child(format!(
+            "{} inputs, last at frame {} · {} · {} · determinism {}",
+            summary["inputs"],
+            summary["last_input_frame"]
+                .as_u64()
+                .map_or("-".into(), |frame| frame.to_string()),
+            summary["model"].as_str().unwrap_or_default(),
+            summary["renderer"].as_str().unwrap_or_default(),
+            if summary["determinism"].as_bool() == Some(true) {
+                "on"
+            } else {
+                "off"
+            },
+        )));
+        let interventions = summary["interventions"].as_array().map_or(0, Vec::len) as u64
+            + summary["interventions_dropped"].as_u64().unwrap_or(0);
+        if interventions > 0 {
+            header = header.child(div().text_color(theme.warning).child(format!(
+                "{interventions} debugger change(s) while recording will not be replayed."
+            )));
+        }
+        if summary["card_storage"]
+            .as_array()
+            .is_some_and(|files| !files.is_empty())
+        {
+            header =
+                header.child(div().text_color(theme.warning).child(
                     "Guest storage held files a fresh run will not have; see the manifest.",
                 ));
-            }
         }
+        header
+    }
 
-        let recording = div()
+    /// Start, stop and discard.
+    fn recording_buttons(&mut self, cx: &mut Context<'_, Self>) -> Div {
+        let control = self.host.allows_control() && !self.busy;
+        let active = self.is_active();
+        let recorded = !self.summary.is_null();
+        div()
             .flex()
             .gap_2()
             .flex_wrap()
@@ -439,9 +475,14 @@ impl Render for RecordTestWindow {
                             view.summary = Value::Null;
                         })
                     })),
-            );
+            )
+    }
 
-        let checkpoint = div()
+    /// The checkpoint fields and their button.
+    fn checkpoint_controls(&mut self, cx: &mut Context<'_, Self>) -> Div {
+        let control = self.host.allows_control() && !self.busy;
+        let active = self.is_active();
+        div()
             .flex()
             .flex_col()
             .gap_2()
@@ -452,10 +493,14 @@ impl Render for RecordTestWindow {
                 Button::new("record-mark", "Add Checkpoint")
                     .disabled(!control || !active)
                     .on_click(cx.listener(|view, _, _, cx| view.mark(cx))),
-            );
+            )
+    }
 
+    /// Recorded marks with their omit toggles.
+    fn marks_list(&mut self, cx: &mut Context<'_, Self>) -> Div {
+        let control = self.host.allows_control() && !self.busy;
         let mut marks = div().flex().flex_col().gap_1();
-        for (index, mark) in summary["marks"]
+        for (index, mark) in self.summary["marks"]
             .as_array()
             .into_iter()
             .flatten()
@@ -495,9 +540,16 @@ impl Render for RecordTestWindow {
                     ),
             );
         }
+        marks
+    }
 
-        let exportable = recorded && invalid.is_none() && stopped.is_some();
-        let export = div()
+    /// Export fields and their button.
+    fn export_controls(&mut self, cx: &mut Context<'_, Self>) -> Div {
+        let control = self.host.allows_control() && !self.busy;
+        let exportable = !self.summary.is_null()
+            && self.summary["invalid"].as_str().is_none()
+            && self.summary["stopped_at_frame"].as_u64().is_some();
+        div()
             .flex()
             .flex_col()
             .gap_2()
@@ -508,28 +560,6 @@ impl Render for RecordTestWindow {
                 Button::new("record-export", "Export Test")
                     .disabled(!control || !exportable)
                     .on_click(cx.listener(|view, _, _, cx| view.export(cx))),
-            );
-
-        silvestris::chrome::WindowFrame::new("Record Test")
-            .role(silvestris::window_role::WindowRole::Document)
-            .child(
-                div()
-                    .id("record-test")
-                    .size_full()
-                    // The document surface under the window chrome.
-                    .bg(theme.content)
-                    .text_color(theme.text)
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .overflow_y_scroll()
-                    .child(header)
-                    .child(recording)
-                    .child(checkpoint)
-                    .child(marks)
-                    .child(export)
-                    .child(self.status.clone()),
             )
     }
 }

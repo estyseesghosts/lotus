@@ -16,7 +16,7 @@ use super::Window;
 use super::{choice_text, choices, display, reset_label, stepper};
 use crate::lotus_window::with_tooltip;
 use gpui::prelude::FluentBuilder;
-use gpui::{div, px, AnyElement, AppContext, Entity, Focusable};
+use gpui::{div, px, AnyElement, AppContext, Div, Entity, Focusable};
 use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
 use silvestris::controls::{
     Button, CheckState, Checkbox, ControlSize, PopUpButton, Stepper, TextField, TextFieldEvent,
@@ -25,6 +25,7 @@ use silvestris::preferences::{self as prefs, FormRow};
 use silvestris::ActiveTheme;
 
 use super::SettingsWindow;
+use crate::settings_window::settings_window::{saved_editable, saved_read_only};
 
 /// Rich Presence connection text for a root-pushed status snapshot.
 fn presence_text(status: &crate::presence::Status) -> String {
@@ -36,6 +37,21 @@ fn presence_text(status: &crate::presence::Status) -> String {
             format!("Connected \u{b7} {}", activity.details)
         }
     }
+}
+
+/// What one settings row shows before its control is built.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent row condition, read separately by the control and its note"
+)]
+struct RowState {
+    value: Value,
+    editable: Result<(), &'static str>,
+    binding: bool,
+    ready: bool,
+    overridden: bool,
+    card_value: bool,
+    enabled: bool,
 }
 
 impl SettingsWindow {
@@ -78,7 +94,7 @@ impl SettingsWindow {
         } else if self.host.is_some() && self.report_state.report.is_none() {
             out.push(note("Loading saved settings…".into(), c.text_secondary));
         }
-        if self.saved_read_only() {
+        if saved_read_only(self) {
             out.push(note(
                 "The saved settings file could not be read. Its values are read-only.".into(),
                 c.warning,
@@ -128,7 +144,7 @@ impl SettingsWindow {
             .when(!confirm, |row| {
                 row.child(
                     Button::new("reset-card-overrides", "Reset Card Overrides…")
-                        .disabled(!self.saved_editable())
+                        .disabled(!saved_editable(self))
                         .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                             if view.target == target {
                                 view.prefs.reset_card = Some(target.clone());
@@ -149,7 +165,7 @@ impl SettingsWindow {
                     )
                     .child(
                         Button::new("confirm-reset-card", "Reset to Global")
-                            .disabled(!self.saved_editable())
+                            .disabled(!saved_editable(self))
                             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                                 if let Some(target) = view.prefs.reset_card.take() {
                                     view.reset_card(target, cx);
@@ -168,175 +184,17 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FormRow {
-        let (value, source) = self.value(descriptor, cx);
-        let editable = self.editable(descriptor, &source);
-        let binding = matches!(descriptor.kind, Kind::Bindings { .. });
-        let ready = !binding
-            || (self.binding_editor.layout.is_some()
-                && !self.binding_editor.pending.contains(&self.target));
-        let overridden = match descriptor.owner {
-            Owner::Desktop => value != descriptor.default,
-            _ => source == self.target.layer(),
-        };
+        let state = row_state(self, descriptor, cx);
         let key = descriptor.key.clone();
-        let card_value = matches!(self.target, Target::Card(_))
-            && descriptor.owner.saved_in_layers()
-            && source != "managed";
-        let enabled = ready && editable.is_ok() && (!card_value || overridden);
-        let mut control = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx));
-        let mut labelled = true;
-        match &descriptor.kind {
-            _ if key == "lotus.input.preset" => {
-                control = control.child(preset_row(
-                    descriptor,
-                    &value,
-                    &self.report_state.presets,
-                    enabled,
-                    cx,
-                ));
-            }
-            Kind::Boolean => {
-                labelled = false;
-                control = control.child(bool_row(descriptor, &value, enabled, cx));
-            }
-            kind if choices(kind).is_some() => {
-                control = control.child(enum_row(descriptor, &value, enabled, cx));
-            }
-            kind if stepper(kind).is_some() => {
-                control = control.child(number_row(self, descriptor, &value, enabled, window, cx));
-            }
-            Kind::Bindings { .. } => {
-                control = control.child(self.binding_row(descriptor, enabled, cx));
-            }
-            Kind::String { .. } | Kind::Json { .. } => {
-                control = control.child(text_row(self, descriptor, &value, enabled, window, cx));
-            }
-            _ => {
-                control = control.child(div().child(display(&value)));
-            }
-        }
-        if overridden && enabled {
-            control =
-                control.child(
-                    Button::new(
-                        SharedString::from(format!("reset-{key}")),
-                        reset_label(&self.target, descriptor),
-                    )
-                    .size(ControlSize::Mini)
-                    .on_click(cx.listener(
-                        move |view, _: &ClickEvent, _, cx| view.write(descriptor, None, cx),
-                    )),
-                );
-        } else if ready && card_value && editable.is_ok() {
-            control = control.child(
-                Button::new(SharedString::from(format!("override-{key}")), "Override")
-                    .size(ControlSize::Mini)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        let (value, source) = view.value(descriptor, cx);
-                        if matches!(view.target, Target::Card(_)) && source != view.target.layer() {
-                            let value = if binding {
-                                serde_json::json!(view.bindings(descriptor))
-                            } else {
-                                value
-                            };
-                            view.write(descriptor, Some(value), cx);
-                        }
-                    })),
-            );
-        }
-        if self.prefs.reveal.is_some_and(|setting| setting.key == key) {
-            self.prefs.reveal = None;
-            let scroll = self.prefs.pane_scroll.clone();
-            control = control.relative().child(
-                gpui::canvas(
-                    move |bounds, window, cx| {
-                        let scroll = scroll.clone();
-                        window.defer(cx, move |window, _| {
-                            let offset = scroll.offset();
-                            let y = (offset.y + scroll.bounds().top() - bounds.top())
-                                .clamp(-scroll.max_offset().y, px(0.0));
-                            scroll.set_offset(gpui::point(offset.x, y));
-                            window.refresh();
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            );
-        }
-        if let Some(error) = self.prefs.field_errors.get(&key) {
-            let error_id = format!("invalid-{key}");
-            control = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(control)
-                .child(
-                    div()
-                        .id(SharedString::from(error_id.clone()))
-                        .debug_selector(move || error_id.clone())
-                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                        .text_color(silvestris::convert::hsla(cx.theme().colors.error))
-                        .child(error.clone()),
-                );
-        }
-        // The consumer citation is a help tag, not body text (HIG p. 82 help tags).
-        let control: AnyElement = if descriptor.sources.is_empty() {
-            control.into_any_element()
-        } else {
-            with_tooltip(
-                control.id(SharedString::from(format!("help-{key}"))),
-                format!("Read by {}", descriptor.sources.join(", ")),
-            )
-            .into_any_element()
-        };
+        let (control, labelled) = row_control(self, descriptor, &state, window, cx);
+        let control = reveal_control(self, &key, control);
+        let control = decorate_control(self, descriptor, &key, control, cx);
         let mut row = if labelled {
             FormRow::new(descriptor.label.clone(), control)
         } else {
             FormRow::control(control)
         };
-        // Window-wide reasons (no host, read-only host) are stated once in
-        // status_notes; rows add only their own.
-        let window_wide = self.host.is_none() || !self.control;
-        let mut note = match editable {
-            Err(reason) if !(window_wide && descriptor.owner.saved_in_layers()) => {
-                format!("{} {reason}", descriptor.description)
-            }
-            _ => descriptor.description.clone(),
-        };
-        if binding && self.binding_editor.layout.is_some() {
-            let source = self.binding_source(descriptor);
-            note = match editable {
-                Err(reason) if !window_wide => format!("{source}. {reason}"),
-                _ => source,
-            };
-        } else if card_value && self.report_state.report.is_some() {
-            note.push_str(if overridden {
-                " Overridden for this card."
-            } else {
-                " Inherited from Global."
-            });
-        }
-        if let Some(pending) = self.pending_note(&key) {
-            if !note.is_empty() {
-                note.push(' ');
-            }
-            note.push_str(&pending);
-        } else if matches!(
-            descriptor.apply,
-            lotus_settings::Apply::Renderer
-                | lotus_settings::Apply::Boot
-                | lotus_settings::Apply::CfgSavedata
-        ) {
-            note.push_str(" Changes apply at the next start.");
-        }
+        let note = row_note(self, descriptor, &state, &key);
         if !note.trim().is_empty() {
             row = row.note(note);
         }
@@ -611,4 +469,248 @@ fn text_row(
         .w(crate::ui_scale::ui_px(260.0, cx))
         .child(field)
         .into_any_element()
+}
+
+/// The value, source and enablement of one row before its control is built.
+fn row_state(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> RowState {
+    let (value, source) = view.value(descriptor, cx);
+    let editable = view.editable(descriptor, &source);
+    let binding = matches!(descriptor.kind, Kind::Bindings { .. });
+    let ready = !binding
+        || (view.binding_editor.layout.is_some()
+            && !view.binding_editor.pending.contains(&view.target));
+    let overridden = match descriptor.owner {
+        Owner::Desktop => value != descriptor.default,
+        _ => source == view.target.layer(),
+    };
+    let card_value = matches!(view.target, Target::Card(_))
+        && descriptor.owner.saved_in_layers()
+        && source != "managed";
+    let enabled = ready && editable.is_ok() && (!card_value || overridden);
+    RowState {
+        value,
+        editable,
+        binding,
+        ready,
+        overridden,
+        card_value,
+        enabled,
+    }
+}
+
+/// The control for one row, and whether its label is shown beside it.
+fn row_control(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    state: &RowState,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> (Div, bool) {
+    let key = descriptor.key.clone();
+    let mut control = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(crate::ui_scale::ui_px(prefs::CONTROL_GAP, cx));
+    let mut labelled = true;
+    match &descriptor.kind {
+        _ if key == "lotus.input.preset" => {
+            control = control.child(preset_row(
+                descriptor,
+                &state.value,
+                &view.report_state.presets,
+                state.enabled,
+                cx,
+            ));
+        }
+        Kind::Boolean => {
+            labelled = false;
+            control = control.child(bool_row(descriptor, &state.value, state.enabled, cx));
+        }
+        kind if choices(kind).is_some() => {
+            control = control.child(enum_row(descriptor, &state.value, state.enabled, cx));
+        }
+        kind if stepper(kind).is_some() => {
+            control = control.child(number_row(
+                view,
+                descriptor,
+                &state.value,
+                state.enabled,
+                window,
+                cx,
+            ));
+        }
+        Kind::Bindings { .. } => {
+            control = control.child(view.binding_row(descriptor, state.enabled, cx));
+        }
+        Kind::String { .. } | Kind::Json { .. } => {
+            control = control.child(text_row(
+                view,
+                descriptor,
+                &state.value,
+                state.enabled,
+                window,
+                cx,
+            ));
+        }
+        _ => {
+            control = control.child(div().child(display(&state.value)));
+        }
+    }
+    let control = control_actions(view, descriptor, state, &key, control, cx);
+    (control, labelled)
+}
+
+/// Scroll the revealed setting into view, then clear the reveal.
+fn reveal_control(view: &mut SettingsWindow, key: &str, mut control: Div) -> Div {
+    if !view.prefs.reveal.is_some_and(|setting| setting.key == key) {
+        return control;
+    }
+    view.prefs.reveal = None;
+    let scroll = view.prefs.pane_scroll.clone();
+    control = control.relative().child(
+        gpui::canvas(
+            move |bounds, window, cx| {
+                let scroll = scroll.clone();
+                window.defer(cx, move |window, _| {
+                    let offset = scroll.offset();
+                    let y = (offset.y + scroll.bounds().top() - bounds.top())
+                        .clamp(-scroll.max_offset().y, px(0.0));
+                    scroll.set_offset(gpui::point(offset.x, y));
+                    window.refresh();
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0(),
+    );
+    control
+}
+
+/// Add the field error below the control and the source citation as a help tag.
+fn decorate_control(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    key: &str,
+    mut control: Div,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    if let Some(error) = view.prefs.field_errors.get(key) {
+        let error_id = format!("invalid-{key}");
+        control = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .gap(px(2.0))
+            .child(control)
+            .child(
+                div()
+                    .id(SharedString::from(error_id.clone()))
+                    .debug_selector(move || error_id.clone())
+                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                    .text_color(silvestris::convert::hsla(cx.theme().colors.error))
+                    .child(error.clone()),
+            );
+    }
+    // The consumer citation is a help tag, not body text (HIG p. 82 help tags).
+    if descriptor.sources.is_empty() {
+        control.into_any_element()
+    } else {
+        with_tooltip(
+            control.id(SharedString::from(format!("help-{key}"))),
+            format!("Read by {}", descriptor.sources.join(", ")),
+        )
+        .into_any_element()
+    }
+}
+
+/// The row's help text: its description plus scope, pending and apply notes.
+fn row_note(
+    view: &SettingsWindow,
+    descriptor: &'static Descriptor,
+    state: &RowState,
+    key: &str,
+) -> String {
+    // Window-wide reasons (no host, read-only host) are stated once in
+    // status_notes; rows add only their own.
+    let window_wide = view.host.is_none() || !view.control;
+    let mut note = match state.editable {
+        Err(reason) if !(window_wide && descriptor.owner.saved_in_layers()) => {
+            format!("{} {reason}", descriptor.description)
+        }
+        _ => descriptor.description.clone(),
+    };
+    if state.binding && view.binding_editor.layout.is_some() {
+        let source = view.binding_source(descriptor);
+        note = match state.editable {
+            Err(reason) if !window_wide => format!("{source}. {reason}"),
+            _ => source,
+        };
+    } else if state.card_value && view.report_state.report.is_some() {
+        note.push_str(if state.overridden {
+            " Overridden for this card."
+        } else {
+            " Inherited from Global."
+        });
+    }
+    if let Some(pending) = view.pending_note(key) {
+        if !note.is_empty() {
+            note.push(' ');
+        }
+        note.push_str(&pending);
+    } else if matches!(
+        descriptor.apply,
+        lotus_settings::Apply::Renderer
+            | lotus_settings::Apply::Boot
+            | lotus_settings::Apply::CfgSavedata
+    ) {
+        note.push_str(" Changes apply at the next start.");
+    }
+    note
+}
+
+/// Reset or override buttons for one row.
+fn control_actions(
+    view: &mut SettingsWindow,
+    descriptor: &'static Descriptor,
+    state: &RowState,
+    key: &str,
+    mut control: Div,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> Div {
+    if state.overridden && state.enabled {
+        control = control.child(
+            Button::new(
+                SharedString::from(format!("reset-{key}")),
+                reset_label(&view.target, descriptor),
+            )
+            .size(ControlSize::Mini)
+            .on_click(
+                cx.listener(move |view, _: &ClickEvent, _, cx| view.write(descriptor, None, cx)),
+            ),
+        );
+    } else if state.ready && state.card_value && state.editable.is_ok() {
+        control = control.child(
+            Button::new(SharedString::from(format!("override-{key}")), "Override")
+                .size(ControlSize::Mini)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    let (value, source) = view.value(descriptor, cx);
+                    if matches!(view.target, Target::Card(_)) && source != view.target.layer() {
+                        let value = if matches!(descriptor.kind, Kind::Bindings { .. }) {
+                            serde_json::json!(view.bindings(descriptor))
+                        } else {
+                            value
+                        };
+                        view.write(descriptor, Some(value), cx);
+                    }
+                })),
+        );
+    }
+    control
 }

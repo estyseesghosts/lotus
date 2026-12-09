@@ -12,6 +12,7 @@ mod gpu;
 mod inspection_snapshot;
 mod panel;
 mod state;
+mod state_flatten;
 mod target;
 mod trace;
 

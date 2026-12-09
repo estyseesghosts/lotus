@@ -69,7 +69,7 @@ struct RegressionWindow {
 impl RegressionWindow {
     fn read<T: Send + 'static>(
         &mut self,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
         work: impl FnOnce(PathBuf) -> io::Result<T> + Send + 'static,
         apply: impl FnOnce(&mut Self, T) + 'static,
     ) {
@@ -95,7 +95,7 @@ impl RegressionWindow {
         cx.notify();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.read(
             cx,
             |root| history::list(&root),
@@ -103,7 +103,7 @@ impl RegressionWindow {
         );
     }
 
-    fn select(&mut self, id: String, cx: &mut Context<Self>) {
+    fn select(&mut self, id: String, cx: &mut Context<'_, Self>) {
         self.read(
             cx,
             move |root| history::detail(&root, &id),
@@ -114,7 +114,7 @@ impl RegressionWindow {
         );
     }
 
-    fn compare(&mut self, cx: &mut Context<Self>) {
+    fn compare(&mut self, cx: &mut Context<'_, Self>) {
         let (Some(baseline), Some(selected)) = (&self.baseline, &self.selected) else {
             return;
         };
@@ -154,9 +154,49 @@ fn failure(assertion: &AssertionResult) -> String {
 }
 
 impl Render for RegressionWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = crate::theme::palette(cx);
         let selected = self.selected.as_ref().map(|detail| &detail.suite.id);
+        let list = self.record_list(selected, cx);
+        let can_compare =
+            selected.is_some() && self.baseline.is_some() && selected != self.baseline.as_ref();
+        let mut details = div()
+            .id("regression-details")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .overflow_y_scroll()
+            .child(self.controls(selected, can_compare, cx));
+        if let Some(baseline) = &self.baseline {
+            details = details.child(format!("Baseline suite {}", short(baseline)));
+        }
+        if let Some(detail) = &self.selected {
+            details = details.child(format!(
+                "{} · revision {} · worker {}",
+                status(detail.suite.status),
+                short(&detail.suite.declared_revision),
+                short(&detail.suite.worker_sha256)
+            ));
+        }
+        if let Some(comparison) = &self.comparison {
+            details = comparison_details(details, comparison);
+        } else if let Some(detail) = &self.selected {
+            details = selected_details(details, detail);
+        }
+        if let Some(error) = &self.error {
+            details = details.child(error.clone());
+        } else if self.busy {
+            details = details.child("Reading suite reports…");
+        } else if self.entries.is_empty() {
+            details = details.child("No completed regression suites in this host's history.");
+        }
+        self.body(theme, list, details, cx)
+    }
+
+    /// One button per retained suite, selected when it is shown.
+    fn record_list(&self, selected: Option<&String>, cx: &mut Context<'_, Self>) -> Div {
         let mut list = div()
             .id("regression-list")
             .flex()
@@ -180,115 +220,45 @@ impl Render for RegressionWindow {
                 .on_click(cx.listener(move |view, _, _, cx| view.select(id.clone(), cx))),
             );
         }
-        let can_compare =
-            selected.is_some() && self.baseline.is_some() && selected != self.baseline.as_ref();
-        let mut details = div()
-            .id("regression-details")
+        list
+    }
+
+    /// Baseline and comparison buttons.
+    fn controls(
+        &self,
+        selected: Option<&String>,
+        can_compare: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        div()
             .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
+            .flex_wrap()
             .gap_2()
-            .overflow_y_scroll()
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Button::new("use-baseline", "Set as baseline")
-                            .disabled(self.busy || selected.is_none())
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.baseline =
-                                    view.selected.as_ref().map(|detail| detail.suite.id.clone());
-                                view.comparison = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("compare-suites", "Compare with baseline")
-                            .disabled(self.busy || !can_compare)
-                            .on_click(cx.listener(|view, _, _, cx| view.compare(cx))),
-                    ),
-            );
-        if let Some(baseline) = &self.baseline {
-            details = details.child(format!("Baseline suite {}", short(baseline)));
-        }
-        if let Some(detail) = &self.selected {
-            details = details.child(format!(
-                "{} · revision {} · worker {}",
-                status(detail.suite.status),
-                short(&detail.suite.declared_revision),
-                short(&detail.suite.worker_sha256)
-            ));
-        }
-        if let Some(comparison) = &self.comparison {
-            for case in &comparison.cases {
-                let old = case.baseline.map(status).unwrap_or("Absent");
-                let new = case.candidate.map(status).unwrap_or("Absent");
-                let observation = match case.observation {
-                    "compared" => "",
-                    "scenario_changed" => " · Scenario definition changed",
-                    "inconclusive" => " · Comparable evidence unavailable",
-                    "added" => " · Added",
-                    "removed" => " · Removed",
-                    _ => "",
-                };
-                details = details.child(format!(
-                    "{} · {old} → {new}{observation}",
-                    case.scenario.display()
-                ));
-                if let Some(change) = &case.checkpoint {
-                    let before = change
-                        .baseline_sha256
-                        .as_deref()
-                        .map(short)
-                        .unwrap_or("Absent");
-                    let after = change
-                        .candidate_sha256
-                        .as_deref()
-                        .map(short)
-                        .unwrap_or("Absent");
-                    details = details.child(format!(
-                        "{} screen at frame {} · {before} → {after}",
-                        change.screen, change.frame
-                    ));
-                }
-                if let Some(change) = &case.assertion_change {
-                    details = details.child(format!(
-                        "Assertion {} ({}) observed {} → {}",
-                        change.candidate.index + 1,
-                        change.candidate.kind,
-                        change.baseline.actual,
-                        change.candidate.actual
-                    ));
-                }
-                if let Some(assertion) = &case.first_failure {
-                    details = details.child(failure(assertion));
-                }
-            }
-        } else if let Some(detail) = &self.selected {
-            for case in &detail.cases {
-                details = details.child(format!(
-                    "{} · {}",
-                    status(case.status),
-                    case.scenario.display()
-                ));
-                if let Some(assertion) = &case.first_failure {
-                    details = details.child(failure(assertion));
-                }
-                if let Some(error) = &case.error {
-                    details = details.child(error.clone());
-                }
-            }
-        }
-        if let Some(error) = &self.error {
-            details = details.child(error.clone());
-        } else if self.busy {
-            details = details.child("Reading suite reports…");
-        } else if self.entries.is_empty() {
-            details = details.child("No completed regression suites in this host's history.");
-        }
+                Button::new("use-baseline", "Set as baseline")
+                    .disabled(self.busy || selected.is_none())
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.baseline =
+                            view.selected.as_ref().map(|detail| detail.suite.id.clone());
+                        view.comparison = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("compare-suites", "Compare with baseline")
+                    .disabled(self.busy || !can_compare)
+                    .on_click(cx.listener(|view, _, _, cx| view.compare(cx))),
+            )
+    }
+
+    /// The window chrome and its two columns.
+    fn body(
+        &self,
+        theme: crate::theme::Palette,
+        list: Div,
+        details: Div,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
         silvestris::chrome::WindowFrame::new("Regression History")
             .role(silvestris::window_role::WindowRole::Document)
             .child(
@@ -317,4 +287,71 @@ impl Render for RegressionWindow {
                     .child(details),
             )
     }
+}
+
+/// One line per compared case with its checkpoint and assertion changes.
+fn comparison_details(mut details: Div, comparison: &Comparison) -> Div {
+    for case in &comparison.cases {
+        let old = case.baseline.map(status).unwrap_or("Absent");
+        let new = case.candidate.map(status).unwrap_or("Absent");
+        let observation = match case.observation {
+            "compared" => "",
+            "scenario_changed" => " · Scenario definition changed",
+            "inconclusive" => " · Comparable evidence unavailable",
+            "added" => " · Added",
+            "removed" => " · Removed",
+            _ => "",
+        };
+        details = details.child(format!(
+            "{} · {old} → {new}{observation}",
+            case.scenario.display()
+        ));
+        if let Some(change) = &case.checkpoint {
+            let before = change
+                .baseline_sha256
+                .as_deref()
+                .map(short)
+                .unwrap_or("Absent");
+            let after = change
+                .candidate_sha256
+                .as_deref()
+                .map(short)
+                .unwrap_or("Absent");
+            details = details.child(format!(
+                "{} screen at frame {} · {before} → {after}",
+                change.screen, change.frame
+            ));
+        }
+        if let Some(change) = &case.assertion_change {
+            details = details.child(format!(
+                "Assertion {} ({}) observed {} → {}",
+                change.candidate.index + 1,
+                change.candidate.kind,
+                change.baseline.actual,
+                change.candidate.actual
+            ));
+        }
+        if let Some(assertion) = &case.first_failure {
+            details = details.child(failure(assertion));
+        }
+    }
+    details
+}
+
+/// Every case of one suite with its failure and error.
+fn selected_details(mut details: Div, detail: &Detail) -> Div {
+    for case in &detail.cases {
+        details = details.child(format!(
+            "{} · {}",
+            status(case.status),
+            case.scenario.display()
+        ));
+        if let Some(assertion) = &case.first_failure {
+            details = details.child(failure(assertion));
+        }
+        if let Some(error) = &case.error {
+            details = details.child(error.clone());
+        }
+    }
+    details
 }

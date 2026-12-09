@@ -399,6 +399,14 @@ pub(super) fn make_preferences_host(
     )
 }
 
+/// One pane's visible rows and how they are grouped.
+struct PaneRows {
+    tabbed: bool,
+    tab: &'static str,
+    grouped: bool,
+    rows: Vec<&'static Descriptor>,
+}
+
 impl SettingsWindow {
     pub(super) fn render_preferences(
         &mut self,
@@ -479,82 +487,21 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let subgroups = self.subgroups(group);
-        let tabbed = (2..=MAX_TABS).contains(&subgroups.len());
-        let tab = self
-            .prefs
-            .tabs
-            .get(&group)
-            .copied()
-            .filter(|t| subgroups.contains(t))
-            .or_else(|| subgroups.first().copied())
-            .unwrap_or("");
-        let rows: Vec<&'static Descriptor> = self
-            .rows(group)
-            .into_iter()
-            .filter(|d| !tabbed || d.subgroup == tab)
-            .collect();
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(crate::ui_scale::ui_px(12.0, cx))
-            .children(self.status_notes(group, cx));
-        if group == Group::General && self.target == Target::Global {
-            body = body.child(Form::new(LABEL_WIDTH).rows(self.appearance_rows(cx)));
-            // Interface and text scale is application-wide; a card or live
-            // secondary scope must never change it.
-            body = body.child(
-                Form::new(LABEL_WIDTH).separators(true).row(
-                    FormRow::new("Interface and Text Size", self.scale_section.clone())
-                        .layout(FormRowLayout::Stacked),
-                ),
-            );
-        }
-        if group == Group::SessionsStorage {
-            if let Some(section) = self.assets_section(cx) {
-                body = body.child(section);
-            }
-        }
-        if group == Group::Controls {
-            if tab == "Bindings" {
-                body = body.child(self.render_binding_preview(cx));
-            } else {
-                body = body.child(self.render_controllers(cx));
-            }
-        }
-        let mut current: Option<&'static str> = None;
-        let mut form_rows = Vec::new();
-        for descriptor in rows {
-            if !tabbed && subgroups.len() > 1 && current != Some(descriptor.subgroup) {
-                if !form_rows.is_empty() {
-                    body = body.child(Form::new(LABEL_WIDTH).rows(std::mem::take(&mut form_rows)));
-                }
-                current = Some(descriptor.subgroup);
-                body = body.child(
-                    div()
-                        .pt(crate::ui_scale::ui_px(4.0, cx))
-                        .font_weight(theme::palette(cx).heading_weight)
-                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                        .child(subgroup_label(descriptor.subgroup)),
-                );
-            }
-            form_rows.push(self.form_row(descriptor, window, cx));
-        }
-        if !form_rows.is_empty() {
-            body = body.child(Form::new(LABEL_WIDTH).rows(form_rows));
-        }
+        let rows = pane_rows(self, group);
+        let body = pane_body(self, group, &rows, window, cx);
         let mut view = TabView::new(SharedString::from(format!("pane-{}", group_id(group))))
             // The preferences host measures the pane to fit the window. An
             // intrinsic tab view reports its natural height instead of the
             // fill height, and sizes its box to the pane width.
             .size_mode(silvestris::controls::TabSizeMode::Intrinsic)
             .scroll_handle(self.prefs.pane_scroll.clone());
-        if tabbed {
+        if rows.tabbed {
             let this = cx.entity().downgrade();
             let tabs = subgroups
                 .iter()
                 .map(|s| Segment::new(*s, subgroup_label(s)))
                 .collect();
-            view = view.tabs(tabs, tab).on_select(move |id, _, cx| {
+            view = view.tabs(tabs, rows.tab).on_select(move |id, _, cx| {
                 let id = id.clone();
                 let _ = this.update(cx, |view, cx| {
                     if let Some(s) = view
@@ -678,6 +625,91 @@ pub(super) fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
         gpui::point(px(x), px(y)),
         gpui::size(px(w), px(h)),
     ))
+}
+
+/// The descriptors shown in a pane, filtered to the selected tab when tabbed.
+fn pane_rows(view: &mut SettingsWindow, group: Group) -> PaneRows {
+    let subgroups = view.subgroups(group);
+    let tabbed = (2..=MAX_TABS).contains(&subgroups.len());
+    let tab = view
+        .prefs
+        .tabs
+        .get(&group)
+        .copied()
+        .filter(|t| subgroups.contains(t))
+        .or_else(|| subgroups.first().copied())
+        .unwrap_or("");
+    let rows: Vec<&'static Descriptor> = view
+        .rows(group)
+        .into_iter()
+        .filter(|d| !tabbed || d.subgroup == tab)
+        .collect();
+    PaneRows {
+        tabbed,
+        tab,
+        grouped: !tabbed && subgroups.len() > 1,
+        rows,
+    }
+}
+
+/// Group-specific sections followed by the form rows, one form per subgroup.
+fn pane_body(
+    view: &mut SettingsWindow,
+    group: Group,
+    rows: &PaneRows,
+    window: &mut Window,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> AnyElement {
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(crate::ui_scale::ui_px(12.0, cx))
+        .children(view.status_notes(group, cx));
+    if group == Group::General && view.target == Target::Global {
+        body = body.child(Form::new(LABEL_WIDTH).rows(view.appearance_rows(cx)));
+        // Interface and text scale is application-wide; a card or live
+        // secondary scope must never change it.
+        body = body.child(
+            Form::new(LABEL_WIDTH).separators(true).row(
+                FormRow::new("Interface and Text Size", view.scale_section.clone())
+                    .layout(FormRowLayout::Stacked),
+            ),
+        );
+    }
+    if group == Group::SessionsStorage {
+        if let Some(section) = view.assets_section(cx) {
+            body = body.child(section);
+        }
+    }
+    if group == Group::Controls {
+        if rows.tab == "Bindings" {
+            body = body.child(view.render_binding_preview(cx));
+        } else {
+            body = body.child(view.render_controllers(cx));
+        }
+    }
+    let mut current: Option<&'static str> = None;
+    let mut form_rows = Vec::new();
+    for &descriptor in &rows.rows {
+        if rows.grouped && current != Some(descriptor.subgroup) {
+            if !form_rows.is_empty() {
+                body = body.child(Form::new(LABEL_WIDTH).rows(std::mem::take(&mut form_rows)));
+            }
+            current = Some(descriptor.subgroup);
+            body = body.child(
+                div()
+                    .pt(crate::ui_scale::ui_px(4.0, cx))
+                    .font_weight(theme::palette(cx).heading_weight)
+                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                    .child(subgroup_label(descriptor.subgroup)),
+            );
+        }
+        form_rows.push(view.form_row(descriptor, window, cx));
+    }
+    if !form_rows.is_empty() {
+        body = body.child(Form::new(LABEL_WIDTH).rows(form_rows));
+    }
+    body.into_any_element()
 }
 
 #[cfg(test)]

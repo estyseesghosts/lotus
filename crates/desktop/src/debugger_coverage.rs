@@ -11,105 +11,140 @@ pub fn report() -> Result<String, String> {
 }
 
 fn render(inventory: &str) -> Result<String, String> {
-    let mut rows = [Vec::new(), Vec::new(), Vec::new()];
+    let mut rows: [Vec<(String, String)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let mut names = [BTreeSet::new(), BTreeSet::new()];
     for (index, line) in inventory.lines().enumerate().skip(1) {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        let [surface, name, route, permission, required_feature, detail, verification] =
-            fields.as_slice()
-        else {
-            return Err(format!(
-                "debugger_coverage.tsv:{} needs seven columns",
-                index + 1
-            ));
-        };
-        let section = match *surface {
-            "debug" => 0,
-            "mcp-debug" => 1,
-            "mcp" => 2,
-            _ => return Err(format!("unknown coverage surface {surface}")),
-        };
-        if !names[usize::from(section != 0)].insert((*name).to_owned()) {
-            return Err(format!("duplicate {surface} coverage for {name}"));
-        }
-        let route_link = match *route {
-            "inspector polling" | "inspector rows" => Some("inspection.rs"),
-            "inspector actions" | "session controls" | "workspace" => Some("lotus_window.rs"),
-            "CPU inspector" | "session status" => Some("desktop_controller.rs"),
-            "desktop input" => Some("input_routing.rs"),
-            "settings window" => Some("settings_window.rs"),
-            "investigations window" => Some("investigation_window.rs"),
-            "regression history" => Some("regression_window.rs"),
-            "record test window" => Some("record_test_window.rs"),
-            "debug bridge" if section == 1 => None,
-            "palette" => Some("lotus_window/command_palette.rs"),
-            "Builds inspector" => Some("lotus_window/builds_panel.rs"),
-            "GDB inspector" => Some("lotus_window/gdb_panel.rs"),
-            "GPU capture form" => Some("lotus_window/gpu_capture.rs"),
-            "Memory inspector" => Some("lotus_window/memory_panel.rs"),
-            "Memory search" => Some("lotus_window/memory_search.rs"),
-            "Snapshots inspector" => Some("lotus_window/snapshots_panel.rs"),
-            "Event timeline" => Some("lotus_window/event_timeline.rs"),
-            "Kernel explorer" => Some("lotus_window/kernel_panel.rs"),
-            "Breakpoint manager" => Some("lotus_window/breakpoints.rs"),
-            "external only" | "unavailable" if *detail != "-" => None,
-            _ => {
-                return Err(format!(
-                    "unknown or unexplained desktop route {route} for {name}"
-                ))
-            }
-        };
-        if *required_feature != "-"
-            && !feature::ALL.contains(
-                &required_feature
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default(),
-            )
-        {
-            return Err(format!(
-                "unknown worker feature {required_feature} for {name}"
-            ));
-        }
-        let verification_link = match *verification {
-            "CPU" | "Memory search" | "Snapshots" | "Timeline" | "Kernel" | "Source identity"
-            | "Source debugging" | "Variables" | "Builds" => Some("tests/native_inspector.rs"),
-            "Memory" | "Breakpoints" => Some("src/lotus_window/breakpoints.rs"),
-            "Guest tools" => Some("src/lotus_window/command_palette.rs"),
-            "GPU"
-            | "GDB"
-            | "Session"
-            | "Peripherals"
-            | "Peripherals (refusal)"
-            | "Peripherals (mount and refusal)" => Some("tests/native_inspector.rs"),
-            "Workspace" => Some("tests/responsive_controller.rs"),
-            "Settings" => Some("src/settings_window/shared.rs"),
-            "Input" => Some("tests/input_routing.rs"),
-            "Investigations" => Some("../../tests/test_shared_desktop_mcp.py"),
-            "Regression history" => Some("../../tests/test_regression_history.py"),
-            "Recorded tests" => Some("tests/record_test.rs"),
-            "external" if *route == "external only" => None,
-            "fixture pending" if *route != "external only" => None,
-            _ => {
-                return Err(format!(
-                    "unknown or inconsistent verification {verification} for {name}"
-                ))
-            }
-        };
-        let verification = verification_link.map_or_else(
-            || (*verification).to_owned(),
-            |file| format!("[{verification}](../crates/desktop/{file})"),
-        );
-        let route = route_link.map_or_else(
-            || (*route).to_owned(),
-            |file| format!("[{route}](../crates/desktop/src/{file})"),
-        );
-        rows[section].push((
-            *name,
-            format!("| `{name}` | {route} | {permission} | {required_feature} | {detail} | {verification} |"),
+        parse_row(index, line, &mut rows, &mut names)?;
+    }
+    check_expected(&names)?;
+    Ok(document(rows))
+}
+
+/// Parse one TSV row, validate its links and add it to its section.
+fn parse_row(
+    index: usize,
+    line: &str,
+    rows: &mut [Vec<(String, String)>; 3],
+    names: &mut [BTreeSet<String>; 2],
+) -> Result<(), String> {
+    let fields = line.split('\t').collect::<Vec<_>>();
+    let [surface, name, route, permission, required_feature, detail, verification] =
+        fields.as_slice()
+    else {
+        return Err(format!(
+            "debugger_coverage.tsv:{} needs seven columns",
+            index + 1
+        ));
+    };
+    let section = match *surface {
+        "debug" => 0,
+        "mcp-debug" => 1,
+        "mcp" => 2,
+        _ => return Err(format!("unknown coverage surface {surface}")),
+    };
+    if !names[usize::from(section != 0)].insert((*name).to_owned()) {
+        return Err(format!("duplicate {surface} coverage for {name}"));
+    }
+    let route_link = route_link(section, route, detail, name)?;
+    if *required_feature != "-"
+        && !feature::ALL.contains(
+            &required_feature
+                .split_whitespace()
+                .next()
+                .unwrap_or_default(),
+        )
+    {
+        return Err(format!(
+            "unknown worker feature {required_feature} for {name}"
         ));
     }
+    let verification_link = verification_link(route, verification, name)?;
+    let verification = verification_link.map_or_else(
+        || (*verification).to_owned(),
+        |file| format!("[{verification}](../crates/desktop/{file})"),
+    );
+    let route = route_link.map_or_else(
+        || (*route).to_owned(),
+        |file| format!("[{route}](../crates/desktop/src/{file})"),
+    );
+    rows[section].push((
+        (*name).to_owned(),
+        format!("| `{name}` | {route} | {permission} | {required_feature} | {detail} | {verification} |"),
+    ));
+    Ok(())
+}
 
+/// The desktop file that implements a route, `None` when it is explained elsewhere.
+fn route_link(
+    section: usize,
+    route: &str,
+    detail: &str,
+    name: &str,
+) -> Result<Option<&'static str>, String> {
+    Ok(match route {
+        "inspector polling" | "inspector rows" => Some("inspection.rs"),
+        "inspector actions" | "session controls" | "workspace" => Some("lotus_window.rs"),
+        "CPU inspector" | "session status" => Some("desktop_controller.rs"),
+        "desktop input" => Some("input_routing.rs"),
+        "settings window" => Some("settings_window.rs"),
+        "investigations window" => Some("investigation_window.rs"),
+        "regression history" => Some("regression_window.rs"),
+        "record test window" => Some("record_test_window.rs"),
+        "debug bridge" if section == 1 => None,
+        "palette" => Some("lotus_window/command_palette.rs"),
+        "Builds inspector" => Some("lotus_window/builds_panel.rs"),
+        "GDB inspector" => Some("lotus_window/gdb_panel.rs"),
+        "GPU capture form" => Some("lotus_window/gpu_capture.rs"),
+        "Memory inspector" => Some("lotus_window/memory_panel.rs"),
+        "Memory search" => Some("lotus_window/memory_search.rs"),
+        "Snapshots inspector" => Some("lotus_window/snapshots_panel.rs"),
+        "Event timeline" => Some("lotus_window/event_timeline.rs"),
+        "Kernel explorer" => Some("lotus_window/kernel_panel.rs"),
+        "Breakpoint manager" => Some("lotus_window/breakpoints.rs"),
+        "external only" | "unavailable" if detail != "-" => None,
+        _ => {
+            return Err(format!(
+                "unknown or unexplained desktop route {route} for {name}"
+            ))
+        }
+    })
+}
+
+/// The desktop test that verifies a route, `None` when the row explains itself.
+fn verification_link(
+    route: &str,
+    verification: &str,
+    name: &str,
+) -> Result<Option<&'static str>, String> {
+    Ok(match verification {
+        "CPU" | "Memory search" | "Snapshots" | "Timeline" | "Kernel" | "Source identity"
+        | "Source debugging" | "Variables" | "Builds" => Some("tests/native_inspector.rs"),
+        "Memory" | "Breakpoints" => Some("src/lotus_window/breakpoints.rs"),
+        "Guest tools" => Some("src/lotus_window/command_palette.rs"),
+        "GPU"
+        | "GDB"
+        | "Session"
+        | "Peripherals"
+        | "Peripherals (refusal)"
+        | "Peripherals (mount and refusal)" => Some("tests/native_inspector.rs"),
+        "Workspace" => Some("tests/responsive_controller.rs"),
+        "Settings" => Some("src/settings_window/shared.rs"),
+        "Input" => Some("tests/input_routing.rs"),
+        "Investigations" => Some("../../tests/test_shared_desktop_mcp.py"),
+        "Regression history" => Some("../../tests/test_regression_history.py"),
+        "Recorded tests" => Some("tests/record_test.rs"),
+        "external" if route == "external only" => None,
+        "fixture pending" if route != "external only" => None,
+        _ => {
+            return Err(format!(
+                "unknown or inconsistent verification {verification} for {name}"
+            ))
+        }
+    })
+}
+
+/// Every schema and router operation is classified exactly once.
+fn check_expected(names: &[BTreeSet<String>; 2]) -> Result<(), String> {
     let expected = [
         debug_schema::operations(),
         LotusServer::new().registered_tool_names(),
@@ -125,7 +160,11 @@ fn render(inventory: &str) -> Result<String, String> {
             ));
         }
     }
+    Ok(())
+}
 
+/// The checked-in coverage document.
+fn document(mut rows: [Vec<(String, String)>; 3]) -> String {
     let mut text = String::from(concat!(
         "# 39 — Desktop debugger coverage\n\n",
         "Regenerate with `cargo run -p lotus-desktop --example export-debugger-coverage`.\n",
@@ -154,15 +193,15 @@ fn render(inventory: &str) -> Result<String, String> {
         "Fixture pending means the route still needs mapped desktop acceptance. This inventory ",
         "records test coverage independently of the outcome of any release run.\n"
     ));
-    for (header, mut section) in [
+    for (header, section) in [
         "Shared debugger commands",
         "MCP debugger tools",
         "MCP host tools",
     ]
     .into_iter()
-    .zip(rows)
+    .zip(&mut rows)
     {
-        section.sort_unstable_by_key(|(name, _)| *name);
+        section.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         writeln!(
             text,
             "\n## {header}\n\n| Operation | Desktop route | Permission | Extra worker feature | Coverage notes | Verification |\n| --- | --- | --- | --- | --- | --- |"
@@ -171,7 +210,7 @@ fn render(inventory: &str) -> Result<String, String> {
             writeln!(text, "{row}").expect("write to String");
         }
     }
-    Ok(text)
+    text
 }
 
 #[cfg(test)]

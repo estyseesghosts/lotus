@@ -68,6 +68,12 @@ pub(crate) fn capture_rows(value: &Value, rows: &mut Vec<Row>) {
     // A captured address is metadata. Surface reads guest memory at the
     // time it runs, so a capture must never link to that operation.
     let capture = &value["capture"];
+    capture_summary_rows(capture, rows);
+    capture_vertex_rows(capture, rows);
+}
+
+/// Shader-trace completion and the draw's saved state.
+fn capture_summary_rows(capture: &Value, rows: &mut Vec<Row>) {
     if let (Some(draw), Some(vertex)) = (capture["draw"].as_u64(), capture["vertex"].as_u64()) {
         let instruction_count = capture["instructions"].as_array().map_or(0, Vec::len);
         let status = match capture["truncated"].as_bool() {
@@ -124,6 +130,10 @@ pub(crate) fn capture_rows(value: &Value, rows: &mut Vec<Row>) {
             });
         }
     }
+}
+
+/// Retained vertex inputs, with a trace action when the worker kept them.
+fn capture_vertex_rows(capture: &Value, rows: &mut Vec<Row>) {
     if let (Some(draw), Some(vertices)) = (capture["draw"].as_u64(), capture["vertices"].as_array())
     {
         // The worker retains at most eight shader inputs per draw.

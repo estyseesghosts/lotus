@@ -412,9 +412,26 @@ pub(crate) fn translate(
     ids: &ViewIds,
     screens: &BTreeMap<String, ScreenLayout>,
 ) -> Option<Operation> {
-    let workspace = local.workspace();
-    let mut groups: Vec<(GroupId, Vec<String>)> = Vec::new();
-    for group in workspace.groups() {
+    let groups = local_groups(local, ids);
+    let focused = focused_session(local, ids);
+    match groups.as_slice() {
+        [] => None,
+        [(_, sessions)] => single_operation(acknowledged, sessions.first()?),
+        [(_, first), (_, second), ..] => split_operation(
+            acknowledged,
+            local,
+            first.first()?,
+            second.first()?,
+            focused.as_deref(),
+            screens,
+        ),
+    }
+}
+
+/// The sessions of every group in the mounted widget.
+fn local_groups(local: &WorkspaceController, ids: &ViewIds) -> Vec<(GroupId, Vec<String>)> {
+    let mut groups = Vec::new();
+    for group in local.workspace().groups() {
         let mut sessions = Vec::new();
         for view in group.tabs() {
             if let Some(session) = ids.session(*view) {
@@ -423,82 +440,87 @@ pub(crate) fn translate(
         }
         groups.push((group.id(), sessions));
     }
-    let focused = workspace
+    groups
+}
+
+fn focused_session(local: &WorkspaceController, ids: &ViewIds) -> Option<String> {
+    local
+        .workspace()
         .focused_view()
         .and_then(|view| ids.session(view))
-        .map(str::to_string);
-    match groups.as_slice() {
-        [] => None,
-        [(_, sessions)] => {
-            let session = sessions.first()?.clone();
-            match &acknowledged.layout {
-                Layout::Single { session: shown, .. } if shown == &session => None,
-                _ => Some(Operation::Single { session }),
-            }
-        }
-        [(_, first), (_, second), ..] => {
-            let first = first.first()?.clone();
-            let second = second.first()?.clone();
-            let split = workspace.splits().next()?;
-            let axis = match split.axis() {
-                SplitAxis::Columns => Axis::Horizontal,
-                SplitAxis::Rows => Axis::Vertical,
+        .map(str::to_string)
+}
+
+/// A widget showing one session maps to a single-view operation.
+fn single_operation(acknowledged: &Snapshot, session: &str) -> Option<Operation> {
+    match &acknowledged.layout {
+        Layout::Single { session: shown, .. } if shown == session => None,
+        _ => Some(Operation::Single {
+            session: session.to_string(),
+        }),
+    }
+}
+
+/// A split maps to the axis, ratio, focus or swap operation that changed.
+fn split_operation(
+    acknowledged: &Snapshot,
+    local: &WorkspaceController,
+    first: &str,
+    second: &str,
+    focused: Option<&str>,
+    screens: &BTreeMap<String, ScreenLayout>,
+) -> Option<Operation> {
+    let workspace = local.workspace();
+    let split = workspace.splits().next()?;
+    let axis = match split.axis() {
+        SplitAxis::Columns => Axis::Horizontal,
+        SplitAxis::Rows => Axis::Vertical,
+    };
+    let ratio = split.ratio().get();
+    match &acknowledged.layout {
+        Layout::Split {
+            first: a,
+            second: b,
+            axis: old_axis,
+            ..
+        } if a == first && b == second && matches_axis(axis, *old_axis) => {
+            let old_ratio = match &acknowledged.layout {
+                Layout::Split { ratio, .. } => *ratio,
+                _ => ratio,
             };
-            let ratio = split.ratio().get();
-            let pair = (first.clone(), second.clone());
-            match &acknowledged.layout {
-                Layout::Split {
-                    first: a,
-                    second: b,
-                    axis: old_axis,
-                    ..
-                } if a.as_str() == pair.0.as_str()
-                    && b.as_str() == pair.1.as_str()
-                    && matches_axis(axis, *old_axis) =>
-                {
-                    let old_ratio = match &acknowledged.layout {
-                        Layout::Split { ratio, .. } => *ratio,
-                        _ => ratio,
-                    };
-                    if (ratio - old_ratio).abs() > f32::EPSILON {
-                        return Some(Operation::SetRatio { ratio });
-                    }
-                    let viewport = if focused.as_deref() == Some(second.as_str()) {
-                        Viewport::Second
-                    } else {
-                        Viewport::First
-                    };
-                    if viewport != acknowledged.focused_viewport {
-                        return Some(Operation::FocusViewport { viewport });
-                    }
-                    None
-                }
-                Layout::Split {
-                    first: a,
-                    second: b,
-                    ..
-                } if a.as_str() == second.as_str() && b.as_str() == first.as_str() => {
-                    Some(Operation::Swap)
-                }
-                Layout::Split {
-                    first: a,
-                    second: b,
-                    ..
-                } if a.as_str() == pair.0.as_str() && b.as_str() == pair.1.as_str() => {
-                    Some(Operation::SetAxis { axis })
-                }
-                _ => Some(Operation::Tile {
-                    first,
-                    second,
-                    axis: Some(axis),
-                    ratio: Some(ratio),
-                    screens: Some([
-                        screens.get(&pair.0).copied().unwrap_or(ScreenLayout::Auto),
-                        screens.get(&pair.1).copied().unwrap_or(ScreenLayout::Auto),
-                    ]),
-                }),
+            if (ratio - old_ratio).abs() > f32::EPSILON {
+                return Some(Operation::SetRatio { ratio });
             }
+            let viewport = if focused == Some(second) {
+                Viewport::Second
+            } else {
+                Viewport::First
+            };
+            if viewport != acknowledged.focused_viewport {
+                return Some(Operation::FocusViewport { viewport });
+            }
+            None
         }
+        Layout::Split {
+            first: a,
+            second: b,
+            ..
+        } if a == second && b == first => Some(Operation::Swap),
+        Layout::Split {
+            first: a,
+            second: b,
+            ..
+        } if a == first && b == second => Some(Operation::SetAxis { axis }),
+        _ => Some(Operation::Tile {
+            first: first.to_string(),
+            second: second.to_string(),
+            axis: Some(axis),
+            ratio: Some(ratio),
+            screens: Some([
+                screens.get(first).copied().unwrap_or(ScreenLayout::Auto),
+                screens.get(second).copied().unwrap_or(ScreenLayout::Auto),
+            ]),
+        }),
     }
 }
 

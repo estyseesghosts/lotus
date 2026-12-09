@@ -69,6 +69,13 @@ pub(crate) struct Gauge {
 
 /// The seven gauges, most important first.
 pub(crate) fn gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 7] {
+    let [fps, speed, frame, audio] = performance_gauges(theme, telemetry);
+    let [renderer, worker, control] = status_gauges(theme, telemetry);
+    [fps, speed, frame, audio, renderer, worker, control]
+}
+
+/// Throughput gauges: frame rate, relative speed, frame counter and audio.
+fn performance_gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 4] {
     let speed_colour = if telemetry.fps == 0.0 {
         theme.text
     } else if telemetry.speed >= 0.97 {
@@ -103,6 +110,12 @@ pub(crate) fn gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 7]
             colour: theme.text,
             detail: format!("{} dropped · muted", telemetry.audio_dropped),
         },
+    ]
+}
+
+/// State gauges: renderer, worker process and the last control action.
+fn status_gauges(theme: theme::Palette, telemetry: &Telemetry) -> [Gauge; 3] {
+    [
         Gauge {
             label: "RENDERER",
             value: if telemetry.renderer.is_empty() {

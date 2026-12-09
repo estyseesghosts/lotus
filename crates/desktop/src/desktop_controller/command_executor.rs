@@ -12,7 +12,9 @@ use super::debug::DEBUG_HISTORY;
 use super::debug::DEBUG_IN_FLIGHT;
 use super::debug::DEBUG_PER_SESSION;
 use super::debug_requires_control;
+use super::debug_result;
 use super::operation::lock;
+use super::surface_image;
 use super::update::wake_window;
 use super::Actor;
 use super::Arc;
@@ -111,104 +113,113 @@ impl CommandExecutor {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             };
-            if let Command::Select(id) = command {
+            if let Some(command) = self.dispatch(command) {
+                self.spawn_command(command);
+            }
+        }
+        true
+    }
+
+    /// Handle commands that never reach the executor; `Some` is passed on.
+    fn dispatch(&self, command: Command) -> Option<Command> {
+        match command {
+            Command::Select(id) => {
                 self.select(id);
-                continue;
+                None
             }
-            if let Command::Inspect(tile) = command {
-                // Validated against the workspace on the next publish.
-                lock(&self.published).inspect_tile = tile;
-                continue;
+            Command::Inspect(tile) => {
+                lock(&self.published).inspect_tile = tile; // Validated on next publish.
+                None
             }
-            if let Command::DebugAt {
+            Command::DebugAt {
                 target,
                 panel,
                 command,
-            } = command
-            {
+            } => {
                 self.start_debug(target, panel, DebugAction::Native(command));
-                continue;
+                None
             }
-            if let Command::PatchMemory {
+            Command::PatchMemory {
                 target,
                 command,
                 original,
-            } = command
-            {
+            } => {
                 self.start_debug(
                     target,
                     Panel::Memory,
                     DebugAction::PatchMemory(command, original),
                 );
-                continue;
+                None
             }
-            if let Command::ScanAt {
+            Command::ScanAt {
                 target,
                 command,
                 generation,
-            } = command
-            {
+            } => {
                 self.start_debug(
                     target,
                     Panel::Memory,
                     DebugAction::ScanAt(command, generation),
                 );
-                continue;
+                None
             }
-            if let Command::KernelAt {
+            Command::KernelAt {
                 target,
                 process,
                 thread,
                 command,
-            } = command
-            {
+            } => {
                 self.start_debug(
                     target,
                     Panel::Threads,
                     DebugAction::KernelAt(command, process, thread),
                 );
-                continue;
+                None
             }
-            if let Command::CompareGpuDraws { a, b } = command {
+            Command::CompareGpuDraws { a, b } => {
                 self.start_debug(
                     b.target.clone(),
                     Panel::Gpu,
                     DebugAction::CompareGpuDraws { a, b },
                 );
-                continue;
+                None
             }
-            if let Command::PreviewGpuTexture { draw, resource } = command {
+            Command::PreviewGpuTexture { draw, resource } => {
                 self.start_debug(
                     draw.target.clone(),
                     Panel::Gpu,
                     DebugAction::PreviewGpuTexture { draw, resource },
                 );
-                continue;
+                None
             }
-            if let Command::CancelDebug(id) = command {
+            Command::CancelDebug(id) => {
                 self.cancel_debug(id);
-                continue;
+                None
             }
-            if let Command::Gdb { target, action } = command {
+            Command::Gdb { target, action } => {
                 self.request_gdb(target, action);
-                continue;
+                None
             }
-            let trace_generation = matches!(command, Command::OpenTrace { .. })
-                .then(|| self.result_generation.fetch_add(1, Ordering::AcqRel) + 1);
-            self.pending.fetch_add(1, Ordering::AcqRel);
-            let executor = self.clone();
-            tokio::spawn(async move {
-                let result = executor.execute(command, trace_generation).await;
-                let mut update = lock(&executor.published);
-                match result {
-                    Ok(()) => update.error.clear(),
-                    Err(error) => update.error = error.to_string(),
-                }
-                executor.pending.fetch_sub(1, Ordering::AcqRel);
-                wake_window(&executor.window_updates, &executor.preview_visible);
-            });
+            command => Some(command),
         }
-        true
+    }
+
+    /// Run one queued command on the executor and publish its result.
+    fn spawn_command(&self, command: Command) {
+        let trace_generation = matches!(command, Command::OpenTrace { .. })
+            .then(|| self.result_generation.fetch_add(1, Ordering::AcqRel) + 1);
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        let executor = self.clone();
+        tokio::spawn(async move {
+            let result = executor.execute(command, trace_generation).await;
+            let mut update = lock(&executor.published);
+            match result {
+                Ok(()) => update.error.clear(),
+                Err(error) => update.error = error.to_string(),
+            }
+            executor.pending.fetch_sub(1, Ordering::AcqRel);
+            wake_window(&executor.window_updates, &executor.preview_visible);
+        });
     }
 
     /// Commit one workspace operation through the layout authority.
@@ -244,56 +255,9 @@ impl CommandExecutor {
         let host = &self.host;
         let actor = Actor::Desktop;
         match command {
-            Command::Create { kind, asset } => {
-                let info = host.create(kind, asset.as_deref(), actor).await?;
-                self.select(info.id.clone());
-                if info.asset.is_some() {
-                    host.run(&info.id, actor).await?;
-                }
-            }
-            Command::Load { target, asset } => {
-                let (info, epoch) = host
-                    .load_at(
-                        &target.id,
-                        target.created_unix_ms,
-                        target.epoch,
-                        &asset,
-                        actor,
-                    )
-                    .await?;
-                host.run_at(&info.id, info.created_unix_ms, epoch, actor)
-                    .await?;
-            }
-            Command::OpenFile { target, path } => {
-                // Approval writes the catalog durably; keep that off the
-                // async executor (E5). Errors propagate unchanged.
-                let asset = self.approve_asset(path).await?;
-                let session = match target {
-                    OpenTarget::Existing(target) => {
-                        let (info, epoch) = host
-                            .load_at(
-                                &target.id,
-                                target.created_unix_ms,
-                                target.epoch,
-                                &asset,
-                                actor,
-                            )
-                            .await?;
-                        // A reset between load and run must not autoplay unrelated
-                        // content in this console.
-                        host.run_at(&info.id, info.created_unix_ms, epoch, actor)
-                            .await?;
-                        info.id
-                    }
-                    OpenTarget::New => {
-                        let kind = SessionKind::Secondary { parent: None };
-                        let info = host.create(kind, Some(&asset), actor).await?;
-                        host.run(&info.id, actor).await?;
-                        info.id
-                    }
-                };
-                self.select(session);
-            }
+            Command::Create { kind, asset } => self.create(kind, asset).await?,
+            Command::Load { target, asset } => self.load(target, asset).await?,
+            Command::OpenFile { target, path } => self.open_file(target, path).await?,
             Command::Select(_) | Command::Inspect(_) => {}
             Command::DebugAt { .. }
             | Command::PatchMemory { .. }
@@ -306,45 +270,9 @@ impl CommandExecutor {
                 unreachable!("dispatched by drain_commands")
             }
             Command::ExportTrace { target, uri, path } => {
-                let host = self.host.clone();
-                tokio::task::spawn_blocking(move || {
-                    let expected = (target.created_unix_ms, target.epoch);
-                    if !debug_target_current(&host, &target.id, expected) {
-                        return Err(io::Error::new(
-                            io::ErrorKind::NotFound,
-                            "Guest changed before export",
-                        ));
-                    }
-                    let data = host.asset_service().read_debug_artifact(
-                        &target.id,
-                        &uri,
-                        lotus_session::artifacts::MAX_ARTIFACT_BYTES as usize,
-                        &DebugCancellation::default(),
-                    )?;
-                    let mut file = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(path)?;
-                    io::Write::write_all(&mut file, &data)
-                })
-                .await
-                .map_err(io::Error::other)??;
+                self.export_trace(target, uri, path).await?
             }
-            Command::OpenTrace { path } => {
-                let view = tokio::task::spawn_blocking(move || Inspection::load_trace(&path)).await;
-                let mut update = lock(&self.published);
-                if trace_generation == Some(self.result_generation.load(Ordering::Acquire))
-                    && self.inspection_selection.borrow().panel == Panel::Result
-                {
-                    update.publish_inspection(InspectionSnapshot {
-                        target: None,
-                        panel: Panel::Result,
-                        offset: None,
-                        cpu: Default::default(),
-                        view: Arc::new(view.map_err(io::Error::other)??),
-                    });
-                }
-            }
+            Command::OpenTrace { path } => self.open_trace(path, trace_generation).await?,
             Command::Play(id) => host.run(&id, actor).await?,
             Command::Pause(id) => {
                 host.pause(&id, actor).await?;
@@ -361,33 +289,150 @@ impl CommandExecutor {
                 let snapshot = self.commit(&operation, None, actor)?;
                 lock(&self.published).workspace = snapshot;
             }
-            Command::WorkspaceAt(operation, revision) => {
-                let snapshot = match self.commit(&operation, Some(revision), actor) {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => {
-                        let mut update = lock(&self.published);
-                        let sequence = update
-                            .workspace_rejection
-                            .as_ref()
-                            .map_or(1, |rejection| rejection.sequence + 1);
-                        update.workspace_rejection = Some(WorkspaceRejection {
-                            sequence,
-                            message: error.to_string(),
-                        });
-                        return Err(error);
-                    }
-                };
-                let mut update = lock(&self.published);
-                if let lotus_session::workspace::Layout::Single { session, .. } = &snapshot.layout {
-                    // A desktop drop returning to single view also selects the remaining
-                    // tile, but only after the revision check succeeds.
-                    update.selected.clone_from(session);
-                    self.reveal.store(false, Ordering::Release);
-                }
-                update.workspace = snapshot;
-            }
+            Command::WorkspaceAt(operation, revision) => self.workspace_at(&operation, revision)?,
             Command::WorkspaceResolved(resolved) => self.report_resolved(resolved),
         }
+        Ok(())
+    }
+
+    async fn create(&self, kind: SessionKind, asset: Option<String>) -> io::Result<()> {
+        let info = self
+            .host
+            .create(kind, asset.as_deref(), Actor::Desktop)
+            .await?;
+        self.select(info.id.clone());
+        if info.asset.is_some() {
+            self.host.run(&info.id, Actor::Desktop).await?;
+        }
+        Ok(())
+    }
+
+    async fn load(&self, target: SessionTarget, asset: String) -> io::Result<()> {
+        let (info, epoch) = self
+            .host
+            .load_at(
+                &target.id,
+                target.created_unix_ms,
+                target.epoch,
+                &asset,
+                Actor::Desktop,
+            )
+            .await?;
+        self.host
+            .run_at(&info.id, info.created_unix_ms, epoch, Actor::Desktop)
+            .await
+    }
+
+    async fn open_file(&self, target: OpenTarget, path: PathBuf) -> io::Result<()> {
+        // Approval writes the catalog durably; keep that off the
+        // async executor (E5). Errors propagate unchanged.
+        let asset = self.approve_asset(path).await?;
+        let session = match target {
+            OpenTarget::Existing(target) => {
+                let (info, epoch) = self
+                    .host
+                    .load_at(
+                        &target.id,
+                        target.created_unix_ms,
+                        target.epoch,
+                        &asset,
+                        Actor::Desktop,
+                    )
+                    .await?;
+                // A reset between load and run must not autoplay unrelated
+                // content in this console.
+                self.host
+                    .run_at(&info.id, info.created_unix_ms, epoch, Actor::Desktop)
+                    .await?;
+                info.id
+            }
+            OpenTarget::New => {
+                let kind = SessionKind::Secondary { parent: None };
+                let info = self.host.create(kind, Some(&asset), Actor::Desktop).await?;
+                self.host.run(&info.id, Actor::Desktop).await?;
+                info.id
+            }
+        };
+        self.select(session);
+        Ok(())
+    }
+
+    async fn export_trace(
+        &self,
+        target: SessionTarget,
+        uri: String,
+        path: PathBuf,
+    ) -> io::Result<()> {
+        let host = self.host.clone();
+        tokio::task::spawn_blocking(move || {
+            let expected = (target.created_unix_ms, target.epoch);
+            if !debug_target_current(&host, &target.id, expected) {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Guest changed before export",
+                ));
+            }
+            let data = host.asset_service().read_debug_artifact(
+                &target.id,
+                &uri,
+                lotus_session::artifacts::MAX_ARTIFACT_BYTES as usize,
+                &DebugCancellation::default(),
+            )?;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?;
+            io::Write::write_all(&mut file, &data)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    async fn open_trace(&self, path: PathBuf, trace_generation: Option<u64>) -> io::Result<()> {
+        let view = tokio::task::spawn_blocking(move || Inspection::load_trace(&path)).await;
+        let mut update = lock(&self.published);
+        if trace_generation == Some(self.result_generation.load(Ordering::Acquire))
+            && self.inspection_selection.borrow().panel == Panel::Result
+        {
+            update.publish_inspection(InspectionSnapshot {
+                target: None,
+                panel: Panel::Result,
+                offset: None,
+                cpu: Default::default(),
+                view: Arc::new(view.map_err(io::Error::other)??),
+            });
+        }
+        Ok(())
+    }
+
+    fn workspace_at(
+        &self,
+        operation: &lotus_session::workspace::Operation,
+        revision: u64,
+    ) -> io::Result<()> {
+        let snapshot = match self.commit(operation, Some(revision), Actor::Desktop) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                let mut update = lock(&self.published);
+                let sequence = update
+                    .workspace_rejection
+                    .as_ref()
+                    .map_or(1, |rejection| rejection.sequence + 1);
+                update.workspace_rejection = Some(WorkspaceRejection {
+                    sequence,
+                    message: error.to_string(),
+                });
+                return Err(error);
+            }
+        };
+        let mut update = lock(&self.published);
+        if let lotus_session::workspace::Layout::Single { session, .. } = &snapshot.layout {
+            // A desktop drop returning to single view also selects the remaining
+            // tile, but only after the revision check succeeds.
+            update.selected.clone_from(session);
+            self.reveal.store(false, Ordering::Release);
+        }
+        update.workspace = snapshot;
         Ok(())
     }
 
@@ -577,27 +622,9 @@ impl CommandExecutor {
         if !self.target_exists(target) {
             return DebugStatus::Expired;
         }
-        let reply = match &*action {
-            DebugAction::Native(command)
-            | DebugAction::PatchMemory(command, _)
-            | DebugAction::ScanAt(command, _)
-            | DebugAction::KernelAt(command, _, _) => {
-                let precondition = debug_precondition(&action, panel, command);
-                self.host
-                    .debug_at_cancellable(
-                        &target.id,
-                        (target.created_unix_ms, target.epoch),
-                        command,
-                        Actor::Desktop,
-                        &cancellation,
-                        precondition,
-                    )
-                    .await
-            }
-            DebugAction::CompareGpuDraws { .. } | DebugAction::PreviewGpuTexture { .. } => {
-                Ok(Value::Null)
-            }
-        };
+        let reply = self
+            .debug_reply(target, panel, &action, &cancellation)
+            .await;
         let status = match reply {
             Ok(value)
                 if cancellation.check().is_ok()
@@ -606,59 +633,10 @@ impl CommandExecutor {
             {
                 let executor = self.clone();
                 let target = target.clone();
-                tokio::task::spawn_blocking(move || match &*action {
-                    DebugAction::Native(command)
-                    | DebugAction::PatchMemory(command, _)
-                    | DebugAction::ScanAt(command, _)
-                    | DebugAction::KernelAt(command, _, _) => {
-                        executor.format_debug(&target, command, value, &cancellation)
-                    }
-                    DebugAction::CompareGpuDraws { a, b } => {
-                        if a.target != target || b.target != target || a.draw == b.draw {
-                            return Err(io::Error::new(
-                                io::ErrorKind::InvalidInput,
-                                "Choose two different snapshots from this guest",
-                            ));
-                        }
-                        let first =
-                            executor
-                                .load_draw_capture(a, &cancellation)
-                                .map_err(|err| {
-                                    io::Error::new(
-                                        err.kind(),
-                                        format!("Draw A ({}) · {err}", a.draw),
-                                    )
-                                })?;
-                        let second =
-                            executor
-                                .load_draw_capture(b, &cancellation)
-                                .map_err(|err| {
-                                    io::Error::new(
-                                        err.kind(),
-                                        format!("Draw B ({}) · {err}", b.draw),
-                                    )
-                                })?;
-                        let view = Inspection::compare_draws(&first, &second, target.epoch);
-                        cancellation.check()?;
-                        Ok((view, None))
-                    }
-                    DebugAction::PreviewGpuTexture { draw, resource } => {
-                        let capture = executor.load_draw_capture(draw, &cancellation)?;
-                        let texture = &capture["resources"][*resource];
-                        let layout = crate::pica_texture::Layout::from_resource(texture)?;
-                        let pixels = layout.decode(texture, &cancellation)?;
-                        let mut view = Inspection::from_value(
-                            &serde_json::json!({"capture": capture}),
-                            Panel::Result,
-                        );
-                        view.source = format!(
-                            "Saved texture {} · draw {} · epoch {}",
-                            resource, draw.draw, target.epoch
-                        );
-                        view.draw_artifact = Some(draw.clone());
-                        cancellation.check()?;
-                        Ok((view, Some(DebugImage::new(&target, pixels))))
-                    }
+                let action = action.clone();
+                let cancellation = cancellation.clone();
+                tokio::task::spawn_blocking(move || {
+                    debug_result::debug_result(&executor, &target, &action, value, &cancellation)
                 })
                 .await
                 .map_err(io::Error::other)
@@ -679,6 +657,37 @@ impl CommandExecutor {
                 kind: error.kind(),
                 message: error.to_string(),
             },
+        }
+    }
+
+    /// Send the debug command and get the worker reply, if the action has one.
+    async fn debug_reply(
+        &self,
+        target: &SessionTarget,
+        panel: Panel,
+        action: &DebugAction,
+        cancellation: &DebugCancellation,
+    ) -> io::Result<Value> {
+        match action {
+            DebugAction::Native(command)
+            | DebugAction::PatchMemory(command, _)
+            | DebugAction::ScanAt(command, _)
+            | DebugAction::KernelAt(command, _, _) => {
+                let precondition = debug_precondition(action, panel, command);
+                self.host
+                    .debug_at_cancellable(
+                        &target.id,
+                        (target.created_unix_ms, target.epoch),
+                        command,
+                        Actor::Desktop,
+                        cancellation,
+                        precondition,
+                    )
+                    .await
+            }
+            DebugAction::CompareGpuDraws { .. } | DebugAction::PreviewGpuTexture { .. } => {
+                Ok(Value::Null)
+            }
         }
     }
 
@@ -739,7 +748,12 @@ impl CommandExecutor {
         }
         let mut image = None;
         if matches!(command, DebugCommand::Surface { .. }) {
-            image = surface_image(self.host.asset_service(), target, &value, cancellation)?;
+            image = surface_image::surface_image(
+                self.host.asset_service(),
+                target,
+                &value,
+                cancellation,
+            )?;
         }
         cancellation.check()?;
         let mut view = Inspection::from_value(&value, Panel::Result);
@@ -777,29 +791,4 @@ impl CommandExecutor {
         }
         Ok((view, image))
     }
-}
-
-/// Decode the surface image a `Surface` reply carries, if it has usable bounds.
-fn surface_image(
-    service: &lotus_session::supervisor::AssetService,
-    target: &SessionTarget,
-    value: &Value,
-    cancellation: &DebugCancellation,
-) -> io::Result<Option<DebugImage>> {
-    if let (Some(uri), Some(width), Some(height)) = (
-        value["artifacts"][0]["uri"].as_str(),
-        value["width"].as_u64(),
-        value["height"].as_u64(),
-    ) {
-        if width == 0 || height == 0 || width > 1024 || height > 1024 {
-            return Err(io::Error::other("invalid surface image bounds"));
-        }
-        let size = (width * height * 4) as usize;
-        let bytes = service.read_debug_artifact(&target.id, uri, size, cancellation)?;
-        let pixels = image::RgbaImage::from_raw(width as u32, height as u32, bytes)
-            .filter(|pixels| pixels.as_raw().len() == size)
-            .ok_or_else(|| io::Error::other("invalid surface image bounds"))?;
-        return Ok(Some(DebugImage::new(target, pixels)));
-    }
-    Ok(None)
 }

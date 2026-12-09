@@ -93,62 +93,7 @@ impl SettingsWindow {
             .filter(|pad| pad.session.is_some())
             .count()
             >= lotus_input::router::MAX_ASSIGNED;
-        let mut form = Form::new(200.0);
-        for pad in &listing.pads {
-            let mut available = vec![(None, SharedString::from("Unassigned"))];
-            let mut occupied = Vec::new();
-            for (id, label) in &panel.sessions {
-                if let Some(other) = listing.pads.iter().find(|other| {
-                    other.id != pad.id && other.session.as_deref() == Some(id.as_str())
-                }) {
-                    occupied.push(format!("{label} (controller {})", other.id));
-                } else {
-                    available.push((Some(id.clone()), SharedString::from(label.clone())));
-                }
-            }
-            let selected = available.iter().position(|(id, _)| *id == pad.session);
-            let device = pad.id;
-            let label = format!("{} ({device})", pad.name);
-            let capacity_blocked = at_capacity && pad.session.is_none();
-            let items = available.iter().map(|(_, label)| label.clone()).collect();
-            let assignment = PopUpButton::new(format!("assign-{device}"), label.clone(), items)
-                .selected(selected)
-                .min_width(150.)
-                .disabled(
-                    !self.control
-                        || capacity_blocked
-                        || (pad.session.is_none() && available.len() == 1),
-                )
-                .on_choose(cx.listener(move |view, index: &usize, _, cx| {
-                    if let Some((session, _)) = available.get(*index) {
-                        view.assign_from_settings(device, session.as_deref(), cx);
-                    }
-                }));
-            let mut row = FormRow::new(label, assignment);
-            if listing.identified == Some(device) {
-                row = row.note("Identified by button press.");
-            } else if capacity_blocked {
-                row = row.note("Two controllers are already assigned. Unassign one first.");
-            } else if !occupied.is_empty() {
-                row = row.note(format!(
-                    "Unassign the other controller first to use {}.",
-                    occupied.join(", ")
-                ));
-            }
-            form = form.row(row);
-        }
-        for remembered in &listing.remembered {
-            if let Some((_, session)) = panel
-                .sessions
-                .iter()
-                .find(|(id, _)| *id == remembered.session)
-            {
-                form = form.row(FormRow::new(
-                    remembered.name.clone(),
-                    div().child(format!("Disconnected · last assigned to {session}")),
-                ));
-            }
-        }
+        let form = controller_form(self, panel, listing, at_capacity, cx);
         root.when(listing.pads.is_empty(), |root| {
             root.child("No controllers connected.")
         })
@@ -444,4 +389,73 @@ mod tests {
         );
         close_controllers(fx);
     }
+}
+
+/// One assignment row per pad and one row per remembered controller.
+fn controller_form(
+    view: &SettingsWindow,
+    panel: &Panel,
+    listing: &input_routing::Controllers,
+    at_capacity: bool,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> Form {
+    let mut form = Form::new(200.0);
+    for pad in &listing.pads {
+        let mut available = vec![(None, SharedString::from("Unassigned"))];
+        let mut occupied = Vec::new();
+        for (id, label) in &panel.sessions {
+            if let Some(other) = listing
+                .pads
+                .iter()
+                .find(|other| other.id != pad.id && other.session.as_deref() == Some(id.as_str()))
+            {
+                occupied.push(format!("{label} (controller {})", other.id));
+            } else {
+                available.push((Some(id.clone()), SharedString::from(label.clone())));
+            }
+        }
+        let selected = available.iter().position(|(id, _)| *id == pad.session);
+        let device = pad.id;
+        let label = format!("{} ({device})", pad.name);
+        let capacity_blocked = at_capacity && pad.session.is_none();
+        let items = available.iter().map(|(_, label)| label.clone()).collect();
+        let assignment = PopUpButton::new(format!("assign-{device}"), label.clone(), items)
+            .selected(selected)
+            .min_width(150.)
+            .disabled(
+                !view.control
+                    || capacity_blocked
+                    || (pad.session.is_none() && available.len() == 1),
+            )
+            .on_choose(cx.listener(move |view, index: &usize, _, cx| {
+                if let Some((session, _)) = available.get(*index) {
+                    view.assign_from_settings(device, session.as_deref(), cx);
+                }
+            }));
+        let mut row = FormRow::new(label, assignment);
+        if listing.identified == Some(device) {
+            row = row.note("Identified by button press.");
+        } else if capacity_blocked {
+            row = row.note("Two controllers are already assigned. Unassign one first.");
+        } else if !occupied.is_empty() {
+            row = row.note(format!(
+                "Unassign the other controller first to use {}.",
+                occupied.join(", ")
+            ));
+        }
+        form = form.row(row);
+    }
+    for remembered in &listing.remembered {
+        if let Some((_, session)) = panel
+            .sessions
+            .iter()
+            .find(|(id, _)| *id == remembered.session)
+        {
+            form = form.row(FormRow::new(
+                remembered.name.clone(),
+                div().child(format!("Disconnected · last assigned to {session}")),
+            ));
+        }
+    }
+    form
 }

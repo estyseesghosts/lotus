@@ -29,91 +29,14 @@ impl SettingsWindow {
         let folders = approvals.directories();
         // Handles the refresh worker has not listed yet read as pending
         // (E5): the listing is briefly after an approval.
-        let mut rows: Vec<FormRow> = Vec::new();
-        rows.push(FormRow::new(
-            "Content folder",
-            div()
-                .flex()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                        .text_color(theme.text_secondary)
-                        .child(service.content_directory().display().to_string()),
-                )
-                .child(
-                    Button::new("assets-refresh", "Refresh").on_click(cx.listener(
-                        |view, _: &ClickEvent, _, cx| {
-                            if let Some(host) = &view.host {
-                                host.asset_service().refresh_assets();
-                            }
-                            cx.notify();
-                        },
-                    )),
-                ),
-        ));
-        rows.push(FormRow::new(
-            "Approve",
-            div()
-                .flex()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child(
-                    Button::new("assets-add-file", "Add File…").on_click(cx.listener(
-                        |view, _: &ClickEvent, window, cx| view.add_asset(false, window, cx),
-                    )),
-                )
-                .child(
-                    Button::new("assets-add-folder", "Add Folder…").on_click(cx.listener(
-                        |view, _: &ClickEvent, window, cx| view.add_asset(true, window, cx),
-                    )),
-                ),
-        ));
+        let mut rows: Vec<FormRow> = vec![content_row(service, theme, cx), approve_row(cx)];
         for (handle, _) in files.iter().chain(folders.iter()) {
-            let label = if is_listed(&listed, handle) {
-                handle.clone()
+            let kind = if files.contains_key(handle) {
+                "File"
             } else {
-                format!("{handle} — Approved; refreshing…")
+                "Folder"
             };
-            let id = SharedString::from(format!("assets-remove-{handle}"));
-            let target = handle.clone();
-            rows.push(FormRow::new(
-                if files.contains_key(handle) {
-                    "File"
-                } else {
-                    "Folder"
-                },
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(crate::ui_scale::ui_px(8.0, cx))
-                    .child(div().flex_1().child(label))
-                    .child(Button::new(id, "Remove").on_click(cx.listener(
-                        move |view, _: &ClickEvent, _, cx| {
-                            let Some(host) = view.host.clone() else {
-                                return;
-                            };
-                            let target = target.clone();
-                            // Revocation rewrites assets.json and rescans; run it off GPUI.
-                            cx.spawn(async move |view, cx| {
-                                let result = cx
-                                    .background_executor()
-                                    .spawn(
-                                        async move { host.asset_service().revoke_asset(&target) },
-                                    )
-                                    .await;
-                                let _ = view.update(cx, |view, cx| {
-                                    view.prefs.asset_error =
-                                        result.err().map(|error| error.to_string());
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                        },
-                    ))),
-            ));
+            rows.push(asset_row(handle, kind, &listed, cx));
         }
         let mut section = div()
             .flex()
@@ -235,6 +158,55 @@ impl silvestris::file_panel::PanelStateStore for AssetPanelStore {
 }
 
 /// Whether `handle` or a file under it is in the cached listing.
+/// The application content folder with its refresh button.
+fn content_row(
+    service: &lotus_session::supervisor::AssetService,
+    theme: theme::Palette,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> FormRow {
+    FormRow::new(
+        "Content folder",
+        div()
+            .flex()
+            .items_center()
+            .gap(crate::ui_scale::ui_px(8.0, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                    .text_color(theme.text_secondary)
+                    .child(service.content_directory().display().to_string()),
+            )
+            .child(
+                Button::new("assets-refresh", "Refresh").on_click(cx.listener(
+                    |view, _: &ClickEvent, _, cx| {
+                        if let Some(host) = &view.host {
+                            host.asset_service().refresh_assets();
+                        }
+                        cx.notify();
+                    },
+                )),
+            ),
+    )
+}
+
+/// The add-file and add-folder buttons.
+fn approve_row(cx: &mut Context<'_, SettingsWindow>) -> FormRow {
+    FormRow::new(
+        "Approve",
+        div()
+            .flex()
+            .items_center()
+            .gap(crate::ui_scale::ui_px(8.0, cx))
+            .child(Button::new("assets-add-file", "Add File…").on_click(
+                cx.listener(|view, _: &ClickEvent, window, cx| view.add_asset(false, window, cx)),
+            ))
+            .child(Button::new("assets-add-folder", "Add Folder…").on_click(
+                cx.listener(|view, _: &ClickEvent, window, cx| view.add_asset(true, window, cx)),
+            )),
+    )
+}
+
 fn is_listed(listed: &[String], handle: &str) -> bool {
     listed
         .iter()
@@ -255,4 +227,51 @@ fn asset_listing(
         service.assets(),
         service.unavailable_asset_directories(),
     )
+}
+
+/// One approved handle with its remove button; unlisted handles read as pending.
+fn asset_row(
+    handle: &str,
+    kind: &str,
+    listed: &[String],
+    cx: &mut Context<'_, SettingsWindow>,
+) -> FormRow {
+    let label = if is_listed(listed, handle) {
+        handle.to_string()
+    } else {
+        format!("{handle} — Approved; refreshing…")
+    };
+    let id = SharedString::from(format!("assets-remove-{handle}"));
+    let target = handle.to_string();
+    FormRow::new(
+        kind,
+        div()
+            .flex()
+            .items_center()
+            .gap(crate::ui_scale::ui_px(8.0, cx))
+            .child(div().flex_1().child(label))
+            .child(Button::new(id, "Remove").on_click(cx.listener(
+                move |view, _: &ClickEvent, _, cx| remove_asset(view, target.clone(), cx),
+            ))),
+    )
+}
+
+/// Revoke one approval off the GPUI thread and record any error.
+fn remove_asset(view: &mut SettingsWindow, target: String, cx: &mut Context<'_, SettingsWindow>) {
+    let Some(host) = view.host.clone() else {
+        return;
+    };
+    // Revocation rewrites assets.json and rescans; run it off GPUI.
+    cx.spawn(async move |view, cx| {
+        let result = cx
+            .background_executor()
+            .spawn(async move { host.asset_service().revoke_asset(&target) })
+            .await;
+        view.update(cx, |view, cx| {
+            view.prefs.asset_error = result.err().map(|error| error.to_string());
+            cx.notify();
+        })
+        .ok();
+    })
+    .detach();
 }

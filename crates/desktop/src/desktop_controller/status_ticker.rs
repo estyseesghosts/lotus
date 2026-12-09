@@ -73,6 +73,20 @@ pub(super) struct StatusTicker {
     pub(super) ui: Arc<UiMetrics>,
 }
 
+/// One published tick, as the window needs it.
+struct Tick {
+    selected: String,
+    reveal: bool,
+    changed: TickChanged,
+}
+
+/// Which published parts changed this tick.
+#[derive(Clone, Copy)]
+struct TickChanged {
+    rows: bool,
+    feedback: bool,
+}
+
 impl StatusTicker {
     /// Refresh the card/asset catalog when the period has elapsed.
     fn refresh_catalog(&self, catalog_at: &mut Option<Instant>) {
@@ -126,9 +140,59 @@ impl StatusTicker {
         local: Option<LocalHost>,
         background: super::lifecycle::BackgroundLoops,
     ) {
-        let mut handles = Vec::new();
         // Serve tasks are aborted first in the shutdown sequence (E2
         // stop-accepting step), ahead of the other background loops.
+        let serve_tasks = self.serve_tasks(mcp, local);
+        let handles = vec![
+            tokio::spawn(background.scheduler.run(self.shutdown.flag.clone())),
+            tokio::spawn(background.poller.run(self.shutdown.flag.clone())),
+            tokio::spawn(background.follower.run(self.shutdown.flag.clone())),
+        ];
+        let mut catalog_at: Option<Instant> = None;
+        let mut ticked_at: Option<Instant> = None;
+        let mut metrics_at: Option<Instant> = None;
+        let mut ticker = tick();
+        // Handle -> (canonical path, file name); resolved once per handle.
+        let mut content_names: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
+        while !self.shutdown.flag.load(Ordering::Acquire) {
+            if !background.executor.drain_commands(&receiver) {
+                break;
+            }
+            if let Some(id) = self.shared.host.presentation_focus().take_focus_request() {
+                background.executor.select(id);
+            }
+            self.refresh_catalog(&mut catalog_at);
+            let sessions = self.shared.host.session_registry().summaries();
+            let tick = self.publish_tick(&sessions, &mut content_names);
+            let changed = self.publish_selected(&tick.selected);
+            self.apply_focus(&tick.selected, changed);
+            let layout_changed = background
+                .executor
+                .show_selected(&tick.selected, tick.reveal);
+            let inspector_changed = self.sync_inspected(&tick.selected);
+            if tick.changed.rows
+                || tick.changed.feedback
+                || changed
+                || layout_changed
+                || inspector_changed
+            {
+                super::update::wake_window(
+                    &self.shared.window_updates,
+                    &self.shared.preview_visible,
+                );
+            }
+            self.record_tick(&mut ticked_at, &mut metrics_at, tick.changed.rows);
+            ticker.tick().await;
+        }
+        self.shutdown_sequence(serve_tasks, handles).await;
+    }
+
+    /// Spawn the stdio and local-socket MCP servers, when enabled.
+    fn serve_tasks(
+        &self,
+        mcp: McpMode,
+        local: Option<LocalHost>,
+    ) -> Vec<tokio::task::JoinHandle<()>> {
         let mut serve_tasks = Vec::new();
         if mcp == McpMode::Stdio {
             serve_tasks.push(tokio::spawn(self.clone().serve_mcp()));
@@ -160,147 +224,128 @@ impl StatusTicker {
                 }
             }));
         }
-        handles.push(tokio::spawn(
-            background.scheduler.run(self.shutdown.flag.clone()),
-        ));
-        handles.push(tokio::spawn(
-            background.poller.run(self.shutdown.flag.clone()),
-        ));
-        handles.push(tokio::spawn(
-            background.follower.run(self.shutdown.flag.clone()),
-        ));
-        let mut catalog_at: Option<Instant> = None;
-        let mut ticked_at: Option<Instant> = None;
-        let mut metrics_at: Option<Instant> = None;
-        let mut ticker = tick();
-        // Handle -> (canonical path, file name); resolved once per handle.
-        let mut content_names: BTreeMap<String, Option<(String, String)>> = BTreeMap::new();
-        while !self.shutdown.flag.load(Ordering::Acquire) {
-            if !background.executor.drain_commands(&receiver) {
-                break;
-            }
-            if let Some(id) = self.shared.host.presentation_focus().take_focus_request() {
-                background.executor.select(id);
-            }
-            self.refresh_catalog(&mut catalog_at);
-            let sessions = self.shared.host.session_registry().summaries();
-            let gdb_status = sessions
-                .iter()
-                .filter_map(|summary| {
-                    let target = SessionTarget::from_summary(summary);
-                    self.gdb
-                        .status(&(&target).into())
-                        .ok()
-                        .map(|status| (target, status))
-                })
-                .collect();
-            self.presence
-                .publish(crate::presence::live_content(&sessions, |handle| {
-                    content_names
-                        .entry(handle.to_string())
-                        .or_insert_with(|| {
-                            let path = self.shared.host.asset_service().asset_path(handle)?;
-                            let name = path.file_name()?.to_string_lossy().into_owned();
-                            Some((path.to_string_lossy().into_owned(), name))
-                        })
-                        .clone()
-                }));
-            let waiting = self.waiting();
-            let (selected, reveal, rows_changed, feedback_changed) = {
-                let mut update = lock(&self.shared.published);
-                if !sessions.iter().any(|s| s.info.id == update.selected) {
-                    // A stopped tile collapses the split to the other one (lotus#67); keep
-                    // showing that rather than replacing it with the first session.
-                    let visible = self.visible_layout();
-                    update.selected = visible
-                        .visible()
-                        .into_iter()
-                        .find(|id| sessions.iter().any(|s| s.info.id == *id))
-                        .map(str::to_string)
-                        .or_else(|| sessions.first().map(|s| s.info.id.clone()))
-                        .unwrap_or_default();
-                    self.reveal.store(true, Ordering::Release);
-                }
-                let gdb_changed = update.gdb_status != gdb_status;
-                if gdb_changed {
-                    update.gdb_status = gdb_status;
-                }
-                update.activation = self.activation.load(Ordering::Relaxed);
-                update
-                    .gdb_feedback
-                    .retain(|target, _| target.resolve(&sessions).is_some());
-                let rows_changed = !crate::gauges::same_session_rows(&update.sessions, &sessions);
-                if rows_changed {
-                    update.sessions = Arc::new(sessions);
-                }
-                let pending = self.pending.load(Ordering::Acquire);
-                let progress_changed =
-                    (pending > 0) != (update.pending > 0) || update.waiting != waiting;
-                update.pending = pending;
-                if update.waiting != waiting {
-                    update.waiting = waiting;
-                }
-                (
-                    update.selected.clone(),
-                    self.reveal.swap(false, Ordering::AcqRel),
-                    rows_changed,
-                    gdb_changed || progress_changed,
-                )
-            };
-            let changed = self.selected.send_if_modified(|current| {
-                let changed = *current != selected;
-                if changed {
-                    current.clone_from(&selected);
-                }
-                changed
-            });
-            self.apply_focus(&selected, changed);
-            let layout_changed = background.executor.show_selected(&selected, reveal);
-            let inspected = {
-                let mut update = lock(&self.shared.published);
-                let shown = update.workspace.layout.visible();
-                let split = matches!(
-                    update.workspace.layout,
-                    lotus_session::workspace::Layout::Split { .. }
-                );
-                let valid = update.inspect_tile.as_ref().is_some_and(|tile| {
-                    split
-                        && shown.contains(&tile.as_str())
-                        && update.sessions.iter().any(|s| s.info.id == *tile)
-                });
-                if !valid {
-                    update.inspect_tile = None;
-                }
-                update.inspected = update
-                    .inspect_tile
+        serve_tasks
+    }
+
+    /// Snapshot sessions, presence, GDB status and pending work into the published update.
+    fn publish_tick(
+        &self,
+        sessions: &[lotus_session::supervisor::SessionSummary],
+        content_names: &mut BTreeMap<String, Option<(String, String)>>,
+    ) -> Tick {
+        let gdb_status = sessions
+            .iter()
+            .filter_map(|summary| {
+                let target = SessionTarget::from_summary(summary);
+                self.gdb
+                    .status(&(&target).into())
+                    .ok()
+                    .map(|status| (target, status))
+            })
+            .collect();
+        self.presence
+            .publish(crate::presence::live_content(sessions, |handle| {
+                content_names
+                    .entry(handle.to_string())
+                    .or_insert_with(|| {
+                        let path = self.shared.host.asset_service().asset_path(handle)?;
+                        let name = path.file_name()?.to_string_lossy().into_owned();
+                        Some((path.to_string_lossy().into_owned(), name))
+                    })
                     .clone()
-                    .unwrap_or_else(|| selected.clone());
-                update.retain_current_inspection();
-                for (target, cancellation) in lock(&self.active_debug).values() {
-                    if target.resolve(&update.sessions).is_none() {
-                        cancellation.cancel();
-                    }
-                }
-                update.inspected.clone()
-            };
-            let inspector_changed = self.inspected.send_if_modified(|current| {
-                let changed = *current != inspected;
-                if changed {
-                    current.clone_from(&inspected);
-                    self.generation.fetch_add(1, Ordering::AcqRel);
-                }
-                changed
-            });
-            if rows_changed || feedback_changed || changed || layout_changed || inspector_changed {
-                super::update::wake_window(
-                    &self.shared.window_updates,
-                    &self.shared.preview_visible,
-                );
-            }
-            self.record_tick(&mut ticked_at, &mut metrics_at, rows_changed);
-            ticker.tick().await;
+            }));
+        let waiting = self.waiting();
+        let mut update = lock(&self.shared.published);
+        if !sessions.iter().any(|s| s.info.id == update.selected) {
+            // A stopped tile collapses the split to the other one (lotus#67); keep
+            // showing that rather than replacing it with the first session.
+            let visible = self.visible_layout();
+            update.selected = visible
+                .visible()
+                .into_iter()
+                .find(|id| sessions.iter().any(|s| s.info.id == *id))
+                .map(str::to_string)
+                .or_else(|| sessions.first().map(|s| s.info.id.clone()))
+                .unwrap_or_default();
+            self.reveal.store(true, Ordering::Release);
         }
-        self.shutdown_sequence(serve_tasks, handles).await;
+        let feedback_changed = update.gdb_status != gdb_status;
+        if feedback_changed {
+            update.gdb_status = gdb_status;
+        }
+        update.activation = self.activation.load(Ordering::Relaxed);
+        update
+            .gdb_feedback
+            .retain(|target, _| target.resolve(sessions).is_some());
+        let rows_changed = !crate::gauges::same_session_rows(&update.sessions, sessions);
+        if rows_changed {
+            update.sessions = Arc::new(sessions.to_vec());
+        }
+        let pending = self.pending.load(Ordering::Acquire);
+        let progress_changed = (pending > 0) != (update.pending > 0) || update.waiting != waiting;
+        update.pending = pending;
+        if update.waiting != waiting {
+            update.waiting = waiting;
+        }
+        Tick {
+            selected: update.selected.clone(),
+            reveal: self.reveal.swap(false, Ordering::AcqRel),
+            changed: TickChanged {
+                rows: rows_changed,
+                feedback: feedback_changed || progress_changed,
+            },
+        }
+    }
+
+    /// Publish the selection; true when it changed.
+    fn publish_selected(&self, selected: &str) -> bool {
+        self.selected.send_if_modified(|current| {
+            let changed = current != selected;
+            if changed {
+                *current = selected.to_string();
+            }
+            changed
+        })
+    }
+
+    /// Recompute the inspected tile, drop stale inspections and publish it; true when it
+    /// changed.
+    fn sync_inspected(&self, selected: &str) -> bool {
+        let inspected = {
+            let mut update = lock(&self.shared.published);
+            let shown = update.workspace.layout.visible();
+            let split = matches!(
+                update.workspace.layout,
+                lotus_session::workspace::Layout::Split { .. }
+            );
+            let valid = update.inspect_tile.as_ref().is_some_and(|tile| {
+                split
+                    && shown.contains(&tile.as_str())
+                    && update.sessions.iter().any(|s| s.info.id == *tile)
+            });
+            if !valid {
+                update.inspect_tile = None;
+            }
+            update.inspected = update
+                .inspect_tile
+                .clone()
+                .unwrap_or_else(|| selected.to_string());
+            update.retain_current_inspection();
+            for (target, cancellation) in lock(&self.active_debug).values() {
+                if target.resolve(&update.sessions).is_none() {
+                    cancellation.cancel();
+                }
+            }
+            update.inspected.clone()
+        };
+        self.inspected.send_if_modified(|current| {
+            let changed = *current != inspected;
+            if changed {
+                current.clone_from(&inspected);
+                self.generation.fetch_add(1, Ordering::AcqRel);
+            }
+            changed
+        })
     }
 
     /// Shutdown sequence (E2), in contract order. Every failure is

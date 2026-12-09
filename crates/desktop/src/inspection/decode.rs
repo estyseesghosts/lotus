@@ -7,6 +7,7 @@ use std::io;
 use std::sync::Arc;
 
 use super::gpu::{self, DrawArtifact, DrawHeader, DrawTexture, GpuActivity};
+use super::state_flatten::flatten;
 use super::{MemoryInspection, Panel};
 
 #[derive(Debug, Clone)]
@@ -68,7 +69,7 @@ pub(crate) struct BreakpointSettings {
 
 pub(crate) const ROW_CAP: usize = 100_000;
 pub(crate) const TEXT_BUDGET: usize = 32 << 20;
-const SNAPSHOT_ROW_CAP: usize = 8192;
+pub(super) const SNAPSHOT_ROW_CAP: usize = 8192;
 pub const EVENT_PAGE_SIZE: usize = 128;
 pub(crate) const DRAW_ROW_CAP: usize = 4096;
 pub(crate) fn clipped(text: &str, limit: usize) -> String {
@@ -275,183 +276,193 @@ pub(crate) fn lane(event: &Value) -> &'static str {
     }
 }
 
-fn flatten(value: &Value, key: String, rows: &mut Vec<Row>, budget: &mut usize, depth: u32) {
-    if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
-        return;
-    }
-    if depth < 10 {
-        match value {
-            Value::Object(map) => {
-                for (name, value) in map {
-                    if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
-                        break;
-                    }
-                    flatten(
-                        value,
-                        format!("{key}.{}", clipped(name, 256)),
-                        rows,
-                        budget,
-                        depth + 1,
-                    );
-                }
-                return;
-            }
-            Value::Array(values) => {
-                for (i, value) in values.iter().enumerate() {
-                    if rows.len() >= SNAPSHOT_ROW_CAP || *budget < 2048 {
-                        break;
-                    }
-                    flatten(value, format!("{key}[{i}]"), rows, budget, depth + 1);
-                }
-                return;
-            }
-            _ => {}
-        }
-    }
-    let key = clipped(&key, 256);
-    let text = if key.contains("registers[") || key.ends_with(".cpsr") {
-        crate::lotus_window::hex_string(value)
-    } else if key.starts_with(".capture.resources[") && key.ends_with(".data_hex") {
-        value.as_str().map_or_else(
-            || "Unavailable".into(),
-            |hex| format!("{} encoded bytes", hex.len() / 2),
-        )
-    } else {
-        json_preview(value, 1024)
-    };
-    *budget -= key.len() + text.len();
-    rows.push(Row {
-        lane: "state",
-        key,
-        value: text,
-        action: None,
-    });
-}
-
 impl Inspection {
     pub fn from_value(value: &Value, panel: Panel) -> Self {
         let mut rows = Vec::new();
         let mut draw_headers = None;
-        let mut budget = TEXT_BUDGET;
-        let mut omitted = 0;
 
         if panel == Panel::Cpu {
-            if let Some(registers) = value["registers"].as_array() {
-                for (i, r) in registers.iter().enumerate() {
-                    rows.push(Row {
-                        lane: "CPU",
-                        key: format!("r{i}"),
-                        value: crate::lotus_window::hex_string(r),
-                        action: None,
-                    });
+            Self::cpu_state_rows(value, &mut rows);
+            Self::cpu_execution_rows(value, &mut rows);
+        }
+        let breakpoints = Self::breakpoint_list(panel, value);
+        let omitted = Self::panel_rows(value, panel, &mut rows, &mut draw_headers);
+        let draw_textures = gpu::draw_textures(value);
+
+        Self {
+            rows: Arc::new(rows),
+            data: matches!(
+                panel,
+                Panel::States
+                    | Panel::Timeline
+                    | Panel::Ipc
+                    | Panel::Threads
+                    | Panel::Builds
+                    | Panel::Memory
+            )
+            .then(|| Arc::new(value.clone())),
+            source: format!(
+                "{} · pin {} · profile {} · epoch {} · paused {} · cache flush {}",
+                value["identity"]["backend"],
+                value["identity"]["source"],
+                value["profile_hash"],
+                value["epoch"],
+                value["paused"],
+                value["rasterizer_cache_flush"]
+            ),
+            next: value["next"].as_u64(),
+            lost: value["lost_total"]
+                .as_u64()
+                .or_else(|| value["lost_draws"].as_u64())
+                .unwrap_or(0)
+                .saturating_add(omitted),
+            error: None,
+            gpu: if panel == Panel::Gpu {
+                GpuActivity::deserialize(value).ok()
+            } else {
+                None
+            },
+            draws: draw_headers,
+            draw_artifact: None,
+            draw_textures,
+            breakpoints,
+            memory: if panel == Panel::Memory {
+                MemoryInspection::from_value(value)
+            } else {
+                None
+            },
+            arm11_cores: value["arm11_cores"].as_u64().map(|count| count as u32),
+            instruction_width: value["disassembly"]["thumb"].as_bool().map(|thumb| {
+                if thumb {
+                    2
+                } else {
+                    4
                 }
-            }
-            if let Some(cpsr) = value["cpsr"].as_u64() {
-                let mode = if cpsr & 32 != 0 { "Thumb" } else { "ARM" };
+            }),
+        }
+    }
+
+    /// Register, source and disassembly rows of the CPU panel.
+    fn cpu_state_rows(value: &Value, rows: &mut Vec<Row>) {
+        if let Some(registers) = value["registers"].as_array() {
+            for (i, r) in registers.iter().enumerate() {
                 rows.push(Row {
                     lane: "CPU",
-                    key: "CPSR".into(),
-                    value: format!("0x{cpsr:08x} · {mode}"),
+                    key: format!("r{i}"),
+                    value: crate::lotus_window::hex_string(r),
                     action: None,
                 });
-            }
-            let source = &value["disassembly"]["source"];
-            if let Some(name) = source["symbol"].as_str() {
-                let image = &value["disassembly"]["image"];
-                let line = match (source["file"].as_str(), source["line"].as_u64()) {
-                    (Some(file), Some(line)) => {
-                        let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
-                        format!(" · {}:{line}", clipped(file, 120))
-                    }
-                    _ => String::new(),
-                };
-                rows.push(Row {
-                    lane: "CPU",
-                    key: "ELF symbol".into(),
-                    value: format!(
-                        "{} + {:#x}{line} · ELF {} verified in process {}",
-                        clipped(name, 200),
-                        source["offset"].as_u64().unwrap_or(0),
-                        image["elf_sha256"].as_str().unwrap_or(""),
-                        image["process"]
-                    ),
-                    action: None,
-                });
-            }
-            if let Some(reason) = value["disassembly"]["symbols_unavailable"].as_str() {
-                rows.push(Row {
-                    lane: "CPU",
-                    key: "ELF symbols".into(),
-                    value: format!("Dropped: {}", clipped(reason, 200)),
-                    action: None,
-                });
-            }
-            if let Some(error) = value["disassembly_error"].as_str() {
-                rows.push(Row {
-                    lane: "CPU",
-                    key: "Disassembly unavailable".into(),
-                    value: error.into(),
-                    action: None,
-                });
-            }
-            source_rows(value, &mut rows);
-            variable_rows(value, &mut rows);
-            if let Some(assembly) = value["disassembly"]["assembly"].as_str() {
-                let pc = value["registers"][15].as_u64();
-                for line in assembly
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .take(100)
-                {
-                    rows.push(Row {
-                        lane: if instruction_address(line)
-                            .map(u64::from)
-                            .is_some_and(|address| Some(address) == pc)
-                        {
-                            "PC"
-                        } else {
-                            "CPU"
-                        },
-                        key: "instruction".into(),
-                        value: line.into(),
-                        action: None,
-                    });
-                }
-            }
-            for (index, register) in value["vfp"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(64)
-                .enumerate()
-            {
-                rows.push(Row {
-                    lane: "VFP",
-                    key: format!("s{index}"),
-                    value: crate::lotus_window::hex_string(register),
-                    action: None,
-                });
-            }
-            for (label, key) in [("FPSCR", "fpscr"), ("FPEXC", "fpexc")] {
-                if value[key].is_u64() {
-                    rows.push(Row {
-                        lane: "VFP",
-                        key: label.into(),
-                        value: crate::lotus_window::hex_string(&value[key]),
-                        action: None,
-                    });
-                }
             }
         }
-        let breakpoints = (panel == Panel::Breakpoints)
-            .then(|| {
-                let entries = value["breakpoints"].as_array()?;
-                if entries.len() > 64 {
-                    return None;
+        if let Some(cpsr) = value["cpsr"].as_u64() {
+            let mode = if cpsr & 32 != 0 { "Thumb" } else { "ARM" };
+            rows.push(Row {
+                lane: "CPU",
+                key: "CPSR".into(),
+                value: format!("0x{cpsr:08x} · {mode}"),
+                action: None,
+            });
+        }
+        let source = &value["disassembly"]["source"];
+        if let Some(name) = source["symbol"].as_str() {
+            let image = &value["disassembly"]["image"];
+            let line = match (source["file"].as_str(), source["line"].as_u64()) {
+                (Some(file), Some(line)) => {
+                    let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
+                    format!(" · {}:{line}", clipped(file, 120))
                 }
-                BreakpointList::deserialize(value).ok().map(Arc::new)
-            })
-            .flatten();
+                _ => String::new(),
+            };
+            rows.push(Row {
+                lane: "CPU",
+                key: "ELF symbol".into(),
+                value: format!(
+                    "{} + {:#x}{line} · ELF {} verified in process {}",
+                    clipped(name, 200),
+                    source["offset"].as_u64().unwrap_or(0),
+                    image["elf_sha256"].as_str().unwrap_or(""),
+                    image["process"]
+                ),
+                action: None,
+            });
+        }
+        if let Some(reason) = value["disassembly"]["symbols_unavailable"].as_str() {
+            rows.push(Row {
+                lane: "CPU",
+                key: "ELF symbols".into(),
+                value: format!("Dropped: {}", clipped(reason, 200)),
+                action: None,
+            });
+        }
+        if let Some(error) = value["disassembly_error"].as_str() {
+            rows.push(Row {
+                lane: "CPU",
+                key: "Disassembly unavailable".into(),
+                value: error.into(),
+                action: None,
+            });
+        }
+        source_rows(value, rows);
+        variable_rows(value, rows);
+    }
+
+    fn cpu_execution_rows(value: &Value, rows: &mut Vec<Row>) {
+        if let Some(assembly) = value["disassembly"]["assembly"].as_str() {
+            let pc = value["registers"][15].as_u64();
+            for line in assembly
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .take(100)
+            {
+                rows.push(Row {
+                    lane: if instruction_address(line)
+                        .map(u64::from)
+                        .is_some_and(|address| Some(address) == pc)
+                    {
+                        "PC"
+                    } else {
+                        "CPU"
+                    },
+                    key: "instruction".into(),
+                    value: line.into(),
+                    action: None,
+                });
+            }
+        }
+        for (index, register) in value["vfp"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(64)
+            .enumerate()
+        {
+            rows.push(Row {
+                lane: "VFP",
+                key: format!("s{index}"),
+                value: crate::lotus_window::hex_string(register),
+                action: None,
+            });
+        }
+        for (label, key) in [("FPSCR", "fpscr"), ("FPEXC", "fpexc")] {
+            if value[key].is_u64() {
+                rows.push(Row {
+                    lane: "VFP",
+                    key: label.into(),
+                    value: crate::lotus_window::hex_string(&value[key]),
+                    action: None,
+                });
+            }
+        }
+    }
+
+    /// Rows of the panel's own data; returns how many events were omitted.
+    fn panel_rows(
+        value: &Value,
+        panel: Panel,
+        rows: &mut Vec<Row>,
+        draw_headers: &mut Option<Arc<[DrawHeader]>>,
+    ) -> u64 {
+        let mut omitted = 0;
         if matches!(panel, Panel::Timeline | Panel::Logs | Panel::Ipc) {
             if let Some(events) = value["events"].as_array() {
                 for event in events.iter().take(EVENT_PAGE_SIZE) {
@@ -495,11 +506,12 @@ impl Inspection {
         } else if panel == Panel::Gpu {
             if let Some((headers, lost)) = gpu::draw_headers(value) {
                 omitted = lost;
-                draw_headers = Some(headers);
+                *draw_headers = Some(Arc::from(headers.as_slice()));
             }
         } else {
-            gpu::capture_rows(value, &mut rows);
-            flatten(value, String::new(), &mut rows, &mut budget, 0);
+            gpu::capture_rows(value, rows);
+            let mut budget = TEXT_BUDGET;
+            flatten(value, "", rows, &mut budget, 0);
             if rows.len() == SNAPSHOT_ROW_CAP || budget < 2048 {
                 rows.insert(
                     0,
@@ -512,148 +524,120 @@ impl Inspection {
                 );
             }
         }
-        let draw_textures = gpu::draw_textures(value);
+        omitted
+    }
 
-        Self {
-            rows: Arc::new(rows),
-            data: matches!(
-                panel,
-                Panel::States
-                    | Panel::Timeline
-                    | Panel::Ipc
-                    | Panel::Threads
-                    | Panel::Builds
-                    | Panel::Memory
-            )
-            .then(|| Arc::new(value.clone())),
-            source: format!(
-                "{} · pin {} · profile {} · epoch {} · paused {} · cache flush {}",
-                value["identity"]["backend"],
-                value["identity"]["source"],
-                value["profile_hash"],
-                value["epoch"],
-                value["paused"],
-                value["rasterizer_cache_flush"]
-            ),
-            next: value["next"].as_u64(),
-            lost: value["lost_total"]
-                .as_u64()
-                .or_else(|| value["lost_draws"].as_u64())
-                .unwrap_or(0)
-                .saturating_add(omitted),
-            error: None,
-            gpu: if panel == Panel::Gpu {
-                GpuActivity::deserialize(value).ok()
-            } else {
-                None
-            },
-            draws: draw_headers.map(|headers| Arc::from(headers.as_slice())),
-            draw_artifact: None,
-            draw_textures,
-            breakpoints,
-            memory: if panel == Panel::Memory {
-                MemoryInspection::from_value(value)
-            } else {
-                None
-            },
-            arm11_cores: value["arm11_cores"].as_u64().map(|count| count as u32),
-            instruction_width: value["disassembly"]["thumb"].as_bool().map(|thumb| {
-                if thumb {
-                    2
-                } else {
-                    4
-                }
-            }),
+    /// The breakpoint list when the panel shows it.
+    fn breakpoint_list(panel: Panel, value: &Value) -> Option<Arc<BreakpointList>> {
+        if panel != Panel::Breakpoints {
+            return None;
         }
+        let entries = value["breakpoints"].as_array()?;
+        if entries.len() > 64 {
+            return None;
+        }
+        BreakpointList::deserialize(value).ok().map(Arc::new)
     }
 
     pub(crate) fn guest_actions(&mut self, command: &D, value: &Value) {
         let mut shortcuts = Vec::new();
         match command {
             D::Cheats | D::CheatAdd { .. } | D::CheatEnable { .. } | D::CheatRemove { .. } => {
-                if let Some(entries) = value["cheats"].as_array() {
-                    for cheat in entries.iter().take(64) {
-                        let (Some(index), Some(name), Some(enabled)) = (
-                            cheat["index"]
-                                .as_u64()
-                                .and_then(|index| u32::try_from(index).ok()),
-                            cheat["name"].as_str(),
-                            cheat["enabled"].as_bool(),
-                        ) else {
-                            continue;
-                        };
-                        shortcuts.push(Row {
-                            lane: "cheats",
-                            key: format!("#{index}"),
-                            value: format!(
-                                "{} · {}",
-                                clipped(name, 128),
-                                if enabled { "Enabled" } else { "Disabled" }
-                            ),
-                            action: None,
-                        });
-                    }
-                }
+                Self::cheat_shortcuts(value, &mut shortcuts);
             }
-            D::StorageBrowse {
-                area, path, limit, ..
-            } => {
-                let browse = |path, offset| {
-                    Some(D::StorageBrowse {
-                        area: *area,
-                        path,
-                        offset,
-                        limit: *limit,
-                    })
-                };
-                if !path.is_empty() {
-                    let parent = path
-                        .rsplit_once(['/', '\\'])
-                        .map_or("", |(parent, _)| parent);
-                    shortcuts.push(Row {
-                        lane: "storage",
-                        key: "Parent directory".into(),
-                        value: parent.into(),
-                        action: browse(parent.to_owned(), 0),
-                    });
-                }
-                if let Some(entries) = value["entries"].as_array() {
-                    for entry in entries.iter().take(128) {
-                        if let Some(name) = entry["name"]
-                            .as_str()
-                            .filter(|_| entry["kind"] == "directory")
-                        {
-                            let child = if path.is_empty() {
-                                name.to_owned()
-                            } else {
-                                format!("{path}/{name}")
-                            };
-                            let action =
-                                browse(child, 0).filter(|command| command.validate().is_ok());
-                            shortcuts.push(Row {
-                                lane: "storage",
-                                key: "Open directory".into(),
-                                value: clipped(name, 128),
-                                action,
-                            });
-                        }
-                    }
-                }
-                if let Some(next) = value["next"].as_u64().and_then(|n| u32::try_from(n).ok()) {
-                    shortcuts.push(Row {
-                        lane: "storage",
-                        key: "Next page".into(),
-                        value: format!("Offset {next}"),
-                        action: browse(path.clone(), next),
-                    });
-                }
-            }
+            D::StorageBrowse { .. } => Self::storage_shortcuts(command, value, &mut shortcuts),
             _ => {}
         }
         if !shortcuts.is_empty() {
             let existing = Arc::make_mut(&mut self.rows);
             shortcuts.extend(existing.drain(..).take(SNAPSHOT_ROW_CAP - shortcuts.len()));
             *existing = shortcuts;
+        }
+    }
+
+    /// One row per loaded cheat, with its index and enabled state.
+    fn cheat_shortcuts(value: &Value, shortcuts: &mut Vec<Row>) {
+        let Some(entries) = value["cheats"].as_array() else {
+            return;
+        };
+        for cheat in entries.iter().take(64) {
+            let (Some(index), Some(name), Some(enabled)) = (
+                cheat["index"]
+                    .as_u64()
+                    .and_then(|index| u32::try_from(index).ok()),
+                cheat["name"].as_str(),
+                cheat["enabled"].as_bool(),
+            ) else {
+                continue;
+            };
+            shortcuts.push(Row {
+                lane: "cheats",
+                key: format!("#{index}"),
+                value: format!(
+                    "{} · {}",
+                    clipped(name, 128),
+                    if enabled { "Enabled" } else { "Disabled" }
+                ),
+                action: None,
+            });
+        }
+    }
+
+    /// Parent, directory and next-page shortcuts for the storage browser.
+    fn storage_shortcuts(command: &D, value: &Value, shortcuts: &mut Vec<Row>) {
+        let D::StorageBrowse {
+            area, path, limit, ..
+        } = command
+        else {
+            return;
+        };
+        let browse = |path, offset| {
+            Some(D::StorageBrowse {
+                area: *area,
+                path,
+                offset,
+                limit: *limit,
+            })
+        };
+        if !path.is_empty() {
+            let parent = path
+                .rsplit_once(['/', '\\'])
+                .map_or("", |(parent, _)| parent);
+            shortcuts.push(Row {
+                lane: "storage",
+                key: "Parent directory".into(),
+                value: parent.into(),
+                action: browse(parent.to_owned(), 0),
+            });
+        }
+        if let Some(entries) = value["entries"].as_array() {
+            for entry in entries.iter().take(128) {
+                if let Some(name) = entry["name"]
+                    .as_str()
+                    .filter(|_| entry["kind"] == "directory")
+                {
+                    let child = if path.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{path}/{name}")
+                    };
+                    let action = browse(child, 0).filter(|command| command.validate().is_ok());
+                    shortcuts.push(Row {
+                        lane: "storage",
+                        key: "Open directory".into(),
+                        value: clipped(name, 128),
+                        action,
+                    });
+                }
+            }
+        }
+        if let Some(next) = value["next"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+            shortcuts.push(Row {
+                lane: "storage",
+                key: "Next page".into(),
+                value: format!("Offset {next}"),
+                action: browse(path.clone(), next),
+            });
         }
     }
 

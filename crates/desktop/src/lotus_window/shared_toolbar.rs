@@ -147,7 +147,6 @@ fn run_label(view: &LotusWindow, cx: &gpui::App) -> &'static str {
 /// Build the standard toolbar for one main window.
 pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
     let registry: Entity<CommandRegistry> = view.shared_commands.registry.clone();
-    let global = |command: GlobalCommand| CommandId::from(command.id());
     let actions = MenuModel {
         label: "Actions".into(),
         entries: super::shared_commands::command_menus(view, cx)
@@ -162,78 +161,7 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
         .is_some_and(|summary| summary.telemetry.playing);
     let mut groups: Vec<Vec<ToolbarItem>> = ToolbarGroup::ALL.iter().map(|_| Vec::new()).collect();
     for slot in ToolbarSlot::ALL {
-        let item = match slot {
-            ToolbarSlot::Actions => ToolbarItem::pictorial_pop_down(
-                slot.id(),
-                slot.label(),
-                actions.clone(),
-                art::dual(PictorialImage::Wrench, GeistCommandIcon::Overflow),
-            ),
-            ToolbarSlot::Run => ToolbarItem::pictorial_command(
-                slot.id(),
-                run_label(view, cx),
-                super::shared_commands::session_command_id(view, SessionCommand::Run, cx),
-                if playing {
-                    art::dual(PictorialImage::Pause, GeistCommandIcon::Pause)
-                } else {
-                    art::dual(PictorialImage::Play, GeistCommandIcon::Play)
-                },
-            ),
-            ToolbarSlot::Stop => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                super::shared_commands::session_command_id(view, SessionCommand::Stop, cx),
-                art::dual(PictorialImage::Stop, GeistCommandIcon::Stop),
-            ),
-            ToolbarSlot::Step => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                super::shared_commands::session_command_id(view, SessionCommand::Step, cx),
-                art::dual(PictorialImage::FastForward, GeistCommandIcon::StepForward),
-            ),
-            ToolbarSlot::Open => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::Open),
-                art::dual(PictorialImage::Open, GeistCommandIcon::Open),
-            ),
-            ToolbarSlot::Screens => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::ScreensNext),
-                art::owned("Screens", &art::SCREENS, GeistCommandIcon::ScreenLayout),
-            ),
-            ToolbarSlot::Zoom => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::ZoomNext),
-                art::owned("Zoom", &art::ZOOM, GeistCommandIcon::Zoom),
-            ),
-            ToolbarSlot::Sidebar => ToolbarItem::pictorial_toggle(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::Sidebar),
-                art::owned("Sidebar", &art::SIDEBAR, GeistCommandIcon::Sidebar),
-            ),
-            ToolbarSlot::Inspector => ToolbarItem::pictorial_toggle(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::Inspector),
-                art::dual(PictorialImage::DocumentInspect, GeistCommandIcon::Inspector),
-            ),
-            ToolbarSlot::Debugger => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::DebuggerCommands),
-                art::dual(PictorialImage::Inspector, GeistCommandIcon::Debugger),
-            ),
-            ToolbarSlot::Settings => ToolbarItem::pictorial_command(
-                slot.id(),
-                slot.label(),
-                global(GlobalCommand::Settings),
-                art::dual(PictorialImage::Preferences, GeistCommandIcon::Settings),
-            ),
-        };
+        let item = toolbar_item(view, cx, slot, playing, &actions);
         let index = ToolbarGroup::ALL
             .iter()
             .position(|group| *group == slot.group())
@@ -257,6 +185,89 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
         items.push(ToolbarItem::group(spec.id(), spec.label(), children).priority(spec.priority()));
     }
     Toolbar::new("lotus-toolbar", "Lotus toolbar", registry, items).customizable(false)
+}
+
+/// One toolbar slot's item, with the shortcut the registry bound to it.
+fn toolbar_item(
+    view: &LotusWindow,
+    cx: &gpui::App,
+    slot: ToolbarSlot,
+    playing: bool,
+    actions: &MenuModel,
+) -> ToolbarItem {
+    let global = |command: GlobalCommand| CommandId::from(command.id());
+    match slot {
+        ToolbarSlot::Actions => ToolbarItem::pictorial_pop_down(
+            slot.id(),
+            slot.label(),
+            actions.to_owned(),
+            art::dual(PictorialImage::Wrench, GeistCommandIcon::Overflow),
+        ),
+        ToolbarSlot::Run => ToolbarItem::pictorial_command(
+            slot.id(),
+            run_label(view, cx),
+            super::shared_commands::session_command_id(view, SessionCommand::Run, cx),
+            if playing {
+                art::dual(PictorialImage::Pause, GeistCommandIcon::Pause)
+            } else {
+                art::dual(PictorialImage::Play, GeistCommandIcon::Play)
+            },
+        ),
+        ToolbarSlot::Stop => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            super::shared_commands::session_command_id(view, SessionCommand::Stop, cx),
+            art::dual(PictorialImage::Stop, GeistCommandIcon::Stop),
+        ),
+        ToolbarSlot::Step => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            super::shared_commands::session_command_id(view, SessionCommand::Step, cx),
+            art::dual(PictorialImage::FastForward, GeistCommandIcon::StepForward),
+        ),
+        ToolbarSlot::Open => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::Open),
+            art::dual(PictorialImage::Open, GeistCommandIcon::Open),
+        ),
+        ToolbarSlot::Screens => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::ScreensNext),
+            art::owned("Screens", &art::SCREENS, GeistCommandIcon::ScreenLayout),
+        ),
+        ToolbarSlot::Zoom => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::ZoomNext),
+            art::owned("Zoom", &art::ZOOM, GeistCommandIcon::Zoom),
+        ),
+        ToolbarSlot::Sidebar => ToolbarItem::pictorial_toggle(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::Sidebar),
+            art::owned("Sidebar", &art::SIDEBAR, GeistCommandIcon::Sidebar),
+        ),
+        ToolbarSlot::Inspector => ToolbarItem::pictorial_toggle(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::Inspector),
+            art::dual(PictorialImage::DocumentInspect, GeistCommandIcon::Inspector),
+        ),
+        ToolbarSlot::Debugger => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::DebuggerCommands),
+            art::dual(PictorialImage::Inspector, GeistCommandIcon::Debugger),
+        ),
+        ToolbarSlot::Settings => ToolbarItem::pictorial_command(
+            slot.id(),
+            slot.label(),
+            global(GlobalCommand::Settings),
+            art::dual(PictorialImage::Preferences, GeistCommandIcon::Settings),
+        ),
+    }
 }
 
 #[cfg(test)]

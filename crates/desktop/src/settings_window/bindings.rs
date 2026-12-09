@@ -356,120 +356,8 @@ impl SettingsWindow {
                     ),
             );
         }
-        let theme = cx.theme();
-        let colors = &theme.colors;
         let live = self.binding_editor.live;
-        let mut controls = div()
-            .p(crate::ui_scale::ui_px(8.0, cx))
-            .rounded_md()
-            .border_1()
-            .border_color(silvestris::convert::hsla(colors.separator))
-            .flex()
-            .flex_col()
-            .gap(crate::ui_scale::ui_px(6.0, cx));
-        let line = |actions: &[(Action, &str)]| {
-            div()
-                .flex()
-                .gap(crate::ui_scale::ui_px(5.0, cx))
-                .items_center()
-                .justify_center()
-                .children(actions.iter().map(|&(action, label)| {
-                    let key = format!("lotus.input.bind.{}", action.id());
-                    let setting = Registry::builtin()
-                        .get(&key)
-                        .expect("registered 3DS action");
-                    let bindings = self.bindings(setting);
-                    let mapped = bindings
-                        .iter()
-                        .map(binding_label)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let pressed = live.is_some_and(|state| action_pressed(action, state));
-                    Button::new(format!("layout-{}", action.id()), label.to_owned())
-                        .size(ControlSize::Mini)
-                        .style(silvestris::controls::ButtonStyle::Textured)
-                        .selected(pressed)
-                        .min_width(30.0)
-                        .tooltip(if mapped.is_empty() {
-                            format!("{}: Unbound", setting.label)
-                        } else {
-                            format!("{}: {mapped}", setting.label)
-                        })
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                            view.reveal_binding(setting, cx);
-                        }))
-                }))
-        };
-        use Action::*;
-        let column = |label: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(4.0, cx))
-                .child(label)
-        };
-        let circle = column("Circle Pad")
-            .child(line(&[(CirclePadUp, "↑")]))
-            .child(line(&[(CirclePadLeft, "←"), (CirclePadRight, "→")]))
-            .child(line(&[(CirclePadDown, "↓")]));
-        let dpad = column("D-pad")
-            .child(line(&[(Up, "↑")]))
-            .child(line(&[(Left, "←"), (Right, "→")]))
-            .child(line(&[(Down, "↓")]));
-        let cstick = column("C-stick")
-            .child(line(&[(CStickUp, "↑")]))
-            .child(line(&[(CStickLeft, "←"), (CStickRight, "→")]))
-            .child(line(&[(CStickDown, "↓")]));
-        let face = column("Face Buttons")
-            .child(line(&[(X, "X")]))
-            .child(line(&[(Y, "Y"), (A, "A")]))
-            .child(line(&[(B, "B")]));
-        controls = controls
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(line(&[(Zl, "ZL"), (L, "L")]))
-                    .child(line(&[(R, "R"), (Zr, "ZR")])),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .gap(crate::ui_scale::ui_px(8.0, cx))
-                    .child(circle)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .w(crate::ui_scale::ui_px(180.0, cx))
-                            .h(crate::ui_scale::ui_px(82.0, cx))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(silvestris::convert::hsla(colors.separator))
-                            .child("Touch Screen"),
-                    )
-                    .child(cstick),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .gap(crate::ui_scale::ui_px(8.0, cx))
-                    .child(dpad)
-                    .child(line(&[
-                        (Select, "Select"),
-                        (Home, "Home"),
-                        (Start, "Start"),
-                    ]))
-                    .child(face),
-            );
-        panel = panel.child(controls);
+        panel = panel.child(layout_controls(self, live, cx));
         if let Some(state) = live {
             let [x, y] = state.circle_pad;
             let [cx, cy] = state.c_stick;
@@ -479,6 +367,148 @@ impl SettingsWindow {
         }
         panel
     }
+}
+
+fn layout_controls(
+    view: &SettingsWindow,
+    live: Option<GuestState>,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> impl IntoElement {
+    let separator = silvestris::convert::hsla(cx.theme().colors.separator);
+    let mut controls = div()
+        .p(crate::ui_scale::ui_px(8.0, cx))
+        .rounded_md()
+        .border_1()
+        .border_color(separator)
+        .flex()
+        .flex_col()
+        .gap(crate::ui_scale::ui_px(6.0, cx));
+    use Action::*;
+    let circle = layout_column("Circle Pad", cx)
+        .child(action_line(view, &[(CirclePadUp, "↑")], live, cx))
+        .child(action_line(
+            view,
+            &[(CirclePadLeft, "←"), (CirclePadRight, "→")],
+            live,
+            cx,
+        ))
+        .child(action_line(view, &[(CirclePadDown, "↓")], live, cx));
+    let dpad = layout_column("D-pad", cx)
+        .child(action_line(view, &[(Up, "↑")], live, cx))
+        .child(action_line(view, &[(Left, "←"), (Right, "→")], live, cx))
+        .child(action_line(view, &[(Down, "↓")], live, cx));
+    let cstick = layout_column("C-stick", cx)
+        .child(action_line(view, &[(CStickUp, "↑")], live, cx))
+        .child(action_line(
+            view,
+            &[(CStickLeft, "←"), (CStickRight, "→")],
+            live,
+            cx,
+        ))
+        .child(action_line(view, &[(CStickDown, "↓")], live, cx));
+    let face = layout_column("Face Buttons", cx)
+        .child(action_line(view, &[(X, "X")], live, cx))
+        .child(action_line(view, &[(Y, "Y"), (A, "A")], live, cx))
+        .child(action_line(view, &[(B, "B")], live, cx));
+    controls = controls
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .child(action_line(view, &[(Zl, "ZL"), (L, "L")], live, cx))
+                .child(action_line(view, &[(R, "R"), (Zr, "ZR")], live, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .gap(crate::ui_scale::ui_px(8.0, cx))
+                .child(circle)
+                .child(touch_screen(cx))
+                .child(cstick),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .gap(crate::ui_scale::ui_px(8.0, cx))
+                .child(dpad)
+                .child(action_line(
+                    view,
+                    &[(Select, "Select"), (Home, "Home"), (Start, "Start")],
+                    live,
+                    cx,
+                ))
+                .child(face),
+        );
+    controls
+}
+
+/// A labelled column of the 3DS layout.
+fn layout_column(label: &'static str, cx: &mut Context<'_, SettingsWindow>) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(crate::ui_scale::ui_px(4.0, cx))
+        .child(label)
+}
+
+/// The non-interactive touch screen between the sticks.
+fn touch_screen(cx: &mut Context<'_, SettingsWindow>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .w(crate::ui_scale::ui_px(180.0, cx))
+        .h(crate::ui_scale::ui_px(82.0, cx))
+        .rounded_md()
+        .border_1()
+        .border_color(silvestris::convert::hsla(cx.theme().colors.separator))
+        .child("Touch Screen")
+}
+
+/// One row of buttons for a set of 3DS actions.
+fn action_line(
+    view: &SettingsWindow,
+    actions: &[(Action, &str)],
+    live: Option<GuestState>,
+    cx: &mut Context<'_, SettingsWindow>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .gap(crate::ui_scale::ui_px(5.0, cx))
+        .items_center()
+        .justify_center()
+        .children(actions.iter().map(|&(action, label)| {
+            let key = format!("lotus.input.bind.{}", action.id());
+            let setting = Registry::builtin()
+                .get(&key)
+                .expect("registered 3DS action");
+            let bindings = view.bindings(setting);
+            let mapped = bindings
+                .iter()
+                .map(binding_label)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let pressed = live.is_some_and(|state| action_pressed(action, state));
+            Button::new(format!("layout-{}", action.id()), label.to_owned())
+                .size(ControlSize::Mini)
+                .style(silvestris::controls::ButtonStyle::Textured)
+                .selected(pressed)
+                .min_width(30.0)
+                .tooltip(if mapped.is_empty() {
+                    format!("{}: Unbound", setting.label)
+                } else {
+                    format!("{}: {mapped}", setting.label)
+                })
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.reveal_binding(setting, cx);
+                }))
+        }))
 }
 
 fn action(descriptor: &Descriptor) -> Option<Action> {

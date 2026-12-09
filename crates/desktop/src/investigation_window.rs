@@ -67,7 +67,7 @@ impl InvestigationWindow {
         host: Arc<Supervisor>,
         target: Option<SessionReference>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Self {
         let mut field = |label| {
             cx.new(|cx| {
@@ -95,9 +95,9 @@ impl InvestigationWindow {
 
     fn run<T: Send + 'static>(
         &mut self,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
         work: impl FnOnce(Arc<Supervisor>) -> io::Result<T> + Send + 'static,
-        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<'_, Self>) + 'static,
     ) {
         if self.busy {
             return;
@@ -121,7 +121,7 @@ impl InvestigationWindow {
         cx.notify();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.run(
             cx,
             |host| lotus_session::supervisor::investigations(host),
@@ -129,7 +129,7 @@ impl InvestigationWindow {
         );
     }
 
-    fn load(&mut self, id: String, cx: &mut Context<Self>) {
+    fn load(&mut self, id: String, cx: &mut Context<'_, Self>) {
         self.run(
             cx,
             move |host| lotus_session::supervisor::investigation(host, &id),
@@ -137,7 +137,7 @@ impl InvestigationWindow {
         );
     }
 
-    fn edit(&mut self, selected: Option<InvestigationView>, cx: &mut Context<Self>) {
+    fn edit(&mut self, selected: Option<InvestigationView>, cx: &mut Context<'_, Self>) {
         self.draft = selected
             .as_ref()
             .map(|view| view.record.details.clone())
@@ -153,7 +153,7 @@ impl InvestigationWindow {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, cx: &mut Context<'_, Self>) {
         let mut details = self.draft.clone();
         details.title = self.title.read(cx).text().into();
         details.purpose = self.purpose.read(cx).text().into();
@@ -185,7 +185,7 @@ impl InvestigationWindow {
         );
     }
 
-    fn export(&mut self, trace: Option<EvidenceTraceSlice>, cx: &mut Context<Self>) {
+    fn export(&mut self, trace: Option<EvidenceTraceSlice>, cx: &mut Context<'_, Self>) {
         let Some(view) = &self.selected else { return };
         let id = view.record.id.clone();
         let revision = view.record.revision;
@@ -213,11 +213,42 @@ impl InvestigationWindow {
 }
 
 impl Render for InvestigationWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = crate::theme::palette(cx);
         let ready = !self.busy;
         let editable = ready && self.host.allows_control();
         let selected = self.selected.as_ref();
+        let list = self.record_list(ready, selected, cx);
+        let mut details = div()
+            .id("investigation-details")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll();
+        if let Some(view) = selected {
+            details = details.child(format!("Revision {}", view.record.revision));
+            details = self.trace_details(details, view, editable, cx);
+        }
+        details = self.session_details(details, selected);
+        let controls = self.controls(editable, cx);
+        details = details
+            .child(self.title.clone())
+            .child(self.purpose.clone())
+            .child(self.next_steps.clone())
+            .child(controls)
+            .child(self.status.clone());
+        self.body(theme, list, details, cx)
+    }
+
+    /// One button per saved record, selected when it is the shown one.
+    fn record_list(
+        &self,
+        ready: bool,
+        selected: Option<&InvestigationView>,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let mut list = div()
             .id("investigation-list")
             .flex()
@@ -233,37 +264,42 @@ impl Render for InvestigationWindow {
                     .on_click(cx.listener(move |view, _, _, cx| view.load(id.clone(), cx))),
             );
         }
-        let mut details = div()
-            .id("investigation-details")
-            .flex()
-            .flex_col()
-            .gap_2()
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll();
-        if let Some(view) = selected {
-            details = details.child(format!("Revision {}", view.record.revision));
-            for (trace, state) in view.record.details.traces.iter().zip(&view.trace_states) {
-                let uri = trace.uri.clone();
-                let available = matches!(state, ArtifactState::Available | ArtifactState::Pinned);
-                details = details.child(
-                    div().flex().flex_col().gap_1().child(uri.clone()).child(
-                        Button::new(uri.clone(), "Archive with first 128 trace events")
-                            .disabled(!editable || !available)
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.export(
-                                    Some(EvidenceTraceSlice {
-                                        uri: uri.clone(),
-                                        offset: 0,
-                                        limit: 128,
-                                    }),
-                                    cx,
-                                );
-                            })),
-                    ),
-                );
-            }
+        list
+    }
+
+    /// Append one archive button per saved trace with its live state.
+    fn trace_details(
+        &self,
+        mut details: Div,
+        view: &InvestigationView,
+        editable: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        for (trace, state) in view.record.details.traces.iter().zip(&view.trace_states) {
+            let uri = trace.uri.clone();
+            let available = matches!(state, ArtifactState::Available | ArtifactState::Pinned);
+            details = details.child(
+                div().flex().flex_col().gap_1().child(uri.clone()).child(
+                    Button::new(uri.clone(), "Archive with first 128 trace events")
+                        .disabled(!editable || !available)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.export(
+                                Some(EvidenceTraceSlice {
+                                    uri: uri.clone(),
+                                    offset: 0,
+                                    limit: 128,
+                                }),
+                                cx,
+                            );
+                        })),
+                ),
+            );
         }
+        details
+    }
+
+    /// Append one line per pending session reference with its live state.
+    fn session_details(&self, mut details: Div, selected: Option<&InvestigationView>) -> Div {
         for (index, target) in self.draft.sessions.iter().enumerate() {
             let state = selected.and_then(|view| view.session_states.get(index));
             let label = match state {
@@ -274,11 +310,16 @@ impl Render for InvestigationWindow {
             };
             details = details.child(format!("{} · {label}", target.session));
         }
+        details
+    }
+
+    /// Save, add-session and export buttons.
+    fn controls(&self, editable: bool, cx: &mut Context<'_, Self>) -> Div {
         let can_reference = self
             .target
             .as_ref()
             .is_some_and(|target| !self.draft.sessions.contains(target));
-        let controls = div()
+        div()
             .flex()
             .gap_2()
             .flex_wrap()
@@ -301,15 +342,20 @@ impl Render for InvestigationWindow {
             )
             .child(
                 Button::new("investigation-export", "Archive saved revision")
-                    .disabled(!editable || selected.is_none())
+                    .disabled(!editable || self.selected.is_none())
                     .on_click(cx.listener(|view, _, _, cx| view.export(None, cx))),
-            );
-        details = details
-            .child(self.title.clone())
-            .child(self.purpose.clone())
-            .child(self.next_steps.clone())
-            .child(controls)
-            .child(self.status.clone());
+            )
+    }
+
+    /// The window chrome and its two columns.
+    fn body(
+        &self,
+        theme: crate::theme::Palette,
+        list: Div,
+        details: Div,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let editable = !self.busy && self.host.allows_control();
         silvestris::chrome::WindowFrame::new("Investigations")
             .role(silvestris::window_role::WindowRole::Document)
             .child(
@@ -341,7 +387,7 @@ impl Render for InvestigationWindow {
                                     )
                                     .child(
                                         Button::new("investigation-refresh", "Refresh list")
-                                            .disabled(!ready)
+                                            .disabled(self.busy)
                                             .on_click(
                                                 cx.listener(|view, _, _, cx| view.refresh(cx)),
                                             ),
