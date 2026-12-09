@@ -546,4 +546,4 @@ real generation carried in `Update`, together with a test, before the bridge
 grows a generation comparison again.
 
 Recorded in `docs/silvestris-0.2.1/evidence/errata.md` as well.
-**Decision recorded by the F1 repair task; owner confirmation pending.**
+**Decision recorded by the F1 repair task and confirmed by the owner in the E-I repair review (2026-12-09).**
