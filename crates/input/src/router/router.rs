@@ -41,9 +41,11 @@ pub const MAX_ASSIGNED: usize = 2;
 /// Why [`Router::assign`] refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssignError {
+    /// The device is not connected.
     UnknownDevice(DeviceId),
     /// The session already has this controller; pass `replace` to move it off.
     SessionOccupied(DeviceId),
+    /// Both assignment slots are taken.
     CapReached,
 }
 
@@ -68,9 +70,13 @@ impl std::error::Error for AssignError {}
 /// One connected controller, for the UI and `frontend_metrics`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PadStatus {
+    /// Connection ID.
     pub id: DeviceId,
+    /// Backend name.
     pub name: String,
+    /// Model UUID shared by identical devices.
     pub model_uuid: String,
+    /// Assigned session, if any.
     pub session: Option<String>,
 }
 
@@ -78,8 +84,11 @@ pub struct PadStatus {
 /// or the session is given another controller.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Remembered {
+    /// Backend name.
     pub name: String,
+    /// Model UUID.
     pub model_uuid: String,
+    /// Session it is kept for.
     pub session: String,
 }
 
@@ -87,30 +96,40 @@ pub struct Remembered {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
+    /// The keyboard.
     Keyboard,
+    /// The pointer / touch.
     Pointer,
+    /// A controller, by connection ID.
     Pad(DeviceId),
 }
 
 /// Whether a controller assignment may take the session from its current controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssignMode {
+    /// Refuse when the session already has a controller.
     KeepExisting,
+    /// Take the session from its controller.
     ReplaceExisting,
 }
 
 /// One touch contact in native bottom-screen pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct TouchPoint {
+    /// X in bottom-screen pixels.
     pub x: u16,
+    /// Y in bottom-screen pixels.
     pub y: u16,
 }
 
 /// Controller identification state for a UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Identification {
+    /// Whether identifying is armed.
     pub armed: bool,
+    /// Last controller identified.
     pub device: Option<DeviceId>,
+    /// Identifications completed.
     pub completed: u64,
 }
 
@@ -118,9 +137,13 @@ pub struct Identification {
 /// order, touch in native bottom-screen pixels, sticks `[x, y]` in -1..=1, x right, y up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct GuestState {
+    /// Pressed 3DS buttons.
     pub buttons: u32,
+    /// Touch contact, when pressed.
     pub touch: Option<TouchPoint>,
+    /// Circle pad `[x, y]`.
     pub circle_pad: [f32; 2],
+    /// C stick `[x, y]`.
     pub c_stick: [f32; 2],
 }
 
@@ -245,6 +268,7 @@ fn magnitude(stick: [f32; 2]) -> f32 {
 }
 
 impl Router {
+    /// Counters of this router's work.
     #[must_use]
     pub fn metrics(&self) -> RouterMetrics {
         self.metrics

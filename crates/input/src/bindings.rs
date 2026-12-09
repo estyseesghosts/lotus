@@ -6,7 +6,9 @@ use crate::layout::{Binding, Direction, Layer, Press};
 /// Bindings of one action and the layer they apply on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionBindings {
+    /// The action's bindings.
     pub bindings: Vec<Binding>,
+    /// Layer they apply on.
     pub layer: Layer,
 }
 

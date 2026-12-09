@@ -14,10 +14,16 @@ pub(super) struct Counters {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+/// A snapshot of the input service counters.
 pub struct Diagnostics {
+    /// Events delivered.
     pub events: u64,
+    /// Events dropped because the queue was full.
     pub dropped: u64,
+    /// Device connections.
     pub connects: u64,
+    /// Device disconnections.
     pub disconnects: u64,
+    /// Whether the input thread is running.
     pub running: bool,
 }

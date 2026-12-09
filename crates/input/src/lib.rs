@@ -14,6 +14,7 @@
 //! associated with the process to receive events"; the `xinput` feature (build with
 //! `--no-default-features --features xinput`) uses XInput instead. The two are mutually
 //! exclusive in gilrs-core (`platform/mod.rs`).
+#![warn(missing_docs)]
 mod axis;
 mod bindings;
 mod button;
@@ -25,6 +26,7 @@ mod device_info;
 mod diagnostics;
 mod event;
 mod input_snapshot;
+mod problems;
 mod raw_event;
 mod worker;
 

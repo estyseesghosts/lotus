@@ -7,26 +7,44 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Button {
+    /// Bottom face button.
     South,
+    /// Right face button.
     East,
+    /// Top face button.
     North,
+    /// Left face button.
     West,
+    /// Left bumper.
     LeftShoulder,
+    /// Right bumper.
     RightShoulder,
+    /// Left trigger.
     LeftTrigger,
+    /// Right trigger.
     RightTrigger,
+    /// Select / minus.
     Select,
+    /// Start / plus.
     Start,
+    /// Guide / home.
     Mode,
+    /// Left stick click.
     LeftThumb,
+    /// Right stick click.
     RightThumb,
+    /// D-pad up.
     DpadUp,
+    /// D-pad down.
     DpadDown,
+    /// D-pad left.
     DpadLeft,
+    /// D-pad right.
     DpadRight,
 }
 
 impl Button {
+    /// Every button, in index order.
     pub const ALL: [Button; 17] = [
         Button::South,
         Button::East,

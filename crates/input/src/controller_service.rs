@@ -17,6 +17,7 @@ pub const QUEUE: usize = 1024;
 /// Longest the service thread waits for an event before checking for shutdown.
 pub const WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// Owns the input thread and the connected devices.
 pub struct ControllerService {
     devices: Arc<Mutex<Devices>>,
     counters: Arc<Counters>,
@@ -93,6 +94,7 @@ impl ControllerService {
     }
 
     #[must_use]
+    /// Counters of events, drops and connections.
     pub fn diagnostics(&self) -> Diagnostics {
         Diagnostics {
             events: self.counters.events.load(Ordering::Acquire),

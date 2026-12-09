@@ -18,6 +18,7 @@ pub struct Script {
 
 impl Synthetic {
     #[must_use]
+    /// Create a backend and its script half.
     pub fn new() -> (Self, Script) {
         let (sender, receiver) = channel();
         (Self { events: receiver }, Script { events: sender })
@@ -25,6 +26,7 @@ impl Synthetic {
 }
 
 impl Script {
+    /// Script a device connection.
     pub fn connect(&self, handle: usize, info: DeviceInfo, state: InputSnapshot) {
         self.send(RawEvent::Connected {
             handle,
@@ -33,10 +35,12 @@ impl Script {
         });
     }
 
+    /// Script a disconnection.
     pub fn disconnect(&self, handle: usize) {
         self.send(RawEvent::Disconnected { handle });
     }
 
+    /// Script a button state.
     pub fn button(&self, handle: usize, button: Button, pressed: bool) {
         let time = SystemTime::now();
         self.send(RawEvent::Button {
@@ -47,6 +51,7 @@ impl Script {
         });
     }
 
+    /// Script an axis value.
     pub fn axis(&self, handle: usize, axis: Axis, value: f32) {
         let time = SystemTime::now();
         self.send(RawEvent::Axis {

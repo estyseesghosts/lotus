@@ -26,32 +26,56 @@ pub const BUILTIN: &str = "default";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    /// The A button.
     A,
+    /// The B button.
     B,
+    /// The X button.
     X,
+    /// The Y button.
     Y,
+    /// D-pad up.
     Up,
+    /// D-pad down.
     Down,
+    /// D-pad left.
     Left,
+    /// D-pad right.
     Right,
+    /// Left shoulder.
     L,
+    /// Right shoulder.
     R,
+    /// ZL trigger.
     Zl,
+    /// ZR trigger.
     Zr,
+    /// Start.
     Start,
+    /// Select.
     Select,
+    /// Home.
     Home,
+    /// Circle pad up.
     CirclePadUp,
+    /// Circle pad down.
     CirclePadDown,
+    /// Circle pad left.
     CirclePadLeft,
+    /// Circle pad right.
     CirclePadRight,
+    /// C stick up.
     CStickUp,
+    /// C stick down.
     CStickDown,
+    /// C stick left.
     CStickLeft,
+    /// C stick right.
     CStickRight,
 }
 
 impl Action {
+    /// Every action.
     pub const ALL: [Action; 23] = [
         Action::A,
         Action::B,
@@ -115,7 +139,9 @@ impl Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
+    /// Axis moved toward +1.
     Positive,
+    /// Axis moved toward -1.
     Negative,
 }
 
@@ -125,11 +151,22 @@ pub enum Direction {
 #[serde(tag = "device", rename_all = "snake_case")]
 pub enum Binding {
     /// GPUI key name, as `Keystroke::key` reports it (`z`, `enter`, `up`).
-    Keyboard { key: String },
+    Keyboard {
+        /// GPUI key name.
+        key: String,
+    },
     /// Controller button by position.
-    Button { button: Button },
+    Button {
+        /// Controller button.
+        button: Button,
+    },
     /// Controller axis past its threshold in one direction.
-    Axis { axis: Axis, direction: Direction },
+    Axis {
+        /// Controller axis.
+        axis: Axis,
+        /// Which way it must move.
+        direction: Direction,
+    },
 }
 
 fn key(key: &str) -> Binding {
@@ -147,64 +184,15 @@ fn axis(axis: Axis, direction: Direction) -> Binding {
 /// A named, complete layout: every action is present, possibly with no bindings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Preset {
+    /// File format version.
     pub version: u32,
+    /// Preset name.
     pub name: String,
+    /// Every action's bindings.
     pub bindings: BTreeMap<Action, Vec<Binding>>,
 }
 
-/// Something a load or resolve could not use; reported, never fatal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Problem {
-    /// An action ID this build does not know; its bindings were ignored.
-    UnknownAction(String),
-    /// A binding this build cannot parse (unknown device, button or axis); ignored.
-    InvalidBinding { action: Action, binding: Value },
-    /// An action the file does not list; it took the builtin bindings.
-    MissingAction(Action),
-    /// A selected preset that is not in the library; the builtin was used instead.
-    MissingPreset(String),
-    /// A stored binding value that is not a list; ignored, so the layer below applies.
-    NotAList { action: Action, value: Value },
-    /// A keyboard key the desktop never delivers to a session ([`reserved_key`]); ignored.
-    ReservedKey {
-        action: Action,
-        key: String,
-        reason: &'static str,
-    },
-}
-
-impl std::fmt::Display for Problem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Problem::UnknownAction(id) => write!(f, "unknown action '{id}' ignored"),
-            Problem::InvalidBinding { action, binding } => {
-                write!(f, "{}: unreadable binding {binding} ignored", action.id())
-            }
-            Problem::MissingAction(action) => {
-                write!(f, "{}: not listed, builtin bindings used", action.id())
-            }
-            Problem::MissingPreset(name) => write!(f, "preset '{name}' not found, builtin used"),
-            Problem::NotAList { action, value } => {
-                write!(
-                    f,
-                    "{}: {value} is not a list of bindings, ignored",
-                    action.id()
-                )
-            }
-            Problem::ReservedKey {
-                action,
-                key,
-                reason,
-            } => {
-                write!(
-                    f,
-                    "{}: key '{key}' is reserved ({reason}), ignored",
-                    action.id()
-                )
-            }
-        }
-    }
-}
+pub use crate::problems::Problem;
 
 /// Keyboard keys the desktop window consumes before the session's layout sees them, with
 /// what they do instead. `LotusWindow::key_down` handles the first four itself. GPUI reports
@@ -235,9 +223,11 @@ pub fn reserved_key(key: &str) -> Option<&'static str> {
 /// Why a preset file cannot be loaded at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
+    /// The file is not JSON.
     NotJson(String),
     /// Missing, zero or newer than [`VERSION`]; the file must not be rewritten.
     Version(Option<u64>),
+    /// The preset has no name.
     NoName,
     /// `bindings` is not an object, or an action's value is not a list. `[]` is a list
     /// (an explicit unbind); anything else would silently unbind the action.
@@ -463,7 +453,9 @@ pub fn parse_list(action: Action, value: &Value) -> Result<(Vec<Binding>, Vec<Pr
 pub enum Layer {
     /// The selected preset.
     Preset,
+    /// Saved global defaults.
     Global,
+    /// A primary card's saved overrides.
     Card,
     /// A secondary's ephemeral override.
     Session,
@@ -550,7 +542,9 @@ pub fn resolve(library: &[Preset], preset: Option<&str>, overrides: &Overrides) 
 pub struct Resolved {
     /// Name of the preset the overrides apply to.
     pub preset: String,
+    /// Every action's bindings and layer.
     pub bindings: BTreeMap<Action, ActionBindings>,
+    /// Entries that could not be used.
     pub problems: Vec<Problem>,
 }
 
@@ -602,6 +596,7 @@ pub struct StickProfile {
     pub deadzone: f32,
     /// Output scale; the result is clamped to the unit circle.
     pub sensitivity: f32,
+    /// Whether the y axis is inverted.
     pub invert_y: bool,
 }
 
@@ -784,6 +779,7 @@ impl Mapping {
         }
     }
 
+    /// The stick and threshold profile this mapping was built with.
     #[must_use]
     pub fn profile(&self) -> Profile {
         self.profile

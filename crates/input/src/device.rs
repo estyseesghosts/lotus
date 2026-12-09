@@ -9,10 +9,15 @@ use super::device_info::DeviceInfo;
 use super::input_snapshot::InputSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+/// A connected device: id, info, current state and event count.
 pub struct Device {
+    /// Stable connection ID.
     pub id: DeviceId,
+    /// Backend description.
     pub info: DeviceInfo,
+    /// Latest state.
     pub state: InputSnapshot,
+    /// Events received on this connection.
     pub events: u64,
 }
 

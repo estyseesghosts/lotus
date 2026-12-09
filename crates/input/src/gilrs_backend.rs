@@ -7,11 +7,13 @@ use gilrs::{EventType, Gamepad, Gilrs, MappingSource};
 
 use crate::{Axis, Button, ControllerBackend, DeviceInfo, InputSnapshot, RawEvent};
 
+/// Controller backend on gilrs.
 pub struct GilrsBackend {
     gilrs: Gilrs,
 }
 
 impl GilrsBackend {
+    /// Open gilrs; the error text is shown to the person.
     pub fn new() -> Result<Self, String> {
         Gilrs::new()
             .map(|gilrs| Self { gilrs })
