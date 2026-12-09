@@ -254,10 +254,11 @@ fn data_root_impl(_package: &Path, locations: &Locations) -> io::Result<PathBuf>
     Ok(home.join(".local/lotus"))
 }
 
+/// The platform default for `desktop.json` under a data root. The
+/// `LOTUS_DESKTOP_PREFERENCES` override is applied by `main`, the one place
+/// that reads it.
 fn default_preferences(data_root: &Path) -> PathBuf {
-    std::env::var_os("LOTUS_DESKTOP_PREFERENCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| data_root.join("desktop.json"))
+    data_root.join("desktop.json")
 }
 
 /// `data_dir` from a `lotus.json`, resolved against the directory holding that file.
@@ -884,15 +885,12 @@ mod tests {
     }
 
     #[test]
-    fn default_preferences_uses_env_override_or_data_root_default() {
+    fn default_preferences_is_the_data_root_default() {
         let root = Path::new("/data");
-        let expected = std::env::var_os("LOTUS_DESKTOP_PREFERENCES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("desktop.json"));
         assert_eq!(
             default_preferences(root),
-            expected,
-            "preferences path follows the env override or the data-root default"
+            root.join("desktop.json"),
+            "the resolver returns the platform default; main applies the env override"
         );
     }
 
