@@ -115,7 +115,12 @@ fn only(name: &str, rest: &[String], allowed: &[&str]) -> Result<()> {
 }
 
 /// `--report` kinds that are non-failing reports rather than measurements.
-const REPORT_KINDS: [&str; 3] = ["qualified-types", "imported-functions", "bool-params"];
+const REPORT_KINDS: [&str; 4] = [
+    "qualified-types",
+    "imported-functions",
+    "bool-params",
+    "shared-state",
+];
 
 /// Parse `structure [--report [KIND]] [--rule ID] [--json]`.
 fn parse_structure(rest: &[String]) -> Result<Command> {

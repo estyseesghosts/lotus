@@ -658,17 +658,12 @@ pub(crate) fn mutants(root: &Path) -> Result<bool> {
             }
             let mutant = &value["scenario"]["Mutant"];
             let mutant_file = mutant["file"].as_str().unwrap_or(file);
-            let function = mutant["function"]["function_name"]
-                .as_str()
-                .unwrap_or("<unknown>");
-            if allowed
-                .get(mutant_file)
-                .is_some_and(|list| list.iter().any(|name| name == function))
-            {
+            let name = mutant["name"].as_str().unwrap_or("<unknown>");
+            if mutant_allowed(&allowed, mutant_file, name) {
                 continue;
             }
             crate::report::say(&format!(
-                "MUTANT {mutant_file} {function}: survived with no explanation"
+                "MUTANT {mutant_file} {name}: survived with no explanation"
             ));
             unexplained += 1;
         }
@@ -679,7 +674,16 @@ pub(crate) fn mutants(root: &Path) -> Result<bool> {
     Ok(unexplained == 0)
 }
 
-fn load_mutation_allow(root: &Path) -> Result<BTreeMap<String, Vec<String>>> {
+/// One reviewed equivalent mutant: a substring of cargo-mutants' mutant
+/// name and why every mutant it matches is equivalent.
+#[derive(serde::Deserialize)]
+struct Equivalent {
+    mutant: String,
+    #[expect(dead_code, reason = "the reason documents the review; matching uses the name")]
+    reason: String,
+}
+
+fn load_mutation_allow(root: &Path) -> Result<BTreeMap<String, Vec<Equivalent>>> {
     let path = root.join("xtask/mutants-allow.toml");
     if !path.is_file() {
         return Ok(BTreeMap::new());
@@ -687,15 +691,50 @@ fn load_mutation_allow(root: &Path) -> Result<BTreeMap<String, Vec<String>>> {
     #[derive(serde::Deserialize, Default)]
     struct Allow {
         #[serde(default)]
-        equivalent: BTreeMap<String, Vec<String>>,
+        equivalent: BTreeMap<String, Vec<Equivalent>>,
     }
     let allow: Allow = toml::from_str(&std::fs::read_to_string(path)?)?;
     Ok(allow.equivalent)
 }
 
+/// Whether a survived mutant is listed as equivalent for its file.
+fn mutant_allowed(
+    allowed: &BTreeMap<String, Vec<Equivalent>>,
+    file: &str,
+    name: &str,
+) -> bool {
+    allowed
+        .get(file)
+        .is_some_and(|list| list.iter().any(|entry| name.contains(&entry.mutant)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutation_allowlist_matches_per_mutant_name() {
+        let mut allowed: BTreeMap<String, Vec<Equivalent>> = BTreeMap::new();
+        allowed.insert(
+            "a.rs".to_string(),
+            vec![Equivalent {
+                mutant: "replace < with <= in guard".to_string(),
+                reason: "differs only at equality".to_string(),
+            }],
+        );
+        assert!(
+            mutant_allowed(&allowed, "a.rs", "a.rs:10:4: replace < with <= in guard"),
+            "the named mutant is excused"
+        );
+        assert!(
+            !mutant_allowed(&allowed, "a.rs", "a.rs:10:4: replace < with > in guard"),
+            "another mutant in the same function is not excused"
+        );
+        assert!(
+            !mutant_allowed(&allowed, "b.rs", "b.rs:10:4: replace < with <= in guard"),
+            "the entry is scoped to its file"
+        );
+    }
 
     #[test]
     fn aggregates_lcov_per_crate() {

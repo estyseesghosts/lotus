@@ -19,6 +19,7 @@ pub(crate) fn print(root: &Path, kind: &str, json: bool) -> Result<()> {
         "qualified-types" => qualified_types(&files),
         "imported-functions" => imported_functions(&files),
         "bool-params" => bool_params(&files),
+        "shared-state" => shared_state(&files),
         other => bail!("unknown report {other}"),
     };
     rows.sort_by(|a, b| (&a.rule, &a.path, &a.item).cmp(&(&b.rule, &b.path, &b.item)));
@@ -247,6 +248,66 @@ fn record_bool_params(file: &str, signature: &syn::Signature, out: &mut Vec<Find
     }
 }
 
+/// Struct fields holding shared ownership or a lock, with the kind found.
+/// The inventory in `docs/cleanup/shared-state.md` annotates each one.
+fn shared_state(files: &[RustFile]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for file in files {
+        source::walk_items(&file.syntax.items, false, &mut |item, is_test| {
+            if is_test {
+                return;
+            }
+            let Item::Struct(item) = item else {
+                return;
+            };
+            let owner = item.ident.to_string();
+            for field in &item.fields {
+                let Some(name) = &field.ident else {
+                    continue;
+                };
+                let Some(kind) = shared_kind(&field.ty) else {
+                    continue;
+                };
+                out.push(Finding::new(
+                    "REPORT-SHARED-STATE",
+                    &file.rel,
+                    name.span().start().line,
+                    format!("{owner}.{name}"),
+                    1,
+                    format!(
+                        "{owner}.{name}: {kind} field; record who shares it, whether on other threads, and the reason"
+                    ),
+                ));
+            }
+        });
+    }
+    out
+}
+
+/// The first shared-ownership or lock type named anywhere in `ty`.
+fn shared_kind(ty: &syn::Type) -> Option<&'static str> {
+    #[derive(Default)]
+    struct Names(Vec<String>);
+    impl<'ast> Visit<'ast> for Names {
+        fn visit_ident(&mut self, ident: &'ast syn::Ident) {
+            self.0.push(ident.to_string());
+        }
+    }
+    let mut names = Names::default();
+    names.visit_type(ty);
+    for name in names.0 {
+        match name.as_str() {
+            "Arc" => return Some("Arc"),
+            "Rc" => return Some("Rc"),
+            "RefCell" => return Some("RefCell"),
+            "Cell" => return Some("Cell"),
+            "Mutex" => return Some("Mutex"),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn bool_parameter(ty: &syn::Type) -> Option<&'static str> {
     match ty {
         syn::Type::Path(path) if path.path.is_ident("bool") => Some("bool"),
@@ -306,6 +367,33 @@ mod tests {
         assert!(
             !items.contains(&"std::io::Read"),
             "a type import is not listed: {items:?}"
+        );
+    }
+
+    #[test]
+    fn shared_state_lists_fields_by_owner_and_skips_tests() {
+        let files = [file(
+            "struct Owner { shared: Arc<Mutex<u8>>, maybe: Option<Rc<u8>>, plain: u8 }\n#[cfg(test)] mod tests { struct T { arc: Arc<u8> } }",
+        )];
+        let items: Vec<String> = shared_state(&files)
+            .into_iter()
+            .map(|row| row.message)
+            .collect();
+        assert!(
+            items.iter().any(|item| item.starts_with("Owner.shared: Arc")),
+            "an Arc field is listed under its owner: {items:?}"
+        );
+        assert!(
+            items.iter().any(|item| item.starts_with("Owner.maybe: Rc")),
+            "a nested Rc field is listed: {items:?}"
+        );
+        assert!(
+            !items.iter().any(|item| item.starts_with("Owner.plain")),
+            "a plain field is not listed: {items:?}"
+        );
+        assert!(
+            !items.iter().any(|item| item.starts_with("T.")),
+            "test-only structs are skipped: {items:?}"
         );
     }
 
