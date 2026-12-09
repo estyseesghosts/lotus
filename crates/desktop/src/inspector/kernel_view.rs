@@ -1,7 +1,7 @@
 //! The kernel view model: processes, threads, registers, frames,
 //! handles and deadlock cycles resolved from one Threads reply.
 
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde_json::Value;
 
 use crate::inspector::Input;
@@ -230,7 +230,9 @@ fn registers_frames(
         .find(|request| {
             matches!(
                 request.native_command(),
-                Some(D::ThreadRegisters { .. } | D::WriteThreadRegister { .. })
+                Some(
+                    DebugCommand::ThreadRegisters { .. } | DebugCommand::WriteThreadRegister { .. }
+                )
             )
         })
         .and_then(reply_data)
@@ -244,7 +246,12 @@ fn registers_frames(
         core = id(regs, "core");
         let trace = panel_history(history, target, Panel::Threads)
             .filter(is_selected)
-            .find(|request| matches!(request.native_command(), Some(D::Backtrace { .. })))
+            .find(|request| {
+                matches!(
+                    request.native_command(),
+                    Some(DebugCommand::Backtrace { .. })
+                )
+            })
             .and_then(reply_data);
         if let Some(frame_rows) = trace.and_then(|trace| trace["frames"].as_array()) {
             let first_thumb = regs["cpsr"].as_u64().is_some_and(|cpsr| cpsr & 32 != 0);
@@ -339,7 +346,7 @@ fn handles_view(
     bool,
 ) {
     let handles_reply = panel_history(history, target, Panel::Threads)
-        .find(|request| matches!(request.native_command(), Some(D::Handles)))
+        .find(|request| matches!(request.native_command(), Some(DebugCommand::Handles)))
         .and_then(reply_data);
     let mut handle_rows = Vec::new();
     let mut handle_objects = std::collections::BTreeMap::new();
@@ -381,7 +388,7 @@ fn deadlock_view(
     target: &SessionTarget,
 ) -> (Option<String>, Vec<String>, Option<String>) {
     let deadlocks = panel_history(history, target, Panel::Threads)
-        .find(|request| matches!(request.native_command(), Some(D::Deadlocks)))
+        .find(|request| matches!(request.native_command(), Some(DebugCommand::Deadlocks)))
         .and_then(reply_data);
     let deadlock_scope = deadlocks.map(|data| {
         data["scope"]

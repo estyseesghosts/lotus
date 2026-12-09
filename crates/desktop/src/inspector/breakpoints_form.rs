@@ -1,6 +1,6 @@
 //! Breakpoint form state and command building.
 
-use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand as D};
+use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand};
 
 use super::breakpoints_panel::Input;
 use crate::inspection::BreakpointList;
@@ -29,7 +29,11 @@ pub(crate) struct Edit {
 }
 
 impl Form {
-    pub(crate) fn command(&self, list: &BreakpointList, cx: &gpui::App) -> Result<D, String> {
+    pub(crate) fn command(
+        &self,
+        list: &BreakpointList,
+        cx: &gpui::App,
+    ) -> Result<DebugCommand, String> {
         let command = match self {
             Self::Add {
                 kind,
@@ -37,9 +41,11 @@ impl Form {
                 length,
             } => Self::add_command(*kind, address, length, list, cx)?,
             Self::Edit(edit) => Self::edit_command(edit, cx)?,
-            Self::Remove { id } => D::BreakpointRemove { id: *id },
+            Self::Remove { id } => DebugCommand::BreakpointRemove { id: *id },
         };
-        if let D::BreakpointConfigure { id, .. } | D::BreakpointRemove { id } = &command {
+        if let DebugCommand::BreakpointConfigure { id, .. }
+        | DebugCommand::BreakpointRemove { id } = &command
+        {
             if !list.breakpoints.iter().any(|entry| entry.id == *id) {
                 return Err("This breakpoint is no longer listed".into());
             }
@@ -54,7 +60,7 @@ impl Form {
         length: &Input,
         list: &BreakpointList,
         cx: &gpui::App,
-    ) -> Result<D, String> {
+    ) -> Result<DebugCommand, String> {
         if kind != BreakpointKind::Execute && list.watchpoints.is_none() {
             return Err("The worker does not report watchpoint support".into());
         }
@@ -75,14 +81,14 @@ impl Form {
         } else if u64::from(address) + u64::from(length) >= 1 << 32 {
             return Err("Watchpoint crosses the guest address boundary".into());
         }
-        Ok(D::BreakpointSet {
+        Ok(DebugCommand::BreakpointSet {
             address,
             kind,
             length,
         })
     }
 
-    fn edit_command(edit: &Edit, cx: &gpui::App) -> Result<D, String> {
+    fn edit_command(edit: &Edit, cx: &gpui::App) -> Result<DebugCommand, String> {
         let condition = match edit.condition_kind {
             0 => None,
             1 => Some(Condition::RegisterEquals {
@@ -111,7 +117,7 @@ impl Form {
         if log.len() > 512 {
             return Err("Log text exceeds 512 bytes".into());
         }
-        Ok(D::BreakpointConfigure {
+        Ok(DebugCommand::BreakpointConfigure {
             id: edit.id,
             process: (!edit.process.text(cx).trim().is_empty())
                 .then(|| edit.process.number("Process ID", cx))

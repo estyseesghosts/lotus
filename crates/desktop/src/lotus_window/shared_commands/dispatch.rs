@@ -3,7 +3,7 @@
 //! action or rebuilds a target.
 
 use gpui::{px, App, ClickEvent, Context, Focusable as _, Window};
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use silvestris::core::command::CommandId;
 use silvestris::core::command::MenuEntry;
 use silvestris::core::command::MenuModel;
@@ -21,6 +21,12 @@ use lotus_session::supervisor::SessionKind;
 use lotus_session::workspace::{Axis, Operation};
 use silvestris::core::command::CommandDescriptor;
 
+/// Release held guest input before an action that leaves the console.
+fn release_input(view: &mut LotusWindow, cx: &mut Context<'_, LotusWindow>) {
+    view.workspace
+        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+}
+
 pub(crate) fn invoke_global(
     view: &mut LotusWindow,
     command: GlobalCommand,
@@ -30,8 +36,7 @@ pub(crate) fn invoke_global(
     if !command.descriptor(&command_inputs(view, cx)).enabled {
         return;
     }
-    view.workspace
-        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+    release_input(view, cx);
     let action = super::routing::route_global(command);
     apply_global_action(view, &action, window, cx);
     cx.notify();
@@ -89,16 +94,14 @@ fn apply_global_action(
                 Some(session) => silvestris::modal::cycle_focus(&session, true, window, cx),
                 None => window.focus_next(cx),
             }
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            release_input(view, cx);
         }
         RootAction::FocusPrevious => {
             match silvestris::modal::active(window, cx) {
                 Some(session) => silvestris::modal::cycle_focus(&session, false, window, cx),
                 None => window.focus_prev(cx),
             }
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            release_input(view, cx);
         }
         RootAction::FocusConsole => focus_console(view, window, cx),
         RootAction::Controller(_)
@@ -166,8 +169,7 @@ pub(crate) fn invoke_session(
     if matches!(action, RootAction::None) {
         return;
     }
-    view.workspace
-        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+    release_input(view, cx);
     use super::routing::RootAction;
     match action {
         RootAction::Controller(command) => view.send(command),
@@ -200,7 +202,7 @@ pub(crate) fn dispatch_inspector_command(
     view: &mut LotusWindow,
     target: &SessionTarget,
     panel: Panel,
-    command: D,
+    command: DebugCommand,
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) {
@@ -224,39 +226,42 @@ pub(crate) fn dispatch_inspector_command(
 
 /// Confirmation label/warning for destructive debug commands; `None`
 /// dispatches immediately through `debug_command`.
-fn debug_confirmation_text(command: &D, panel: Panel) -> Option<(&'static str, &'static str)> {
+fn debug_confirmation_text(
+    command: &DebugCommand,
+    panel: Panel,
+) -> Option<(&'static str, &'static str)> {
     Some(match command {
-        D::SaveState { .. } if panel == Panel::States => {
+        DebugCommand::SaveState { .. } if panel == Panel::States => {
             ("Save state", "A checkpoint with this name will be replaced.")
         }
-        D::LoadState { .. } if panel == Panel::States => {
+        DebugCommand::LoadState { .. } if panel == Panel::States => {
             ("Restore state", "The saved checkpoint will replace the guest's current state.")
         }
-        D::CitraceStart => (
+        DebugCommand::CitraceStart => (
             "Record CiTrace",
             "The recording uses the reserved CiTrace checkpoint and replaces the previous trace when finished.",
         ),
-        D::CitraceReplay => (
+        DebugCommand::CitraceReplay => (
             "Replay CiTrace",
             "Replay restores the paired checkpoint and replaces the current guest state.",
         ),
-        D::InstallCia { .. } => (
+        DebugCommand::InstallCia { .. } => (
             "Install CIA",
             "The approved title will be installed into this guest's storage.",
         ),
-        D::SystemRegenerate { .. } => (
+        DebugCommand::SystemRegenerate { .. } => (
             "Regenerate system data",
             "This rewrites persistent guest system identifiers.",
         ),
-        D::ContentTransform { .. } => (
+        DebugCommand::ContentTransform { .. } => (
             "Transform content",
             "This creates an artifact from the approved content and may consume disk space.",
         ),
-        D::BootHomeMenu { .. } => (
+        DebugCommand::BootHomeMenu { .. } => (
             "Boot HOME Menu",
             "The current guest will be replaced by the HOME Menu.",
         ),
-        D::CheatRemove { .. } => ("Remove cheat", "The selected cheat will be removed from the guest's cheat list."),
+        DebugCommand::CheatRemove { .. } => ("Remove cheat", "The selected cheat will be removed from the guest's cheat list."),
         _ => return None,
     })
 }
@@ -301,8 +306,7 @@ pub(crate) fn open_popup_at(
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) {
-    view.workspace
-        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+    release_input(view, cx);
     view.shared_commands.menu.update(cx, |menu, cx| {
         menu.set_model(model, window, cx);
         menu.open(position, window, cx);
@@ -604,8 +608,7 @@ fn invoke_windows(
 ) {
     match command {
         GlobalCommand::Investigations => {
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            release_input(view, cx);
             if let Some(controller) = &view.controller {
                 let host = controller.host().clone();
                 let target = super::inspection_target(view, cx).map(|target| {
@@ -619,8 +622,7 @@ fn invoke_windows(
             }
         }
         GlobalCommand::RegressionHistory => {
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            release_input(view, cx);
             if let Some(controller) = &view.controller {
                 let root = controller
                     .host()
@@ -631,8 +633,7 @@ fn invoke_windows(
             }
         }
         GlobalCommand::RecordTest => {
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+            release_input(view, cx);
             // The window keeps this session; later selection changes do not move it.
             if let (Some(controller), Some(target)) =
                 (&view.controller, super::inspection_target(view, cx))

@@ -1,5 +1,6 @@
 //! Bounded ARM/Thumb decoding through the host's LLVM tools; no guest code runs.
-use std::{io, path::Path};
+use std::io;
+use std::path::Path;
 use tokio::process::Command;
 
 /// A tiny ELF object lets llvm-objdump decode arbitrary captured bytes faithfully.

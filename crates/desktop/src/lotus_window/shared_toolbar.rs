@@ -273,8 +273,13 @@ fn toolbar_item(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lotus_window::*;
-    use gpui::{size, VisualTestContext};
+    use crate::lotus_window::shared_commands;
+    use crate::lotus_window::{
+        focus_console, seed_one_session, set_host_sessions, test_preview, test_preview_detached,
+    };
+    use gpui::{px, size, Context, VisualTestContext, Window};
+    use lotus_session::supervisor::SessionSummary;
+    use lotus_session::workspace::Operation;
     use std::sync::Arc;
 
     const ALL: [&str; 11] = [

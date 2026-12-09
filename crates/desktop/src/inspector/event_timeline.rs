@@ -9,7 +9,7 @@ use gpui::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use lotus_protocol::capabilities::feature;
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use lotus_protocol::debug::EventCategory;
 use serde_json::Value;
 
@@ -263,7 +263,7 @@ impl EventTimelinePanel {
         &self,
         id: &'static str,
         label: &'static str,
-        command: D,
+        command: DebugCommand,
         permitted: bool,
         cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
@@ -538,62 +538,7 @@ impl EventTimelinePanel {
                 ("history", "Worker history"),
                 ("notify", "Worker notifications"),
             ] {
-                let selected = CATEGORIES
-                    .iter()
-                    .filter(|(key, _, _)| {
-                        status[field]
-                            .as_array()
-                            .is_some_and(|items| items.iter().any(|item| item == key))
-                    })
-                    .map(|(_, _, category)| *category)
-                    .collect::<Vec<_>>();
-                let mut row = div().flex().flex_wrap().gap_1();
-                for (key, name, category) in CATEGORIES {
-                    let enabled = selected.contains(&category);
-                    let mut changed = selected.clone();
-                    if enabled {
-                        changed.retain(|item| *item != category);
-                    } else {
-                        changed.push(category);
-                    }
-                    let command = if field == "notify" {
-                        D::EventsConfigure {
-                            notify: Some(changed),
-                            history: None,
-                        }
-                    } else {
-                        D::EventsConfigure {
-                            notify: None,
-                            history: Some(changed),
-                        }
-                    };
-                    let allowed =
-                        control && category != EventCategory::Stopped && status[field].is_array();
-                    row = row.child(
-                        crate::lotus_window::small_button_helper(
-                            format!("event-{field}-{key}"),
-                            name,
-                            if enabled {
-                                crate::lotus_window::Tone::Primary
-                            } else {
-                                crate::lotus_window::Tone::Plain
-                            },
-                            allowed,
-                        )
-                        .on_click(cx.listener(move |panel, _, _, cx| {
-                            if allowed {
-                                if let Some(target) = panel.input.target.clone() {
-                                    cx.emit(InspectorIntent::Debug {
-                                        target,
-                                        panel: panel.panel,
-                                        command: command.clone(),
-                                    });
-                                }
-                            }
-                        })),
-                    );
-                }
-                controls = controls.child(label).child(row);
+                controls = self.subscription_group(controls, field, label, status, control, cx);
             }
             controls = controls.child("MCP delivery subscriptions are managed by each client. PICA events also require GPU capture.");
         } else {
@@ -603,8 +548,82 @@ impl EventTimelinePanel {
             ("event-trace-on", "Enable SVC and IPC trace", true),
             ("event-trace-off", "Disable SVC and IPC trace", false),
         ] {
-            controls = controls.child(self.action(id, label, D::Trace { enabled }, control, cx));
+            controls = controls.child(self.action(
+                id,
+                label,
+                DebugCommand::Trace { enabled },
+                control,
+                cx,
+            ));
         }
+        controls
+    }
+
+    /// One subscription category row group for `field`, appended to `controls`.
+    fn subscription_group(
+        &self,
+        mut controls: gpui::Stateful<Div>,
+        field: &str,
+        label: &'static str,
+        status: &Value,
+        control: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> gpui::Stateful<Div> {
+        let selected = CATEGORIES
+            .iter()
+            .filter(|(key, _, _)| {
+                status[field]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item == key))
+            })
+            .map(|(_, _, category)| *category)
+            .collect::<Vec<_>>();
+        let mut row = div().flex().flex_wrap().gap_1();
+        for (key, name, category) in CATEGORIES {
+            let enabled = selected.contains(&category);
+            let mut changed = selected.clone();
+            if enabled {
+                changed.retain(|item| *item != category);
+            } else {
+                changed.push(category);
+            }
+            let command = if field == "notify" {
+                DebugCommand::EventsConfigure {
+                    notify: Some(changed),
+                    history: None,
+                }
+            } else {
+                DebugCommand::EventsConfigure {
+                    notify: None,
+                    history: Some(changed),
+                }
+            };
+            let allowed = control && category != EventCategory::Stopped && status[field].is_array();
+            row = row.child(
+                crate::lotus_window::small_button_helper(
+                    format!("event-{field}-{key}"),
+                    name,
+                    if enabled {
+                        crate::lotus_window::Tone::Primary
+                    } else {
+                        crate::lotus_window::Tone::Plain
+                    },
+                    allowed,
+                )
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    if allowed {
+                        if let Some(target) = panel.input.target.clone() {
+                            cx.emit(InspectorIntent::Debug {
+                                target,
+                                panel: panel.panel,
+                                command: command.clone(),
+                            });
+                        }
+                    }
+                })),
+            );
+        }
+        controls = controls.child(label).child(row);
         controls
     }
 
@@ -652,7 +671,7 @@ impl EventTimelinePanel {
             .history
             .iter()
             .rev()
-            .find(|request| matches!(request.native_command(), Some(D::CitraceStop)))
+            .find(|request| matches!(request.native_command(), Some(DebugCommand::CitraceStop)))
             .and_then(|request| match &request.status {
                 crate::desktop_controller::DebugStatus::Finished { view, .. } => {
                     view.data.as_deref()
@@ -736,14 +755,19 @@ impl EventTimelinePanel {
                 (
                     "citrace-start",
                     "Record CiTrace",
-                    D::CitraceStart,
+                    DebugCommand::CitraceStart,
                     self.paused && !recording,
                 ),
-                ("citrace-stop", "Finish CiTrace", D::CitraceStop, recording),
+                (
+                    "citrace-stop",
+                    "Finish CiTrace",
+                    DebugCommand::CitraceStop,
+                    recording,
+                ),
                 (
                     "citrace-replay",
                     "Replay last CiTrace",
-                    D::CitraceReplay,
+                    DebugCommand::CitraceReplay,
                     self.paused && !recording,
                 ),
             ] {

@@ -1,6 +1,8 @@
 //! Explicitly approved private assets, copied only to fixed native locations.
 use lotus_protocol::debug::AssetKind;
-use std::{fs, io, path::Path};
+use std::fs;
+use std::io;
+use std::path::Path;
 
 pub fn mount(root: &Path, source: &Path, kind: AssetKind) -> io::Result<()> {
     let (relative, maximum) = match kind {

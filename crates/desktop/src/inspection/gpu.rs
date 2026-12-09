@@ -1,7 +1,7 @@
 //! GPU draw and artifact decoding: headers, textures, activity and counters.
 use std::sync::Arc;
 
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -143,7 +143,7 @@ fn capture_vertex_rows(capture: &Value, rows: &mut Vec<Row>) {
                     lane: "shader",
                     key: format!("Vertex {index}"),
                     value: "Trace captured vertex input".into(),
-                    action: Some(D::ShaderTrace {
+                    action: Some(DebugCommand::ShaderTrace {
                         draw,
                         vertex: index as u32,
                     }),

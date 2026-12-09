@@ -1,12 +1,12 @@
 //! One listener per session, shared by every adapter of the host.
-use crate::{Server, Target};
+use crate::Server;
+use crate::Target;
 use lotus_session::supervisor::Supervisor;
-use std::{
-    collections::BTreeMap,
-    io,
-    net::SocketAddr,
-    sync::{Arc, Mutex},
-};
+use std::collections::BTreeMap;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 type Slot = tokio::sync::Mutex<Option<Server>>;
 

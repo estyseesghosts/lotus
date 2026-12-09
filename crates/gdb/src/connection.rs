@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use lotus_protocol::debug::BreakpointKind;
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use lotus_protocol::envelope::SessionUuid;
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
@@ -34,7 +34,7 @@ pub(super) async fn listen(
         let owner = format!("gdb:{}", SessionUuid::generate());
         if lifetime
             .debug(
-                D::LeaseAcquire {
+                DebugCommand::LeaseAcquire {
                     owner: owner.clone(),
                 },
                 &owner,
@@ -82,17 +82,21 @@ impl Connection {
     async fn cleanup(&mut self, resume: bool) -> io::Result<()> {
         let mut result = Ok(());
         if self.lifetime.current() {
-            result = self.debug(D::Pause).await.map(|_| ());
+            result = self.debug(DebugCommand::Pause).await.map(|_| ());
             for id in self.breakpoints.values().copied() {
-                result = result.and(self.debug(D::BreakpointRemove { id }).await.map(|_| ()));
+                result = result.and(
+                    self.debug(DebugCommand::BreakpointRemove { id })
+                        .await
+                        .map(|_| ()),
+                );
             }
             result = result.and(
-                self.debug(D::HioForward { enabled: false })
+                self.debug(DebugCommand::HioForward { enabled: false })
                     .await
                     .map(|_| ()),
             );
             if resume {
-                result = result.and(self.debug(D::Continue).await.map(|_| ()));
+                result = result.and(self.debug(DebugCommand::Continue).await.map(|_| ()));
             }
         }
         let released = self
@@ -111,7 +115,7 @@ impl Connection {
         }
     }
 
-    async fn debug(&self, command: D) -> io::Result<Value> {
+    async fn debug(&self, command: DebugCommand) -> io::Result<Value> {
         self.lifetime.debug(command, &self.owner).await
     }
 
@@ -140,18 +144,19 @@ impl Connection {
     }
 
     async fn serve(&mut self) -> io::Result<Option<Vec<u8>>> {
-        self.debug(D::Pause).await?;
-        self.debug(D::HioForward { enabled: true }).await?;
+        self.debug(DebugCommand::Pause).await?;
+        self.debug(DebugCommand::HioForward { enabled: true })
+            .await?;
         loop {
             let packet = self.read().await?;
-            let detach = packet == b"D" || packet.starts_with(b"D;");
+            let detach = packet == b"DebugCommand" || packet.starts_with(b"DebugCommand;");
             let kill = packet == b"k" || packet.starts_with(b"vKill;");
             let reply = self
                 .handle(&packet)
                 .await
                 .unwrap_or_else(|_| b"E01".to_vec());
             if kill {
-                let stopped = self.debug(D::Stop).await;
+                let stopped = self.debug(DebugCommand::Stop).await;
                 if packet.starts_with(b"vKill;") {
                     let reply = if stopped.is_ok() {
                         reply.as_slice()
@@ -221,7 +226,7 @@ impl Connection {
         if length == 0 {
             return Ok(b"OK".to_vec());
         }
-        self.debug(D::WriteMemory {
+        self.debug(DebugCommand::WriteMemory {
             address,
             bytes: packet[split + 1..].to_vec(),
         })
@@ -244,12 +249,14 @@ impl Connection {
 
     async fn handle_threads(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
         let out: String = if p == "qC" {
-            let r = self.debug(D::Registers { core: self.core }).await?;
+            let r = self
+                .debug(DebugCommand::Registers { core: self.core })
+                .await?;
             let mut id = self
                 .thread
                 .unwrap_or(r["thread"].as_u64().unwrap_or(0) as u32);
             if id == 0 {
-                let threads = self.debug(D::Threads).await?;
+                let threads = self.debug(DebugCommand::Threads).await?;
                 id = threads["threads"]
                     .as_array()
                     .and_then(|ts| ts.first())
@@ -261,11 +268,11 @@ impl Connection {
         } else if p == "?" {
             self.last_stop.clone()
         } else if p == "\u{3}" {
-            self.debug(D::Pause).await?;
+            self.debug(DebugCommand::Pause).await?;
             self.last_stop = "S02".into();
             self.last_stop.clone()
         } else if p == "qfThreadInfo" {
-            let r = self.debug(D::Threads).await?;
+            let r = self.debug(DebugCommand::Threads).await?;
             format!(
                 "m{}",
                 r["threads"]
@@ -289,7 +296,7 @@ impl Connection {
                 self.thread = None;
             } else {
                 let id = number(text)?;
-                let r = self.debug(D::Threads).await?;
+                let r = self.debug(DebugCommand::Threads).await?;
                 let thread = r["threads"]
                     .as_array()
                     .ok_or_else(bad)?
@@ -312,8 +319,8 @@ impl Connection {
         let out: String = if p == "g" || p.starts_with('p') {
             let r = self
                 .debug(match self.thread {
-                    Some(thread) => D::ThreadRegisters { thread },
-                    None => D::Registers { core: self.core },
+                    Some(thread) => DebugCommand::ThreadRegisters { thread },
+                    None => DebugCommand::Registers { core: self.core },
                 })
                 .await?;
             let registers = register_bytes(&r)?;
@@ -361,12 +368,12 @@ impl Connection {
                 for (i, value) in bytes.as_chunks::<4>().0.iter().enumerate() {
                     let value = u32::from_le_bytes(*value);
                     self.debug(match self.thread {
-                        Some(thread) => D::WriteThreadRegister {
+                        Some(thread) => DebugCommand::WriteThreadRegister {
                             thread,
                             register: index + i as u32,
                             value,
                         },
-                        None => D::WriteRegister {
+                        None => DebugCommand::WriteRegister {
                             core: self.core,
                             register: index + i as u32,
                             value,
@@ -385,7 +392,9 @@ impl Connection {
     async fn handle_memory(&mut self, p: &str) -> io::Result<Option<Vec<u8>>> {
         let out: String = if let Some(text) = p.strip_prefix('m') {
             let (address, length) = pair(text, ',')?;
-            let r = self.debug(D::ReadMemory { address, length }).await?;
+            let r = self
+                .debug(DebugCommand::ReadMemory { address, length })
+                .await?;
             let bytes: Vec<u8> =
                 serde_json::from_value(r["bytes"].clone()).map_err(io::Error::other)?;
             hex(&bytes)
@@ -396,7 +405,8 @@ impl Connection {
             if length as usize != bytes.len() {
                 return Err(bad());
             }
-            self.debug(D::WriteMemory { address, bytes }).await?;
+            self.debug(DebugCommand::WriteMemory { address, bytes })
+                .await?;
             "OK".into()
         } else {
             return Ok(None);
@@ -424,7 +434,7 @@ impl Connection {
             if p.starts_with('Z') {
                 if !self.breakpoints.contains_key(&key) {
                     let r = self
-                        .debug(D::BreakpointSet {
+                        .debug(DebugCommand::BreakpointSet {
                             address,
                             kind: bp,
                             length,
@@ -434,7 +444,7 @@ impl Connection {
                         .insert(key, r["id"].as_u64().ok_or_else(bad)?);
                 }
             } else if let Some(id) = self.breakpoints.remove(&key) {
-                self.debug(D::BreakpointRemove { id }).await?;
+                self.debug(DebugCommand::BreakpointRemove { id }).await?;
             }
             "OK".into()
         } else {
@@ -449,7 +459,7 @@ impl Connection {
             let command = std::str::from_utf8(&bytes).map_err(|_| bad())?;
             let result = match command {
                 "rewind on" => {
-                    self.debug(D::RewindConfigure {
+                    self.debug(DebugCommand::RewindConfigure {
                         enabled: true,
                         capacity: 64,
                         budget_mib: 128,
@@ -460,7 +470,7 @@ impl Connection {
                     .await?
                 }
                 "rewind off" => {
-                    self.debug(D::RewindConfigure {
+                    self.debug(DebugCommand::RewindConfigure {
                         enabled: false,
                         capacity: 64,
                         budget_mib: 128,
@@ -470,7 +480,7 @@ impl Connection {
                     })
                     .await?
                 }
-                "rewind status" => self.debug(D::RewindStatus).await?,
+                "rewind status" => self.debug(DebugCommand::RewindStatus).await?,
                 _ => return Err(bad()),
             };
             self.write(format!("O{}", hex(format!("{result}\n").as_bytes())).as_bytes())
@@ -484,12 +494,14 @@ impl Connection {
 
     async fn handle_execution(&mut self, p: &str) -> io::Result<Vec<u8>> {
         let out: String = if p == "bs" {
-            let result = self.debug(D::ReverseStep { core: self.core }).await?;
+            let result = self
+                .debug(DebugCommand::ReverseStep { core: self.core })
+                .await?;
             self.last_stop = stop_reply(&result["stop"]);
             self.last_stop.clone()
         } else if p == "bc" {
             let events = self.subscribe().await?;
-            let result = self.debug(D::ReverseContinue).await?;
+            let result = self.debug(DebugCommand::ReverseContinue).await?;
             if result["resume_requested"] == true {
                 return self.wait_for_stop(events).await;
             }
@@ -500,7 +512,7 @@ impl Connection {
         } else if p == "s" || p.starts_with("vCont;s") || p.starts_with("vCont;S") {
             self.select_action_thread(p).await?;
             let r = self
-                .debug(D::Step {
+                .debug(DebugCommand::Step {
                     core: self.core,
                     count: 1,
                 })
@@ -511,7 +523,7 @@ impl Connection {
             self.select_action_thread(p).await?;
             return self.continue_until_stop().await;
         } else if p.starts_with('s') || p.starts_with('c') {
-            self.debug(D::WriteRegister {
+            self.debug(DebugCommand::WriteRegister {
                 core: self.core,
                 register: 15,
                 value: number(&p[1..])?,
@@ -519,7 +531,7 @@ impl Connection {
             .await?;
             if p.starts_with('s') {
                 let r = self
-                    .debug(D::Step {
+                    .debug(DebugCommand::Step {
                         core: self.core,
                         count: 1,
                     })
@@ -530,12 +542,12 @@ impl Connection {
                 return self.continue_until_stop().await;
             }
         } else if p.starts_with("vCont;t") {
-            self.debug(D::Pause).await?;
+            self.debug(DebugCommand::Pause).await?;
             self.last_stop.clone()
-        } else if p == "D" || p.starts_with("D;") {
+        } else if p == "DebugCommand" || p.starts_with("DebugCommand;") {
             let ids: Vec<_> = self.breakpoints.values().copied().collect();
             for id in ids {
-                self.debug(D::BreakpointRemove { id }).await?;
+                self.debug(DebugCommand::BreakpointRemove { id }).await?;
             }
             self.breakpoints.clear();
             "OK".into()
@@ -550,7 +562,7 @@ impl Connection {
     async fn select_action_thread(&mut self, p: &str) -> io::Result<()> {
         if let Some((_, id)) = p.split_once(':') {
             let id = number(id.split(';').next().ok_or_else(bad)?)?;
-            let r = self.debug(D::Threads).await?;
+            let r = self.debug(DebugCommand::Threads).await?;
             let thread = r["threads"]
                 .as_array()
                 .ok_or_else(bad)?
@@ -561,7 +573,9 @@ impl Connection {
             self.thread = Some(id);
         }
         if let Some(thread) = self.thread {
-            let r = self.debug(D::Registers { core: self.core }).await?;
+            let r = self
+                .debug(DebugCommand::Registers { core: self.core })
+                .await?;
             if (p == "s" || p.starts_with("vCont;s") || p.starts_with("vCont;S"))
                 && r["thread"]
                     .as_u64()
@@ -576,7 +590,7 @@ impl Connection {
     }
     async fn continue_until_stop(&mut self) -> io::Result<Vec<u8>> {
         let events = self.subscribe().await?;
-        self.debug(D::Continue).await?;
+        self.debug(DebugCommand::Continue).await?;
         self.wait_for_stop(events).await
     }
 
@@ -599,7 +613,7 @@ impl Connection {
                     let event = match event {
                         Ok(event) => event,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            let status=self.debug(D::Status).await?;
+                            let status=self.debug(DebugCommand::Status).await?;
                             if status["state"]!="paused" || !status["stop"].is_object() { continue; }
                             let mut stop=status["stop"].clone();stop["kind"]="stopped".into();
                             serde_json::json!({"data":stop})
@@ -619,20 +633,20 @@ impl Connection {
                                 let result = fields.next().ok_or_else(bad)?;
                                 let value = if let Some(v) = result.strip_prefix('-') { -(i64::from_str_radix(v,16).map_err(|_| bad())?) } else { i64::from_str_radix(result,16).map_err(|_| bad())? };
                                 let errno = fields.next().map(number).transpose()?.unwrap_or(0);
-                                self.debug(D::HioReply { value, errno, interrupted: fields.next() == Some("C") }).await?;
+                                self.debug(DebugCommand::HioReply { value, errno, interrupted: fields.next() == Some("C") }).await?;
                                 break;
                             }
                             let reply = Box::pin(self.handle(&request)).await.unwrap_or_else(|_| b"E01".to_vec());
                             self.write(&reply).await?;
                         }
-                        self.debug(D::Continue).await?;
+                        self.debug(DebugCommand::Continue).await?;
                         continue;
                     }
                     self.last_stop = stop_reply(stop);
                     return Ok(self.last_stop.as_bytes().to_vec());
                 }
                 byte = self.socket.read_u8() => {
-                    match byte? { 3 => { self.debug(D::Pause).await?; self.last_stop = "S02".into(); return Ok(b"S02".to_vec()); }, b'+'|b'-' => {}, _ => return Err(bad()) }
+                    match byte? { 3 => { self.debug(DebugCommand::Pause).await?; self.last_stop = "S02".into(); return Ok(b"S02".to_vec()); }, b'+'|b'-' => {}, _ => return Err(bad()) }
                 }
             }
         }
@@ -649,7 +663,7 @@ impl Connection {
         let document = match fields[1] {
             "features" if fields[3] == "target.xml" => target_xml(),
             "threads" => {
-                let r = self.debug(D::Threads).await?;
+                let r = self.debug(DebugCommand::Threads).await?;
                 let mut xml = String::from("<threads>");
                 for t in r["threads"].as_array().ok_or_else(bad)? {
                     xml += &format!(
@@ -665,7 +679,7 @@ impl Connection {
                 if fields[3].is_empty() {
                     "<osdata type=\"types\"><item><column name=\"Type\">processes</column><column name=\"Description\">Processes</column></item></osdata>".into()
                 } else if fields[3] == "processes" {
-                    let r = self.debug(D::Processes).await?;
+                    let r = self.debug(DebugCommand::Processes).await?;
                     let mut xml = String::from("<osdata type=\"processes\">");
                     for t in r["processes"].as_array().ok_or_else(bad)? {
                         xml += &format!("<item><column name=\"pid\">{}</column><column name=\"command\">{}</column></item>", t["id"], escape_xml(t["name"].as_str().unwrap_or("")));

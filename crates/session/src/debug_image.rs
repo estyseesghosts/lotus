@@ -157,7 +157,32 @@ pub(crate) struct SymbolSlot {
     /// The last bound ELF asset, kept after a drop so source breakpoints can re-bind it.
     asset: Option<String>,
     /// The inline view of the last source step's stop (lotus#77).
-    pub(crate) presented: Option<crate::source_debug::Presented>,
+    pub(crate) presented: Option<Presented>,
+}
+
+/// A stop's inline view, kept so the next source step starts from what was shown.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Presented {
+    pub(crate) epoch: u64,
+    pub(crate) pc: u32,
+    /// The worker's stop sequence; any execution or new stop replaces it.
+    pub(crate) sequence: Value,
+    pub(crate) hidden: u32,
+}
+
+/// Inlined frames the last source step hid at this stop, so variable inspection counts
+/// frames as that step's location showed them; 0 for any other stop.
+pub(crate) fn presented_hidden(
+    slot: &std::sync::Mutex<SymbolSlot>,
+    epoch: u64,
+    pc: u32,
+    sequence: &Value,
+) -> u32 {
+    crate::poison::lock(slot, "SymbolSlot")
+        .presented
+        .as_ref()
+        .filter(|p| p.epoch == epoch && p.pc == pc && &p.sequence == sequence)
+        .map_or(0, |p| p.hidden)
 }
 
 impl SymbolSlot {

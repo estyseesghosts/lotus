@@ -1,15 +1,20 @@
 //! Versioned regression suites built on retained scenario assessments.
-use crate::assessment::{self, Assessment, Status};
+use crate::assessment;
+use crate::assessment::Assessment;
+use crate::assessment::Status;
 use crate::execution;
 use crate::Scenario;
 use lotus_protocol::envelope::SessionUuid;
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeSet,
-    fs::{self, File},
-    io::{self, Read},
-    path::{Component, Path, PathBuf},
-};
+use serde::Deserialize;
+use serde::Serialize;
+use std::collections::BTreeSet;
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::io::Read;
+use std::path::Component;
+use std::path::Path;
+use std::path::PathBuf;
 
 const MAX_INPUT_BYTES: u64 = 128 << 10;
 const MAX_REPORT_BYTES: u64 = 512 << 10;

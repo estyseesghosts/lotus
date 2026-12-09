@@ -2,7 +2,7 @@
 //! view model over the panel history; rendering lives in `memory_panel`.
 
 use gpui::App;
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use lotus_protocol::debug::ScanMode;
 use serde_json::Value;
 
@@ -46,12 +46,12 @@ impl SearchForm {
         Ok(value)
     }
 
-    pub(crate) fn scan(&self, cx: &App) -> Result<D, String> {
+    pub(crate) fn scan(&self, cx: &App) -> Result<DebugCommand, String> {
         let width = self.width.number("Width", cx)?;
         if !matches!(width, 1 | 2 | 4 | 8) {
             return Err("Use a width of 1, 2, 4 or 8 bytes".into());
         }
-        let command = D::Scan {
+        let command = DebugCommand::Scan {
             address: self.address.number("Address", cx)?,
             length: self.length.number("Length", cx)?,
             width,
@@ -61,8 +61,13 @@ impl SearchForm {
         Ok(command)
     }
 
-    pub(crate) fn narrow(&self, mode: ScanMode, width: u32, cx: &App) -> Result<D, String> {
-        let command = D::ScanNarrow {
+    pub(crate) fn narrow(
+        &self,
+        mode: ScanMode,
+        width: u32,
+        cx: &App,
+    ) -> Result<DebugCommand, String> {
+        let command = DebugCommand::ScanNarrow {
             value: matches!(mode, ScanMode::Exact | ScanMode::Range)
                 .then(|| Self::value(&self.value, width, cx))
                 .transpose()?,
@@ -75,7 +80,7 @@ impl SearchForm {
         Ok(command)
     }
 
-    pub(crate) fn chain(&self, cx: &App) -> Result<D, String> {
+    pub(crate) fn chain(&self, cx: &App) -> Result<DebugCommand, String> {
         let offsets = self
             .offsets
             .text(cx)
@@ -92,7 +97,7 @@ impl SearchForm {
         if offsets.is_empty() {
             return Err("Enter at least one signed offset".into());
         }
-        let command = D::PointerChain {
+        let command = DebugCommand::PointerChain {
             base: self.base.number("Pointer address", cx)?,
             offsets,
         };
@@ -146,7 +151,11 @@ pub(crate) fn scan_view_model(
     let request = history_for(history, target).find(|request| {
         matches!(
             request.native_command(),
-            Some(D::Scan { .. } | D::ScanNarrow { .. } | D::ScanResults { .. })
+            Some(
+                DebugCommand::Scan { .. }
+                    | DebugCommand::ScanNarrow { .. }
+                    | DebugCommand::ScanResults { .. }
+            )
         )
     })?;
     if let DebugStatus::Failed { message, .. } = &request.status {
@@ -157,7 +166,7 @@ pub(crate) fn scan_view_model(
     }
     let data = reply_data(request)?;
     let offset = match request.native_command() {
-        Some(D::ScanResults { offset, .. }) => u64::from(*offset),
+        Some(DebugCommand::ScanResults { offset, .. }) => u64::from(*offset),
         _ => 0,
     };
     Some(ScanView {
@@ -188,8 +197,12 @@ pub(crate) fn chain_view_model(
     history: &[DebugRequest],
     target: &SessionTarget,
 ) -> Option<ChainView> {
-    let request = history_for(history, target)
-        .find(|request| matches!(request.native_command(), Some(D::PointerChain { .. })))?;
+    let request = history_for(history, target).find(|request| {
+        matches!(
+            request.native_command(),
+            Some(DebugCommand::PointerChain { .. })
+        )
+    })?;
     if let DebugStatus::Failed { message, .. } = &request.status {
         return Some(ChainView {
             failed: Some(format!("Chain failed · {message}")),
@@ -361,7 +374,7 @@ fn scan_section(
             panel,
             id,
             label,
-            next.map(|offset| D::ScanResults {
+            next.map(|offset| DebugCommand::ScanResults {
                 offset: u32::try_from(offset).unwrap_or(u32::MAX),
                 limit: PAGE,
             }),
@@ -418,7 +431,7 @@ pub(super) fn scan_action(
     panel: &MemoryPanel,
     id: &'static str,
     label: &'static str,
-    command: Option<D>,
+    command: Option<DebugCommand>,
     generation: Option<u64>,
     allowed: bool,
     cx: &mut Context<'_, MemoryPanel>,
@@ -517,7 +530,7 @@ mod tests {
     use crate::desktop_controller::DebugAction;
     use std::sync::Arc;
 
-    fn request(command: D, data: &Value) -> DebugRequest {
+    fn request(command: DebugCommand, data: &Value) -> DebugRequest {
         DebugRequest {
             id: 1,
             target: SessionTarget {
@@ -550,7 +563,7 @@ mod tests {
     #[test]
     fn scan_view_reads_generation_matches_and_the_page_offset() {
         let history = vec![request(
-            D::ScanResults {
+            DebugCommand::ScanResults {
                 offset: 256,
                 limit: 256,
             },
@@ -570,7 +583,7 @@ mod tests {
     #[test]
     fn a_failed_scan_names_its_error() {
         let mut failed = request(
-            D::Scan {
+            DebugCommand::Scan {
                 address: 0,
                 length: 256,
                 width: 4,
@@ -589,7 +602,7 @@ mod tests {
     #[test]
     fn chain_view_formats_each_hop() {
         let history = vec![request(
-            D::PointerChain {
+            DebugCommand::PointerChain {
                 base: 16,
                 offsets: vec![0],
             },

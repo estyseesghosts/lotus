@@ -15,7 +15,7 @@ mod tests {
     use crate::lotus_window::shared_commands;
     use crate::lotus_window::LotusWindow;
     use gpui::{px, App, Entity, Focusable};
-    use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand as D};
+    use lotus_protocol::debug::{BreakpointKind, Condition, DebugCommand};
     use lotus_session::supervisor::{HostConfig, SessionKind};
     use std::time::Duration;
     use std::time::Instant;
@@ -554,7 +554,7 @@ mod tests {
                     view,
                     &Some(fx.target.clone()),
                     Panel::Breakpoints,
-                    D::Advance { frames: 1 },
+                    DebugCommand::Advance { frames: 1 },
                     cx,
                 );
             });

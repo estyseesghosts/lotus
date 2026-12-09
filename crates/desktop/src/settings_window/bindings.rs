@@ -383,7 +383,11 @@ fn layout_controls(
         .flex()
         .flex_col()
         .gap(crate::ui_scale::ui_px(6.0, cx));
-    use Action::*;
+    use Action::{
+        CStickDown, CStickLeft, CStickRight, CStickUp, CirclePadDown, CirclePadLeft,
+        CirclePadRight, CirclePadUp, Down, Home, Left, Right, Select, Start, Up, Zl, Zr, A, B, L,
+        R, X, Y,
+    };
     let circle = layout_column("Circle Pad", cx)
         .child(action_line(view, &[(CirclePadUp, "↑")], live, cx))
         .child(action_line(
@@ -517,7 +521,7 @@ fn action(descriptor: &Descriptor) -> Option<Action> {
 }
 
 fn binding_label(binding: &Binding) -> String {
-    use Binding::*;
+    use Binding::{Axis, Button, Keyboard};
     match binding {
         Keyboard { key } => key.to_uppercase(),
         Button { button } => format!("{button:?}"),
@@ -532,7 +536,10 @@ fn binding_label(binding: &Binding) -> String {
 }
 
 fn action_pressed(action: Action, state: GuestState) -> bool {
-    use Action::*;
+    use Action::{
+        CStickDown, CStickLeft, CStickRight, CStickUp, CirclePadDown, CirclePadLeft,
+        CirclePadRight, CirclePadUp,
+    };
     match action {
         CirclePadUp => state.circle_pad[1] > 0.0,
         CirclePadDown => state.circle_pad[1] < 0.0,

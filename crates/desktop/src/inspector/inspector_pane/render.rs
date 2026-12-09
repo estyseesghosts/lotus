@@ -15,7 +15,7 @@ use crate::inspection::{self, InspectionSnapshot, Panel, SessionTarget};
 use crate::inspector::inspector_intent::InspectorIntent;
 use crate::lotus_window::Tone;
 use crate::theme;
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 
 pub(super) fn render_inspector(
     pane: &mut InspectorPane,
@@ -798,7 +798,7 @@ fn draw_row(
                 cx.emit(InspectorIntent::Debug {
                     target: target.clone(),
                     panel: Panel::Gpu,
-                    command: D::GpuDraw { draw },
+                    command: DebugCommand::GpuDraw { draw },
                 });
                 cx.notify();
             })

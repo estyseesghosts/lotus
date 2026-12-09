@@ -92,13 +92,13 @@ impl BreakpointConfiguration {
         command: &lotus_protocol::debug::DebugCommand,
         result: &mut Value,
     ) {
-        use lotus_protocol::debug::DebugCommand as D;
+        use lotus_protocol::debug::DebugCommand;
         if self.epoch != epoch {
             self.epoch = epoch;
             self.entries.clear();
         }
         match command {
-            D::BreakpointSet { .. } if self.entries.len() < 64 => {
+            DebugCommand::BreakpointSet { .. } if self.entries.len() < 64 => {
                 if let Some(id) = result["id"].as_u64() {
                     self.entries.insert(
                         id,
@@ -108,7 +108,7 @@ impl BreakpointConfiguration {
                     );
                 }
             }
-            D::BreakpointConfigure {
+            DebugCommand::BreakpointConfigure {
                 id,
                 process,
                 hit_after,
@@ -121,10 +121,10 @@ impl BreakpointConfiguration {
                     }));
                 }
             }
-            D::BreakpointRemove { id } => {
+            DebugCommand::BreakpointRemove { id } => {
                 self.entries.remove(id);
             }
-            D::Breakpoints => {
+            DebugCommand::Breakpoints => {
                 if let Some(entries) = result["breakpoints"].as_array_mut() {
                     self.entries.retain(|id, _| {
                         entries
@@ -161,9 +161,11 @@ fn check_command(
     native: &NativeSession,
     command: &lotus_protocol::debug::DebugCommand,
 ) -> io::Result<()> {
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     command.validate().map_err(io::Error::other)?;
-    if matches!(command, D::AudioFocus { enabled: true }) && native.state() == SessionState::Idle {
+    if matches!(command, DebugCommand::AudioFocus { enabled: true })
+        && native.state() == SessionState::Idle
+    {
         // An idle worker latches focus and opens the host audio device during boot.
         // Request playback after boot so device availability cannot block loading.
         return Err(io::Error::new(
@@ -182,13 +184,18 @@ async fn prepare_scan(
     native: &mut NativeSession,
     command: &lotus_protocol::debug::DebugCommand,
 ) -> io::Result<Option<ScanUpdate>> {
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     let transactional = native
         .features
         .contains(lotus_protocol::capabilities::feature::TRANSACTIONAL_MEMORY_SCAN);
-    let replaces = matches!(command, D::Scan { .. } | D::ScanNarrow { .. });
+    let replaces = matches!(
+        command,
+        DebugCommand::Scan { .. } | DebugCommand::ScanNarrow { .. }
+    );
     let map = match command {
-        D::Scan { .. } | D::ScanNarrow { .. } | D::ScanResults { .. }
+        DebugCommand::Scan { .. }
+        | DebugCommand::ScanNarrow { .. }
+        | DebugCommand::ScanResults { .. }
             if native.backend_name() != "AZAHAR" =>
         {
             let map = native
@@ -200,7 +207,9 @@ async fn prepare_scan(
                 )
                 .await?;
             let map = (native.epoch(), map["regions"].clone());
-            if !matches!(command, D::Scan { .. }) && native.scan_map.as_ref() != Some(&map) {
+            if !matches!(command, DebugCommand::Scan { .. })
+                && native.scan_map.as_ref() != Some(&map)
+            {
                 native.scan_map = None;
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -229,20 +238,20 @@ async fn finish_debug(
     result: &mut Value,
     scan: Option<ScanUpdate>,
 ) -> io::Result<()> {
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     match command {
-        D::MovieRecord { .. } | D::MoviePlay { .. } => {
+        DebugCommand::MovieRecord { .. } | DebugCommand::MoviePlay { .. } => {
             native.prepared_movie = Some(command.clone());
         }
-        D::MovieStop => native.prepared_movie = None,
+        DebugCommand::MovieStop => native.prepared_movie = None,
         _ => {}
     }
     if matches!(
         command,
-        D::SettingsSet { .. }
-            | D::InputState { .. }
-            | D::AssetMount { .. }
-            | D::SystemRegenerate { .. }
+        DebugCommand::SettingsSet { .. }
+            | DebugCommand::InputState { .. }
+            | DebugCommand::AssetMount { .. }
+            | DebugCommand::SystemRegenerate { .. }
     ) {
         native.refresh_profile().await?;
     }

@@ -10,7 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window,
 };
 use lotus_protocol::capabilities::feature;
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use lotus_session::settings_store::DebugDefaults;
 use serde_json::Value;
 
@@ -94,7 +94,12 @@ impl SnapshotForm {
         }
     }
 
-    fn configure(&self, op: RewindOp, queue_control: bool, cx: &gpui::App) -> Result<D, String> {
+    fn configure(
+        &self,
+        op: RewindOp,
+        queue_control: bool,
+        cx: &gpui::App,
+    ) -> Result<DebugCommand, String> {
         let enabled = op == RewindOp::Enable;
         let compression_level =
             crate::debugger_palette::parse_integer(self.level.text(cx).trim(), true)
@@ -102,7 +107,7 @@ impl SnapshotForm {
                 .and_then(|value| value.as_i64())
                 .and_then(|level| i8::try_from(level).ok())
                 .ok_or("Compression level requires a signed integer")?;
-        let command = D::RewindConfigure {
+        let command = DebugCommand::RewindConfigure {
             enabled,
             capacity: self.capacity.number("Capacity", cx)?,
             budget_mib: self.budget.number("Budget", cx)?,
@@ -360,7 +365,7 @@ impl SnapshotsPanel {
         &self,
         id: &'static str,
         label: &'static str,
-        command: D,
+        command: DebugCommand,
         permitted: bool,
         cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
@@ -458,7 +463,7 @@ impl SnapshotsPanel {
                 body = body.child(self.command_button(
                     "rewind-step",
                     "Reverse step",
-                    D::ReverseStep { core },
+                    DebugCommand::ReverseStep { core },
                     self.view.rewind.is_available()
                         && self.control()
                         && self.view.flags.contains(StatesFlags::PAUSED),
@@ -470,7 +475,7 @@ impl SnapshotsPanel {
         body.child(self.command_button(
             "rewind-continue",
             "Reverse continue",
-            D::ReverseContinue,
+            DebugCommand::ReverseContinue,
             self.view.rewind.is_available()
                 && self.control()
                 && self.view.flags.contains(StatesFlags::PAUSED),
@@ -487,7 +492,7 @@ impl SnapshotsPanel {
     ) -> gpui::Stateful<Div> {
         body = body.child(form.checkpoint.render("Checkpoint name", cx));
         let name = form.checkpoint.text(cx).trim().into();
-        let save = D::SaveState { name };
+        let save = DebugCommand::SaveState { name };
         body = body
             .children(save.validate().err())
             .child(self.command_button(
@@ -515,7 +520,7 @@ impl SnapshotsPanel {
                         cx.emit(InspectorIntent::Debug {
                             target: owner.clone(),
                             panel: Panel::States,
-                            command: D::LoadState { name: name.clone() },
+                            command: DebugCommand::LoadState { name: name.clone() },
                         });
                     })),
                 ),
@@ -542,8 +547,8 @@ impl SnapshotsPanel {
             .child("Prepare a movie before opening guest content. To replay a saved movie, reopen its primary card without content and prepare read-only playback.")
             .child("Repeatable playback requires the recorded content, worker pin and deterministic profile.");
         let name = form.movie.text(cx).trim().to_owned();
-        let record = D::MovieRecord { name: name.clone() };
-        let play = D::MoviePlay {
+        let record = DebugCommand::MovieRecord { name: name.clone() };
+        let play = DebugCommand::MoviePlay {
             name,
             read_only: true,
         };
@@ -564,7 +569,7 @@ impl SnapshotsPanel {
             (
                 "movie-stop",
                 "Stop movie",
-                D::MovieStop,
+                DebugCommand::MovieStop,
                 self.view.target.is_some() && self.view.movie_mode.is_some(),
             ),
         ] {

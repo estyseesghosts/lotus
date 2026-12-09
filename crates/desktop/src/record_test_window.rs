@@ -3,14 +3,44 @@
 //! `lotus_mcp::server::record_test_operation` with `Actor::Desktop`, the path MCP
 //! `lotus_record_test` and `ctr-cli record-test` use (tests/record_test.rs).
 use std::collections::BTreeSet;
-use std::{io, sync::Arc, time::Duration};
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Entity, Window, WindowHandle};
+use gpui::div;
+use gpui::prelude::BorrowAppContext;
+use gpui::prelude::Context;
+use gpui::prelude::Context;
+use gpui::prelude::Element;
+use gpui::prelude::FluentBuilder;
+use gpui::prelude::InteractiveElement;
+use gpui::prelude::IntoElement;
+use gpui::prelude::ParentElement;
+use gpui::prelude::Refineable;
+use gpui::prelude::Render;
+use gpui::prelude::RenderOnce;
+use gpui::prelude::StatefulInteractiveElement;
+use gpui::prelude::Styled;
+use gpui::prelude::StyledImage;
+use gpui::prelude::VisualContext;
+use gpui::px;
+use gpui::size;
+use gpui::App;
+use gpui::AppContext as _;
+use gpui::Bounds;
+use gpui::Entity;
+use gpui::TaskExt as _;
+use gpui::Window;
+use gpui::WindowHandle;
 use lotus_mcp::server::record_test_operation;
-use lotus_mcp::tool_arguments::{RecordTestOperation, RecordTestRead, RecordTestRegion};
-use lotus_session::{supervisor::Supervisor, telemetry::Actor};
+use lotus_mcp::tool_arguments::RecordTestOperation;
+use lotus_mcp::tool_arguments::RecordTestRead;
+use lotus_mcp::tool_arguments::RecordTestRegion;
+use lotus_session::supervisor::Supervisor;
+use lotus_session::telemetry::Actor;
 use serde_json::Value;
-use silvestris::controls::{Button, TextField};
+use silvestris::controls::Button;
+use silvestris::controls::TextField;
 
 struct Opened(WindowHandle<RecordTestWindow>);
 impl gpui::Global for Opened {}
@@ -601,7 +631,8 @@ mod tests {
 
     #[test]
     fn the_window_renders_a_recording_and_edits_its_export_in_every_theme() {
-        use gpui::{Modifiers, TestAppContext};
+        use gpui::Modifiers;
+        use gpui::TestAppContext;
         use lotus_session::supervisor::HostConfig;
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let root = std::env::temp_dir().join(format!(

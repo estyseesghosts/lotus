@@ -1,14 +1,40 @@
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Entity, Window, WindowHandle};
+use gpui::div;
+use gpui::prelude::BorrowAppContext;
+use gpui::prelude::Context;
+use gpui::prelude::Context;
+use gpui::prelude::Element;
+use gpui::prelude::FluentBuilder;
+use gpui::prelude::InteractiveElement;
+use gpui::prelude::IntoElement;
+use gpui::prelude::ParentElement;
+use gpui::prelude::Refineable;
+use gpui::prelude::Render;
+use gpui::prelude::RenderOnce;
+use gpui::prelude::StatefulInteractiveElement;
+use gpui::prelude::Styled;
+use gpui::prelude::StyledImage;
+use gpui::prelude::VisualContext;
+use gpui::px;
+use gpui::size;
+use gpui::App;
+use gpui::AppContext as _;
+use gpui::Bounds;
+use gpui::Entity;
+use gpui::TaskExt as _;
+use gpui::Window;
+use gpui::WindowHandle;
 use lotus_mcp::tool_arguments::EvidenceTraceSlice;
-use lotus_session::{
-    investigation::{
-        ArtifactState, Investigation, InvestigationDetails, InvestigationView, ReferenceState,
-        SessionReference,
-    },
-    supervisor::Supervisor,
-};
-use silvestris::controls::{Button, TextField};
-use std::{io, sync::Arc};
+use lotus_session::investigation::ArtifactState;
+use lotus_session::investigation::Investigation;
+use lotus_session::investigation::InvestigationDetails;
+use lotus_session::investigation::InvestigationView;
+use lotus_session::investigation::ReferenceState;
+use lotus_session::investigation::SessionReference;
+use lotus_session::supervisor::Supervisor;
+use silvestris::controls::Button;
+use silvestris::controls::TextField;
+use std::io;
+use std::sync::Arc;
 
 struct Opened(WindowHandle<InvestigationWindow>);
 impl gpui::Global for Opened {}

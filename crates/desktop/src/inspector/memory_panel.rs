@@ -11,7 +11,7 @@ use gpui::{
     div, px, Context, Div, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window,
 };
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 
 use super::inspector_intent::InspectorIntent;
 use super::memory_search::SearchForm;
@@ -541,7 +541,7 @@ impl MemoryPanel {
                                 if let Some(target) = &target {
                                     cx.emit(InspectorIntent::Controller(Command::PatchMemory {
                                         target: target.clone(),
-                                        command: D::WriteMemory {
+                                        command: DebugCommand::WriteMemory {
                                             address,
                                             bytes: bytes.clone(),
                                         },

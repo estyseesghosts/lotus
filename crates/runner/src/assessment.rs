@@ -1,13 +1,17 @@
 //! Retained, bounded repeat assessment for one scenario and worker.
-use crate::{
-    assertions::{AssertionResult, Outcome},
-    execution::{self, RunReport},
-    Scenario,
-};
+use crate::assertions::AssertionResult;
+use crate::assertions::Outcome;
+use crate::execution;
+use crate::execution::RunReport;
+use crate::Scenario;
 use lotus_protocol::envelope::SessionUuid;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{fs, io, path::Path};
+use serde::Deserialize;
+use serde::Serialize;
+use sha2::Digest;
+use sha2::Sha256;
+use std::fs;
+use std::io;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]

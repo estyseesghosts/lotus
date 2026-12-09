@@ -1071,8 +1071,14 @@ mod widget_tests {
 
     use silvestris::tiling::model::Ratio;
 
-    use gpui::prelude::*;
-    use gpui::{div, App, Entity, FocusHandle, Render, TestAppContext, Window};
+    use gpui::prelude::Context;
+    use gpui::prelude::InteractiveElement;
+    use gpui::prelude::IntoElement;
+    use gpui::prelude::ParentElement;
+    use gpui::prelude::Render;
+    use gpui::prelude::Styled;
+    use gpui::AppContext as _;
+    use gpui::{div, App, Entity, FocusHandle, TestAppContext, Window};
 
     struct Label {
         focus: FocusHandle,

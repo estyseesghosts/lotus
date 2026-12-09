@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use lotus_mcp::LotusServer;
-use lotus_protocol::{capabilities::feature, debug_schema};
+use lotus_protocol::capabilities::feature;
+use lotus_protocol::debug_schema;
 
 pub(crate) const INVENTORY: &str = include_str!("debugger_coverage.tsv");
 

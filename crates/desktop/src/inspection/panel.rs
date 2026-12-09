@@ -1,6 +1,6 @@
 //! Inspector panel catalog: stable ids, display order, group and icons.
 
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(usize)]
@@ -177,28 +177,28 @@ impl Panel {
         }
         !matches!(self, Self::Settings | Self::Memory | Self::Result)
     }
-    pub fn command(self, offset: u64) -> Option<D> {
+    pub fn command(self, offset: u64) -> Option<DebugCommand> {
         Some(match self {
-            Self::Cpu => D::Registers { core: 0 },
-            Self::Threads => D::Threads,
-            Self::Breakpoints => D::Breakpoints,
-            Self::Memory => D::MemoryMap,
-            Self::Settings => D::SettingsList {
+            Self::Cpu => DebugCommand::Registers { core: 0 },
+            Self::Threads => DebugCommand::Threads,
+            Self::Breakpoints => DebugCommand::Breakpoints,
+            Self::Memory => DebugCommand::MemoryMap,
+            Self::Settings => DebugCommand::SettingsList {
                 offset: offset.try_into().ok()?,
                 limit: 32,
             },
-            Self::Ipc | Self::Timeline => D::Events {
+            Self::Ipc | Self::Timeline => DebugCommand::Events {
                 after: offset,
                 limit: 128,
             },
-            Self::Logs => D::Logs {
+            Self::Logs => DebugCommand::Logs {
                 after: offset,
                 limit: 128,
             },
-            Self::Gpu => D::GpuDraws,
-            Self::Audio => D::DspInspect,
-            Self::States => D::Status,
-            Self::Builds => D::BuildStatus {
+            Self::Gpu => DebugCommand::GpuDraws,
+            Self::Audio => DebugCommand::DspInspect,
+            Self::States => DebugCommand::Status,
+            Self::Builds => DebugCommand::BuildStatus {
                 job: None,
                 log_from: 0,
             },

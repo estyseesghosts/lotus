@@ -1,27 +1,42 @@
 //! Inspector/controller acceptance; no GUI input or screenshot access required.
-use lotus_desktop::{
-    desktop_controller::{
-        Command, DebugStatus, DesktopController, GdbAction, GdbFeedback, McpMode, Update,
-    },
-    inspection::{DrawArtifact, Inspection, InspectionSelection, Panel, SessionTarget},
-};
-use lotus_mcp::tool_arguments::{DebugArgs, GdbArgs, GdbOperation, ReleaseArtifactsArgs};
-use lotus_protocol::{
-    debug::{DebugCommand as D, GpuCapture, SourceStepMode},
-    envelope::SessionUuid,
-};
-use lotus_session::supervisor::{HostConfig, SessionKind};
-use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult};
+use lotus_desktop::desktop_controller::Command;
+use lotus_desktop::desktop_controller::DebugStatus;
+use lotus_desktop::desktop_controller::DesktopController;
+use lotus_desktop::desktop_controller::GdbAction;
+use lotus_desktop::desktop_controller::GdbFeedback;
+use lotus_desktop::desktop_controller::McpMode;
+use lotus_desktop::desktop_controller::Update;
+use lotus_desktop::inspection::DrawArtifact;
+use lotus_desktop::inspection::Inspection;
+use lotus_desktop::inspection::InspectionSelection;
+use lotus_desktop::inspection::Panel;
+use lotus_desktop::inspection::SessionTarget;
+use lotus_mcp::tool_arguments::DebugArgs;
+use lotus_mcp::tool_arguments::GdbArgs;
+use lotus_mcp::tool_arguments::GdbOperation;
+use lotus_mcp::tool_arguments::ReleaseArtifactsArgs;
+use lotus_protocol::debug::DebugCommand;
+use lotus_protocol::debug::GpuCapture;
+use lotus_protocol::debug::SourceStepMode;
+use lotus_protocol::envelope::SessionUuid;
+use lotus_session::supervisor::HostConfig;
+use lotus_session::supervisor::SessionKind;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::CallToolResult;
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    future::Future,
-    io::{ErrorKind, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::io::ErrorKind;
+use std::io::Read;
+use std::io::Write;
+use std::net::Ipv4Addr;
+use std::net::SocketAddr;
+use std::net::TcpListener;
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::Instant;
 
 fn wait(controller: &DesktopController, mut predicate: impl FnMut(&Update) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -47,7 +62,7 @@ fn desktop_command(
     controller: &DesktopController,
     target: &SessionTarget,
     panel: Panel,
-    command: D,
+    command: DebugCommand,
 ) -> DebugStatus {
     desktop_request(
         controller,
@@ -160,7 +175,7 @@ fn open_kernel() -> KernelFixture {
         &controller,
         &target,
         Panel::Threads,
-        D::Advance { frames: 1 },
+        DebugCommand::Advance { frames: 1 },
     ));
     controller.select_inspection(InspectionSelection::first_page(Panel::Threads));
     controller.inspector.store(true, Ordering::Release);
@@ -182,11 +197,11 @@ fn close_kernel(fx: KernelFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove kernel root");
 }
 
-fn threads_command(fx: &KernelFixture, command: D) -> DebugStatus {
+fn threads_command(fx: &KernelFixture, command: DebugCommand) -> DebugStatus {
     desktop_command(&fx.controller, &fx.target, Panel::Threads, command)
 }
 
-fn scoped_threads(fx: &KernelFixture, process: u32, command: D) -> DebugStatus {
+fn scoped_threads(fx: &KernelFixture, process: u32, command: DebugCommand) -> DebugStatus {
     desktop_request(
         &fx.controller,
         &fx.target,
@@ -206,9 +221,14 @@ fn resolve_thread_ids(
     runtime: &tokio::runtime::Runtime,
     mcp: &lotus_mcp::LotusServer,
 ) {
-    let native = mcp_debug(runtime, mcp, &fx.target, D::Registers { core: 0 });
+    let native = mcp_debug(
+        runtime,
+        mcp,
+        &fx.target,
+        DebugCommand::Registers { core: 0 },
+    );
     fx.thread = native["thread"].as_u64().expect("thread id") as u32;
-    let expected = mcp_debug(runtime, mcp, &fx.target, D::Processes);
+    let expected = mcp_debug(runtime, mcp, &fx.target, DebugCommand::Processes);
     fx.process = expected["threads"]
         .as_array()
         .expect("threads array")
@@ -244,7 +264,7 @@ fn thread_identity_matches_desktop_inspection() {
     let mcp = fx.controller.mcp_server();
     resolve_thread_ids(&mut fx, &runtime, &mcp);
     assert_ne!(fx.thread, 0, "running thread id is nonzero");
-    let expected = mcp_debug(&runtime, &mcp, &fx.target, D::Processes);
+    let expected = mcp_debug(&runtime, &mcp, &fx.target, DebugCommand::Processes);
     let target = fx.target.clone();
     wait(&fx.controller, |update| {
         update.inspection.as_ref().is_some_and(|snapshot| {
@@ -266,7 +286,7 @@ fn scoped_thread_registers_and_backtrace_match_mcp() {
     let runtime = thread_runtime();
     let mcp = fx.controller.mcp_server();
     resolve_thread_ids(&mut fx, &runtime, &mcp);
-    let registers = D::ThreadRegisters { thread: fx.thread };
+    let registers = DebugCommand::ThreadRegisters { thread: fx.thread };
     let data = completed(scoped_threads(&fx, fx.process, registers.clone()));
     assert_eq!(
         data.data.as_ref().expect("thread registers reply")["registers"],
@@ -276,7 +296,7 @@ fn scoped_thread_registers_and_backtrace_match_mcp() {
     let backtrace = completed(scoped_threads(
         &fx,
         fx.process,
-        D::Backtrace { core: 0, limit: 8 },
+        DebugCommand::Backtrace { core: 0, limit: 8 },
     ));
     assert_eq!(
         backtrace.data.as_ref().expect("backtrace reply")["frames"],
@@ -284,7 +304,7 @@ fn scoped_thread_registers_and_backtrace_match_mcp() {
             &runtime,
             &mcp,
             &fx.target,
-            D::Backtrace { core: 0, limit: 8 }
+            DebugCommand::Backtrace { core: 0, limit: 8 }
         )["frames"],
         "scoped backtrace matches MCP"
     );
@@ -299,9 +319,14 @@ fn scoped_register_write_wrong_process_refused_and_restores() {
     let runtime = thread_runtime();
     let mcp = fx.controller.mcp_server();
     resolve_thread_ids(&mut fx, &runtime, &mcp);
-    let native = mcp_debug(&runtime, &mcp, &fx.target, D::Registers { core: 0 });
+    let native = mcp_debug(
+        &runtime,
+        &mcp,
+        &fx.target,
+        DebugCommand::Registers { core: 0 },
+    );
     let old_r0 = native["registers"][0].as_u64().expect("r0 value") as u32;
-    let write = |value| D::WriteThreadRegister {
+    let write = |value| DebugCommand::WriteThreadRegister {
         thread: fx.thread,
         register: 0,
         value,
@@ -321,7 +346,7 @@ fn scoped_register_write_wrong_process_refused_and_restores() {
         &runtime,
         &mcp,
         &fx.target,
-        D::ThreadRegisters { thread: fx.thread },
+        DebugCommand::ThreadRegisters { thread: fx.thread },
     );
     assert_eq!(
         readback["registers"][0], !old_r0,
@@ -339,7 +364,7 @@ fn suspend_resumes_thread_in_inspection() {
     let runtime = thread_runtime();
     let mcp = fx.controller.mcp_server();
     resolve_thread_ids(&mut fx, &runtime, &mcp);
-    let suspended = |suspended| D::Suspend {
+    let suspended = |suspended| DebugCommand::Suspend {
         thread: Some(fx.thread),
         suspended,
     };
@@ -362,7 +387,7 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
         &runtime,
         &mcp,
         &fx.target,
-        D::LoadSymbols {
+        DebugCommand::LoadSymbols {
             asset: "elf".into(),
         },
     );
@@ -370,7 +395,7 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
         &runtime,
         &mcp,
         &fx.target,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "mode".into(),
         },
     )["addresses"][0]
@@ -380,13 +405,13 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
         &runtime,
         &mcp,
         &fx.target,
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: mode,
             bytes: 6_u32.to_le_bytes().to_vec(),
         },
     );
-    completed(threads_command(&fx, D::Advance { frames: 1 }));
-    let deadlocks = completed(threads_command(&fx, D::Deadlocks));
+    completed(threads_command(&fx, DebugCommand::Advance { frames: 1 }));
+    let deadlocks = completed(threads_command(&fx, DebugCommand::Deadlocks));
     let deadlocks = deadlocks.data.as_ref().expect("deadlocks reply");
     assert!(
         deadlocks["mutex_cycles"]
@@ -398,10 +423,10 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
     );
     assert_eq!(
         deadlocks["wait_edges"],
-        mcp_debug(&runtime, &mcp, &fx.target, D::Deadlocks)["wait_edges"],
+        mcp_debug(&runtime, &mcp, &fx.target, DebugCommand::Deadlocks)["wait_edges"],
         "wait edges match MCP"
     );
-    let handles = completed(threads_command(&fx, D::Handles));
+    let handles = completed(threads_command(&fx, DebugCommand::Handles));
     let handles = handles.data.as_ref().expect("handles reply");
     assert!(
         handles["handles"]
@@ -413,7 +438,7 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
     );
     assert_eq!(
         handles["handles"],
-        mcp_debug(&runtime, &mcp, &fx.target, D::Handles)["handles"],
+        mcp_debug(&runtime, &mcp, &fx.target, DebugCommand::Handles)["handles"],
         "handles match MCP"
     );
     drop(mcp);
@@ -427,7 +452,12 @@ fn reset_expires_scoped_thread_writes() {
     let runtime = thread_runtime();
     let mcp = fx.controller.mcp_server();
     resolve_thread_ids(&mut fx, &runtime, &mcp);
-    let native = mcp_debug(&runtime, &mcp, &fx.target, D::Registers { core: 0 });
+    let native = mcp_debug(
+        &runtime,
+        &mcp,
+        &fx.target,
+        DebugCommand::Registers { core: 0 },
+    );
     let old_r0 = native["registers"][0].as_u64().expect("r0 value") as u32;
     fx.controller
         .commands
@@ -442,7 +472,7 @@ fn reset_expires_scoped_thread_writes() {
             scoped_threads(
                 &fx,
                 fx.process,
-                D::WriteThreadRegister {
+                DebugCommand::WriteThreadRegister {
                     thread: fx.thread,
                     register: 0,
                     value: !old_r0,
@@ -524,13 +554,13 @@ fn close_timeline(fx: TimelineFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove timeline root");
 }
 
-fn timeline_command(fx: &TimelineFixture, command: D) -> DebugStatus {
+fn timeline_command(fx: &TimelineFixture, command: DebugCommand) -> DebugStatus {
     desktop_command(&fx.controller, &fx.target, Panel::Timeline, command)
 }
 
-fn events_configure() -> D {
+fn events_configure() -> DebugCommand {
     use lotus_protocol::debug::EventCategory;
-    D::EventsConfigure {
+    DebugCommand::EventsConfigure {
         notify: Some(vec![EventCategory::Stopped]),
         history: Some(vec![
             EventCategory::Log,
@@ -544,7 +574,7 @@ fn mcp_debug(
     runtime: &tokio::runtime::Runtime,
     mcp: &lotus_mcp::LotusServer,
     target: &SessionTarget,
-    command: D,
+    command: DebugCommand,
 ) -> Value {
     tool_json(runtime.block_on(mcp.lotus_debug(Parameters(DebugArgs {
         session: target.id.clone(),
@@ -567,12 +597,12 @@ fn drive_trace_events(
     mcp: &lotus_mcp::LotusServer,
 ) -> u32 {
     completed(timeline_command(fx, events_configure()));
-    completed(timeline_command(fx, D::Trace { enabled: true }));
+    completed(timeline_command(fx, DebugCommand::Trace { enabled: true }));
     let _ = mcp_debug(
         runtime,
         mcp,
         &fx.target,
-        D::LoadSymbols {
+        DebugCommand::LoadSymbols {
             asset: "elf".into(),
         },
     );
@@ -580,7 +610,7 @@ fn drive_trace_events(
         runtime,
         mcp,
         &fx.target,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "mode".into(),
         },
     )["addresses"][0]
@@ -590,12 +620,12 @@ fn drive_trace_events(
         runtime,
         mcp,
         &fx.target,
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: mode,
             bytes: 8_u32.to_le_bytes().to_vec(),
         },
     );
-    completed(timeline_command(fx, D::Advance { frames: 2 }));
+    completed(timeline_command(fx, DebugCommand::Advance { frames: 2 }));
     fx.controller
         .select_inspection(InspectionSelection::first_page(Panel::Timeline));
     fx.controller.inspector.store(true, Ordering::Release);
@@ -607,7 +637,7 @@ fn drive_trace_events(
 fn citrace_stop_without_recording_is_refused() {
     let fx = open_timeline();
     assert!(
-        matches!(timeline_command(&fx, D::CitraceStop), DebugStatus::Failed { message, .. }
+        matches!(timeline_command(&fx, DebugCommand::CitraceStop), DebugStatus::Failed { message, .. }
         if message.contains("no active CiTrace recording")),
         "CitraceStop without a recording is refused"
     );
@@ -682,17 +712,20 @@ fn citrace_recording_exports_and_replays() {
     let runtime = thread_runtime();
     let mcp = fx.controller.mcp_server();
     let mode = drive_trace_events(&fx, &runtime, &mcp);
-    completed(timeline_command(&fx, D::Trace { enabled: false }));
+    completed(timeline_command(
+        &fx,
+        DebugCommand::Trace { enabled: false },
+    ));
     let _ = mcp_debug(
         &runtime,
         &mcp,
         &fx.target,
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: mode,
             bytes: 0_u32.to_le_bytes().to_vec(),
         },
     );
-    let recording = completed(timeline_command(&fx, D::CitraceStart));
+    let recording = completed(timeline_command(&fx, DebugCommand::CitraceStart));
     assert_eq!(
         recording.data.as_ref().expect("citrace start reply")["recording"],
         true,
@@ -702,10 +735,10 @@ fn citrace_recording_exports_and_replays() {
         &fx.controller,
         &fx.sibling,
         Panel::Cpu,
-        D::Registers { core: 0 },
+        DebugCommand::Registers { core: 0 },
     ));
-    completed(timeline_command(&fx, D::Advance { frames: 2 }));
-    let trace_status = completed(timeline_command(&fx, D::CitraceStop));
+    completed(timeline_command(&fx, DebugCommand::Advance { frames: 2 }));
+    let trace_status = completed(timeline_command(&fx, DebugCommand::CitraceStop));
     let trace = trace_status.data.as_ref().expect("citrace stop reply");
     assert_eq!(trace["recording"], false, "citrace recording stopped");
     assert_eq!(
@@ -740,7 +773,7 @@ fn citrace_recording_exports_and_replays() {
             .expect("artifact bytes"),
         "exported size matches the artifact"
     );
-    let replayed = timeline_command(&fx, D::CitraceReplay);
+    let replayed = timeline_command(&fx, DebugCommand::CitraceReplay);
     assert!(
         matches!(
             replayed,
@@ -756,7 +789,7 @@ fn citrace_recording_exports_and_replays() {
         &fx.controller,
         &replay,
         Panel::Timeline,
-        D::CitraceStatus,
+        DebugCommand::CitraceStatus,
     ));
     assert_eq!(
         status.data.as_ref().expect("citrace status")["gpu_replay_view"],
@@ -850,12 +883,16 @@ fn load_and_pause(fx: &SnapshotsFixture, previous: &SessionTarget) -> SessionTar
     selected_target(&fx.controller)
 }
 
-fn states_command(fx: &SnapshotsFixture, target: &SessionTarget, command: D) -> DebugStatus {
+fn states_command(
+    fx: &SnapshotsFixture,
+    target: &SessionTarget,
+    command: DebugCommand,
+) -> DebugStatus {
     desktop_command(&fx.controller, target, Panel::States, command)
 }
 
-fn rewind_configure() -> D {
-    D::RewindConfigure {
+fn rewind_configure() -> DebugCommand {
+    DebugCommand::RewindConfigure {
         enabled: true,
         capacity: 4,
         budget_mib: 32,
@@ -872,13 +909,17 @@ fn record_owned_movie(fx: &SnapshotsFixture) -> SessionTarget {
     completed(states_command(
         fx,
         &owner,
-        D::MovieRecord {
+        DebugCommand::MovieRecord {
             name: "owned".into(),
         },
     ));
     let owner = load_and_pause(fx, &owner);
-    completed(states_command(fx, &owner, D::Advance { frames: 3 }));
-    completed(states_command(fx, &owner, D::MovieStop));
+    completed(states_command(
+        fx,
+        &owner,
+        DebugCommand::Advance { frames: 3 },
+    ));
+    completed(states_command(fx, &owner, DebugCommand::MovieStop));
     owner
 }
 
@@ -890,7 +931,7 @@ fn movie_record_prepares_and_stops_with_screen_artifact() {
     let prepared = completed(states_command(
         &fx,
         &owner,
-        D::MovieRecord {
+        DebugCommand::MovieRecord {
             name: "owned".into(),
         },
     ));
@@ -900,8 +941,12 @@ fn movie_record_prepares_and_stops_with_screen_artifact() {
         "movie record prepared"
     );
     let owner = load_and_pause(&fx, &owner);
-    completed(states_command(&fx, &owner, D::Advance { frames: 3 }));
-    let movie = completed(states_command(&fx, &owner, D::MovieStop));
+    completed(states_command(
+        &fx,
+        &owner,
+        DebugCommand::Advance { frames: 3 },
+    ));
+    let movie = completed(states_command(&fx, &owner, DebugCommand::MovieStop));
     assert_eq!(
         movie.data.as_ref().expect("movie stop reply")["artifacts"][0]["screen"],
         "ctm",
@@ -930,7 +975,7 @@ fn rewind_configure_applies_values_and_saves_checkpoint() {
     completed(states_command(
         &fx,
         &owner,
-        D::SaveState {
+        DebugCommand::SaveState {
             name: checkpoint.clone(),
         },
     ));
@@ -978,14 +1023,14 @@ fn load_state_expires_old_session_and_stop_removes_it() {
     completed(states_command(
         &fx,
         &owner,
-        D::SaveState {
+        DebugCommand::SaveState {
             name: checkpoint.clone(),
         },
     ));
     let result = states_command(
         &fx,
         &owner,
-        D::LoadState {
+        DebugCommand::LoadState {
             name: checkpoint.clone(),
         },
     );
@@ -1016,7 +1061,7 @@ fn movie_play_prepares_and_reports_playback_mode() {
     let plan = completed(states_command(
         &fx,
         &replay,
-        D::MoviePlay {
+        DebugCommand::MoviePlay {
             name: "owned".into(),
             read_only: true,
         },
@@ -1027,7 +1072,7 @@ fn movie_play_prepares_and_reports_playback_mode() {
         "movie play prepared"
     );
     let replay = load_and_pause(&fx, &replay);
-    let playback = completed(states_command(&fx, &replay, D::MovieStatus));
+    let playback = completed(states_command(&fx, &replay, DebugCommand::MovieStatus));
     assert!(
         matches!(
             playback.data.as_ref().expect("movie status reply")["mode"].as_u64(),
@@ -1035,7 +1080,7 @@ fn movie_play_prepares_and_reports_playback_mode() {
         ),
         "playback mode is 2 or 3"
     );
-    completed(states_command(&fx, &replay, D::MovieStop));
+    completed(states_command(&fx, &replay, DebugCommand::MovieStop));
     send(&fx, Command::Stop(replay.id.clone()));
     wait(&fx.controller, |update| {
         update.sessions.iter().all(|s| s.info.id != replay.id)
@@ -1052,14 +1097,14 @@ fn checkpoint_from_other_settings_is_refused_on_mismatch() {
     completed(states_command(
         &fx,
         &mismatch,
-        D::SaveState {
+        DebugCommand::SaveState {
             name: checkpoint.clone(),
         },
     ));
     let incompatible = states_command(
         &fx,
         &mismatch,
-        D::SettingsSet {
+        DebugCommand::SettingsSet {
             name: "deterministic_async_operations".into(),
             value: lotus_protocol::debug::SettingValue::Boolean(false),
         },
@@ -1067,7 +1112,7 @@ fn checkpoint_from_other_settings_is_refused_on_mismatch() {
     completed(incompatible);
     let mismatch = load_and_pause(&fx, &mismatch);
     assert!(
-        matches!(states_command(&fx, &mismatch, D::LoadState { name: checkpoint }),
+        matches!(states_command(&fx, &mismatch, DebugCommand::LoadState { name: checkpoint }),
             DebugStatus::Failed { message, .. } if message.contains("checkpoint pin or settings mismatch")),
         "checkpoint load refused on settings mismatch"
     );
@@ -1095,7 +1140,7 @@ async fn prepared_movie_survives_renderer_fallback() {
     session.prefer_vulkan().await.unwrap();
     let original_pid = session.pid().unwrap();
     session
-        .debug(&D::MovieRecord {
+        .debug(&DebugCommand::MovieRecord {
             name: "owned".into(),
         })
         .await
@@ -1103,7 +1148,7 @@ async fn prepared_movie_survives_renderer_fallback() {
     session.load(&fixture).await.unwrap();
     assert_ne!(session.pid().unwrap(), original_pid);
     session.advance(3).await.unwrap();
-    let movie = session.debug(&D::MovieStop).await.unwrap();
+    let movie = session.debug(&DebugCommand::MovieStop).await.unwrap();
     assert_eq!(movie["artifacts"][0]["format"], "ctm", "{movie}");
     assert!(root.join("movies/owned.ctm").is_file());
     session.stop().await.unwrap();
@@ -1122,7 +1167,7 @@ fn check_gpu_comparison(controller: &DesktopController, target: &SessionTarget) 
             })
             .unwrap()
     };
-    send(D::GpuConfigure {
+    send(DebugCommand::GpuConfigure {
         enabled: true,
         stop_events: vec![],
         capture: Some(GpuCapture::Draws),
@@ -1136,7 +1181,7 @@ fn check_gpu_comparison(controller: &DesktopController, target: &SessionTarget) 
             .and_then(|summary| summary.telemetry.gpu_capture.as_ref())
             .is_some_and(|ack| ack.max_draws == 4096)
     });
-    send(D::Advance { frames: 2 });
+    send(DebugCommand::Advance { frames: 2 });
     let snapshot_ids = |update: &Update| -> Vec<u64> {
         update
             .inspection
@@ -1152,10 +1197,11 @@ fn check_gpu_comparison(controller: &DesktopController, target: &SessionTarget) 
     wait(controller, |update| snapshot_ids(update).len() == 2);
     let ids = snapshot_ids(&controller.latest.lock().unwrap());
     let load = |draw| -> DrawArtifact {
-        send(D::GpuDraw { draw });
+        send(DebugCommand::GpuDraw { draw });
         let pick = |update: &Update| {
             let request = update.debug_result(Panel::Gpu)?;
-            if !matches!(request.native_command(), Some(D::GpuDraw { draw: id }) if *id == draw) {
+            if !matches!(request.native_command(), Some(DebugCommand::GpuDraw { draw: id }) if *id == draw)
+            {
                 return None;
             }
             match &request.status {
@@ -1215,7 +1261,7 @@ fn check_gpu_capture_budget(controller: &DesktopController, owner: &SessionTarge
         .send(Command::DebugAt {
             target: sibling.clone(),
             panel: Panel::Gpu,
-            command: D::GpuConfigure {
+            command: DebugCommand::GpuConfigure {
                 enabled: true,
                 stop_events: vec![],
                 capture: Some(GpuCapture::Full),
@@ -1252,7 +1298,7 @@ fn check_gpu_capture_budget(controller: &DesktopController, owner: &SessionTarge
         .send(Command::DebugAt {
             target: sibling.clone(),
             panel: Panel::Cpu,
-            command: D::Registers { core: 0 },
+            command: DebugCommand::Registers { core: 0 },
         })
         .unwrap();
     wait(controller, |update| {
@@ -1323,7 +1369,7 @@ fn gpu_run(
     controller: &DesktopController,
     target: &SessionTarget,
     operation: &'static str,
-    command: D,
+    command: DebugCommand,
 ) -> DebugStatus {
     gpu_finish(controller, operation)(Command::DebugAt {
         target: target.clone(),
@@ -1390,7 +1436,7 @@ fn live_surface_pixels(
         controller,
         target,
         "surface",
-        D::Surface {
+        DebugCommand::Surface {
             address,
             width,
             height,
@@ -1418,7 +1464,7 @@ fn capture_saved_texture(controller: &DesktopController, target: &SessionTarget)
         controller,
         target,
         "gpu_configure",
-        D::GpuConfigure {
+        DebugCommand::GpuConfigure {
             enabled: true,
             stop_events: vec![2],
             capture: Some(GpuCapture::Full),
@@ -1427,9 +1473,12 @@ fn capture_saved_texture(controller: &DesktopController, target: &SessionTarget)
             resources: None,
         },
     );
-    let DebugStatus::Finished { view: stopped, .. } =
-        gpu_run(controller, target, "advance", D::Advance { frames: 1 })
-    else {
+    let DebugStatus::Finished { view: stopped, .. } = gpu_run(
+        controller,
+        target,
+        "advance",
+        DebugCommand::Advance { frames: 1 },
+    ) else {
         unreachable!()
     };
     let draw = stopped
@@ -1440,9 +1489,12 @@ fn capture_saved_texture(controller: &DesktopController, target: &SessionTarget)
         .value
         .parse::<u64>()
         .expect("draw number");
-    let DebugStatus::Finished { view, .. } =
-        gpu_run(controller, target, "gpu_draw", D::GpuDraw { draw })
-    else {
+    let DebugStatus::Finished { view, .. } = gpu_run(
+        controller,
+        target,
+        "gpu_draw",
+        DebugCommand::GpuDraw { draw },
+    ) else {
         unreachable!()
     };
     let artifact = view.draw_artifact.clone().expect("draw artifact");
@@ -1486,7 +1538,7 @@ fn verify_saved_texture_frozen(
         controller,
         target,
         "read_memory",
-        D::ReadMemory {
+        DebugCommand::ReadMemory {
             address: virtual_alias,
             length: 4,
         },
@@ -1510,7 +1562,7 @@ fn verify_saved_texture_frozen(
         controller,
         target,
         "write_memory",
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: virtual_alias,
             bytes: changed,
         },
@@ -1536,7 +1588,7 @@ fn verify_saved_texture_frozen(
         controller,
         target,
         "write_memory",
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: virtual_alias,
             bytes: original,
         },
@@ -1553,7 +1605,9 @@ fn verify_shader_trace_and_release(
         .rows
         .iter()
         .find_map(|row| match row.action {
-            Some(D::ShaderTrace { draw, vertex: 1 }) => Some(D::ShaderTrace { draw, vertex: 1 }),
+            Some(DebugCommand::ShaderTrace { draw, vertex: 1 }) => {
+                Some(DebugCommand::ShaderTrace { draw, vertex: 1 })
+            }
             _ => None,
         })
         .expect("second captured vertex");
@@ -1786,7 +1840,7 @@ fn gdb_attach_blocks_mutations(
         .runtime
         .block_on(gdb.server.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
-            command: D::Advance { frames: 1 },
+            command: DebugCommand::Advance { frames: 1 },
         })));
     assert_eq!(
         mutation.is_error,
@@ -1808,7 +1862,7 @@ fn gdb_attach_blocks_mutations(
         .send(Command::DebugAt {
             target: target.clone(),
             panel: Panel::Breakpoints,
-            command: D::Advance { frames: 1 },
+            command: DebugCommand::Advance { frames: 1 },
         })
         .expect("send breakpoints advance");
     wait(controller, |update| {
@@ -1822,7 +1876,7 @@ fn gdb_attach_blocks_mutations(
         .send(Command::DebugAt {
             target: target.clone(),
             panel: Panel::Memory,
-            command: D::ReadMemory {
+            command: DebugCommand::ReadMemory {
                 address: pc,
                 length: 16,
             },
@@ -1838,7 +1892,7 @@ fn gdb_attach_blocks_mutations(
         .commands
         .send(Command::PatchMemory {
             target: target.clone(),
-            command: D::WriteMemory {
+            command: DebugCommand::WriteMemory {
                 address: pc,
                 bytes: vec![0],
             },
@@ -1858,7 +1912,7 @@ fn gdb_attach_blocks_mutations(
         })
     });
     assert_eq!(
-        gdb_packet(&mut socket, "D"),
+        gdb_packet(&mut socket, "DebugCommand"),
         b"OK",
         "gdb detach packet answered"
     );
@@ -1951,7 +2005,7 @@ fn check_gdb_ownership(controller: &DesktopController, target: &SessionTarget, p
         .send(Command::DebugAt {
             target: target.clone(),
             panel: Panel::Breakpoints,
-            command: D::Advance { frames: 1 },
+            command: DebugCommand::Advance { frames: 1 },
         })
         .expect("send advance after stop");
     wait(controller, |update| {
@@ -2106,8 +2160,8 @@ fn select_settings_offset(fx: &SharedInspectorFixture) {
     });
 }
 
-fn gpu_configure_draws() -> D {
-    D::GpuConfigure {
+fn gpu_configure_draws() -> DebugCommand {
+    DebugCommand::GpuConfigure {
         enabled: true,
         stop_events: vec![],
         capture: Some(GpuCapture::Draws),
@@ -2117,7 +2171,7 @@ fn gpu_configure_draws() -> D {
     }
 }
 
-fn gpu_configure_send_wait(fx: &SharedInspectorFixture, configure: &D) {
+fn gpu_configure_send_wait(fx: &SharedInspectorFixture, configure: &DebugCommand) {
     fx.controller
         .commands
         .send(Command::DebugAt {
@@ -2161,7 +2215,7 @@ fn gpu_initial_view(fx: &SharedInspectorFixture) {
     });
 }
 
-fn gpu_mcp_ack_matches(fx: &SharedInspectorFixture, configure: &D) {
+fn gpu_mcp_ack_matches(fx: &SharedInspectorFixture, configure: &DebugCommand) {
     let runtime = thread_runtime();
     let server = fx.controller.mcp_server();
     let accepted = fx
@@ -2214,7 +2268,7 @@ fn gpu_advance_captures(fx: &SharedInspectorFixture) {
         .send(Command::DebugAt {
             target: fx.target.clone(),
             panel: Panel::Gpu,
-            command: D::Advance { frames: 30 },
+            command: DebugCommand::Advance { frames: 30 },
         })
         .expect("send advance");
     wait(&fx.controller, |update| {
@@ -2249,12 +2303,12 @@ fn gpu_draw_loads_first(fx: &SharedInspectorFixture) {
             .as_ref()
             .expect("draws list")
             .iter()
-            .map(|header| D::GpuDraw { draw: header.draw })
+            .map(|header| DebugCommand::GpuDraw { draw: header.draw })
             .next()
             .expect("first draw header")
     };
     assert!(
-        matches!(command, D::GpuDraw { .. }),
+        matches!(command, DebugCommand::GpuDraw { .. }),
         "first capture is a gpu draw command"
     );
     fx.controller
@@ -2267,7 +2321,7 @@ fn gpu_draw_loads_first(fx: &SharedInspectorFixture) {
         .expect("send gpu draw");
     wait(&fx.controller, |update| {
         update.debug_result(Panel::Gpu).is_some_and(|request| {
-            matches!(request.native_command(), Some(D::GpuDraw { .. }))
+            matches!(request.native_command(), Some(DebugCommand::GpuDraw { .. }))
                 && matches!(&request.status, DebugStatus::Finished { view, .. }
                     if view.rows.iter().any(|row| row.key.starts_with(".capture.")))
         })
@@ -2289,18 +2343,18 @@ fn timeline_event_kinds(fx: &SharedInspectorFixture) {
             command,
         ))
     };
-    let config = timeline(D::EventsConfigure {
+    let config = timeline(DebugCommand::EventsConfigure {
         notify: None,
         history: Some(vec![EventCategory::Pica, EventCategory::Ipc]),
     });
     let mut after = config.data.as_ref().expect("events configure reply")["latest"]
         .as_u64()
         .expect("latest event sequence");
-    timeline(D::Trace { enabled: true });
-    timeline(D::Advance { frames: 2 });
+    timeline(DebugCommand::Trace { enabled: true });
+    timeline(DebugCommand::Advance { frames: 2 });
     let mut kinds = std::collections::BTreeSet::new();
     for _ in 0..8 {
-        let page = timeline(D::Events { after, limit: 128 });
+        let page = timeline(DebugCommand::Events { after, limit: 128 });
         let data = page.data.as_ref().expect("events page reply");
         for event in data["events"].as_array().expect("events array") {
             if let Some(kind) = event["kind"].as_str() {
@@ -2312,7 +2366,7 @@ fn timeline_event_kinds(fx: &SharedInspectorFixture) {
             break;
         }
     }
-    timeline(D::Trace { enabled: false });
+    timeline(DebugCommand::Trace { enabled: false });
     assert!(
         kinds.contains("pica") && kinds.contains("ipc"),
         "timeline kinds include pica and ipc: {kinds:?}"
@@ -2387,7 +2441,7 @@ fn result_and_commands_panels_read_memory() {
             .send(Command::DebugAt {
                 target: fx.target.clone(),
                 panel: Panel::Result,
-                command: D::ReadMemory {
+                command: DebugCommand::ReadMemory {
                     address: fx.pc,
                     length: 16,
                 },
@@ -2406,7 +2460,7 @@ fn result_and_commands_panels_read_memory() {
             .send(Command::DebugAt {
                 target: fx.target.clone(),
                 panel: Panel::Commands,
-                command: D::ReadMemory {
+                command: DebugCommand::ReadMemory {
                     address: fx.pc,
                     length: 8,
                 },
@@ -2502,7 +2556,7 @@ fn gpu_reconfigure_over_mcp_then_disable_returns_batched() {
         let server = fx.controller.mcp_server();
         let reply = tool_json(runtime.block_on(server.lotus_debug(Parameters(DebugArgs {
             session: fx.id.clone(),
-            command: D::GpuConfigure {
+            command: DebugCommand::GpuConfigure {
                 enabled: true,
                 stop_events: vec![2, 7],
                 capture: Some(GpuCapture::Draws),
@@ -2538,7 +2592,7 @@ fn gpu_reconfigure_over_mcp_then_disable_returns_batched() {
             .send(Command::DebugAt {
                 target: fx.target.clone(),
                 panel: Panel::Gpu,
-                command: D::GpuConfigure {
+                command: DebugCommand::GpuConfigure {
                     enabled: false,
                     stop_events: vec![],
                     capture: Some(GpuCapture::Counters),
@@ -2621,7 +2675,7 @@ fn gdb_reset_replacement(fx: &SharedInspectorFixture) -> SocketAddr {
         .send(Command::DebugAt {
             target: replacement.clone(),
             panel: Panel::Cpu,
-            command: D::WriteRegister {
+            command: DebugCommand::WriteRegister {
                 core: 0,
                 register: 15,
                 value: 0,
@@ -2848,7 +2902,7 @@ fn azahar_gpu_capture_refused_over_desktop_and_mcp() {
     let fx = open_azahar_gdb();
     let runtime = azahar_runtime();
     let mcp = fx.controller.mcp_server();
-    let configure = D::GpuConfigure {
+    let configure = DebugCommand::GpuConfigure {
         enabled: true,
         stop_events: vec![],
         capture: Some(GpuCapture::Events),
@@ -2907,31 +2961,31 @@ fn azahar_debug_commands_are_all_unsupported() {
     for (panel, command) in [
         (
             Panel::Memory,
-            D::Scan {
+            DebugCommand::Scan {
                 address: 0x100000,
                 length: 4,
                 width: 4,
                 value: 0,
             },
         ),
-        (Panel::States, D::RewindStatus),
+        (Panel::States, DebugCommand::RewindStatus),
         (
             Panel::Memory,
-            D::ScanResults {
+            DebugCommand::ScanResults {
                 offset: 0,
                 limit: 1,
             },
         ),
         (
             Panel::Memory,
-            D::ScanNarrow {
+            DebugCommand::ScanNarrow {
                 mode: lotus_protocol::debug::ScanMode::Changed,
                 value: None,
                 upper: None,
             },
         ),
-        (Panel::Timeline, D::CitraceStatus),
-        (Panel::Threads, D::ThreadRegisters { thread: 1 }),
+        (Panel::Timeline, DebugCommand::CitraceStatus),
+        (Panel::Threads, DebugCommand::ThreadRegisters { thread: 1 }),
     ] {
         let reply = desktop_command(&fx.controller, &fx.target, panel, command.clone());
         let DebugStatus::Failed {
@@ -3075,7 +3129,12 @@ fn close_cpu(fx: CpuFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove cpu root");
 }
 
-fn cpu_run(fx: &CpuFixture, panel: Panel, command: D, check: &dyn Fn(&Inspection) -> bool) {
+fn cpu_run(
+    fx: &CpuFixture,
+    panel: Panel,
+    command: DebugCommand,
+    check: &dyn Fn(&Inspection) -> bool,
+) {
     let previous = fx
         .controller
         .latest
@@ -3138,7 +3197,7 @@ fn requested(address: u32, view: &Inspection) -> bool {
         .any(|row| row.key == ".address" && row.value == address.to_string())
 }
 
-fn cpu_mcp_debug(fx: &CpuFixture, command: D) -> Value {
+fn cpu_mcp_debug(fx: &CpuFixture, command: DebugCommand) -> Value {
     tool_json(
         fx.runtime
             .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
@@ -3152,7 +3211,7 @@ fn load_fixture_symbols(fx: &CpuFixture) {
     cpu_run(
         fx,
         Panel::Result,
-        D::LoadSymbols {
+        DebugCommand::LoadSymbols {
             asset: "elf".into(),
         },
         &|view| view.rows.iter().any(|row| row.key == ".elf_sha256"),
@@ -3164,7 +3223,7 @@ fn reach_thumb_tick(fx: &CpuFixture) {
     cpu_run(
         fx,
         Panel::Cpu,
-        D::RunTo {
+        DebugCommand::RunTo {
             core: 0,
             address: fx.thumb_call,
         },
@@ -3172,18 +3231,23 @@ fn reach_thumb_tick(fx: &CpuFixture) {
     );
     wait_pc(fx, fx.thumb_call, "ARM");
     let thumb = fx.thumb;
-    cpu_run(fx, Panel::Cpu, D::Step { core: 0, count: 1 }, &|view| {
-        view.rows
-            .iter()
-            .any(|row| row.key == ".registers[15]" && row.value == format!("{thumb:08x}"))
-    });
+    cpu_run(
+        fx,
+        Panel::Cpu,
+        DebugCommand::Step { core: 0, count: 1 },
+        &|view| {
+            view.rows
+                .iter()
+                .any(|row| row.key == ".registers[15]" && row.value == format!("{thumb:08x}"))
+        },
+    );
     wait_pc(fx, thumb, "Thumb");
 }
 
 fn read_watched_u32(fx: &CpuFixture, watched: u32) -> u32 {
     let data = cpu_mcp_debug(
         fx,
-        D::ReadMemory {
+        DebugCommand::ReadMemory {
             address: watched,
             length: 4,
         },
@@ -3201,16 +3265,19 @@ fn arm_run_to_and_step_over_moves_pc_by_one_instruction() {
     cpu_run(
         &fx,
         Panel::Cpu,
-        D::RunTo {
+        DebugCommand::RunTo {
             core: 0,
             address: fx.arm_call,
         },
         &|view| requested(fx.arm_call, view),
     );
     wait_pc(&fx, fx.arm_call, "ARM");
-    cpu_run(&fx, Panel::Cpu, D::StepOver { core: 0 }, &|view| {
-        requested(fx.arm_call + 4, view)
-    });
+    cpu_run(
+        &fx,
+        Panel::Cpu,
+        DebugCommand::StepOver { core: 0 },
+        &|view| requested(fx.arm_call + 4, view),
+    );
     wait_pc(&fx, fx.arm_call + 4, "ARM");
     close_cpu(fx);
 }
@@ -3247,16 +3314,24 @@ fn backtrace_and_step_out_return_to_arm_caller() {
     let fx = open_cpu();
     reach_thumb_tick(&fx);
     // Execute the Thumb frame-pointer prologue first so the backtrace uses this frame.
-    cpu_run(&fx, Panel::Cpu, D::Step { core: 0, count: 2 }, &|_| true);
     cpu_run(
         &fx,
         Panel::Cpu,
-        D::Backtrace { core: 0, limit: 5 },
+        DebugCommand::Step { core: 0, count: 2 },
+        &|_| true,
+    );
+    cpu_run(
+        &fx,
+        Panel::Cpu,
+        DebugCommand::Backtrace { core: 0, limit: 5 },
         &|view| view.rows.iter().any(|row| row.key == ".elf_sha256"),
     );
-    cpu_run(&fx, Panel::Cpu, D::StepOut { core: 0 }, &|view| {
-        requested(fx.thumb_call + 4, view)
-    });
+    cpu_run(
+        &fx,
+        Panel::Cpu,
+        DebugCommand::StepOut { core: 0 },
+        &|view| requested(fx.thumb_call + 4, view),
+    );
     wait_pc(&fx, fx.thumb_call + 4, "ARM");
     close_cpu(fx);
 }
@@ -3267,14 +3342,14 @@ fn memory_reads_match_mcp_and_patch_requires_current_bytes() {
     let fx = open_cpu();
     let watched = cpu_mcp_debug(
         &fx,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "watched".into(),
         },
     )["addresses"][0]
         .as_u64()
         .expect("watched address") as u32;
     for address in [fx.arm_call, watched] {
-        let read = D::ReadMemory { address, length: 4 };
+        let read = DebugCommand::ReadMemory { address, length: 4 };
         let bytes = cpu_mcp_debug(&fx, read.clone())["bytes"]
             .as_array()
             .expect("read bytes")
@@ -3288,7 +3363,7 @@ fn memory_reads_match_mcp_and_patch_requires_current_bytes() {
             })
         });
     }
-    let read = D::ReadMemory {
+    let read = DebugCommand::ReadMemory {
         address: watched,
         length: 1,
     };
@@ -3299,7 +3374,7 @@ fn memory_reads_match_mcp_and_patch_requires_current_bytes() {
         .commands
         .send(Command::PatchMemory {
             target: fx.target.clone(),
-            command: D::WriteMemory {
+            command: DebugCommand::WriteMemory {
                 address: watched,
                 bytes: vec![!actual],
             },
@@ -3326,14 +3401,14 @@ fn scan_narrow_and_results_track_guest_changes() {
     let fx = open_cpu();
     let watched = cpu_mcp_debug(
         &fx,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "watched".into(),
         },
     )["addresses"][0]
         .as_u64()
         .expect("watched address") as u32;
     let initial = read_watched_u32(&fx, watched);
-    let scan = D::Scan {
+    let scan = DebugCommand::Scan {
         address: watched,
         length: 4,
         width: 4,
@@ -3350,7 +3425,7 @@ fn scan_narrow_and_results_track_guest_changes() {
         generation.set(data["scan_generation"].as_u64().expect("scan generation"));
         data["matches"] == expected && data["total"] == 1
     });
-    let page = D::ScanResults {
+    let page = DebugCommand::ScanResults {
         offset: 0,
         limit: 1,
     };
@@ -3367,10 +3442,15 @@ fn scan_narrow_and_results_track_guest_changes() {
     cpu_run(&fx, Panel::Memory, page.clone(), &|view| {
         view.data.as_ref().expect("scan data")["matches"] == expected
     });
-    cpu_run(&fx, Panel::Memory, D::Advance { frames: 1 }, &|_| true);
+    cpu_run(
+        &fx,
+        Panel::Memory,
+        DebugCommand::Advance { frames: 1 },
+        &|_| true,
+    );
     let changed = read_watched_u32(&fx, watched);
     assert_ne!(changed, initial, "guest changed the watched word");
-    let narrow = D::ScanNarrow {
+    let narrow = DebugCommand::ScanNarrow {
         mode: lotus_protocol::debug::ScanMode::Changed,
         value: None,
         upper: None,
@@ -3430,7 +3510,7 @@ fn pointer_chain_follows_and_unmapped_base_is_refused() {
     let fx = open_cpu();
     let watched = cpu_mcp_debug(
         &fx,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "watched".into(),
         },
     )["addresses"][0]
@@ -3438,7 +3518,7 @@ fn pointer_chain_follows_and_unmapped_base_is_refused() {
         .expect("watched address") as u32;
     let canary = cpu_mcp_debug(
         &fx,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "canary".into(),
         },
     )["addresses"][0]
@@ -3446,12 +3526,12 @@ fn pointer_chain_follows_and_unmapped_base_is_refused() {
         .expect("canary address") as u32;
     let _ = cpu_mcp_debug(
         &fx,
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: canary,
             bytes: (watched + 4).to_le_bytes().to_vec(),
         },
     );
-    let pointer = D::PointerChain {
+    let pointer = DebugCommand::PointerChain {
         base: canary,
         offsets: vec![-4],
     };
@@ -3468,7 +3548,7 @@ fn pointer_chain_follows_and_unmapped_base_is_refused() {
         .send(Command::DebugAt {
             target: fx.target.clone(),
             panel: Panel::Memory,
-            command: D::PointerChain {
+            command: DebugCommand::PointerChain {
                 base: 0,
                 offsets: vec![0],
             },
@@ -3503,7 +3583,7 @@ fn reset_replaces_session_and_expires_scan_state() {
     });
     let reset = selected_target(&fx.controller);
     assert!(
-        matches!(desktop_command(&fx.controller, &reset, Panel::Memory, D::ScanResults { offset: 0, limit: 1 }),
+        matches!(desktop_command(&fx.controller, &reset, Panel::Memory, DebugCommand::ScanResults { offset: 0, limit: 1 }),
             DebugStatus::Failed { kind: ErrorKind::InvalidInput, message } if message.contains("Start a new scan")),
         "scan results refused after reset"
     );
@@ -3599,7 +3679,8 @@ fn flattened(value: &Value, key: &str) -> BTreeMap<String, Value> {
 }
 
 fn sha256_file(path: &std::path::Path) -> String {
-    use sha2::{Digest, Sha256};
+    use sha2::Digest;
+    use sha2::Sha256;
     format!("{:x}", Sha256::digest(std::fs::read(path).unwrap()))
 }
 
@@ -3710,7 +3791,11 @@ fn close_source_identity(fx: SourceIdFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove source-id root");
 }
 
-fn source_call(fx: &SourceIdFixture, target: &SessionTarget, command: D) -> CallToolResult {
+fn source_call(
+    fx: &SourceIdFixture,
+    target: &SessionTarget,
+    command: DebugCommand,
+) -> CallToolResult {
     fx.runtime
         .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
@@ -3718,8 +3803,8 @@ fn source_call(fx: &SourceIdFixture, target: &SessionTarget, command: D) -> Call
         })))
 }
 
-fn load_symbols(asset: &str) -> D {
-    D::LoadSymbols {
+fn load_symbols(asset: &str) -> DebugCommand {
+    DebugCommand::LoadSymbols {
         asset: asset.into(),
     }
 }
@@ -3771,7 +3856,7 @@ fn resolve_thumb_tick(fx: &SourceIdFixture, target: &SessionTarget) -> Value {
     tool_json(source_call(
         fx,
         target,
-        D::ResolveSymbol {
+        DebugCommand::ResolveSymbol {
             query: "thumb_tick".into(),
         },
     ))["addresses"][0]
@@ -3795,7 +3880,7 @@ fn wrong_build_load_is_refused_on_both_clients() {
         refused_binding(&fx, &fx.b, "clang_elf").contains("differs from guest memory"),
         "clang ELF refused for the gcc session"
     );
-    let probe = D::Symbolize {
+    let probe = DebugCommand::Symbolize {
         addresses: vec![0x0010_0000],
     };
     assert!(
@@ -3874,7 +3959,7 @@ fn each_session_resolves_symbols_against_its_own_build() {
         (&fx.a, &fx.clang_elf, &bound),
         (&fx.b, &fx.gcc_elf, &bound_b),
     ] {
-        let resolve = D::ResolveSymbol {
+        let resolve = DebugCommand::ResolveSymbol {
             query: "thumb_tick".into(),
         };
         let via_mcp = tool_json(source_call(&fx, target, resolve.clone()));
@@ -3898,7 +3983,7 @@ fn each_session_resolves_symbols_against_its_own_build() {
         let functions = ["tick", "thumb_tick", "main", "lotus_tick_body"];
         let mut addresses: Vec<u32> = functions.iter().map(|f| nm_address(elf, f)).collect();
         addresses.extend([nm_address(elf, "watched"), 0x0800_0000]);
-        let command = D::Symbolize {
+        let command = DebugCommand::Symbolize {
             addresses: addresses.clone(),
         };
         let via_mcp = tool_json(source_call(&fx, target, command.clone()));
@@ -3964,8 +4049,8 @@ fn rebuild_reset_drops_binding_and_rebinds_shifted() {
     tool_json(source_call(&fx, &fx.b, load_symbols("gcc_elf")));
     // A rebuild with a changed layout: reset re-reads the file and drops the binding.
     std::fs::copy(&fx.shifted, &fx.rebuild).expect("copy shifted fixture");
-    tool_json(source_call(&fx, &fx.a, D::Reset));
-    let probe = D::Symbolize {
+    tool_json(source_call(&fx, &fx.a, DebugCommand::Reset));
+    let probe = DebugCommand::Symbolize {
         addresses: vec![0x0010_0000],
     };
     let stale = tool_error(source_call(&fx, &fx.a, probe.clone()));
@@ -4013,13 +4098,13 @@ fn svc_exit_removes_process_and_unmaps_bound_sections() {
     tool_json(source_call(
         &fx,
         &fx.b,
-        D::WriteMemory {
+        DebugCommand::WriteMemory {
             address: mode,
             bytes: vec![9, 0, 0, 0],
         },
     ));
-    tool_json(source_call(&fx, &fx.b, D::Advance { frames: 2 }));
-    let processes = tool_json(source_call(&fx, &fx.b, D::Processes));
+    tool_json(source_call(&fx, &fx.b, DebugCommand::Advance { frames: 2 }));
+    let processes = tool_json(source_call(&fx, &fx.b, DebugCommand::Processes));
     assert!(
         processes["processes"]
             .as_array()
@@ -4028,7 +4113,7 @@ fn svc_exit_removes_process_and_unmaps_bound_sections() {
             .all(|p| p["id"] != bound_b["process"]),
         "bound process gone after exit: {processes}"
     );
-    let probe = D::Symbolize {
+    let probe = DebugCommand::Symbolize {
         addresses: vec![0x0010_0000],
     };
     let exited = tool_error(source_call(&fx, &fx.b, probe));
@@ -4220,7 +4305,11 @@ fn close_source_steps(fx: SourceStepsFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove source-steps root");
 }
 
-fn steps_call(fx: &SourceStepsFixture, target: &SessionTarget, command: D) -> CallToolResult {
+fn steps_call(
+    fx: &SourceStepsFixture,
+    target: &SessionTarget,
+    command: DebugCommand,
+) -> CallToolResult {
     fx.runtime
         .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
@@ -4228,12 +4317,12 @@ fn steps_call(fx: &SourceStepsFixture, target: &SessionTarget, command: D) -> Ca
         })))
 }
 
-fn source_ok(fx: &SourceStepsFixture, target: &SessionTarget, command: D) -> Value {
+fn source_ok(fx: &SourceStepsFixture, target: &SessionTarget, command: DebugCommand) -> Value {
     tool_json(steps_call(fx, target, command))
 }
 
-fn load_symbols_cmd(asset: &str) -> D {
-    D::LoadSymbols {
+fn load_symbols_cmd(asset: &str) -> DebugCommand {
+    DebugCommand::LoadSymbols {
         asset: asset.into(),
     }
 }
@@ -4247,7 +4336,7 @@ fn set_source_breakpoint(
     source_ok(
         fx,
         target,
-        D::SourceBreakpointSet {
+        DebugCommand::SourceBreakpointSet {
             file: file.into(),
             line,
         },
@@ -4258,7 +4347,7 @@ fn source_step(fx: &SourceStepsFixture, target: &SessionTarget, mode: SourceStep
     source_ok(
         fx,
         target,
-        D::SourceStep {
+        DebugCommand::SourceStep {
             core: 0,
             mode,
             max_instructions: 10_000,
@@ -4277,10 +4366,10 @@ fn site_ids_of(breakpoint: &Value) -> Vec<Value> {
 
 /// Resume and wait for one of `ids` to stop the guest; returns the PC.
 fn run_to_hit(fx: &SourceStepsFixture, target: &SessionTarget, ids: &[Value]) -> u32 {
-    source_ok(fx, target, D::Continue);
+    source_ok(fx, target, DebugCommand::Continue);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let status = source_ok(fx, target, D::Status);
+        let status = source_ok(fx, target, DebugCommand::Status);
         if status["paused"] == true
             && status["stop"]["reason"] == "breakpoint"
             && ids.contains(&status["stop"]["breakpoint"])
@@ -4293,7 +4382,7 @@ fn run_to_hit(fx: &SourceStepsFixture, target: &SessionTarget, ids: &[Value]) ->
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    source_ok(fx, target, D::Registers { core: 0 })["registers"][15]
+    source_ok(fx, target, DebugCommand::Registers { core: 0 })["registers"][15]
         .as_u64()
         .expect("pc register") as u32
 }
@@ -4333,7 +4422,7 @@ fn expect_step(
         "{label}"
     );
     assert_eq!(
-        source_ok(fx, target, D::Registers { core: 0 })["registers"][15],
+        source_ok(fx, target, DebugCommand::Registers { core: 0 })["registers"][15],
         pc,
         "{label}"
     );
@@ -4348,7 +4437,7 @@ fn source_breakpoint_without_binding_or_dwarf_is_refused() {
     let unbound = tool_error(steps_call(
         &fx,
         &fx.a,
-        D::SourceBreakpointSet {
+        DebugCommand::SourceBreakpointSet {
             file: cpp.into(),
             line: marker("frame_first"),
         },
@@ -4358,7 +4447,7 @@ fn source_breakpoint_without_binding_or_dwarf_is_refused() {
     let no_lines = tool_error(steps_call(
         &fx,
         &fx.a,
-        D::SourceBreakpointSet {
+        DebugCommand::SourceBreakpointSet {
             file: cpp.into(),
             line: marker("frame_first"),
         },
@@ -4367,7 +4456,7 @@ fn source_breakpoint_without_binding_or_dwarf_is_refused() {
     let no_step = tool_error(steps_call(
         &fx,
         &fx.a,
-        D::SourceStep {
+        DebugCommand::SourceStep {
             core: 0,
             mode: SourceStepMode::Over,
             max_instructions: 100,
@@ -4383,7 +4472,7 @@ fn assert_desktop_step_line(fx: &SourceStepsFixture, target: &SessionTarget, lab
         &fx.controller,
         target,
         Panel::Result,
-        D::SourceStep {
+        DebugCommand::SourceStep {
             core: 0,
             mode: SourceStepMode::Over,
             max_instructions: 10_000,
@@ -4410,12 +4499,12 @@ fn hit_first_breakpoint(
         1,
         "{label} first breakpoint site count"
     );
-    let listed = source_ok(fx, target, D::SourceBreakpoints);
+    let listed = source_ok(fx, target, DebugCommand::SourceBreakpoints);
     let desktop = completed(desktop_command(
         &fx.controller,
         target,
         Panel::Result,
-        D::SourceBreakpoints,
+        DebugCommand::SourceBreakpoints,
     ));
     assert_eq!(
         result_rows(&desktop, ".source_breakpoints"),
@@ -4444,7 +4533,7 @@ fn source_steps_over_into_and_out_match_both_builds() {
         expect_step(&fx, target, elf, &over, "frame_call_thumb", &label);
         assert_eq!(
             over["epoch"],
-            source_ok(&fx, target, D::Status)["epoch"],
+            source_ok(&fx, target, DebugCommand::Status)["epoch"],
             "{label} epoch"
         );
         assert!(
@@ -4511,7 +4600,7 @@ fn inline_call_site_breakpoint_over_skips_and_into_enters() {
         source_ok(
             &fx,
             target,
-            D::SourceBreakpointRemove {
+            DebugCommand::SourceBreakpointRemove {
                 id: first["id"].as_u64().expect("first breakpoint id"),
             },
         );
@@ -4562,7 +4651,7 @@ fn inline_call_site_breakpoint_over_skips_and_into_enters() {
         source_ok(
             &fx,
             target,
-            D::SourceBreakpointRemove {
+            DebugCommand::SourceBreakpointRemove {
                 id: inline_line["id"].as_u64().expect("inline breakpoint id"),
             },
         );
@@ -4585,7 +4674,7 @@ fn thumb_callee_step_lands_thumb_and_out_uses_debug_frame() {
         let thumb = source_step(&fx, target, SourceStepMode::Into);
         expect_step(&fx, target, elf, &thumb, "thumb_body", &label);
         assert_eq!(thumb["location"]["thumb"], true, "{label} thumb location");
-        let cpsr = source_ok(&fx, target, D::Registers { core: 0 })["cpsr"]
+        let cpsr = source_ok(&fx, target, DebugCommand::Registers { core: 0 })["cpsr"]
             .as_u64()
             .expect("cpsr value");
         assert_ne!(cpsr & 0x20, 0, "{label}: CPSR T bit");
@@ -4621,7 +4710,7 @@ fn exhausted_budget_reports_inside_statement() {
         let budget = source_ok(
             &fx,
             target,
-            D::SourceStep {
+            DebugCommand::SourceStep {
                 core: 0,
                 mode: SourceStepMode::Over,
                 max_instructions: 1,
@@ -4641,7 +4730,7 @@ fn exhausted_budget_reports_inside_statement() {
         source_ok(
             &fx,
             target,
-            D::SourceBreakpointRemove {
+            DebugCommand::SourceBreakpointRemove {
                 id: first["id"].as_u64().expect("first breakpoint id"),
             },
         );
@@ -4655,7 +4744,7 @@ fn excerpt_denied_outside_root_then_md5_verified_inside_root() {
     let fx = open_source_steps();
     source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
     // Excerpts only from a configured root, checked against the DWARF 5 MD5 when present.
-    let excerpt = D::SourceExcerpt {
+    let excerpt = DebugCommand::SourceExcerpt {
         file: "fixture.cpp".into(),
         line: marker("frame_inline"),
         context: 2,
@@ -4715,12 +4804,12 @@ fn cpu_line_row_toggles_breakpoint() {
     fx.controller
         .select_inspection(InspectionSelection::first_page(Panel::Cpu));
     fx.controller.inspector.store(true, Ordering::Release);
-    let pc_now = source_ok(&fx, &fx.a, D::Registers { core: 0 })["registers"][15]
+    let pc_now = source_ok(&fx, &fx.a, DebugCommand::Registers { core: 0 })["registers"][15]
         .as_u64()
         .expect("pc register") as u32;
     let pc_line = addr2line(&fx.clang_elf, pc_now).1;
-    let line_row = |marked: Option<bool>| -> (String, Option<D>) {
-        let mut found: Option<(String, Option<D>)> = None;
+    let line_row = |marked: Option<bool>| -> (String, Option<DebugCommand>) {
+        let mut found: Option<(String, Option<DebugCommand>)> = None;
         let a = fx.a.clone();
         wait(&fx.controller, |update| {
             found = update
@@ -4750,7 +4839,8 @@ fn cpu_line_row_toggles_breakpoint() {
         assert!(
             matches!(
                 (&action, expected),
-                (D::SourceBreakpointSet { .. }, true) | (D::SourceBreakpointRemove { .. }, false)
+                (DebugCommand::SourceBreakpointSet { .. }, true)
+                    | (DebugCommand::SourceBreakpointRemove { .. }, false)
             ),
             "line row action toggles toward marked={expected}: {action:?}"
         );
@@ -4766,7 +4856,7 @@ fn cpu_line_row_toggles_breakpoint() {
 fn gcc_excerpt_has_no_checksum_and_edited_source_md5_differs() {
     let fx = open_source_steps();
     source_ok(&fx, &fx.a, load_symbols_cmd("app_elf"));
-    let excerpt = D::SourceExcerpt {
+    let excerpt = DebugCommand::SourceExcerpt {
         file: "fixture.cpp".into(),
         line: marker("frame_inline"),
         context: 2,
@@ -4813,7 +4903,7 @@ fn reset_rebinds_breakpoint_at_same_address() {
         1,
         "one breakpoint location: {armed}"
     );
-    let reset = source_ok(&fx, &fx.a, D::Reset);
+    let reset = source_ok(&fx, &fx.a, DebugCommand::Reset);
     let rebound = &reset["source_breakpoints"];
     assert_eq!(
         rebound["rebound"], "app_elf",
@@ -4847,7 +4937,7 @@ fn rebuild_moves_breakpoint_and_drops_old_address() {
     // Rebuild with a changed layout: the old address is not kept armed anywhere.
     std::fs::copy(&fx.shifted, &fx.app).expect("copy shifted fixture");
     std::fs::copy(&fx.shifted_elf, &fx.app_elf).expect("copy shifted elf");
-    let reset = source_ok(&fx, &fx.a, D::Reset);
+    let reset = source_ok(&fx, &fx.a, DebugCommand::Reset);
     let entry = reset["source_breakpoints"]["image"]["source_breakpoints"][0].clone();
     let (shifted_address, _) = sites_of(&fx.shifted_elf, marker("frame_inline"));
     assert_ne!(
@@ -4858,7 +4948,7 @@ fn rebuild_moves_breakpoint_and_drops_old_address() {
         entry["sites"][0]["address"], shifted_address,
         "rebound to the shifted address: {reset}"
     );
-    let worker = source_ok(&fx, &fx.a, D::Breakpoints);
+    let worker = source_ok(&fx, &fx.a, DebugCommand::Breakpoints);
     let addresses: Vec<&Value> = worker["breakpoints"]
         .as_array()
         .expect("worker breakpoints")
@@ -4890,7 +4980,7 @@ fn mismatched_elf_leaves_breakpoint_pending() {
     set_source_breakpoint(&fx, &fx.a, "fixture.cpp", marker("frame_inline"));
     // An ELF that no longer matches leaves the breakpoint pending with the reason.
     std::fs::copy(&fx.gcc_elf, &fx.app_elf).expect("copy gcc elf over app elf");
-    let reset = source_ok(&fx, &fx.a, D::Reset);
+    let reset = source_ok(&fx, &fx.a, DebugCommand::Reset);
     let failed = reset["source_breakpoints"]["rebind_failed"]
         .as_str()
         .expect("rebind failure reason");
@@ -4898,13 +4988,13 @@ fn mismatched_elf_leaves_breakpoint_pending() {
         failed.contains("differs from guest memory"),
         "rebind failure reason: {reset}"
     );
-    let listed = source_ok(&fx, &fx.a, D::SourceBreakpoints);
+    let listed = source_ok(&fx, &fx.a, DebugCommand::SourceBreakpoints);
     assert_eq!(
         listed["source_breakpoints"][0]["state"], "pending",
         "breakpoint pending after mismatch"
     );
     assert!(
-        source_ok(&fx, &fx.a, D::Breakpoints)["breakpoints"]
+        source_ok(&fx, &fx.a, DebugCommand::Breakpoints)["breakpoints"]
             .as_array()
             .expect("worker breakpoints")
             .is_empty(),
@@ -5078,14 +5168,18 @@ fn create_variables_session(fx: &VariablesFixture, build: &str, known: &[String]
     ok_debug(
         fx,
         &target,
-        D::LoadSymbols {
+        DebugCommand::LoadSymbols {
             asset: format!("{build}_elf"),
         },
     );
     target
 }
 
-fn call_debug(fx: &VariablesFixture, target: &SessionTarget, command: D) -> CallToolResult {
+fn call_debug(
+    fx: &VariablesFixture,
+    target: &SessionTarget,
+    command: DebugCommand,
+) -> CallToolResult {
     fx.runtime
         .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
             session: target.id.clone(),
@@ -5093,7 +5187,7 @@ fn call_debug(fx: &VariablesFixture, target: &SessionTarget, command: D) -> Call
         })))
 }
 
-fn ok_debug(fx: &VariablesFixture, target: &SessionTarget, command: D) -> Value {
+fn ok_debug(fx: &VariablesFixture, target: &SessionTarget, command: DebugCommand) -> Value {
     tool_json(call_debug(fx, target, command))
 }
 
@@ -5106,7 +5200,7 @@ fn stop_at_marker(
     let set = ok_debug(
         fx,
         target,
-        D::SourceBreakpointSet {
+        DebugCommand::SourceBreakpointSet {
             file: "fixture.c".into(),
             line: variables_marker(marker),
         },
@@ -5117,10 +5211,10 @@ fn stop_at_marker(
         .iter()
         .map(|site| site["breakpoint"].clone())
         .collect();
-    ok_debug(fx, target, D::Continue);
+    ok_debug(fx, target, DebugCommand::Continue);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let status = ok_debug(fx, target, D::Status);
+        let status = ok_debug(fx, target, DebugCommand::Status);
         if status["paused"] == true
             && status["stop"]["reason"] == "breakpoint"
             && ids.contains(&status["stop"]["breakpoint"])
@@ -5136,7 +5230,7 @@ fn stop_at_marker(
     ok_debug(
         fx,
         target,
-        D::SourceBreakpointRemove {
+        DebugCommand::SourceBreakpointRemove {
             id: set["id"].as_u64().expect("breakpoint id"),
         },
     );
@@ -5147,7 +5241,7 @@ fn inspect_frame(fx: &VariablesFixture, target: &SessionTarget, frame: u32, dept
     ok_debug(
         fx,
         target,
-        D::InspectVariable {
+        DebugCommand::InspectVariable {
             core: 0,
             frame,
             name: None,
@@ -5165,7 +5259,7 @@ fn eval_expression(
     call_debug(
         fx,
         target,
-        D::InspectExpression {
+        DebugCommand::InspectExpression {
             core: 0,
             frame: 0,
             expression: text.into(),
@@ -5222,11 +5316,11 @@ fn values_are_read_only_from_a_paused_guest() {
         let target = create_variables_session(&fx, build, &known);
         known.push(target.id.clone());
         // Values are read only from a paused guest.
-        ok_debug(&fx, &target, D::Continue);
+        ok_debug(&fx, &target, DebugCommand::Continue);
         let running = tool_error(call_debug(
             &fx,
             &target,
-            D::InspectVariable {
+            DebugCommand::InspectVariable {
                 core: 0,
                 frame: 0,
                 name: Some("record".into()),
@@ -5234,7 +5328,7 @@ fn values_are_read_only_from_a_paused_guest() {
             },
         ));
         assert!(running.contains("paused"), "{build}: {running}");
-        ok_debug(&fx, &target, D::Pause);
+        ok_debug(&fx, &target, DebugCommand::Pause);
     }
     close_variables(fx);
 }
@@ -5271,7 +5365,7 @@ fn assert_caller_frames(fx: &VariablesFixture, target: &SessionTarget, build: &s
     let missing_frame = tool_error(call_debug(
         fx,
         target,
-        D::InspectVariable {
+        DebugCommand::InspectVariable {
             core: 0,
             frame: 63,
             name: None,
@@ -5512,7 +5606,7 @@ fn expression_evaluation_resolves_pointers_and_refuses_bad_paths() {
             "depth limit reported: {too_deep}"
         );
         // The desktop request path returns the same value tree.
-        let origin = D::InspectExpression {
+        let origin = DebugCommand::InspectExpression {
             core: 0,
             frame: 0,
             expression: "record.origin".into(),
@@ -5713,7 +5807,7 @@ fn parallel_builds_succeed_and_desktop_status_matches_mcp() {
         &fx.controller,
         &fx.a,
         Panel::Builds,
-        D::BuildStatus {
+        DebugCommand::BuildStatus {
             job: Some(first),
             log_from: 0,
         },
@@ -5794,7 +5888,7 @@ fn broken_build_fails_and_slow_build_cancels_without_touching_image() {
     );
     let slow = start_build(&fx, &fx.a, "slow");
     assert_eq!(
-        build_debug(&fx, &fx.a, D::BuildCancel { job: slow })["state"],
+        build_debug(&fx, &fx.a, DebugCommand::BuildCancel { job: slow })["state"],
         "cancelling",
         "slow build enters cancelling"
     );
@@ -5828,7 +5922,7 @@ fn rebuilt_build_relaunches_and_rebinds_source_breakpoint() {
     let compare = build_debug(
         &fx,
         &fx.a,
-        D::CompareBuilds {
+        DebugCommand::CompareBuilds {
             a: first,
             b: rebuilt,
         },
@@ -5848,7 +5942,7 @@ fn rebuilt_build_relaunches_and_rebinds_source_breakpoint() {
         format!("build:a:{rebuilt}:elf"),
         "breakpoints rebound to the rebuilt build"
     );
-    let restored = build_debug(&fx, &fx.a, D::SourceBreakpoints);
+    let restored = build_debug(&fx, &fx.a, DebugCommand::SourceBreakpoints);
     let armed = &restored["source_breakpoints"][0];
     assert_eq!(armed["id"], bp["id"], "restored breakpoint keeps its id");
     assert_eq!(
@@ -5856,10 +5950,10 @@ fn rebuilt_build_relaunches_and_rebinds_source_breakpoint() {
         "restored breakpoint is armed at the replacement epoch"
     );
     let sites = armed["sites"].as_array().expect("armed sites");
-    build_debug(&fx, &fx.a, D::Continue);
+    build_debug(&fx, &fx.a, DebugCommand::Continue);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let state = build_debug(&fx, &fx.a, D::Status);
+        let state = build_debug(&fx, &fx.a, DebugCommand::Status);
         if state["paused"] == true && state["stop"]["reason"] == "breakpoint" {
             assert!(
                 sites
@@ -5977,7 +6071,8 @@ struct SessionControlsFixture {
 }
 
 fn open_session_controls() -> SessionControlsFixture {
-    use lotus_mcp::tool_arguments::{CreateArgs, KindArg};
+    use lotus_mcp::tool_arguments::CreateArgs;
+    use lotus_mcp::tool_arguments::KindArg;
     use lotus_protocol::debug::SettingValue;
     let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
     let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
@@ -6047,7 +6142,11 @@ fn close_session_controls(fx: SessionControlsFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove session-controls root");
 }
 
-fn session_debug(fx: &SessionControlsFixture, session: &str, command: D) -> Result<Value, String> {
+fn session_debug(
+    fx: &SessionControlsFixture,
+    session: &str,
+    command: DebugCommand,
+) -> Result<Value, String> {
     call_result(
         &fx.runtime
             .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
@@ -6085,7 +6184,12 @@ fn target_of(fx: &SessionControlsFixture, id: &str) -> SessionTarget {
     }
 }
 
-fn desktop_result(fx: &SessionControlsFixture, id: &str, panel: Panel, command: D) -> DebugStatus {
+fn desktop_result(
+    fx: &SessionControlsFixture,
+    id: &str,
+    panel: Panel,
+    command: DebugCommand,
+) -> DebugStatus {
     desktop_command(&fx.controller, &target_of(fx, id), panel, command)
 }
 
@@ -6157,7 +6261,7 @@ fn load_both_paused(fx: &SessionControlsFixture) {
         "MCP load reports the fixture asset"
     );
     assert_eq!(
-        session_debug(fx, &fx.b.clone(), D::Reset).expect("reset via mcp")["frames"],
+        session_debug(fx, &fx.b.clone(), DebugCommand::Reset).expect("reset via mcp")["frames"],
         0,
         "MCP reset returns to frame 0"
     );
@@ -6179,16 +6283,16 @@ fn advance_both_to_three(fx: &SessionControlsFixture) {
     .expect("run_until agent");
     assert_eq!(advanced["frames"], 2, "run_until advanced two frames");
     assert_eq!(
-        session_debug(fx, &fx.b.clone(), D::Advance { frames: 1 }).expect("advance agent")
-            ["frames"],
+        session_debug(fx, &fx.b.clone(), DebugCommand::Advance { frames: 1 })
+            .expect("advance agent")["frames"],
         3,
         "advance reached frame 3"
     );
     wait_paused_at(fx, &fx.b.clone(), 3);
 }
 
-fn state_hash() -> D {
-    D::StateHash {
+fn state_hash() -> DebugCommand {
+    DebugCommand::StateHash {
         chunk_kib: 256,
         sections: false,
         dump: None,
@@ -6306,27 +6410,27 @@ fn reads_of_paused_session_match_across_clients() {
     load_both_paused(&fx);
     // Reads of one paused session through both clients.
     for command in [
-        D::Status,
-        D::Perf,
-        D::SettingsGet {
+        DebugCommand::Status,
+        DebugCommand::Perf,
+        DebugCommand::SettingsGet {
             name: "is_new_3ds".into(),
         },
-        D::SettingsList {
+        DebugCommand::SettingsList {
             offset: 0,
             limit: 3,
         },
-        D::SettingsDiff,
-        D::Titles {
+        DebugCommand::SettingsDiff,
+        DebugCommand::Titles {
             media: 0,
             offset: 0,
             limit: 5,
         },
-        D::CrashReport { core: 0 },
-        D::Logs {
+        DebugCommand::CrashReport { core: 0 },
+        DebugCommand::Logs {
             after: 0,
             limit: 20,
         },
-        D::CaptureScaled { scale: 1 },
+        DebugCommand::CaptureScaled { scale: 1 },
         state_hash(),
     ] {
         same_outcome(
@@ -6346,7 +6450,7 @@ fn run_until_and_fork_match_across_clients() {
     load_both_paused(&fx);
     advance_both_to_three(&fx);
     // run_until to frame 5 on both, then fork each and compare the forks.
-    let until = D::RunUntil {
+    let until = DebugCommand::RunUntil {
         predicate: Predicate::Frame { frame: 5 },
         frames: 10,
         timeout_ms: 20_000,
@@ -6361,7 +6465,7 @@ fn run_until_and_fork_match_across_clients() {
     let frames = if ran.is_some() { 5 } else { 3 };
     wait_paused_at(&fx, &fx.a.clone(), frames);
     wait_paused_at(&fx, &fx.b.clone(), frames);
-    let fork = D::Fork {
+    let fork = DebugCommand::Fork {
         count: 1,
         overrides: Default::default(),
     };
@@ -6395,7 +6499,7 @@ fn run_until_and_fork_match_across_clients() {
         );
         send_command(&fx, Command::Stop(desk_fork.clone()));
         assert_eq!(
-            session_debug(&fx, &agent_fork, D::Stop).expect("stop agent fork")["state"],
+            session_debug(&fx, &agent_fork, DebugCommand::Stop).expect("stop agent fork")["state"],
             "stopped",
             "agent fork stop state"
         );
@@ -6413,7 +6517,7 @@ fn settings_set_and_readback_match_across_clients() {
     advance_both_to_three(&fx);
     // A refused and an accepted live setting, then the value each client reads back.
     for value in [9999, 150] {
-        let set = D::SettingsSet {
+        let set = DebugCommand::SettingsSet {
             name: "cpu_clock_percentage".into(),
             value: SettingValue::Integer(value),
         };
@@ -6423,7 +6527,7 @@ fn settings_set_and_readback_match_across_clients() {
             SESSION_VOLATILE,
         );
     }
-    let clock = D::SettingsGet {
+    let clock = DebugCommand::SettingsGet {
         name: "cpu_clock_percentage".into(),
     };
     let read = same_outcome(
@@ -6444,7 +6548,7 @@ fn rewind_step_and_reverse_execution_match() {
     load_both_paused(&fx);
     advance_both_to_three(&fx);
     // Rewind, instruction steps and reverse execution from the Snapshots route.
-    let rewind = D::RewindConfigure {
+    let rewind = DebugCommand::RewindConfigure {
         enabled: true,
         capacity: 8,
         budget_mib: 64,
@@ -6452,7 +6556,7 @@ fn rewind_step_and_reverse_execution_match() {
         compression_level: None,
         compression_queue: None,
     };
-    for command in [rewind, D::Step { core: 0, count: 4 }] {
+    for command in [rewind, DebugCommand::Step { core: 0, count: 4 }] {
         same_outcome(
             desktop_result(&fx, &fx.a.clone(), Panel::States, command.clone()),
             session_debug(&fx, &fx.b.clone(), command),
@@ -6462,7 +6566,10 @@ fn rewind_step_and_reverse_execution_match() {
     // The worker starts a new epoch for each reverse operation (`ctr_worker/control.h`), so
     // the desktop withholds the reply as stale (`SessionTarget::accepts_reply`) while MCP
     // returns it; the effects are compared on the new epoch instead.
-    for command in [D::ReverseStep { core: 0 }, D::ReverseContinue] {
+    for command in [
+        DebugCommand::ReverseStep { core: 0 },
+        DebugCommand::ReverseContinue,
+    ] {
         let before = target_of(&fx, &fx.a.clone()).epoch;
         match (
             desktop_result(&fx, &fx.a.clone(), Panel::States, command.clone()),
@@ -6486,12 +6593,13 @@ fn rewind_step_and_reverse_execution_match() {
                 // Status also reports audio focus, which one session holds at a time
                 // (supervisor `audio_focus`); its guest fields are compared across sessions.
                 let shown = same_outcome(
-                    desktop_result(&fx, &fx.a.clone(), Panel::Result, D::Status),
-                    session_debug(&fx, &fx.a.clone(), D::Status),
+                    desktop_result(&fx, &fx.a.clone(), Panel::Result, DebugCommand::Status),
+                    session_debug(&fx, &fx.a.clone(), DebugCommand::Status),
                     READ_VOLATILE,
                 )
                 .expect("status matches");
-                let agent = session_debug(&fx, &fx.b.clone(), D::Status).expect("agent status");
+                let agent =
+                    session_debug(&fx, &fx.b.clone(), DebugCommand::Status).expect("agent status");
                 for key in ["paused", "stop", "worker_frame", "guest_ticks"] {
                     let strip = |value: &Value| {
                         let mut value = value[key].clone();
@@ -6518,7 +6626,7 @@ fn play_pause_and_reload_match_across_clients() {
     advance_both_to_three(&fx);
     // Continue and pause: the desktop's Play/Pause and MCP's debug/control operations.
     send_command(&fx, Command::Play(fx.a.clone()));
-    session_debug(&fx, &fx.b.clone(), D::Continue).expect("continue agent");
+    session_debug(&fx, &fx.b.clone(), DebugCommand::Continue).expect("continue agent");
     for id in [&fx.a, &fx.b] {
         wait_telemetry(&fx, id, &|state, playing, _| {
             playing && state == lotus_session::SessionState::Running
@@ -6548,7 +6656,7 @@ fn play_pause_and_reload_match_across_clients() {
         session_debug(
             &fx,
             &fx.b.clone(),
-            D::Load {
+            DebugCommand::Load {
                 asset: "fixture".into()
             }
         )
@@ -6610,7 +6718,9 @@ fn call_result(result: &CallToolResult) -> Result<Value, String> {
 }
 
 fn open_saved_defaults() -> SavedDefaultsFixture {
-    use lotus_mcp::tool_arguments::{CreateArgs, KindArg, LoadArgs};
+    use lotus_mcp::tool_arguments::CreateArgs;
+    use lotus_mcp::tool_arguments::KindArg;
+    use lotus_mcp::tool_arguments::LoadArgs;
     let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
     let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
     let root = std::env::temp_dir().join(format!("lotus-defaults-{}", SessionUuid::generate()));
@@ -6681,7 +6791,7 @@ fn open_saved_defaults() -> SavedDefaultsFixture {
             })),
         ))
         .expect("load fixture");
-        mcp_debug_result(&fx, id, D::Pause).expect("pause via mcp");
+        mcp_debug_result(&fx, id, DebugCommand::Pause).expect("pause via mcp");
     }
     fx
 }
@@ -6707,7 +6817,11 @@ fn session_target_of(fx: &SavedDefaultsFixture, id: &str) -> SessionTarget {
     }
 }
 
-fn mcp_debug_result(fx: &SavedDefaultsFixture, session: &str, command: D) -> Result<Value, String> {
+fn mcp_debug_result(
+    fx: &SavedDefaultsFixture,
+    session: &str,
+    command: DebugCommand,
+) -> Result<Value, String> {
     let operation = format!("{session} {command:?}");
     call_result(&native_tool_call(
         &fx.runtime,
@@ -6719,7 +6833,12 @@ fn mcp_debug_result(fx: &SavedDefaultsFixture, session: &str, command: D) -> Res
     ))
 }
 
-fn desktop_debug(fx: &SavedDefaultsFixture, id: &str, panel: Panel, command: D) -> DebugStatus {
+fn desktop_debug(
+    fx: &SavedDefaultsFixture,
+    id: &str,
+    panel: Panel,
+    command: DebugCommand,
+) -> DebugStatus {
     desktop_command(&fx.controller, &session_target_of(fx, id), panel, command)
 }
 
@@ -6741,7 +6860,9 @@ fn desktop_set(
 }
 
 fn mcp_set(fx: &SavedDefaultsFixture, card: &str, key: &str, value: Value) {
-    use lotus_mcp::tool_arguments::{SettingsChangeArgs, SettingsOperation, SettingsTargetArg};
+    use lotus_mcp::tool_arguments::SettingsChangeArgs;
+    use lotus_mcp::tool_arguments::SettingsOperation;
+    use lotus_mcp::tool_arguments::SettingsTargetArg;
     call_result(&native_tool_call(
         &fx.runtime,
         "lotus_settings_change",
@@ -6787,7 +6908,8 @@ fn save_card_defaults(fx: &SavedDefaultsFixture) {
 }
 
 fn saved_card_settings(fx: &SavedDefaultsFixture, card: &str) -> Value {
-    use lotus_mcp::tool_arguments::{SettingsArgs, SettingsTargetArg};
+    use lotus_mcp::tool_arguments::SettingsArgs;
+    use lotus_mcp::tool_arguments::SettingsTargetArg;
     call_result(&native_tool_call(
         &fx.runtime,
         "lotus_settings",
@@ -6810,7 +6932,7 @@ fn check_configuration(
     fx: &SavedDefaultsFixture,
     backend: &str,
     panel: Panel,
-    command: D,
+    command: DebugCommand,
 ) -> Option<Value> {
     let reply = desktop_debug(fx, &fx.a.clone(), panel, command.clone());
     if backend == "AZAHAR" {
@@ -6838,8 +6960,8 @@ fn check_configuration(
     result
 }
 
-fn rewind_saved_defaults() -> D {
-    D::RewindConfigure {
+fn rewind_saved_defaults() -> DebugCommand {
+    DebugCommand::RewindConfigure {
         enabled: true,
         capacity: 8,
         budget_mib: 64,
@@ -6918,7 +7040,7 @@ fn gpu_configure_inherits_saved_capture_default() {
     save_card_defaults(&fx);
     let target = session_target_of(&fx, &fx.a.clone());
     let backend = backend_of(&fx, &target);
-    let gpu = D::GpuConfigure {
+    let gpu = DebugCommand::GpuConfigure {
         enabled: true,
         stop_events: Vec::new(),
         capture: None,
@@ -7013,7 +7135,8 @@ fn session_target_for(controller: &DesktopController, id: &str) -> SessionTarget
 }
 
 fn open_peripheral() -> PeripheralFixture {
-    use lotus_mcp::tool_arguments::{CreateArgs, KindArg};
+    use lotus_mcp::tool_arguments::CreateArgs;
+    use lotus_mcp::tool_arguments::KindArg;
     use lotus_protocol::debug::SettingValue;
     let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
     let fixture = PathBuf::from(std::env::var_os("LOTUS_DEBUG_FIXTURE").expect("debug fixture"));
@@ -7096,7 +7219,11 @@ fn close_peripheral(fx: PeripheralFixture) {
     std::fs::remove_dir_all(&fx.root).expect("remove peripheral root");
 }
 
-fn peripheral_debug(fx: &PeripheralFixture, session: &str, command: D) -> Result<Value, String> {
+fn peripheral_debug(
+    fx: &PeripheralFixture,
+    session: &str,
+    command: DebugCommand,
+) -> Result<Value, String> {
     call_result(&native_tool_call(
         &fx.runtime,
         &format!("{session} {command:?}"),
@@ -7110,7 +7237,7 @@ fn peripheral_debug(fx: &PeripheralFixture, session: &str, command: D) -> Result
 fn desktop_compare(
     fx: &PeripheralFixture,
     panel: Panel,
-    command: D,
+    command: DebugCommand,
     volatile: &[&str],
 ) -> Option<Value> {
     let reply = desktop_command(
@@ -7126,7 +7253,7 @@ fn desktop_compare(
     )
 }
 
-fn both(fx: &PeripheralFixture, panel: Panel, command: D) -> Option<Value> {
+fn both(fx: &PeripheralFixture, panel: Panel, command: DebugCommand) -> Option<Value> {
     desktop_compare(fx, panel, command, SESSION_VOLATILE)
 }
 
@@ -7142,8 +7269,8 @@ fn load_and_pause_both(fx: &PeripheralFixture) {
             })),
         ))
         .expect("load fixture");
-        peripheral_debug(fx, id, D::Pause).expect("pause via mcp");
-        peripheral_debug(fx, id, D::Reset).expect("reset via mcp");
+        peripheral_debug(fx, id, DebugCommand::Pause).expect("pause via mcp");
+        peripheral_debug(fx, id, DebugCommand::Reset).expect("reset via mcp");
     }
 }
 
@@ -7157,7 +7284,7 @@ fn load_and_pause_both(fx: &PeripheralFixture) {
 fn audio_focus_before_load_is_refused_on_both_clients() {
     let fx = open_peripheral();
     let desktop_target = session_target_for(&fx.controller, &fx.a.clone());
-    let idle_focus = D::AudioFocus { enabled: true };
+    let idle_focus = DebugCommand::AudioFocus { enabled: true };
     let reply = desktop_command(
         &fx.controller,
         &desktop_target,
@@ -7193,7 +7320,7 @@ fn identity_regeneration_matches_backend_support() {
     let regenerated = both(
         &fx,
         Panel::Result,
-        D::SystemRegenerate {
+        DebugCommand::SystemRegenerate {
             console_id: true,
             mac: true,
         },
@@ -7225,7 +7352,7 @@ fn cia_install_and_home_menu_refused_before_load() {
         both(
             &fx,
             Panel::Result,
-            D::InstallCia {
+            DebugCommand::InstallCia {
                 asset: "fixture".into(),
             }
         )
@@ -7233,7 +7360,7 @@ fn cia_install_and_home_menu_refused_before_load() {
         "CIA install of a 3DSX refused on both clients"
     );
     assert!(
-        both(&fx, Panel::Result, D::BootHomeMenu { region: 0 }).is_none(),
+        both(&fx, Panel::Result, DebugCommand::BootHomeMenu { region: 0 }).is_none(),
         "HOME Menu boot refused on both clients"
     );
     close_peripheral(fx);
@@ -7247,7 +7374,7 @@ fn mic_mount_before_load_matches() {
     let mic = both(
         &fx,
         Panel::Result,
-        D::AssetMount {
+        DebugCommand::AssetMount {
             asset: "mic".into(),
             kind: AssetKind::MicWav,
         },
@@ -7267,7 +7394,7 @@ fn camera_mount_after_load_reports_dimensions() {
     let camera = both(
         &fx,
         Panel::Result,
-        D::AssetMount {
+        DebugCommand::AssetMount {
             asset: "camera".into(),
             kind: AssetKind::CameraBmp,
         },
@@ -7295,7 +7422,7 @@ fn nfc_mount_refused_but_remove_is_private() {
         both(
             &fx,
             Panel::Result,
-            D::AssetMount {
+            DebugCommand::AssetMount {
                 asset: "nfc".into(),
                 kind: AssetKind::Nfc,
             }
@@ -7304,7 +7431,8 @@ fn nfc_mount_refused_but_remove_is_private() {
         "NFC mount refused on both clients"
     );
     assert_eq!(
-        both(&fx, Panel::Result, D::NfcRemove).expect("nfc remove matches")["session_private"],
+        both(&fx, Panel::Result, DebugCommand::NfcRemove).expect("nfc remove matches")
+            ["session_private"],
         true,
         "NFC remove is session private"
     );
@@ -7316,7 +7444,7 @@ fn nfc_mount_refused_but_remove_is_private() {
 fn dsp_inspect_and_firmware_match_backend() {
     let fx = open_peripheral();
     load_and_pause_both(&fx);
-    let dsp = both(&fx, Panel::Result, D::DspInspect);
+    let dsp = both(&fx, Panel::Result, DebugCommand::DspInspect);
     assert_eq!(
         dsp.is_some(),
         fx.experimental,
@@ -7326,7 +7454,7 @@ fn dsp_inspect_and_firmware_match_backend() {
         assert_eq!(dsp["mode"], "HLE", "dsp mode is HLE");
     }
     assert!(
-        both(&fx, Panel::Result, D::DspLoadFirmware).is_none(),
+        both(&fx, Panel::Result, DebugCommand::DspLoadFirmware).is_none(),
         "DSP firmware load refused on both clients"
     );
     close_peripheral(fx);
@@ -7338,7 +7466,7 @@ fn hio_forward_and_reply_refusals_match() {
     let fx = open_peripheral();
     load_and_pause_both(&fx);
     for enabled in [true, false] {
-        let forwarding = both(&fx, Panel::Result, D::HioForward { enabled });
+        let forwarding = both(&fx, Panel::Result, DebugCommand::HioForward { enabled });
         assert_eq!(
             forwarding.is_some(),
             fx.experimental,
@@ -7352,7 +7480,7 @@ fn hio_forward_and_reply_refusals_match() {
         both(
             &fx,
             Panel::Result,
-            D::HioReply {
+            DebugCommand::HioReply {
                 value: 0,
                 errno: 0,
                 interrupted: false,
@@ -7373,7 +7501,7 @@ fn surface_read_matches_backend() {
     let surface = both(
         &fx,
         Panel::Gpu,
-        D::Surface {
+        DebugCommand::Surface {
             address: 0x1800_0000,
             width: 64,
             height: 64,
@@ -7402,7 +7530,7 @@ fn audio_capture_formats_match_on_both_clients() {
     let fx = open_peripheral();
     load_and_pause_both(&fx);
     for enabled in [true, false] {
-        let audio = both(&fx, Panel::Result, D::AudioCapture { enabled })
+        let audio = both(&fx, Panel::Result, DebugCommand::AudioCapture { enabled })
             .expect("audio capture matches on both clients");
         assert_eq!(audio["sample_format"], "s16le", "audio sample format");
         if !enabled {
@@ -7422,7 +7550,7 @@ fn audio_focus_after_load_matches_or_is_unsupported() {
     load_and_pause_both(&fx);
     // Host playback requires an audio device. Capture above still uses raw guest audio.
     for enabled in [true, false] {
-        let command = D::AudioFocus { enabled };
+        let command = DebugCommand::AudioFocus { enabled };
         let reply = desktop_command(
             &fx.controller,
             &session_target_for(&fx.controller, &fx.a.clone()),
@@ -7456,7 +7584,7 @@ fn content_transform_matches_backend() {
     let transformed = both(
         &fx,
         Panel::Result,
-        D::ContentTransform {
+        DebugCommand::ContentTransform {
             asset: "fixture".into(),
             compress: true,
         },
@@ -7487,7 +7615,7 @@ fn matrix_reports_match_and_artifacts_carry_both_sessions() {
     use lotus_protocol::debug::MatrixProfile;
     let fx = open_peripheral();
     load_and_pause_both(&fx);
-    let matrix = D::Matrix {
+    let matrix = DebugCommand::Matrix {
         profiles: ["base", "repeat"]
             .into_iter()
             .map(|name| MatrixProfile {
@@ -7564,14 +7692,14 @@ fn hio_reply_round_trip_on_experimental_backend() {
         peripheral_debug(
             &fx,
             id,
-            D::LoadSymbols {
+            DebugCommand::LoadSymbols {
                 asset: "elf".into(),
             },
         )
         .expect("load symbols via mcp");
     }
     let resolve_both = |name: &str| -> u32 {
-        let query = || D::ResolveSymbol { query: name.into() };
+        let query = || DebugCommand::ResolveSymbol { query: name.into() };
         let left = peripheral_debug(&fx, &fx.a.clone(), query()).expect("resolve on A");
         let right = peripheral_debug(&fx, &fx.b.clone(), query()).expect("resolve on B");
         assert_eq!(
@@ -7582,24 +7710,30 @@ fn hio_reply_round_trip_on_experimental_backend() {
     };
     let mode = resolve_both("mode");
     let hio = resolve_both("hio");
-    both(&fx, Panel::Result, D::HioForward { enabled: true }).expect("forwarding matches");
+    both(
+        &fx,
+        Panel::Result,
+        DebugCommand::HioForward { enabled: true },
+    )
+    .expect("forwarding matches");
     for id in [&fx.a, &fx.b] {
         peripheral_debug(
             &fx,
             id,
-            D::WriteMemory {
+            DebugCommand::WriteMemory {
                 address: mode,
                 bytes: 5u32.to_le_bytes().to_vec(),
             },
         )
         .expect("write mode 5");
-        let stop = peripheral_debug(&fx, id, D::Advance { frames: 1 }).expect("advance to hio");
+        let stop =
+            peripheral_debug(&fx, id, DebugCommand::Advance { frames: 1 }).expect("advance to hio");
         assert_eq!(stop["stop"]["reason"], "hio", "{stop}");
     }
     let result = both(
         &fx,
         Panel::Result,
-        D::HioReply {
+        DebugCommand::HioReply {
             value: 16,
             errno: 0,
             interrupted: false,
@@ -7610,7 +7744,7 @@ fn hio_reply_round_trip_on_experimental_backend() {
     let reply = both(
         &fx,
         Panel::Memory,
-        D::ReadMemory {
+        DebugCommand::ReadMemory {
             address: hio + 136,
             length: 16,
         },

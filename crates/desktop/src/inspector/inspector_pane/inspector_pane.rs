@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use gpui::{AppContext, Context, Entity, EventEmitter, IntoElement, Render, Subscription, Window};
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde_json::Value;
 
 use crate::desktop_controller::{ControllerHandle, DebugRequest, DebugStatus};
@@ -74,20 +74,32 @@ impl InspectorInput {
 
 /// Commands that belong to the selected view. `true` marks a command that
 /// replaces or rewinds guest state.
-pub(super) fn panel_commands(panel: Panel) -> Vec<(&'static str, D, bool)> {
+pub(super) fn panel_commands(panel: Panel) -> Vec<(&'static str, DebugCommand, bool)> {
     // `draws` snapshots registers and shader state of the next 8 draws without resource
     // copies; `full` copies every draw's resources (lotus#24).
     match panel {
         Panel::Gpu => vec![
-            ("Record CiTrace", D::CitraceStart, false),
-            ("Finish trace", D::CitraceStop, false),
-            ("Replay trace", D::CitraceReplay, true),
+            ("Record CiTrace", DebugCommand::CitraceStart, false),
+            ("Finish trace", DebugCommand::CitraceStop, false),
+            ("Replay trace", DebugCommand::CitraceReplay, true),
         ],
         Panel::Audio => vec![
-            ("Focus audio", D::AudioFocus { enabled: true }, false),
-            ("Mute", D::AudioFocus { enabled: false }, false),
-            ("Record WAV", D::AudioCapture { enabled: true }, false),
-            ("Finish WAV", D::AudioCapture { enabled: false }, false),
+            (
+                "Focus audio",
+                DebugCommand::AudioFocus { enabled: true },
+                false,
+            ),
+            ("Mute", DebugCommand::AudioFocus { enabled: false }, false),
+            (
+                "Record WAV",
+                DebugCommand::AudioCapture { enabled: true },
+                false,
+            ),
+            (
+                "Finish WAV",
+                DebugCommand::AudioCapture { enabled: false },
+                false,
+            ),
         ],
         _ => vec![],
     }
@@ -389,7 +401,7 @@ impl InspectorPane {
     pub(super) fn debug_details_visible(&self, request: &DebugRequest) -> bool {
         let show_by_default = !matches!(
             (request.panel, request.native_command()),
-            (Panel::Gpu, Some(D::GpuConfigure { .. }))
+            (Panel::Gpu, Some(DebugCommand::GpuConfigure { .. }))
                 | (Panel::Breakpoints | Panel::Cpu | Panel::Memory, _)
         ) && !matches!(
             request.panel,
@@ -398,7 +410,7 @@ impl InspectorPane {
         let show_by_default = show_by_default
             || matches!(
                 (request.panel, request.native_command()),
-                (Panel::Cpu, Some(D::Backtrace { .. }))
+                (Panel::Cpu, Some(DebugCommand::Backtrace { .. }))
             );
         show_by_default != self.toggled_debug_details.contains(&request.id)
     }
@@ -614,7 +626,7 @@ impl InspectorPane {
                 panel,
                 command,
             } => {
-                if let (Panel::Gpu, D::GpuDraw { draw }) = (panel, command) {
+                if let (Panel::Gpu, DebugCommand::GpuDraw { draw }) = (panel, command) {
                     self.inspector_state.panel_mut(target, *panel).selected_draw = Some(*draw);
                 }
                 cx.emit(InspectorIntent::Debug {

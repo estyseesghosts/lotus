@@ -14,10 +14,10 @@
 //! stepped. Every result reports the instruction count, the stop's statement status and
 //! inline depth; a thread switch, another stop reason or an exhausted budget ends the
 //! step with that reason instead of a guessed line.
-use crate::debug_image::{validate, DebugImage, SymbolSlot};
+use crate::debug_image::{validate, DebugImage, Presented, SymbolSlot};
 use crate::native_session::NativeSession;
 use lotus_debugger::symbols::ReturnAddress;
-use lotus_protocol::debug::{BreakpointKind, DebugCommand as D, SourceStepMode};
+use lotus_protocol::debug::{BreakpointKind, DebugCommand, SourceStepMode};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io;
@@ -107,7 +107,7 @@ async fn arm(
     let mut sites = Vec::new();
     for (address, thumb) in statements {
         let set = native
-            .debug(&D::BreakpointSet {
+            .debug(&DebugCommand::BreakpointSet {
                 address,
                 length: if thumb { 2 } else { 4 },
                 kind: BreakpointKind::Execute,
@@ -142,7 +142,7 @@ async fn arm(
 async fn disarm(native: &mut NativeSession, sites: &[Site]) {
     for site in sites {
         let _ = native
-            .debug(&D::BreakpointRemove {
+            .debug(&DebugCommand::BreakpointRemove {
                 id: site.breakpoint,
             })
             .await;
@@ -247,7 +247,7 @@ pub(crate) async fn list(
     registry: &Mutex<SourceBreakpoints>,
     native: &mut NativeSession,
 ) -> io::Result<Value> {
-    let worker = native.debug(&D::Breakpoints).await?;
+    let worker = native.debug(&DebugCommand::Breakpoints).await?;
     let present: Vec<u64> = worker["breakpoints"]
         .as_array()
         .into_iter()
@@ -388,7 +388,7 @@ struct Pc {
 }
 
 async fn pc(native: &mut NativeSession, core: u32) -> io::Result<Pc> {
-    let registers = native.debug(&D::Registers { core }).await?;
+    let registers = native.debug(&DebugCommand::Registers { core }).await?;
     let pc = registers["registers"][15]
         .as_u64()
         .ok_or_else(|| io::Error::other("registers reply has no pc"))? as u32;
@@ -515,31 +515,6 @@ fn location(
         "inline_depth": shown.as_ref().map(|v| v.depth),
         "hidden_inline_frames": shown.as_ref().map_or(0, |v| v.hidden),
     }))
-}
-
-/// A stop's inline view, kept so the next source step starts from what was shown.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Presented {
-    epoch: u64,
-    pc: u32,
-    /// The worker's stop sequence; any execution or new stop replaces it.
-    sequence: Value,
-    hidden: u32,
-}
-
-/// Inlined frames the last source step hid at this stop, so variable inspection counts
-/// frames as that step's location showed them; 0 for any other stop.
-pub(crate) fn presented_hidden(
-    slot: &Mutex<SymbolSlot>,
-    epoch: u64,
-    pc: u32,
-    sequence: &Value,
-) -> u32 {
-    lock(slot, SLOT)
-        .presented
-        .as_ref()
-        .filter(|p| p.epoch == epoch && p.pc == pc && &p.sequence == sequence)
-        .map_or(0, |p| p.hidden)
 }
 
 pub(crate) async fn step(
@@ -678,7 +653,10 @@ impl<'a> Walk<'a> {
     /// Run out of the current concrete frame to its caller.
     async fn step_out(&mut self) -> io::Result<Value> {
         if let Some(rule) = self.index.frame_rule(self.start.pc)? {
-            let registers = self.native.debug(&D::Registers { core: self.core }).await?;
+            let registers = self
+                .native
+                .debug(&DebugCommand::Registers { core: self.core })
+                .await?;
             let register = |number: u16| {
                 registers["registers"][usize::from(number)]
                     .as_u64()
@@ -697,7 +675,7 @@ impl<'a> Walk<'a> {
                 ReturnAddress::Saved(offset) => {
                     let reply = self
                         .native
-                        .debug(&D::ReadMemory {
+                        .debug(&DebugCommand::ReadMemory {
                             address: (i64::from(cfa) + offset) as u32,
                             length: 4,
                         })
@@ -720,7 +698,10 @@ impl<'a> Walk<'a> {
             return Ok(result);
         }
         let mut events = self.native.subscribe();
-        let reply = self.native.debug(&D::StepOut { core: self.core }).await?;
+        let reply = self
+            .native
+            .debug(&DebugCommand::StepOut { core: self.core })
+            .await?;
         let stop = stopped(&mut events, self.native).await?;
         let now = pc(self.native, self.core).await?;
         let reason = if stop["reason"] == "breakpoint"
@@ -784,7 +765,7 @@ impl<'a> Walk<'a> {
     async fn execute(&mut self, current: &Pc) -> io::Result<Executed> {
         let bytes = self
             .native
-            .debug(&D::ReadMemory {
+            .debug(&DebugCommand::ReadMemory {
                 address: current.pc,
                 length: 4,
             })
@@ -807,7 +788,7 @@ impl<'a> Walk<'a> {
             _ => {
                 let reply = self
                     .native
-                    .debug(&D::Step {
+                    .debug(&DebugCommand::Step {
                         core: self.core,
                         count: 1,
                     })
@@ -927,7 +908,7 @@ async fn follow_veneer(
             break;
         }
         let bytes = native
-            .debug(&D::ReadMemory {
+            .debug(&DebugCommand::ReadMemory {
                 address: next.pc,
                 length: 4,
             })
@@ -936,7 +917,7 @@ async fn follow_veneer(
         if call_return(next.pc, next.thumb, &bytes).is_some() {
             break;
         }
-        let reply = native.debug(&D::Step { core, count: 1 }).await?;
+        let reply = native.debug(&DebugCommand::Step { core, count: 1 }).await?;
         *instructions += 1;
         if reply["stop"]["reason"] != "step" || reply["instructions"] != 1 {
             break;
@@ -957,7 +938,7 @@ async fn return_to(
 ) -> io::Result<Result<Value, (Pc, Value)>> {
     loop {
         let mut events = native.subscribe();
-        let reply = native.debug(&D::RunTo { core, address }).await?;
+        let reply = native.debug(&DebugCommand::RunTo { core, address }).await?;
         let stop = stopped(&mut events, native).await?;
         let now = pc(native, core).await?;
         if stop["reason"] != "breakpoint" || stop["breakpoint"] != reply["temporary_breakpoint"] {

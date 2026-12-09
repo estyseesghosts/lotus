@@ -6,10 +6,9 @@
 //! and DWARF 5 MD5 file checksums are kept when the producer emitted them.
 use gimli::Reader as _;
 use serde::Serialize;
-use std::{
-    collections::{BTreeMap, HashMap},
-    io,
-};
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::io;
 
 type Reader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 

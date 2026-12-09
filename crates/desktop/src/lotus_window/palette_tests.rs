@@ -13,7 +13,7 @@ pub(crate) mod tests {
     use crate::lotus_window::shared_commands;
     use crate::lotus_window::LotusWindow;
     use gpui::{px, Focusable, TestAppContext};
-    use lotus_protocol::debug::{DebugCommand as D, GpuCapture};
+    use lotus_protocol::debug::{DebugCommand, GpuCapture};
     use lotus_session::supervisor::SessionInfo;
     use lotus_session::supervisor::{SessionKind, SessionSummary};
     use lotus_session::telemetry::Telemetry;
@@ -416,7 +416,7 @@ pub(crate) mod tests {
             assert!(
                 matches!(
                     ready,
-                    D::ReadMemory {
+                    DebugCommand::ReadMemory {
                         address: 0x10000,
                         length: 16
                     }
@@ -460,7 +460,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 ready,
-                D::GpuConfigure {
+                DebugCommand::GpuConfigure {
                     capture: Some(GpuCapture::Draws),
                     ..
                 }

@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use lotus_session::supervisor::debug_target_current;
 use lotus_session::supervisor::Supervisor;
 use serde_json::Value;
@@ -48,7 +48,7 @@ impl Server {
                 &target.session,
                 target.created_unix_ms,
                 target.epoch,
-                &D::HioForward { enabled: false },
+                &DebugCommand::HioForward { enabled: false },
                 lotus_session::telemetry::Actor::Host,
             )
             .await
@@ -166,7 +166,7 @@ impl Lifetime {
         }
     }
 
-    pub(super) async fn debug(&self, command: D, owner: &str) -> io::Result<Value> {
+    pub(super) async fn debug(&self, command: DebugCommand, owner: &str) -> io::Result<Value> {
         let result = self
             .host
             .debug_as_at(
@@ -179,7 +179,10 @@ impl Lifetime {
         // Native rewind moves the guest to a new epoch as part of this
         // client's own lease-protected operation. Other epoch changes retire
         // the listener and never update its binding.
-        if matches!(command, D::ReverseStep { .. } | D::ReverseContinue) {
+        if matches!(
+            command,
+            DebugCommand::ReverseStep { .. } | DebugCommand::ReverseContinue
+        ) {
             let epoch = result["epoch"].as_u64().ok_or_else(bad)?;
             self.binding.epoch.store(epoch, Ordering::Release);
         }

@@ -4,10 +4,14 @@
 //! with guest memory. [`Symbols::verification_ranges`] lists the read-only allocated
 //! sections to compare; [`Symbols::locate`] refuses addresses outside allocated sections
 //! so a nearby label is never reported for heap, stack or another module.
-use crate::lines::{LineTable, SourceFile};
-use object::{Object, ObjectSection};
+use crate::lines::LineTable;
+use crate::lines::SourceFile;
+use object::Object;
+use object::ObjectSection;
 use serde::Serialize;
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
 
 pub(crate) type Reader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 

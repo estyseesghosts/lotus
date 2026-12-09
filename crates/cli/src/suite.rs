@@ -1,14 +1,19 @@
 //! `suite` subcommands: run, show, list, detail, compare, export, bisect.
 
-use anyhow::{bail, Result};
+use anyhow::bail;
+use anyhow::Result;
 
 pub(super) fn suite(args: &[String]) -> Result<()> {
-    use lotus_runner::{assessment::Status, history, suite};
+    use lotus_runner::assessment::Status;
+    use lotus_runner::history;
+    use lotus_runner::suite;
     let report = match args {
         #[cfg(windows)]
         [command, config, plan] if command == "bisect" => {
-            use lotus_session::supervisor::{HostConfig, Supervisor};
-            use std::{path::Path, sync::Arc};
+            use lotus_session::supervisor::HostConfig;
+            use lotus_session::supervisor::Supervisor;
+            use std::path::Path;
+            use std::sync::Arc;
             let config: HostConfig = serde_json::from_slice(&std::fs::read(config)?)?;
             let host = Arc::new(Supervisor::new(config)?);
             let report = tokio::runtime::Runtime::new()?.block_on(async {

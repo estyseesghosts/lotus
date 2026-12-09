@@ -8,7 +8,7 @@ use gpui::{
     div, px, Context, Div, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window,
 };
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde_json::Value;
 
 use super::inspector_intent::InspectorIntent;
@@ -94,7 +94,7 @@ pub(crate) fn builds_view_model(data: &Value) -> BuildsView {
 impl BuildsView {
     /// Whether `command` may run under this view's control state: a
     /// mutating command needs control, a read does not.
-    fn permits(&self, command: &D, input: &PanelInput) -> bool {
+    fn permits(&self, command: &DebugCommand, input: &PanelInput) -> bool {
         input.control.permits_mutation() || !command.mutates()
     }
 }
@@ -130,7 +130,7 @@ impl BuildsPanel {
         &self,
         id: String,
         label: &'static str,
-        command: D,
+        command: DebugCommand,
         cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
         let target = self.input.target.clone();
@@ -166,7 +166,7 @@ impl BuildsPanel {
         let mut actions = div().flex().flex_wrap().gap_1().child(self.command_button(
             format!("build-log-{}", job.id),
             "Log",
-            D::BuildStatus {
+            DebugCommand::BuildStatus {
                 job: Some(job.id),
                 log_from: 0,
             },
@@ -176,7 +176,7 @@ impl BuildsPanel {
             actions = actions.child(self.command_button(
                 format!("build-cancel-{}", job.id),
                 "Cancel",
-                D::BuildCancel { job: job.id },
+                DebugCommand::BuildCancel { job: job.id },
                 cx,
             ));
         }
@@ -185,7 +185,7 @@ impl BuildsPanel {
                 actions = actions.child(self.command_button(
                     format!("build-relaunch-{}", job.id),
                     "Relaunch",
-                    D::RelaunchBuild { job: job.id },
+                    DebugCommand::RelaunchBuild { job: job.id },
                     cx,
                 ));
             }
@@ -193,7 +193,7 @@ impl BuildsPanel {
                 actions = actions.child(self.command_button(
                     format!("build-compare-{}", job.id),
                     "Compare with next",
-                    D::CompareBuilds {
+                    DebugCommand::CompareBuilds {
                         a: job.id,
                         b: newer,
                     },
@@ -251,7 +251,7 @@ impl Render for BuildsPanel {
                     .child(self.command_button(
                         format!("build-{}", profile.name),
                         "Build",
-                        D::Build {
+                        DebugCommand::Build {
                             profile: profile.name.clone(),
                         },
                         cx,
@@ -335,7 +335,7 @@ mod tests {
         let view = BuildsView::default();
         assert!(
             view.permits(
-                &D::BuildStatus {
+                &DebugCommand::BuildStatus {
                     job: None,
                     log_from: 0
                 },
@@ -345,7 +345,7 @@ mod tests {
         );
         assert!(
             !view.permits(
-                &D::Build {
+                &DebugCommand::Build {
                     profile: "ci".into()
                 },
                 &input
@@ -355,7 +355,7 @@ mod tests {
         input.control = ControlState::Allowed;
         assert!(
             view.permits(
-                &D::Build {
+                &DebugCommand::Build {
                     profile: "ci".into()
                 },
                 &input

@@ -1,17 +1,21 @@
 //! Read retained suite results without opening a worker or loading guest assets.
-use crate::{
-    assertions::AssertionResult,
-    assessment::{self, Assessment, Status},
-    execution::{Checkpoint, RunReport},
-    suite::{self, bounded_file, identifier},
-};
+use crate::assertions::AssertionResult;
+use crate::assessment;
+use crate::assessment::Assessment;
+use crate::assessment::Status;
+use crate::execution::Checkpoint;
+use crate::execution::RunReport;
+use crate::suite;
+use crate::suite::bounded_file;
+use crate::suite::identifier;
 use serde::Serialize;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs, io,
-    path::{Path, PathBuf},
-    time::SystemTime,
-};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::SystemTime;
 
 const MAX_METADATA: u64 = 512 << 10;
 pub const HISTORY_DIRECTORY: &str = "regressions";

@@ -129,7 +129,7 @@ fn stall_selected_a(fx: &ResponsiveFixture) {
 #[test]
 fn next_selection_answers_promptly_during_a_stall() {
     use lotus_desktop::inspection::Panel;
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     let fx = open_responsive(2);
     stall_selected_a(&fx);
     let a_target = session_target(&fx.controller, &fx.ids[0]);
@@ -138,7 +138,7 @@ fn next_selection_answers_promptly_during_a_stall() {
         &fx.controller,
         &a_target,
         Panel::Settings,
-        D::SettingsList {
+        DebugCommand::SettingsList {
             offset: 0,
             limit: 32,
         },
@@ -158,7 +158,7 @@ fn next_selection_answers_promptly_during_a_stall() {
         &fx.controller,
         &b_target,
         Panel::Settings,
-        D::SettingsList {
+        DebugCommand::SettingsList {
             offset: 0,
             limit: 32,
         },
@@ -167,7 +167,7 @@ fn next_selection_answers_promptly_during_a_stall() {
         &fx.controller,
         &b_target,
         Panel::Breakpoints,
-        D::Breakpoints,
+        DebugCommand::Breakpoints,
     );
     wait(
         &fx.controller,
@@ -205,7 +205,7 @@ fn next_selection_answers_promptly_during_a_stall() {
 #[test]
 fn window_keeps_publishing_during_a_stall() {
     use lotus_desktop::inspection::Panel;
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     let fx = open_responsive(2);
     stall_selected_a(&fx);
     let a_target = session_target(&fx.controller, &fx.ids[0]);
@@ -214,7 +214,7 @@ fn window_keeps_publishing_during_a_stall() {
         &fx.controller,
         &a_target,
         Panel::Settings,
-        D::SettingsList {
+        DebugCommand::SettingsList {
             offset: 0,
             limit: 32,
         },
@@ -235,7 +235,7 @@ fn window_keeps_publishing_during_a_stall() {
         &fx.controller,
         &b_target,
         Panel::Settings,
-        D::SettingsList {
+        DebugCommand::SettingsList {
             offset: 0,
             limit: 32,
         },
@@ -244,7 +244,7 @@ fn window_keeps_publishing_during_a_stall() {
         &fx.controller,
         &b_target,
         Panel::Breakpoints,
-        D::Breakpoints,
+        DebugCommand::Breakpoints,
     );
     wait(
         &fx.controller,
@@ -287,7 +287,7 @@ fn window_keeps_publishing_during_a_stall() {
 #[test]
 fn late_a_inspection_dropped_not_published_under_b() {
     use lotus_desktop::inspection::Panel;
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     let fx = open_responsive(2);
     stall_selected_a(&fx);
     let a_target = session_target(&fx.controller, &fx.ids[0]);
@@ -295,7 +295,7 @@ fn late_a_inspection_dropped_not_published_under_b() {
         &fx.controller,
         &a_target,
         Panel::Settings,
-        D::SettingsList {
+        DebugCommand::SettingsList {
             offset: 0,
             limit: 32,
         },
@@ -330,7 +330,7 @@ fn root(base: &std::path::Path, id: &str) -> PathBuf {
 #[test]
 fn cancelling_a_debug_request_drains_issued_work_and_skips_queued_writes() {
     use lotus_desktop::inspection::{Panel, SessionTarget};
-    use lotus_protocol::debug::{DebugCommand as D, SettingValue};
+    use lotus_protocol::debug::{DebugCommand, SettingValue};
 
     let base = std::env::temp_dir().join(format!("lotus-debug-cancel-{}", SessionUuid::generate()));
     std::fs::create_dir_all(&base).unwrap();
@@ -364,7 +364,7 @@ fn cancelling_a_debug_request_drains_issued_work_and_skips_queued_writes() {
             .send(Command::DebugAt {
                 target: target.clone(),
                 panel,
-                command: D::SettingsSet {
+                command: DebugCommand::SettingsSet {
                     name: "use_hw_shader".into(),
                     value: SettingValue::Boolean(value),
                 },
@@ -410,7 +410,7 @@ fn cancelling_a_debug_request_drains_issued_work_and_skips_queued_writes() {
         .send(Command::DebugAt {
             target,
             panel: Panel::Settings,
-            command: D::SettingsList {
+            command: DebugCommand::SettingsList {
                 offset: 0,
                 limit: 32,
             },

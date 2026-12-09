@@ -5,7 +5,7 @@
 //! `send` -> `Controller`, `sync_inspection_selection` -> `SelectInspection`,
 //! `show_panel` -> `ShowPanel`, `open_trace` -> `OpenTrace`,
 //!
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 
 use crate::desktop_controller::Command;
 use crate::inspection::{InspectionSelection, Panel, SessionTarget};
@@ -16,7 +16,7 @@ pub(crate) enum InspectorIntent {
     Debug {
         target: SessionTarget,
         panel: Panel,
-        command: D,
+        command: DebugCommand,
     },
     /// A controller command that is not a debugger command (GDB, inspect,
     /// cancel): search, cancel a running debug request, preview a texture.
@@ -26,7 +26,7 @@ pub(crate) enum InspectorIntent {
     DebugConfirm {
         target: SessionTarget,
         panel: Panel,
-        command: D,
+        command: DebugCommand,
     },
     /// A change of the selected inspection page (F4).
     SelectInspection(InspectionSelection),

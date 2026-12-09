@@ -12,7 +12,7 @@ use gpui::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
 };
 use lotus_protocol::capabilities::feature::GPU_CAPTURE_LEVELS;
-use lotus_protocol::debug::{DebugCommand as D, GpuCapture};
+use lotus_protocol::debug::{DebugCommand, GpuCapture};
 
 use super::inspector_intent::InspectorIntent;
 use super::panel_input::{EditGate, PanelInput};
@@ -79,7 +79,7 @@ impl Mode {
         budget: &str,
         resources: bool,
         events: &BTreeSet<u32>,
-    ) -> Result<D, &'static str> {
+    ) -> Result<DebugCommand, &'static str> {
         let draws = self.0 == Some(GpuCapture::Draws);
         let draw_range = if draws && !(first.trim().is_empty() && last.trim().is_empty()) {
             let parse_id = |text: &str| {
@@ -101,7 +101,7 @@ impl Mode {
         } else {
             None
         };
-        let command = D::GpuConfigure {
+        let command = DebugCommand::GpuConfigure {
             enabled: self.0.is_some(),
             capture: Some(self.0.unwrap_or(GpuCapture::Counters)),
             draw_range,
@@ -224,10 +224,12 @@ impl GpuPanel {
             .debug_requests()
             .rev()
             .find(|request| {
-                matches!(request.native_command(), Some(D::GpuConfigure { .. }))
-                    && request
-                        .target
-                        .is_current(&update.inspected, &update.sessions)
+                matches!(
+                    request.native_command(),
+                    Some(DebugCommand::GpuConfigure { .. })
+                ) && request
+                    .target
+                    .is_current(&update.inspected, &update.sessions)
             })
             .cloned();
         cx.notify();
@@ -251,7 +253,7 @@ impl GpuPanel {
         )
     }
 
-    fn apply(&mut self, command: D, cx: &mut Context<'_, Self>) {
+    fn apply(&mut self, command: DebugCommand, cx: &mut Context<'_, Self>) {
         if self.blocked().is_some() {
             return;
         }
@@ -364,7 +366,7 @@ impl GpuPanel {
         else {
             return status;
         };
-        let Some(D::GpuConfigure {
+        let Some(DebugCommand::GpuConfigure {
             enabled,
             stop_events,
             capture,
@@ -651,7 +653,7 @@ impl GpuPanel {
         &self,
         error: Option<&'static str>,
         enabled: bool,
-        command: &Result<D, &'static str>,
+        command: &Result<DebugCommand, &'static str>,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let palette = theme::palette(cx);
@@ -784,13 +786,13 @@ mod tests {
         }
         assert!(matches!(
             draws.command("0", "18446744073709551615", "4096", true, &events).unwrap(),
-            D::GpuConfigure { enabled: true, capture: Some(GpuCapture::Draws), draw_range: Some([0, u64::MAX]),
+            DebugCommand::GpuConfigure { enabled: true, capture: Some(GpuCapture::Draws), draw_range: Some([0, u64::MAX]),
                 max_draws: Some(4096), resources: Some(true), stop_events } if stop_events == [0, 2, 7]
         ));
         for mode in [Mode(None), Mode(Some(GpuCapture::Counters))] {
             assert!(matches!(
                 mode.command("9", "1", "0", true, &events).unwrap(),
-                D::GpuConfigure { enabled, capture: Some(GpuCapture::Counters), draw_range: None,
+                DebugCommand::GpuConfigure { enabled, capture: Some(GpuCapture::Counters), draw_range: None,
                     max_draws: None, resources: None, stop_events } if enabled == mode.0.is_some() && stop_events.is_empty()
             ));
         }

@@ -1,6 +1,6 @@
 //! Row decoding: registers, source, variables, memory, events, captures and
 //! settings are turned into bounded rows here. Pure functions; no GPUI.
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde::Deserialize;
 use serde_json::Value;
 use std::io;
@@ -15,7 +15,7 @@ pub struct Row {
     pub lane: &'static str,
     pub key: String,
     pub value: String,
-    pub action: Option<D>,
+    pub action: Option<DebugCommand>,
 }
 
 /// Parse the address prefix emitted by the host's LLVM decoder.
@@ -156,8 +156,8 @@ fn source_rows(value: &Value, rows: &mut Vec<Row>) {
             key: format!("{}{line}", if set.is_some() { "● " } else { "" }),
             value: clipped(entry["text"].as_str().unwrap_or(""), 512),
             action: Some(match set {
-                Some(id) => D::SourceBreakpointRemove { id },
-                None => D::SourceBreakpointSet {
+                Some(id) => DebugCommand::SourceBreakpointRemove { id },
+                None => DebugCommand::SourceBreakpointSet {
                     file: path.to_owned(),
                     line,
                 },
@@ -485,7 +485,7 @@ impl Inspection {
                             "{} · {} · {}",
                             v, setting["apply"], setting["consumer_sources"]
                         ),
-                        action: v.as_bool().map(|v| D::SettingsSet {
+                        action: v.as_bool().map(|v| DebugCommand::SettingsSet {
                             name: name.into(),
                             value: lotus_protocol::debug::SettingValue::Boolean(!v),
                         }),
@@ -499,7 +499,7 @@ impl Inspection {
                         lane: "snapshot",
                         key: name.into(),
                         value: "Restore checkpoint (pauses execution)".into(),
-                        action: Some(D::LoadState { name: name.into() }),
+                        action: Some(DebugCommand::LoadState { name: name.into() }),
                     });
                 }
             }
@@ -539,13 +539,18 @@ impl Inspection {
         BreakpointList::deserialize(value).ok().map(Arc::new)
     }
 
-    pub(crate) fn guest_actions(&mut self, command: &D, value: &Value) {
+    pub(crate) fn guest_actions(&mut self, command: &DebugCommand, value: &Value) {
         let mut shortcuts = Vec::new();
         match command {
-            D::Cheats | D::CheatAdd { .. } | D::CheatEnable { .. } | D::CheatRemove { .. } => {
+            DebugCommand::Cheats
+            | DebugCommand::CheatAdd { .. }
+            | DebugCommand::CheatEnable { .. }
+            | DebugCommand::CheatRemove { .. } => {
                 Self::cheat_shortcuts(value, &mut shortcuts);
             }
-            D::StorageBrowse { .. } => Self::storage_shortcuts(command, value, &mut shortcuts),
+            DebugCommand::StorageBrowse { .. } => {
+                Self::storage_shortcuts(command, value, &mut shortcuts)
+            }
             _ => {}
         }
         if !shortcuts.is_empty() {
@@ -584,15 +589,15 @@ impl Inspection {
     }
 
     /// Parent, directory and next-page shortcuts for the storage browser.
-    fn storage_shortcuts(command: &D, value: &Value, shortcuts: &mut Vec<Row>) {
-        let D::StorageBrowse {
+    fn storage_shortcuts(command: &DebugCommand, value: &Value, shortcuts: &mut Vec<Row>) {
+        let DebugCommand::StorageBrowse {
             area, path, limit, ..
         } = command
         else {
             return;
         };
         let browse = |path, offset| {
-            Some(D::StorageBrowse {
+            Some(DebugCommand::StorageBrowse {
                 area: *area,
                 path,
                 offset,

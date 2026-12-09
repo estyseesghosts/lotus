@@ -6,16 +6,23 @@
 //! the controller's supervisor sees and drives the same sessions.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
-use lotus_desktop::{
-    desktop_controller::{Command, DebugStatus, DesktopController, McpMode, Update},
-    inspection::{Panel, SessionTarget},
-};
-use lotus_mcp::tool_arguments::{AdvanceArgs, SessionArgs};
-use lotus_protocol::debug::{DebugCommand, GpuCapture};
+use lotus_desktop::desktop_controller::Command;
+use lotus_desktop::desktop_controller::DebugStatus;
+use lotus_desktop::desktop_controller::DesktopController;
+use lotus_desktop::desktop_controller::McpMode;
+use lotus_desktop::desktop_controller::Update;
+use lotus_desktop::inspection::Panel;
+use lotus_desktop::inspection::SessionTarget;
+use lotus_mcp::tool_arguments::AdvanceArgs;
+use lotus_mcp::tool_arguments::SessionArgs;
+use lotus_protocol::debug::DebugCommand;
+use lotus_protocol::debug::GpuCapture;
 use lotus_protocol::envelope::SessionUuid;
-use lotus_session::supervisor::{HostConfig, SessionKind};
+use lotus_session::supervisor::HostConfig;
+use lotus_session::supervisor::SessionKind;
 use lotus_session::SessionState;
 use rmcp::handler::server::wrapper::Parameters;
 

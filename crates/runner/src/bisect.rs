@@ -1,21 +1,27 @@
 //! First-bad search over a bounded first-parent range with locally approved build profiles.
-use crate::{
-    assessment::Status,
-    execution,
-    history::{self, HISTORY_DIRECTORY},
-    suite::{self, bounded_file, identifier, PreparedSuite, MAX_RECIPE_BYTES},
-};
+use crate::assessment::Status;
+use crate::execution;
+use crate::history;
+use crate::history::HISTORY_DIRECTORY;
+use crate::suite;
+use crate::suite::bounded_file;
+use crate::suite::identifier;
+use crate::suite::PreparedSuite;
+use crate::suite::MAX_RECIPE_BYTES;
 use lotus_protocol::envelope::SessionUuid;
-use lotus_session::supervisor::{regression_workspace_bytes, Supervisor};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io,
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
-};
+use lotus_session::supervisor::regression_workspace_bytes;
+use lotus_session::supervisor::Supervisor;
+use serde::Deserialize;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
 const MAX_REVISIONS: usize = 8;

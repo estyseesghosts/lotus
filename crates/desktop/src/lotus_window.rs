@@ -9,22 +9,11 @@
 //! The window only renders snapshots and sends commands; see
 //! [`crate::desktop_controller`].
 
-#[cfg(test)]
-use std::time::Duration;
-
 use gpui::{div, px, AnyElement, Context, SharedString, Window};
-#[cfg(test)]
-use lotus_session::supervisor::SessionKind;
 use lotus_session::supervisor::SessionSummary;
-#[cfg(test)]
-use lotus_session::workspace::Operation;
-#[cfg(test)]
-use serde_json::Value;
 
 use crate::gauges;
 use crate::icons::Icon;
-#[cfg(test)]
-use crate::inspection::InspectionSnapshot;
 use crate::layout::{Pane, PaneState, Plan};
 use crate::session_tree;
 use crate::theme;
@@ -32,8 +21,6 @@ use crate::theme;
 use crate::workspace_pane::pairing;
 #[cfg(test)]
 use crate::workspace_pane::{guest_key, GuestKeyEdge, TileView};
-#[cfg(test)]
-use lotus_protocol::debug::DebugCommand as D;
 
 #[cfg(test)]
 mod breakpoint_tests;

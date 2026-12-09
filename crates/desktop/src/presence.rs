@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn counts_live_loaded_sessions_only() {
-        use SessionState::*;
+        use SessionState::{Crashed, Created, Idle, Paused, Stopped};
         assert_eq!(details(&[], false), None);
         let dead = [
             session(Idle, None, false),
@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn compares_canonical_content_not_names() {
-        use SessionState::*;
+        use SessionState::{Paused, Running};
         let same = [
             session(Running, Some("a/game.3dsx"), true),
             session(Paused, Some("a/game.3dsx"), false),

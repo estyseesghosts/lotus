@@ -1,19 +1,25 @@
 use crate::tool_arguments::EvidenceTraceSlice;
-use base64::prelude::*;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use lotus_session::artifacts::Artifact;
-use lotus_session::investigation::{
-    ArtifactState, InvestigationDetails, ReferenceState, SessionReference,
-};
+use lotus_session::investigation::ArtifactState;
+use lotus_session::investigation::InvestigationDetails;
+use lotus_session::investigation::ReferenceState;
+use lotus_session::investigation::SessionReference;
+use lotus_session::supervisor::investigation;
+use lotus_session::supervisor::investigation_target_identity;
 use lotus_session::supervisor::Supervisor;
-use lotus_session::supervisor::{investigation, investigation_target_identity};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeSet,
-    fs::{self, File},
-    io::{self, Read, Write},
-    path::Path,
-};
+use serde_json::json;
+use serde_json::Value;
+use sha2::Digest;
+use sha2::Sha256;
+use std::collections::BTreeSet;
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::io::Read;
+use std::io::Write;
+use std::path::Path;
 
 const MAX_BUNDLE_BYTES: u64 = 4 << 20;
 const MAX_ARCHIVE_BYTES: u64 = 32 << 20;
@@ -162,7 +168,7 @@ fn collect_screenshots(
             "uri": uri, "confidence": "measured", "screen": artifact.screen,
             "width": artifact.width, "height": artifact.height, "mime_type": "image/png",
             "native_sha256": reference.sha256, "png_sha256": hash(&png),
-            "data": BASE64_STANDARD.encode(png),
+            "data": STANDARD.encode(png),
         }));
     }
     Ok((images, observations))

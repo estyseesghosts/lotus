@@ -9,18 +9,23 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use gpui::{AppContext, Context, Window};
+use gpui::AppContext;
+use gpui::Context;
+use gpui::Window;
 
 use super::LotusWindow;
 use crate::desktop_controller::Command;
 use crate::desktop_preferences::DesktopPreferences;
-use crate::inspection::{InspectionSnapshot, Panel, SessionTarget};
+use crate::inspection::InspectionSnapshot;
+use crate::inspection::Panel;
+use crate::inspection::SessionTarget;
 use lotus_session::supervisor::SessionKind;
 use lotus_session::supervisor::SessionSummary;
 use lotus_session::workspace::Layout;
 
 use super::shared_commands::SessionCommand;
-use crate::navigation_pane::{RowAction, SourceAction};
+use crate::navigation_pane::RowAction;
+use crate::navigation_pane::SourceAction;
 
 /// Open the session row's right-click action menu at `position`.
 pub(super) fn open_source_row_menu(
@@ -622,7 +627,11 @@ pub(crate) fn save_split_preferences(view: &mut LotusWindow, cx: &mut Context<'_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{App, MouseButton};
+    use crate::lotus_window::host_view;
+    use crate::lotus_window::{set_host_control, set_host_sessions, test_preview};
+    use gpui::App;
+    use gpui::MouseButton;
+    use lotus_session::workspace::Operation;
 
     /// Replace the host snapshot's card list (test seeding).
     fn set_cards(view: &mut LotusWindow, cards: Arc<[String]>) {
@@ -631,11 +640,16 @@ mod tests {
             ..(*view.host).clone()
         });
     }
-    use crate::lotus_window::*;
-    use gpui::{point, px, size, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::point;
+    use gpui::px;
+    use gpui::size;
+    use gpui::Modifiers;
+    use gpui::TestAppContext;
+    use gpui::VisualTestContext;
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::telemetry::Telemetry;
     use lotus_session::workspace::Axis;
     use lotus_session::SessionState;
-    use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
     use silvestris::core::source_list::SourceRow;
     fn summary(id: &str, kind: SessionKind) -> SessionSummary {
         let mut telemetry = Telemetry::new();
@@ -664,9 +678,10 @@ mod tests {
     #[test]
     fn status_artwork_covers_every_session_state_and_offline_cards() {
         use crate::navigation_pane::StatusArtwork;
-        use crate::navigation_pane::StatusArtwork::{
-            PowerOff, PowerOnAmber, PowerOnGreen, PowerOnRed,
-        };
+        use crate::navigation_pane::StatusArtwork::PowerOff;
+        use crate::navigation_pane::StatusArtwork::PowerOnAmber;
+        use crate::navigation_pane::StatusArtwork::PowerOnGreen;
+        use crate::navigation_pane::StatusArtwork::PowerOnRed;
         assert_eq!(StatusArtwork::for_summary(None), PowerOff);
         for (state, expected) in [
             (SessionState::Created, PowerOnAmber),
@@ -768,7 +783,8 @@ mod tests {
         cx: &mut VisualTestContext,
         predicate: &dyn Fn(&LotusWindow, &App) -> bool,
     ) {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use std::time::Instant;
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             let ready = cx.update(|_, cx| {
@@ -1250,7 +1266,8 @@ mod tests {
     /// identity; the same row remains mounted and selected.
     #[test]
     fn a_scale_change_keeps_the_selected_source_row() {
-        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        use silvestris::core::scale_preferences::ScalePercent;
+        use silvestris::core::scale_preferences::ScalePreferences;
 
         let mut app = TestAppContext::single();
         app.update(|cx| {
@@ -1392,7 +1409,8 @@ mod tests {
     /// would fail the 150% assertion.
     #[test]
     fn sidebar_artwork_child_follows_the_resolved_slot() {
-        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        use silvestris::core::scale_preferences::ScalePercent;
+        use silvestris::core::scale_preferences::ScalePreferences;
 
         let mut app = TestAppContext::single();
         app.update(|cx| {

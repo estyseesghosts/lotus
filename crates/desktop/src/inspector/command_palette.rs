@@ -10,7 +10,7 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Window,
 };
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use silvestris::controls::{Button, ControlSize, PopUpButton, TextField, TextFieldEvent};
 
 use super::inspector_intent::InspectorIntent;
@@ -52,7 +52,7 @@ enum Argument {
 /// A prepared command ready to run.
 struct Prepared {
     operation: &'static Operation,
-    command: D,
+    command: DebugCommand,
     json: String,
 }
 
@@ -68,7 +68,7 @@ fn choices(field: &Field) -> &[String] {
 /// Why a prepared command cannot run, in check order.
 pub(crate) fn palette_block(
     operation: &Operation,
-    command: &D,
+    command: &DebugCommand,
     summary: Option<&lotus_session::supervisor::SessionSummary>,
     control: super::panel_input::ControlState,
     assets: &[String],
@@ -95,8 +95,8 @@ pub(crate) fn palette_block(
     }
     if matches!(
         command,
-        D::Load { asset } | D::LoadSymbols { asset } | D::AssetMount { asset, .. }
-            | D::InstallCia { asset } | D::ContentTransform { asset, .. }
+        DebugCommand::Load { asset } | DebugCommand::LoadSymbols { asset } | DebugCommand::AssetMount { asset, .. }
+            | DebugCommand::InstallCia { asset } | DebugCommand::ContentTransform { asset, .. }
             if !assets.iter().any(|approved| approved == asset)
     ) {
         return Some("Choose an asset approved for this host".into());
@@ -295,7 +295,7 @@ impl CommandPalette {
     }
 
     #[cfg(test)]
-    pub(crate) fn prepared_command(&self) -> Option<D> {
+    pub(crate) fn prepared_command(&self) -> Option<DebugCommand> {
         self.prepared
             .as_ref()
             .ok()

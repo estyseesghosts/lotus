@@ -7,17 +7,33 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, size, Context, Entity, Modifiers, Render, TestAppContext, VisualContext,
-    VisualTestContext, Window,
-};
+use gpui::div;
+use gpui::prelude::Context;
+use gpui::prelude::Render;
+use gpui::prelude::Styled;
+use gpui::prelude::VisualContext;
+use gpui::px;
+use gpui::size;
+use gpui::AppContext as _;
+use gpui::Entity;
+use gpui::Modifiers;
+use gpui::TestAppContext;
+use gpui::VisualTestContext;
+use gpui::Window;
 use silvestris::chrome::WindowFrame;
-use silvestris::file_panel::{
-    FileEntry, FilePanel, FileProvider, FileViewMode, MemoryPanelStateStore, MemoryProvider,
-    OpenPanel, PanelOutcome, PlaceSection, StdFsProvider,
-};
+use silvestris::file_panel::FileEntry;
+use silvestris::file_panel::FilePanel;
+use silvestris::file_panel::FileProvider;
+use silvestris::file_panel::FileViewMode;
+use silvestris::file_panel::MemoryPanelStateStore;
+use silvestris::file_panel::MemoryProvider;
+use silvestris::file_panel::OpenPanel;
+use silvestris::file_panel::PanelOutcome;
+use silvestris::file_panel::PlaceSection;
+use silvestris::file_panel::StdFsProvider;
 use silvestris::icons::Icon;
-use silvestris::{ThemeId, ThemePreference};
+use silvestris::ThemeId;
+use silvestris::ThemePreference;
 
 struct Body;
 

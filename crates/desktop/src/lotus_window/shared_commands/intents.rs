@@ -21,7 +21,7 @@ use crate::theme;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use lotus_session::supervisor::SessionSummary;
 use lotus_session::workspace::{self, Layout};
 
@@ -367,7 +367,7 @@ pub(crate) fn debug_command(
     view: &mut LotusWindow,
     target: &Option<SessionTarget>,
     panel: Panel,
-    command: D,
+    command: DebugCommand,
     cx: &mut Context<'_, LotusWindow>,
 ) {
     let Some(target) = target.as_ref().filter(|target| {
@@ -376,7 +376,7 @@ pub(crate) fn debug_command(
     }) else {
         return;
     };
-    if let (Panel::Gpu, D::GpuDraw { draw }) = (panel, &command) {
+    if let (Panel::Gpu, DebugCommand::GpuDraw { draw }) = (panel, &command) {
         let target = target.clone();
         let draw = *draw;
         view.inspector.update(cx, |pane, _| {
@@ -410,7 +410,7 @@ pub(crate) fn run_clipboard_command(
         view.status.report_error("Command exceeds 64 KiB".into());
         return;
     }
-    match serde_json::from_str::<D>(&text) {
+    match serde_json::from_str::<DebugCommand>(&text) {
         Ok(command) => match command.validate() {
             Ok(()) => {
                 if let Some(target) = target {
@@ -547,7 +547,7 @@ pub(super) enum ConfirmationAction {
     Session(SessionCommand),
     Debug {
         panel: Panel,
-        command: Box<lotus_protocol::debug::DebugCommand>,
+        command: Box<DebugCommand>,
         label: &'static str,
         warning: &'static str,
     },

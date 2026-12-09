@@ -7,7 +7,7 @@
 use crate::debug_image::SymbolSlot;
 use crate::native_session::NativeSession;
 use lotus_debugger::variables::{Inspect, Memory, Query, Registers, VariableInspector};
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde_json::{json, Value};
 use std::io;
 use std::sync::Mutex;
@@ -20,7 +20,7 @@ impl Memory for GuestMemory<'_> {
     async fn read(&mut self, address: u32, length: u32) -> io::Result<Vec<u8>> {
         let reply = self
             .native
-            .debug(&D::ReadMemory { address, length })
+            .debug(&DebugCommand::ReadMemory { address, length })
             .await?;
         serde_json::from_value(reply["bytes"].clone()).map_err(io::Error::other)
     }
@@ -47,7 +47,7 @@ pub(crate) async fn inspect(
         ));
     }
     let sequence = before["stop"]["sequence"].clone();
-    let registers = native.debug(&D::Registers { core }).await?;
+    let registers = native.debug(&DebugCommand::Registers { core }).await?;
     let mut core_registers = [None; 16];
     for (index, slot) in core_registers.iter_mut().enumerate() {
         *slot = word(&registers["registers"][index]);
@@ -62,7 +62,7 @@ pub(crate) async fn inspect(
         .as_array()
         .map(|words| words.iter().map(word).collect())
         .unwrap_or_default();
-    let hidden = crate::source_debug::presented_hidden(slot, epoch, pc, &sequence);
+    let hidden = crate::debug_image::presented_hidden(slot, epoch, pc, &sequence);
     let mut memory = GuestMemory { native };
     let mut reply = VariableInspector::new(&image.index)
         .inspect(

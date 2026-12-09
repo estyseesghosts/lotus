@@ -1,11 +1,19 @@
 //! Bridges to the shared desktop host's MCP tools (Windows): investigations and recorded
 //! tests act on the desktop's live sessions, so the CLI calls the desktop rather than
 //! starting a host of its own.
-use anyhow::{bail, Context, Result};
-use lotus_mcp::tool_arguments::{InvestigationOperation, RecordTestOperation};
-use rmcp::{model::CallToolRequestParams, transport::TokioChildProcess, ServiceExt};
-use serde_json::{Map, Value};
-use std::{io::BufRead, path::PathBuf, time::Duration};
+use anyhow::bail;
+use anyhow::Context;
+use anyhow::Result;
+use lotus_mcp::tool_arguments::InvestigationOperation;
+use lotus_mcp::tool_arguments::RecordTestOperation;
+use rmcp::model::CallToolRequestParams;
+use rmcp::transport::TokioChildProcess;
+use rmcp::ServiceExt;
+use serde_json::Map;
+use serde_json::Value;
+use std::io::BufRead;
+use std::path::PathBuf;
+use std::time::Duration;
 
 pub fn run(args: &[String]) -> Result<()> {
     let [host, request @ ..] = args else {

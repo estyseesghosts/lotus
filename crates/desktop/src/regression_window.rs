@@ -1,11 +1,36 @@
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Window, WindowHandle};
-use lotus_runner::{
-    assertions::AssertionResult,
-    assessment::Status,
-    history::{self, Comparison, Detail, Entry},
-};
+use gpui::div;
+use gpui::prelude::BorrowAppContext;
+use gpui::prelude::Context;
+use gpui::prelude::Context;
+use gpui::prelude::Element;
+use gpui::prelude::FluentBuilder;
+use gpui::prelude::InteractiveElement;
+use gpui::prelude::IntoElement;
+use gpui::prelude::ParentElement;
+use gpui::prelude::Refineable;
+use gpui::prelude::Render;
+use gpui::prelude::RenderOnce;
+use gpui::prelude::StatefulInteractiveElement;
+use gpui::prelude::Styled;
+use gpui::prelude::StyledImage;
+use gpui::prelude::VisualContext;
+use gpui::px;
+use gpui::size;
+use gpui::App;
+use gpui::AppContext as _;
+use gpui::Bounds;
+use gpui::TaskExt as _;
+use gpui::Window;
+use gpui::WindowHandle;
+use lotus_runner::assertions::AssertionResult;
+use lotus_runner::assessment::Status;
+use lotus_runner::history;
+use lotus_runner::history::Comparison;
+use lotus_runner::history::Detail;
+use lotus_runner::history::Entry;
 use silvestris::controls::Button;
-use std::{io, path::PathBuf};
+use std::io;
+use std::path::PathBuf;
 
 struct Opened(WindowHandle<RegressionWindow>);
 impl gpui::Global for Opened {}

@@ -1,19 +1,21 @@
 //! Export verified suite comparisons and the scenario inputs needed to replay a regression.
-use crate::{
-    assessment::{digest, Status},
-    execution::validate_execution,
-    history::{self, Comparison, Detail},
-    suite::{bounded_file, identifier, MAX_RECIPE_BYTES},
-    Scenario,
-};
+use crate::assessment::digest;
+use crate::assessment::Status;
+use crate::execution::validate_execution;
+use crate::history;
+use crate::history::Comparison;
+use crate::history::Detail;
+use crate::suite::bounded_file;
+use crate::suite::identifier;
+use crate::suite::MAX_RECIPE_BYTES;
+use crate::Scenario;
 use serde::Serialize;
+use std::fmt::Write as _;
+use std::fs;
+use std::io;
+use std::io::Write as _;
+use std::path::Path;
 use std::path::PathBuf;
-use std::{
-    fmt::Write as _,
-    fs,
-    io::{self, Write as _},
-    path::Path,
-};
 
 const MAX_EXPORT_BYTES: usize = 8 << 20;
 const REPLAY_SCRIPT: &str = r#"param(

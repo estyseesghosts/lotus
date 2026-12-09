@@ -13,23 +13,35 @@
 //! at the window drive one set of sessions.
 //!
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
-use crate::inspection::{
-    CpuQuery, DrawArtifact, Inspection, InspectionSelection, InspectionSnapshot, Panel,
-    SessionTarget,
-};
+use crate::inspection::CpuQuery;
+use crate::inspection::DrawArtifact;
+use crate::inspection::Inspection;
+use crate::inspection::InspectionSelection;
+use crate::inspection::InspectionSnapshot;
+use crate::inspection::Panel;
+use crate::inspection::SessionTarget;
 use crate::presence::Presence;
 use crate::ui_metrics::UiMetrics;
-use lotus_mcp::server::{Frontend, LotusServer};
+use lotus_mcp::server::Frontend;
+use lotus_mcp::server::LotusServer;
 use lotus_protocol::debug::DebugCommand;
-use lotus_session::supervisor::{
-    debug_requires_control, DebugCancellation, HostConfig, SessionKind, SessionSummary, Supervisor,
-};
+use lotus_session::supervisor::debug_requires_control;
+use lotus_session::supervisor::DebugCancellation;
+use lotus_session::supervisor::HostConfig;
+use lotus_session::supervisor::SessionKind;
+use lotus_session::supervisor::SessionSummary;
+use lotus_session::supervisor::Supervisor;
 use lotus_session::telemetry::Actor;
 
 use crate::input_routing::InputRouting;
@@ -96,7 +108,8 @@ mod workspace_rejection;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::telemetry::Telemetry;
 
     fn summary() -> SessionSummary {
         let mut telemetry = Telemetry::new();

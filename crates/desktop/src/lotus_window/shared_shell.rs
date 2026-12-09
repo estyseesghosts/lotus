@@ -1,14 +1,35 @@
 //! #131/#132/#138: one measured shell for single and split workspaces.
 //! Controller inspection remains explicit per tile, otherwise follows selection.
-use super::shared_commands::{
-    focused_summary, preferences_error, presented_summary, render_preferences_error, set_pane,
-};
-use super::shell_layout::{ShellChange, ShellInputs, SHELL_GEOMETRY};
-use super::{
-    div, gauges, icon_button, px, section_label, session_tree, shared_toolbar, status_value, theme,
-    tile_message, AnyElement, Context, Icon, LotusWindow, Metrics, Pane, PaneState, Plan,
-    SessionSummary, SharedString, Tone, Window,
-};
+use super::div;
+use super::gauges;
+use super::icon_button;
+use super::px;
+use super::section_label;
+use super::session_tree;
+use super::shared_commands::focused_summary;
+use super::shared_commands::preferences_error;
+use super::shared_commands::presented_summary;
+use super::shared_commands::render_preferences_error;
+use super::shared_commands::set_pane;
+use super::shared_toolbar;
+use super::shell_layout::ShellChange;
+use super::shell_layout::ShellInputs;
+use super::shell_layout::SHELL_GEOMETRY;
+use super::status_value;
+use super::theme;
+use super::tile_message;
+use super::AnyElement;
+use super::Context;
+use super::Icon;
+use super::LotusWindow;
+use super::Metrics;
+use super::Pane;
+use super::PaneState;
+use super::Plan;
+use super::SessionSummary;
+use super::SharedString;
+use super::Tone;
+use super::Window;
 use std::sync::Arc;
 
 use super::shared_helpers::DIVIDER_WIDTH;
@@ -16,13 +37,20 @@ use gpui::prelude::FluentBuilder;
 use gpui::App;
 use lotus_session::supervisor::SessionKind;
 use lotus_session::workspace::Layout;
-use silvestris::core::layout::{InspectorPreference, SidebarPreference};
-use silvestris::shell::{Shell, ShellContent};
+use silvestris::core::layout::InspectorPreference;
+use silvestris::core::layout::SidebarPreference;
+use silvestris::shell::Shell;
+use silvestris::shell::ShellContent;
 
-use gpui::{
-    ClickEvent, Div, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Stateful, Styled,
-};
+use gpui::ClickEvent;
+use gpui::Div;
+use gpui::InteractiveElement;
+use gpui::IntoElement;
+use gpui::MouseButton;
+use gpui::MouseDownEvent;
+use gpui::ParentElement;
+use gpui::Stateful;
+use gpui::Styled;
 
 pub(super) const TELEMETRY_DETAILS_HEIGHT: f32 = 64.0;
 
@@ -774,14 +802,28 @@ fn apply_inspector_preference(
 mod tests {
     use super::*;
     use crate::inspection;
+    use crate::inspection::InspectionSnapshot;
     use crate::inspection::Panel;
     use crate::inspection::SessionTarget;
+    use crate::lotus_window::shared_commands;
     use crate::lotus_window::shared_commands::pane_state;
-    use crate::lotus_window::*;
-    use gpui::{point, size, Modifiers, TestAppContext, VisualTestContext};
-    use image::{Frame, RgbaImage};
-    use lotus_session::workspace::{Axis, Snapshot};
-    use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+    use crate::lotus_window::shared_navigation;
+    use crate::lotus_window::test_preview;
+    use crate::lotus_window::{push_inspector_of, set_host_control, set_host_sessions};
+    use gpui::point;
+    use gpui::size;
+    use gpui::Modifiers;
+    use gpui::TestAppContext;
+    use gpui::VisualTestContext;
+    use image::Frame;
+    use image::RgbaImage;
+    use lotus_protocol::debug::DebugCommand;
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::telemetry::Telemetry;
+    use lotus_session::workspace::Axis;
+    use lotus_session::workspace::Snapshot;
+    use serde_json::Value;
+    use std::time::Duration;
 
     fn session(id: &str) -> SessionSummary {
         let mut telemetry = Telemetry::new();
@@ -799,7 +841,8 @@ mod tests {
     }
     /// Presentation reads the focused console of a committed workspace.
     fn focus_single(view: &mut LotusWindow, cx: &mut App, id: &str) {
-        use lotus_session::workspace::{Operation, Workspace};
+        use lotus_session::workspace::Operation;
+        use lotus_session::workspace::Workspace;
         let mut workspace = Workspace::default();
         workspace
             .apply(&Operation::Single { session: id.into() }, None, |_| true)
@@ -834,7 +877,8 @@ mod tests {
     /// height path would leave the band at its unfitted size.
     #[test]
     fn fitted_toolbar_height_keeps_enlarged_text_above_the_workspace() {
-        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        use silvestris::core::scale_preferences::ScalePercent;
+        use silvestris::core::scale_preferences::ScalePreferences;
         for theme in silvestris::ThemeId::ALL {
             let mut app = TestAppContext::single();
             app.update(|cx| cx.set_reduce_motion(true));
@@ -1153,7 +1197,8 @@ mod tests {
     /// resolves it to 1.5x logical pixels once, never compounding.
     #[test]
     fn restored_divider_widths_stay_baseline_across_a_scale_restart() {
-        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        use silvestris::core::scale_preferences::ScalePercent;
+        use silvestris::core::scale_preferences::ScalePreferences;
 
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1317,7 +1362,8 @@ mod tests {
     /// share the same measured plan.
     #[test]
     fn dragging_a_divider_at_150_percent_stores_baseline_pixels() {
-        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        use silvestris::core::scale_preferences::ScalePercent;
+        use silvestris::core::scale_preferences::ScalePreferences;
 
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1524,7 +1570,7 @@ mod tests {
                     view,
                     &Some(b.clone()),
                     Panel::Gpu,
-                    D::GpuDraw { draw: 19 },
+                    DebugCommand::GpuDraw { draw: 19 },
                     cx,
                 );
                 {
@@ -1708,7 +1754,7 @@ mod tests {
                     view,
                     &Some(b.clone()),
                     Panel::Gpu,
-                    D::GpuDraw { draw: 19 },
+                    DebugCommand::GpuDraw { draw: 19 },
                     cx,
                 );
                 assert_eq!(
@@ -1987,7 +2033,7 @@ mod tests {
                     view,
                     &Some(b.clone()),
                     Panel::Result,
-                    D::Registers { core: 0 },
+                    DebugCommand::Registers { core: 0 },
                     cx,
                 );
                 assert_eq!(
@@ -2000,7 +2046,7 @@ mod tests {
                     view,
                     &shared_commands::inspection_target(view, cx),
                     Panel::Cpu,
-                    D::Registers { core: 0 },
+                    DebugCommand::Registers { core: 0 },
                     cx,
                 );
                 assert_eq!(
@@ -2013,7 +2059,7 @@ mod tests {
                     view,
                     &shared_commands::inspection_target(view, cx),
                     Panel::Result,
-                    D::Registers { core: 0 },
+                    DebugCommand::Registers { core: 0 },
                     cx,
                 );
                 assert_eq!(

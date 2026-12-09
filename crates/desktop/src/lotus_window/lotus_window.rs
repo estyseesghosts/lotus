@@ -25,35 +25,53 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::time::Duration;
 
+use gpui::div;
 use gpui::prelude::FluentBuilder;
+use gpui::px;
+use gpui::AnyElement;
+use gpui::App;
+use gpui::AppContext;
+use gpui::ClickEvent;
+use gpui::Context;
+use gpui::FocusHandle;
+use gpui::InteractiveElement;
+use gpui::IntoElement;
+use gpui::MouseButton;
+use gpui::MouseMoveEvent;
+use gpui::MouseUpEvent;
+use gpui::ParentElement;
+use gpui::Render;
 #[cfg(test)]
 use gpui::SharedString;
-use gpui::{
-    div, px, AnyElement, App, AppContext, ClickEvent, Context, FocusHandle, InteractiveElement,
-    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, Styled, Window,
-};
+use gpui::Styled;
+use gpui::Window;
 use lotus_session::supervisor::HostConfig;
 #[cfg(test)]
 use lotus_session::supervisor::SessionKind;
 #[cfg(test)]
 use lotus_session::supervisor::SessionSummary;
-use lotus_session::workspace::{self, Layout};
+use lotus_session::workspace;
+use lotus_session::workspace::Layout;
 #[cfg(test)]
 use serde_json::Value;
 
+use crate::desktop_controller::Command;
+use crate::desktop_controller::ControllerHandle;
+use crate::desktop_controller::DesktopController;
 #[cfg(test)]
 use crate::desktop_controller::McpLink;
-use crate::desktop_controller::{
-    Command, ControllerHandle, DesktopController, McpMode, OpenTarget,
-};
+use crate::desktop_controller::McpMode;
+use crate::desktop_controller::OpenTarget;
 use crate::desktop_preferences::DesktopPreferences;
 use crate::icons::Icon;
+use crate::inspection::InspectionSelection;
 #[cfg(test)]
 use crate::inspection::InspectionSnapshot;
+use crate::inspection::Panel;
 #[cfg(test)]
 use crate::inspection::SessionTarget;
-use crate::inspection::{InspectionSelection, Panel};
-use crate::layout::{Pane, PaneState};
+use crate::layout::Pane;
+use crate::layout::PaneState;
 use crate::theme;
 
 use super::host_view;
@@ -64,9 +82,17 @@ use super::selection;
 use super::shared_commands;
 use super::shared_helpers::open_target_is_current;
 #[cfg(test)]
-use super::shared_helpers::{
-    GAUGE_COLUMN, GAUGE_GAP, GAUGE_ROW, SCREEN_GAP, TILE_GAP, TILE_HEADER,
-};
+use super::shared_helpers::GAUGE_COLUMN;
+#[cfg(test)]
+use super::shared_helpers::GAUGE_GAP;
+#[cfg(test)]
+use super::shared_helpers::GAUGE_ROW;
+#[cfg(test)]
+use super::shared_helpers::SCREEN_GAP;
+#[cfg(test)]
+use super::shared_helpers::TILE_GAP;
+#[cfg(test)]
+use super::shared_helpers::TILE_HEADER;
 use super::shared_navigation;
 use super::shared_shell;
 use super::shell_layout;
@@ -675,16 +701,29 @@ impl Render for LotusWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{
-        guest_key, hex_string, mcp_line, pairing, push_inspector_of, seed_one_session,
-        set_host_control, set_host_sessions, test_preview, test_preview_detached, GuestKeyEdge,
-        Metrics, ScreenLayout, TileView,
-    };
+    use super::super::guest_key;
+    use super::super::hex_string;
+    use super::super::mcp_line;
+    use super::super::pairing;
+    use super::super::push_inspector_of;
+    use super::super::seed_one_session;
+    use super::super::set_host_control;
+    use super::super::set_host_sessions;
+    use super::super::test_preview;
+    use super::super::test_preview_detached;
+    use super::super::GuestKeyEdge;
+    use super::super::Metrics;
+    use super::super::ScreenLayout;
+    use super::super::TileView;
     use super::*;
     use crate::inspection;
     use crate::ui_metrics::PreviewIdentity;
     use crate::workspace_pane::SplitPlan;
-    use lotus_session::workspace::{Axis, Layout, Operation, Snapshot, Viewport};
+    use lotus_session::workspace::Axis;
+    use lotus_session::workspace::Layout;
+    use lotus_session::workspace::Operation;
+    use lotus_session::workspace::Snapshot;
+    use lotus_session::workspace::Viewport;
     use lotus_session::SessionState;
 
     // The geometry tests assert the baseline contract; the scale-aware
@@ -722,7 +761,9 @@ mod tests {
     /// enum variant, asserted via the update channel below.
     #[test]
     fn drop_console_on_sidebar_sends_untile_with_gesture_revision() {
-        use gpui::{px, size, TestAppContext};
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
 
         let mut app = TestAppContext::single();
         app.update(|cx| {
@@ -794,7 +835,8 @@ mod tests {
     /// screen still maps to 320 x 240 guest coordinates.
     #[test]
     fn ui_and_font_scale_are_independent_and_guest_geometry_is_absolute() {
-        use silvestris::core::scale_preferences::{ScalePercent, ScalePreferences};
+        use silvestris::core::scale_preferences::ScalePercent;
+        use silvestris::core::scale_preferences::ScalePreferences;
 
         let mut app = gpui::TestAppContext::single();
         app.update(|cx| cx.set_reduce_motion(true));
@@ -851,7 +893,8 @@ mod tests {
 
     #[test]
     fn open_result_never_retargets_a_stale_or_replaced_session() {
-        use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+        use lotus_session::supervisor::SessionInfo;
+        use lotus_session::telemetry::Telemetry;
 
         let session = |id: &str, created: u64, epoch: u64, state: SessionState| {
             let mut telemetry = Telemetry::new();
@@ -901,7 +944,8 @@ mod tests {
 
     #[test]
     fn mounted_gpu_table_only_draws_the_visible_range() {
-        use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+        use lotus_session::supervisor::SessionInfo;
+        use lotus_session::telemetry::Telemetry;
 
         let mut app = gpui::TestAppContext::single();
         app.update(|cx| {
@@ -979,7 +1023,9 @@ mod tests {
     /// notified, which `begin_console_gesture` already does.
     #[test]
     fn clicking_a_console_header_focuses_it() {
-        use gpui::{px, size, TestAppContext};
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
         use lotus_session::supervisor::SessionInfo;
         use lotus_session::telemetry::Telemetry;
 
@@ -1210,7 +1256,8 @@ mod tests {
 
     #[test]
     fn tile_pairing_comes_from_assignments_only() {
-        use lotus_input::router::{PadStatus, Remembered};
+        use lotus_input::router::PadStatus;
+        use lotus_input::router::Remembered;
         use lotus_input::DeviceId;
         let pad = |id, name: &str, session: Option<&str>| PadStatus {
             id: DeviceId(id),
@@ -1275,7 +1322,8 @@ mod tests {
         epoch: u64,
         sequence: u64,
     ) -> lotus_session::native_session::Frame {
-        use lotus_session::native_session::{Frame, FrameLease};
+        use lotus_session::native_session::Frame;
+        use lotus_session::native_session::FrameLease;
         let stride = width * 4;
         let bytes = (stride * 240) as usize;
         Frame {
@@ -1297,7 +1345,8 @@ mod tests {
     }
 
     fn summary(id: &str, epoch: u64, state: SessionState) -> SessionSummary {
-        use lotus_session::supervisor::{SessionInfo, SessionKind};
+        use lotus_session::supervisor::SessionInfo;
+        use lotus_session::supervisor::SessionKind;
         use lotus_session::telemetry::Telemetry;
         let mut telemetry = Telemetry::new();
         telemetry.epoch = epoch;
@@ -1320,10 +1369,13 @@ mod tests {
         gpui::Entity<LotusWindow>,
         &'static mut gpui::VisualTestContext,
     ) {
-        use gpui::{px, size, TestAppContext};
-        use lotus_session::workspace::{
-            Operation, ScreenLayout as SessionScreens, Viewport, Workspace,
-        };
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
+        use lotus_session::workspace::Operation;
+        use lotus_session::workspace::ScreenLayout as SessionScreens;
+        use lotus_session::workspace::Viewport;
+        use lotus_session::workspace::Workspace;
 
         let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
@@ -1443,7 +1495,8 @@ mod tests {
 
     #[test]
     fn run_command_and_screens_radio_follow_focused_b() {
-        use super::shared_commands::{GlobalCommand, SessionCommand};
+        use super::shared_commands::GlobalCommand;
+        use super::shared_commands::SessionCommand;
         let (view, cx) = open_rendered_presentation();
         cx.update(|_, cx| {
             let view = view.read(cx);
@@ -1543,7 +1596,8 @@ mod tests {
         view: &gpui::Entity<LotusWindow>,
         cx: &mut gpui::VisualTestContext,
     ) -> (String, String, u64) {
-        use gpui::{px, size};
+        use gpui::px;
+        use gpui::size;
 
         use lotus_session::workspace::Operation;
 
@@ -1774,7 +1828,8 @@ mod tests {
         what: &str,
         ready: &dyn Fn(&LotusWindow, &App) -> bool,
     ) {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use std::time::Instant;
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let done = cx.update(|_, cx| {
@@ -1819,7 +1874,8 @@ mod tests {
     }
 
     fn open_tiled_fixture() -> (TiledFixture, &'static mut gpui::VisualTestContext) {
-        use gpui::{px, size};
+        use gpui::px;
+        use gpui::size;
         use lotus_session::telemetry::Actor;
 
         let test_host = crate::test_host::TestHost::new();
@@ -2023,7 +2079,8 @@ mod tests {
     }
 
     fn shrink_to_focused(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) {
-        use gpui::{px, size};
+        use gpui::px;
+        use gpui::size;
         cx.simulate_resize(size(px(300.), px(300.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         tiled_wait(
@@ -2039,7 +2096,8 @@ mod tests {
     }
 
     fn grow_to_full(fx: &TiledFixture, cx: &mut gpui::VisualTestContext) {
-        use gpui::{px, size};
+        use gpui::px;
+        use gpui::size;
         cx.simulate_resize(size(px(1280.), px(880.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         tiled_wait(
@@ -2755,7 +2813,9 @@ mod tests {
     /// actions; the provider does not invent a session.
     #[test]
     fn empty_shared_workspace_keeps_lotus_create_actions() {
-        use gpui::{px, size, TestAppContext};
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
         let mut app = TestAppContext::single();
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -2781,8 +2841,11 @@ mod tests {
     /// and disables every command, even with a live-looking session present.
     #[test]
     fn failed_startup_shows_error_and_disables_every_command() {
-        use super::shared_commands::{GlobalCommand, SessionCommand};
-        use gpui::{px, size, TestAppContext};
+        use super::shared_commands::GlobalCommand;
+        use super::shared_commands::SessionCommand;
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
         let worker =
             std::env::temp_dir().join(format!("lotus-no-such-worker-{}", std::process::id()));
         let root = std::env::temp_dir().join(format!(
@@ -2845,10 +2908,14 @@ mod tests {
     /// `poll` (reopen compare), with no filesystem nonce involved.
     #[test]
     fn activation_counter_published_in_update_is_consumed_by_poll() {
-        use crate::desktop_controller::{ControllerHandle, Update};
-        use gpui::{px, size, TestAppContext};
+        use crate::desktop_controller::ControllerHandle;
+        use crate::desktop_controller::Update;
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
         use silvestris::test_support::initialize;
-        use silvestris::{ThemeId, ThemePreference};
+        use silvestris::ThemeId;
+        use silvestris::ThemePreference;
         let (handle, detached) = ControllerHandle::detached();
         let mut app = TestAppContext::single();
         app.update(|cx| initialize(ThemePreference::explicit(ThemeId::GEIST_DARK), cx));
@@ -2902,10 +2969,14 @@ mod tests {
     /// revision 5; no input target moves backwards.
     #[test]
     fn stale_revision_publish_never_moves_the_window_backwards() {
-        use crate::desktop_controller::{ControllerHandle, Update};
-        use gpui::{px, size, TestAppContext};
+        use crate::desktop_controller::ControllerHandle;
+        use crate::desktop_controller::Update;
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
         use silvestris::test_support::initialize;
-        use silvestris::{ThemeId, ThemePreference};
+        use silvestris::ThemeId;
+        use silvestris::ThemePreference;
 
         fn single(revision: u64, session: &str) -> Snapshot {
             Snapshot {
@@ -2973,8 +3044,12 @@ mod tests {
     /// watch channel exactly like the real controller, and commands drain.
     #[test]
     fn detached_publish_wakes_poll_and_drains_commands() {
-        use crate::desktop_controller::{Command, ControllerHandle, Update};
-        use gpui::{px, size, TestAppContext};
+        use crate::desktop_controller::Command;
+        use crate::desktop_controller::ControllerHandle;
+        use crate::desktop_controller::Update;
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
         let (handle, detached) = ControllerHandle::detached();
         let mut app = TestAppContext::single();
         app.update(|cx| {
@@ -3053,8 +3128,12 @@ mod tests {
     #[test]
     fn set_focused_screens_sends_set_screen_layout_through_detached_controller() {
         use crate::desktop_controller::ControllerHandle;
-        use gpui::{px, size, TestAppContext};
-        use lotus_session::workspace::{Operation, ScreenLayout as WorkspaceScreens, Viewport};
+        use gpui::px;
+        use gpui::size;
+        use gpui::TestAppContext;
+        use lotus_session::workspace::Operation;
+        use lotus_session::workspace::ScreenLayout as WorkspaceScreens;
+        use lotus_session::workspace::Viewport;
 
         let (handle, detached) = ControllerHandle::detached();
         let mut app = TestAppContext::single();

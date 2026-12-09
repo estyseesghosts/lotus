@@ -10,7 +10,7 @@ use gpui::{
     div, px, AnyElement, Context, Div, EventEmitter, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Window,
 };
-use lotus_protocol::debug::DebugCommand as D;
+use lotus_protocol::debug::DebugCommand;
 use serde_json::Value;
 
 use super::inspector_intent::InspectorIntent;
@@ -90,14 +90,14 @@ impl KernelPanel {
                     target,
                     process,
                     thread,
-                    command: D::ThreadRegisters { thread },
+                    command: DebugCommand::ThreadRegisters { thread },
                 }));
             }
         }
         cx.notify();
     }
 
-    fn kernel_at(&self, command: D, cx: &mut Context<'_, Self>) {
+    fn kernel_at(&self, command: DebugCommand, cx: &mut Context<'_, Self>) {
         if self.view.running {
             return;
         }
@@ -121,7 +121,7 @@ impl KernelPanel {
         label: &'static str,
         permitted: bool,
         cx: &mut Context<'_, Self>,
-        command: D,
+        command: DebugCommand,
     ) -> silvestris::controls::Button {
         let enabled = permitted && !self.view.running;
         crate::lotus_window::small_button_helper(
@@ -326,7 +326,7 @@ impl Render for KernelPanel {
         body = body.child(self.action_button(
             "kernel-deadlocks",
             "Inspect wait cycles",
-            D::Deadlocks,
+            DebugCommand::Deadlocks,
             can_read,
             cx,
         ));
@@ -346,7 +346,7 @@ impl KernelPanel {
         &self,
         id: &'static str,
         label: &'static str,
-        command: D,
+        command: DebugCommand,
         permitted: bool,
         cx: &mut Context<'_, Self>,
     ) -> silvestris::controls::Button {
@@ -387,14 +387,14 @@ impl KernelPanel {
                     "Read registers",
                     true,
                     cx,
-                    D::ThreadRegisters { thread },
+                    DebugCommand::ThreadRegisters { thread },
                 ))
                 .child(self.button(
                     "thread-suspend",
                     "Suspend",
                     permitted,
                     cx,
-                    D::Suspend {
+                    DebugCommand::Suspend {
                         thread: Some(thread),
                         suspended: true,
                     },
@@ -404,7 +404,7 @@ impl KernelPanel {
                     "Resume",
                     permitted,
                     cx,
-                    D::Suspend {
+                    DebugCommand::Suspend {
                         thread: Some(thread),
                         suspended: false,
                     },
@@ -477,7 +477,7 @@ impl KernelPanel {
                 if register > 82 {
                     return Err("Register index must be 0–82".into());
                 }
-                Ok(D::WriteThreadRegister {
+                Ok(DebugCommand::WriteThreadRegister {
                     thread,
                     register,
                     value: value.number("Value", cx)?,
@@ -502,7 +502,7 @@ impl KernelPanel {
                 "Unwind active stack",
                 access.paused,
                 cx,
-                D::Backtrace { core, limit: 32 },
+                DebugCommand::Backtrace { core, limit: 32 },
             ));
         } else {
             body = body.child("The pinned worker unwinds only an active core. This thread's saved PC is shown above.");
@@ -555,7 +555,7 @@ impl KernelPanel {
             self.action_button(
                 "kernel-handles",
                 "Inspect handles",
-                D::Handles,
+                DebugCommand::Handles,
                 self.view
                     .flags
                     .contains(crate::inspector::kernel_view::KernelFlags::ADVANCED)
@@ -700,7 +700,7 @@ mod tests {
             target: target.clone(),
             panel: Panel::Threads,
             action: std::sync::Arc::new(crate::desktop_controller::DebugAction::KernelAt(
-                D::ThreadRegisters { thread: 10 },
+                DebugCommand::ThreadRegisters { thread: 10 },
                 1,
                 10,
             )),
@@ -724,7 +724,7 @@ mod tests {
             target: target.clone(),
             panel: Panel::Threads,
             action: std::sync::Arc::new(crate::desktop_controller::DebugAction::KernelAt(
-                D::Backtrace { core: 1, limit: 32 },
+                DebugCommand::Backtrace { core: 1, limit: 32 },
                 1,
                 10,
             )),

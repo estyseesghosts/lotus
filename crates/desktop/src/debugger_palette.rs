@@ -1,8 +1,10 @@
 //! Form fields derived from the wire schema. Dispatch always goes through the typed command.
 use std::sync::OnceLock;
 
-use lotus_protocol::{debug::DebugCommand, debug_schema};
-use serde_json::{Map, Value};
+use lotus_protocol::debug::DebugCommand;
+use lotus_protocol::debug_schema;
+use serde_json::Map;
+use serde_json::Value;
 
 use crate::debugger_coverage::INVENTORY;
 

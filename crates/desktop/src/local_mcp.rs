@@ -6,38 +6,53 @@
 
 use lotus_session::supervisor::HostConfig;
 use rmcp::ServiceExt;
-use sha2::{Digest, Sha256};
-use std::ffi::{c_void, OsString};
-use std::fs::{self, File};
+use sha2::Digest;
+use sha2::Sha256;
+use std::ffi::c_void;
+use std::ffi::OsString;
+use std::fs;
+use std::fs::File;
 use std::io;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::OwnedHandle;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Child;
+use std::process::Command;
+use std::process::Stdio;
 use std::time::Duration;
-use tokio::net::windows::named_pipe::{
-    ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
-};
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::{
-    Foundation::{
-        LocalFree, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE, HLOCAL,
-    },
-    Security::{
-        Authorization::{
-            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            SDDL_REVISION_1,
-        },
-        GetTokenInformation, TokenLogonSid, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-        TOKEN_GROUPS, TOKEN_QUERY,
-    },
-    System::Threading::{
-        GetCurrentProcess, OpenProcessToken, CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS,
-    },
-};
+use tokio::net::windows::named_pipe::ClientOptions;
+use tokio::net::windows::named_pipe::NamedPipeClient;
+use tokio::net::windows::named_pipe::NamedPipeServer;
+use tokio::net::windows::named_pipe::ServerOptions;
+use windows::core::PCWSTR;
+use windows::core::PWSTR;
+use windows::Win32::Foundation::LocalFree;
+use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::Foundation::ERROR_PIPE_BUSY;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::HLOCAL;
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+use windows::Win32::Security::Authorization::SDDL_REVISION_1;
+use windows::Win32::Security::GetTokenInformation;
+use windows::Win32::Security::TokenLogonSid;
+use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::Security::TOKEN_GROUPS;
+use windows::Win32::Security::TOKEN_QUERY;
+use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::System::Threading::OpenProcessToken;
+use windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+use windows::Win32::System::Threading::DETACHED_PROCESS;
 
-use crate::shared_host::handshake::{HandshakeError, HostOutcome, Intent};
-use crate::shared_host::{self, RequestPolicy};
+use crate::shared_host;
+use crate::shared_host::handshake::HandshakeError;
+use crate::shared_host::handshake::HostOutcome;
+use crate::shared_host::handshake::Intent;
+use crate::shared_host::RequestPolicy;
 
 pub struct Endpoint {
     root: PathBuf,

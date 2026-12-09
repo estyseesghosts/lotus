@@ -2,7 +2,11 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use crate::*;
+use crate::lotus;
+use crate::{
+    Apply, Availability, Branch, Descriptor, Group, Kind, Owner, Presentation, Registry, Scope,
+    Scopes, SettingError, SETTINGS_BOUNDS_KEY,
+};
 
 fn registry() -> &'static Registry {
     Registry::builtin()

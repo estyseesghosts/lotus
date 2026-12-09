@@ -45,7 +45,7 @@ pub fn snapshot_current(
 mod tests {
     use super::decode::{DRAW_ROW_CAP, EVENT_PAGE_SIZE};
     use super::*;
-    use lotus_protocol::debug::DebugCommand as D;
+    use lotus_protocol::debug::DebugCommand;
     use std::io;
     #[test]
     fn native_reply_epochs_override_a_lagging_telemetry_snapshot() {
@@ -141,7 +141,7 @@ mod tests {
             .rows
             .iter()
             .filter_map(|row| match row.action {
-                Some(D::ShaderTrace { draw: 42, vertex }) => Some(vertex),
+                Some(DebugCommand::ShaderTrace { draw: 42, vertex }) => Some(vertex),
                 _ => None,
             })
             .collect();
@@ -153,7 +153,10 @@ mod tests {
             &serde_json::json!({"settings":[{"name":"use_cpu_jit","value":true}]}),
             Panel::Settings,
         );
-        assert!(matches!(view.rows[0].action, Some(D::SettingsSet { .. })));
+        assert!(matches!(
+            view.rows[0].action,
+            Some(DebugCommand::SettingsSet { .. })
+        ));
     }
     #[test]
     fn draw_diff_uses_content_and_registers_instead_of_capture_versions() {

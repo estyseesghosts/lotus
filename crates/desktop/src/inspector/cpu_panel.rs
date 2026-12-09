@@ -5,7 +5,7 @@
 use gpui::{
     div, px, Context, Div, EventEmitter, IntoElement, ParentElement, Render, Styled, Window,
 };
-use lotus_protocol::debug::{DebugCommand as D, SourceStepMode};
+use lotus_protocol::debug::{DebugCommand, SourceStepMode};
 
 use super::inspector_intent::InspectorIntent;
 use super::panel_input::{EditGate, PanelInput};
@@ -176,7 +176,7 @@ impl CpuPanel {
         }
     }
 
-    fn debug(&self, command: D, cx: &mut Context<'_, Self>) {
+    fn debug(&self, command: DebugCommand, cx: &mut Context<'_, Self>) {
         if let Some(target) = &self.input.target {
             cx.emit(InspectorIntent::Debug {
                 target: target.clone(),
@@ -425,18 +425,18 @@ fn step_commands(
     executable: bool,
     thumb: Option<bool>,
     query: inspection::CpuQuery,
-) -> (Vec<(&'static str, D, bool)>, bool) {
+) -> (Vec<(&'static str, DebugCommand, bool)>, bool) {
     let core = query.core;
     let mut commands = vec![
         (
             "Backtrace",
-            D::Backtrace { core, limit: 32 },
+            DebugCommand::Backtrace { core, limit: 32 },
             cpu_view.is_some(),
         ),
-        ("Step", D::Step { core, count: 1 }, executable),
-        ("Over", D::StepOver { core }, executable),
-        ("Out", D::StepOut { core }, executable),
-        ("Back", D::ReverseStep { core }, executable),
+        ("Step", DebugCommand::Step { core, count: 1 }, executable),
+        ("Over", DebugCommand::StepOver { core }, executable),
+        ("Out", DebugCommand::StepOut { core }, executable),
+        ("Back", DebugCommand::ReverseStep { core }, executable),
     ];
     // Source-line steps (#77) need a bound ELF, which the ELF symbol row shows.
     let symbols = cpu_view
@@ -449,7 +449,7 @@ fn step_commands(
     ] {
         commands.push((
             label,
-            D::SourceStep {
+            DebugCommand::SourceStep {
                 core,
                 mode,
                 max_instructions: 10_000,
@@ -461,7 +461,7 @@ fn step_commands(
     if let Some((address, address_thumb)) = query.address {
         commands.push((
             "Run to address",
-            D::RunTo { core, address },
+            DebugCommand::RunTo { core, address },
             executable && thumb == Some(address_thumb),
         ));
         mismatched = thumb.is_some_and(|current| current != address_thumb);
@@ -542,7 +542,7 @@ impl CpuPanel {
                 ));
                 match input.number("Register value", cx) {
                     Ok(value) => {
-                        command = Some(D::WriteRegister {
+                        command = Some(DebugCommand::WriteRegister {
                             core: *core,
                             register: *register,
                             value,
@@ -603,7 +603,7 @@ impl CpuPanel {
     fn form_buttons(
         &self,
         jump: Option<(u32, bool)>,
-        command: Option<D>,
+        command: Option<DebugCommand>,
         kind: FormKind,
         valid: bool,
         cx: &mut Context<'_, Self>,

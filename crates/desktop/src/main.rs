@@ -5,18 +5,29 @@
 //! to that host; `--mcp-stdio` stays explicitly isolated with its own single client. With
 //! no `host.json` the launch resolver creates or reads the packaged configuration
 //! (`--data-dir`, `--backend`, `--fixture`).
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::Duration;
+use std::time::Instant;
 
-use gpui::{App, AppContext, Bounds};
+use gpui::App;
+use gpui::AppContext;
+use gpui::Bounds;
 use lotus_desktop::desktop_controller::McpMode;
 use lotus_desktop::lotus_window::LotusWindow;
-use lotus_desktop::shared_host::{self, Blocked, HostState, RequestPolicy};
-use lotus_session::host_resolve::{self, Launch, Locations};
+use lotus_desktop::shared_host;
+use lotus_desktop::shared_host::Blocked;
+use lotus_desktop::shared_host::HostState;
+use lotus_desktop::shared_host::RequestPolicy;
+use lotus_session::host_resolve;
+use lotus_session::host_resolve::Launch;
+use lotus_session::host_resolve::Locations;
 use lotus_session::root_lock::HostLock;
 use lotus_session::supervisor::HostConfig;
 
-use lotus_desktop::launch_args::{parse, LaunchMode, UsageError};
+use lotus_desktop::launch_args::parse;
+use lotus_desktop::launch_args::LaunchMode;
+use lotus_desktop::launch_args::UsageError;
 
 const USAGE: &str = "usage: lotus-desktop [--mcp | --mcp-host | --mcp-stdio] [host.json] [--data-dir DIR] [--backend CITnLO|AZAHAR] [--fixture FILE.3dsx] [--configure-only] [--asset-dir handle=path ...] [--theme aqua-light|aqua-dark|geist-light|geist-dark]";
 
@@ -365,7 +376,8 @@ fn publish_ready(root: &Path, policy: &RequestPolicy) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::publish_ready;
-    use lotus_desktop::shared_host::{self, RequestPolicy};
+    use lotus_desktop::shared_host;
+    use lotus_desktop::shared_host::RequestPolicy;
     use lotus_session::supervisor::HostConfig;
 
     /// E2.6: an unwritable state path fails Ready immediately with the
@@ -411,11 +423,12 @@ mod tests {
 /// (gpui_windows `window.rs`). A later `ShowWindow` is honoured (tests/test_window_visible.py).
 #[cfg(windows)]
 fn ensure_visible(window: &gpui::Window) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_SHOWNORMAL},
-    };
+    use raw_window_handle::HasWindowHandle;
+    use raw_window_handle::RawWindowHandle;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    use windows::Win32::UI::WindowsAndMessaging::ShowWindow;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     // gpui::Window has an inherent `window_handle()`; call the raw-window-handle trait.
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;

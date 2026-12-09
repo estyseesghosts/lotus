@@ -1,10 +1,13 @@
 //! Lotus-owned projection into generic source nodes (#130/#138).
 //! Row IDs are navigation identity, separate from current worker identity.
 //! Callbacks must resolve captured SessionTarget against the latest snapshot.
-use crate::session_tree::{self, TreeNode};
-use lotus_session::supervisor::{SessionKind, SessionSummary};
+use crate::session_tree;
+use crate::session_tree::TreeNode;
+use lotus_session::supervisor::SessionKind;
+use lotus_session::supervisor::SessionSummary;
 use silvestris::core::source_list::SourceNode;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub(crate) use crate::inspection::SessionTarget;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,7 +163,8 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lotus_session::{supervisor::SessionInfo, telemetry::Telemetry};
+    use lotus_session::supervisor::SessionInfo;
+    use lotus_session::telemetry::Telemetry;
     use silvestris::core::source_list::SourceTree;
     fn summary(id: &str, kind: SessionKind, created: u64) -> SessionSummary {
         let mut telemetry = Telemetry::new();
