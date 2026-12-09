@@ -9,6 +9,8 @@ use std::sync::Arc;
 use lotus_protocol::debug::BreakpointKind;
 use lotus_protocol::debug::DebugCommand;
 use lotus_protocol::envelope::SessionUuid;
+use lotus_session::supervisor::release_debug_lease_at;
+use lotus_session::supervisor::subscribe;
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -110,15 +112,13 @@ impl Connection {
                 result = result.and(self.debug(DebugCommand::Continue).await.map(|_| ()));
             }
         }
-        let released = self
-            .lifetime
-            .host
-            .release_debug_lease_at(
-                &self.lifetime.binding.session,
-                self.lifetime.binding.created_unix_ms,
-                &self.owner,
-            )
-            .await;
+        let released = release_debug_lease_at(
+            &self.lifetime.host,
+            &self.lifetime.binding.session,
+            self.lifetime.binding.created_unix_ms,
+            &self.owner,
+        )
+        .await;
         if self.lifetime.current() {
             result.and(released)
         } else {
@@ -610,10 +610,7 @@ impl Connection {
     }
 
     async fn subscribe(&self) -> io::Result<tokio::sync::broadcast::Receiver<Value>> {
-        self.lifetime
-            .host
-            .subscribe(&self.lifetime.binding.session)
-            .await
+        subscribe(&self.lifetime.host, &self.lifetime.binding.session).await
     }
 
     async fn wait_for_stop(

@@ -6,6 +6,7 @@ use std::io;
 
 use lotus_protocol::debug::DebugCommand;
 
+use super::super::debug_dispatch::relaunch_build;
 use super::super::lock;
 use super::super::session_handle::SessionHandle;
 use super::super::Supervisor;
@@ -41,7 +42,7 @@ pub(crate) async fn run(
                 .map_err(io::Error::other)?
         }
         DebugCommand::RelaunchBuild { job } => {
-            host.relaunch_build(id, handle, *job, client, scope).await
+            relaunch_build(host, id, handle, *job, client, scope).await
         }
         _ => Err(io::Error::other("unrouted build command")),
     }

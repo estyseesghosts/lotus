@@ -180,10 +180,11 @@ fn debug(args: &[String]) -> Result<()> {
                 break;
             }
             let reply = match serde_json::from_str::<lotus_protocol::debug::DebugCommand>(&line) {
-                Ok(command) => host
-                    .debug(&info.id, &command, Actor::Host)
-                    .await
-                    .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()})),
+                Ok(command) => {
+                    lotus_session::supervisor::debug(&host, &info.id, &command, Actor::Host)
+                        .await
+                        .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}))
+                }
                 Err(e) => serde_json::json!({"error": e.to_string()}),
             };
             println!("{reply}");

@@ -542,7 +542,7 @@ impl Supervisor {
         handle.cancel_input(true);
         let status = self.load_with_gpu_admission(&mut native, &content).await?;
         observe(&handle, &native, &status);
-        self.rebind_source_breakpoints(&handle, &mut native).await;
+        super::debug_dispatch::rebind_source_breakpoints(self, &handle, &mut native).await;
         self.budgets.clear_recordings(id);
         lock(&handle.info, "SessionHandle.info").asset = Some(asset.to_string());
         self.settings_service.bump_revision();

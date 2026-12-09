@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use lotus_protocol::debug::DebugCommand;
+use lotus_session::supervisor::debug_as_at;
+use lotus_session::supervisor::debug_at;
 use lotus_session::supervisor::debug_target_current;
 use lotus_session::supervisor::Supervisor;
 use serde_json::Value;
@@ -46,15 +48,15 @@ impl Server {
         let address = listener.local_addr()?;
         // The current workers do not advertise RSP separately. Probe the
         // operation that distinguishes CITnLO from the stock backend.
-        if let Err(error) = host
-            .debug_at(
-                &target.session,
-                target.created_unix_ms,
-                target.epoch,
-                &DebugCommand::HioForward { enabled: false },
-                lotus_session::telemetry::Actor::Host,
-            )
-            .await
+        if let Err(error) = debug_at(
+            &host,
+            &target.session,
+            target.created_unix_ms,
+            target.epoch,
+            &DebugCommand::HioForward { enabled: false },
+            lotus_session::telemetry::Actor::Host,
+        )
+        .await
         {
             return Err(if error.kind() == io::ErrorKind::Unsupported {
                 io::Error::new(
@@ -175,15 +177,14 @@ impl Lifetime {
     }
 
     pub(super) async fn debug(&self, command: DebugCommand, owner: &str) -> io::Result<Value> {
-        let result = self
-            .host
-            .debug_as_at(
-                &self.binding.session,
-                self.binding.revision(),
-                &command,
-                owner,
-            )
-            .await?;
+        let result = debug_as_at(
+            &self.host,
+            &self.binding.session,
+            self.binding.revision(),
+            &command,
+            owner,
+        )
+        .await?;
         // Native rewind moves the guest to a new epoch as part of this
         // client's own lease-protected operation. Other epoch changes retire
         // the listener and never update its binding.

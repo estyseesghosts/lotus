@@ -226,7 +226,8 @@ fn capture_budget_refuses_second_recording_while_sibling_runs() {
     let (primary, secondary) = create_both(&fx);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime
-        .block_on(fx.controller.host().debug(
+        .block_on(lotus_session::supervisor::debug(
+            fx.controller.host(),
             &primary,
             &gpu_capture(true),
             lotus_session::telemetry::Actor::Host,
@@ -267,7 +268,8 @@ fn capture_budget_refuses_second_recording_while_sibling_runs() {
         "primary keeps running after the refusal"
     );
     runtime
-        .block_on(fx.controller.host().debug(
+        .block_on(lotus_session::supervisor::debug(
+            fx.controller.host(),
             &primary,
             &gpu_capture(false),
             lotus_session::telemetry::Actor::Host,

@@ -56,10 +56,13 @@ pub(super) async fn lotus_gdb(server: &LotusServer, args: GdbArgs) -> CallToolRe
 
 pub(super) async fn lotus_debug(server: &LotusServer, args: DebugArgs) -> CallToolResult {
     let result = async {
-        server
-            .require_host()?
-            .debug(&args.session, &args.command, Actor::Mcp)
-            .await
+        lotus_session::supervisor::debug(
+            server.require_host()?,
+            &args.session,
+            &args.command,
+            Actor::Mcp,
+        )
+        .await
     }
     .await;
     tool_result(result)

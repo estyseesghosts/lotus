@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use lotus_protocol::envelope::SessionUuid;
 use lotus_session::native_session::InputState;
 use lotus_session::supervisor::{
-    HostConfig, RecordingAccess, RecordingDeps, SessionKind, Supervisor,
+    debug, HostConfig, RecordingAccess, RecordingDeps, SessionKind, Supervisor,
 };
 use lotus_session::telemetry::Actor;
 
@@ -422,26 +422,20 @@ async fn concurrent_rewind_enables_respect_the_budget() {
             compression_level: None,
             compression_queue: None,
         };
-        fixture
-            .host
-            .debug(holder, &disable, Actor::Host)
+        debug(&fixture.host, holder, &disable, Actor::Host)
             .await
             .expect("disable");
     }
     // A worker that rejects the enable leaves no holder and no pending slot.
     std::fs::write(fixture.root(&ids[0]).join("mock-reject-debug"), b"").expect("reject");
-    let refused = fixture
-        .host
-        .debug(&ids[0], &enable, Actor::Host)
+    let refused = debug(&fixture.host, &ids[0], &enable, Actor::Host)
         .await
         .expect_err("worker refusal");
     assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
     assert!(refused.to_string().contains("Debug: Unsupported"));
     let status = fixture.host.policy_status();
     assert!(status["rewind"]["sessions"].as_array().unwrap().is_empty());
-    fixture
-        .host
-        .debug(&ids[1], &enable, Actor::Host)
+    debug(&fixture.host, &ids[1], &enable, Actor::Host)
         .await
         .expect("budget was not leaked");
 }
@@ -475,14 +469,10 @@ async fn crashed_worker_releases_tool_budgets_before_unregistering() {
         },
     ];
     for command in &commands {
-        fixture
-            .host
-            .debug(&ids[0], command, Actor::Host)
+        debug(&fixture.host, &ids[0], command, Actor::Host)
             .await
             .expect("enable");
-        let error = fixture
-            .host
-            .debug(&ids[1], command, Actor::Host)
+        let error = debug(&fixture.host, &ids[1], command, Actor::Host)
             .await
             .expect_err("budget full");
         assert_eq!(error.kind(), std::io::ErrorKind::ResourceBusy);
@@ -505,9 +495,7 @@ async fn crashed_worker_releases_tool_budgets_before_unregistering() {
         3
     );
     for command in &commands {
-        fixture
-            .host
-            .debug(&ids[1], command, Actor::Host)
+        debug(&fixture.host, &ids[1], command, Actor::Host)
             .await
             .expect("slot freed on exit");
     }
@@ -530,14 +518,15 @@ async fn reset_and_reload_release_recording_slots() {
         compression_queue: None,
     };
     let host = &fixture.host;
-    host.debug(&ids[0], &rewind, Actor::Host)
+    debug(host, &ids[0], &rewind, Actor::Host)
         .await
         .expect("first recorder");
     host.reset(&ids[0], Actor::Host).await.expect("reset");
-    host.debug(&ids[1], &rewind, Actor::Host)
+    debug(host, &ids[1], &rewind, Actor::Host)
         .await
         .expect("slot freed on reset");
-    host.debug(
+    debug(
+        host,
         &ids[1],
         &DebugCommand::Load {
             asset: "demo".into(),
@@ -546,7 +535,7 @@ async fn reset_and_reload_release_recording_slots() {
     )
     .await
     .expect("reload");
-    host.debug(&ids[0], &rewind, Actor::Host)
+    debug(host, &ids[0], &rewind, Actor::Host)
         .await
         .expect("slot freed on reload");
     host.close().await;
@@ -563,7 +552,7 @@ async fn futures_join(
             let host = host.clone();
             let id = id.clone();
             let command = command.clone();
-            tokio::spawn(async move { host.debug(&id, &command, Actor::Host).await })
+            tokio::spawn(async move { debug(&host, &id, &command, Actor::Host).await })
         })
         .collect();
     let mut results = Vec::new();
@@ -1098,9 +1087,7 @@ async fn requests_needing_unadvertised_features_are_refused() {
         sections: true,
         dump: None,
     };
-    let error = fixture
-        .host
-        .debug(&id, &hash, Actor::Host)
+    let error = debug(&fixture.host, &id, &hash, Actor::Host)
         .await
         .expect_err("not advertised");
     assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
@@ -1116,9 +1103,7 @@ async fn requests_needing_unadvertised_features_are_refused() {
         history: None,
     };
     assert_eq!(
-        fixture
-            .host
-            .debug(&id, &events, Actor::Host)
+        debug(&fixture.host, &id, &events, Actor::Host)
             .await
             .expect_err("not advertised")
             .kind(),
@@ -1132,9 +1117,7 @@ async fn requests_needing_unadvertised_features_are_refused() {
         max_draws: None,
         resources: None,
     };
-    fixture
-        .host
-        .debug(&id, &counters, Actor::Host)
+    debug(&fixture.host, &id, &counters, Actor::Host)
         .await
         .expect("advertised");
     let rewind = |compression_queue| DebugCommand::RewindConfigure {
@@ -1145,16 +1128,12 @@ async fn requests_needing_unadvertised_features_are_refused() {
         compression_level: None,
         compression_queue,
     };
-    let error = fixture
-        .host
-        .debug(&id, &rewind(Some(0)), Actor::Host)
+    let error = debug(&fixture.host, &id, &rewind(Some(0)), Actor::Host)
         .await
         .expect_err("rewind queue not advertised");
     assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     assert!(error.to_string().contains("rewind_compression_queue"));
-    fixture
-        .host
-        .debug(&id, &rewind(None), Actor::Host)
+    debug(&fixture.host, &id, &rewind(None), Actor::Host)
         .await
         .expect("legacy rewind needs no queue capability");
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -1363,18 +1342,17 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
     })
     .await;
 
-    fixture
-        .host
-        .debug(
-            &id,
-            &DebugCommand::SettingsSet {
-                name: "layout_option".into(),
-                value: lotus_protocol::debug::SettingValue::Integer(1),
-            },
-            Actor::Desktop,
-        )
-        .await
-        .expect("settings_set");
+    debug(
+        &fixture.host,
+        &id,
+        &DebugCommand::SettingsSet {
+            name: "layout_option".into(),
+            value: lotus_protocol::debug::SettingValue::Integer(1),
+        },
+        Actor::Desktop,
+    )
+    .await
+    .expect("settings_set");
 
     let stopped = service
         .record_test_stop(&access, &id, Actor::Mcp)

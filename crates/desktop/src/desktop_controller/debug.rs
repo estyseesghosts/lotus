@@ -18,7 +18,8 @@ pub(super) async fn dispatch_debug(
     target: &SessionTarget,
     command: &DebugCommand,
 ) -> io::Result<Value> {
-    host.debug_at(
+    lotus_session::supervisor::debug_at(
+        host,
         &target.id,
         target.created_unix_ms,
         target.epoch,

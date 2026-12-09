@@ -105,7 +105,7 @@ async fn references_follow_worker_identity_and_metadata_survives_restart() {
     };
     assert_eq!(investigation(&host, &saved.id).unwrap().record, saved);
 
-    host.debug(&session.id, &DebugCommand::Reset, Actor::Desktop)
+    lotus_session::supervisor::debug(&host, &session.id, &DebugCommand::Reset, Actor::Desktop)
         .await
         .unwrap();
     assert_eq!(

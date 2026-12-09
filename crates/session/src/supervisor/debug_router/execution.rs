@@ -9,6 +9,7 @@ use lotus_protocol::debug::DebugCommand;
 use serde::Deserialize;
 
 use super::super::check_debug_target;
+use super::super::debug_dispatch::rebind_source_breakpoints;
 use super::super::debug_scope::DebugPrecondition;
 use super::super::lock;
 use super::super::pause_if_running;
@@ -102,7 +103,7 @@ pub(crate) async fn run(
     if native.epoch() == epoch_before {
         return result;
     }
-    let rebind = host.rebind_source_breakpoints(handle, native).await;
+    let rebind = rebind_source_breakpoints(host, handle, native).await;
     let mut result = result?;
     if let (Some(rebind), Some(object)) = (rebind, result.as_object_mut()) {
         object.insert("source_breakpoints".into(), rebind);

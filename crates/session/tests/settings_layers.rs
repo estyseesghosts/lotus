@@ -773,7 +773,11 @@ async fn debugger_defaults_fill_omitted_request_fields() {
     };
     let send = |id: String, command: DebugCommand| {
         let host = Arc::clone(&fixture.host);
-        async move { host.debug(&id, &command, Actor::Host).await.unwrap() }
+        async move {
+            lotus_session::supervisor::debug(&host, &id, &command, Actor::Host)
+                .await
+                .unwrap()
+        }
     };
     send(a.clone(), rewind(true, None)).await;
     send(b.clone(), rewind(true, None)).await;

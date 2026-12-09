@@ -3,7 +3,7 @@
 
 use lotus_protocol::debug::DebugCommand;
 use lotus_session::error::{category, FailureCategory};
-use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
+use lotus_session::supervisor::{debug_at, HostConfig, SessionKind, Supervisor};
 use lotus_session::telemetry::Actor;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -22,16 +22,16 @@ async fn stopped_session_fails_resolution_before_feature_check() {
     let summary = host.session_registry().summary(&info.id).expect("summary");
     let expected = (summary.info.created_unix_ms, summary.telemetry.epoch);
     host.stop(&info.id, Actor::Host).await.expect("stop");
-    let error = host
-        .debug_at(
-            &info.id,
-            expected.0,
-            expected.1,
-            &DebugCommand::CitraceStart,
-            Actor::Host,
-        )
-        .await
-        .expect_err("stopped session cannot be debugged");
+    let error = debug_at(
+        &host,
+        &info.id,
+        expected.0,
+        expected.1,
+        &DebugCommand::CitraceStart,
+        Actor::Host,
+    )
+    .await
+    .expect_err("stopped session cannot be debugged");
     assert_eq!(
         category(&error),
         Some(FailureCategory::MissingSession),

@@ -675,16 +675,16 @@ impl CommandExecutor {
             | DebugAction::ScanAt(command, _)
             | DebugAction::KernelAt(command, _, _) => {
                 let precondition = debug_precondition(action, panel, command);
-                self.host
-                    .debug_at_cancellable(
-                        &target.id,
-                        (target.created_unix_ms, target.epoch),
-                        command,
-                        Actor::Desktop,
-                        cancellation,
-                        precondition,
-                    )
-                    .await
+                lotus_session::supervisor::debug_at_cancellable(
+                    &self.host,
+                    &target.id,
+                    (target.created_unix_ms, target.epoch),
+                    command,
+                    Actor::Desktop,
+                    cancellation,
+                    precondition,
+                )
+                .await
             }
             DebugAction::CompareGpuDraws { .. } | DebugAction::PreviewGpuTexture { .. } => {
                 Ok(Value::Null)

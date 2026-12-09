@@ -86,6 +86,10 @@ use crate::SessionState;
 mod asset_index;
 mod asset_service;
 mod debug_dispatch;
+
+pub use debug_dispatch::{
+    debug, debug_as, debug_as_at, debug_at, debug_at_cancellable, release_debug_lease_at, subscribe,
+};
 mod debug_router;
 mod debug_scope;
 mod host_config;

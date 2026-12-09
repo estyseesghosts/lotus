@@ -5,6 +5,7 @@ use std::io;
 
 use lotus_protocol::debug::DebugCommand;
 
+use super::super::debug_dispatch::bind_symbols;
 use super::super::lock;
 use super::super::session_handle::SessionHandle;
 use super::super::DebugCancellation;
@@ -63,7 +64,7 @@ pub(crate) async fn run(
     if let DebugCommand::LoadSymbols { asset } = command {
         check_lease(handle, client)?;
         let check = || scope.cancellation.map_or(Ok(()), DebugCancellation::check);
-        return host.bind_symbols(handle, native, asset, &check).await;
+        return bind_symbols(host, handle, native, asset, &check).await;
     }
     if let DebugCommand::Symbolize { addresses } = command {
         crate::debug_image::validate(&handle.symbols, native).await?;
