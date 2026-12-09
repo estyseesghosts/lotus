@@ -51,4 +51,11 @@ exceptions = [
         reason = "The panel's PanelStateStore is handed to the framework as Rc<dyn PanelStateStore> and must outlive the panel, so the store keeps Rc<RefCell<PanelState>> on the UI thread.",
         gsg = "avoid-rc-and-arc",
     },
+    {
+        rule = "clippy::struct_excessive_bools",
+        file = "crates/session/src/native_session/native_session.rs",
+        item = "NativeSession",
+        reason = "The booleans are independent session conditions (spawned, stopped, preview, ...), not states of one enum, and an in-file #[expect] would push this 800-line file past S05's backstop.",
+        gsg = "apply-api-design-rules-in-context",
+    },
 ]

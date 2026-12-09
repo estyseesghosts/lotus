@@ -134,6 +134,10 @@ impl Apply {
 
 /// Where a setting may be set (resolution layers, lotus#51).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each scope is an independent toggle"
+)]
 pub struct Scopes {
     /// Settable as a global default.
     pub global: bool,

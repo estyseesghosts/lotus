@@ -56,6 +56,10 @@ pub struct AcceptedGpuCapture {
 
 /// Latest gauges for one session; cheap to clone for UI and MCP readers.
 #[derive(Debug, Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "counters of independent events"
+)]
 pub struct Telemetry {
     /// Current lifecycle state.
     pub state: SessionState,

@@ -1,5 +1,6 @@
 //! `ctr-cli debug` binds ELF identity through the same supervisor path as the
 //! desktop and MCP (lotus#76). Opt-in: needs a native worker and the owned fixture.
+#![expect(clippy::unwrap_used, reason = "acceptance tests assert by panicking")]
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

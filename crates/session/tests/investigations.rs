@@ -1,4 +1,8 @@
 //! Durable investigation identity, revision conflicts and restart behavior (lotus#97).
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
 use lotus_protocol::debug::DebugCommand;
 use lotus_protocol::envelope::SessionUuid;
 use lotus_session::investigation::{

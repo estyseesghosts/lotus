@@ -1,4 +1,9 @@
 //! Inspector/controller acceptance; no GUI input or screenshot access required.
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
+#![expect(clippy::unwrap_used, reason = "acceptance tests assert by panicking")]
 use lotus_desktop::desktop_controller::Command;
 use lotus_desktop::desktop_controller::DebugStatus;
 use lotus_desktop::desktop_controller::DesktopController;

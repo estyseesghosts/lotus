@@ -1,5 +1,10 @@
 //! lotus#51 acceptance against the mock worker: saved global and card settings, secondary
 //! snapshots and runtime overrides, and what reaches each worker.
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
+#![expect(clippy::unwrap_used, reason = "acceptance tests assert by panicking")]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

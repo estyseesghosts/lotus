@@ -32,6 +32,10 @@ pub enum RenderBackend {
 /// not compiled in must be reported as `false`, never as "probably works".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "capability flags mirror independent protocol features"
+)]
 pub struct Features {
     /// CPU debugging: breakpoints, stepping, register inspection.
     pub cpu_debug: bool,

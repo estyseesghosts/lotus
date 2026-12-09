@@ -101,6 +101,7 @@ impl Drop for HostLock {
 }
 
 #[cfg(all(test, unix))]
+#[expect(clippy::unwrap_used, reason = "tests assert by panicking")]
 mod tests {
     use super::*;
     use std::time::Duration;

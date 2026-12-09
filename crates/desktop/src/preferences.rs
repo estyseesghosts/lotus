@@ -22,6 +22,10 @@ use lotus_session::workspace::{Axis, RATIO_DEFAULT};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 /// Desktop window preferences saved in `desktop.json`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "user preferences are independent toggles"
+)]
 pub struct Preferences {
     /// Whether the sessions sidebar is shown.
     pub sessions_open: bool,

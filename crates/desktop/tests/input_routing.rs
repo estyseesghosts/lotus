@@ -2,6 +2,10 @@
 //! real supervisor, `lotus-mock-native` workers (which log every accepted `input` to
 //! `inputs.jsonl`) and the scripted controller backend. Found like
 //! `responsive_controller.rs`: next to the profile directory or at `LOTUS_MOCK_NATIVE`.
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;

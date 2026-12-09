@@ -1,6 +1,10 @@
 //! The desktop loop stays responsive while one worker stalls (#21), against
 //! `lotus-mock-native` child processes, found next to this test's profile directory
 //! (`cargo test --workspace` builds it) or at `LOTUS_MOCK_NATIVE`.
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;

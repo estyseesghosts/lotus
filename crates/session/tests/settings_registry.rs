@@ -1,6 +1,10 @@
 //! Registry parity (lotus#50): the `lotus.host.*` descriptors must carry the same defaults
 //! as `HostConfig::new`, the `lotus.debug.*` bounds must be `DebugCommand::validate`'s
 //! (lotus#56), and `Supervisor::new` must refuse profiles the registry rejects.
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
 
 use std::collections::BTreeMap;
 

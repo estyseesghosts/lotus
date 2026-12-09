@@ -588,6 +588,10 @@ impl ServerHandler for LotusServer {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test scenarios stay under S03's 120-line test limit"
+)]
 mod tests {
     use super::*;
     use crate::tool_arguments::{InvestigationOperation, KindArg};

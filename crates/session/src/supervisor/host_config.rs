@@ -17,6 +17,10 @@ pub const MAX_SESSIONS_LIMIT: usize = 16;
 /// Host configuration, never accepted as a tool-call argument.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "launch options are independent flags"
+)]
 pub struct HostConfig {
     /// Worker executable.
     pub worker: PathBuf,

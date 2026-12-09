@@ -2,6 +2,10 @@
 //!
 //! The mock answers like `ctr_worker/control.h` and stalls one reply when its root holds
 //! `mock-stall-ms`, which is how these tests hang one worker while its siblings keep going.
+#![expect(
+    clippy::too_many_lines,
+    reason = "acceptance scenarios stay under S03's 120-line test limit"
+)]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

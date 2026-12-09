@@ -16,6 +16,10 @@ type Reader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 const MAX_ROWS: usize = 4 << 20;
 
 #[derive(Debug, Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "row flags are independent conditions, not states of one enum"
+)]
 struct Row {
     address: u32,
     file: u32,

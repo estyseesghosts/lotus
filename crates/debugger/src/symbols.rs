@@ -156,6 +156,10 @@ pub struct FunctionLocation<'a> {
 
 /// One allocated ELF section at its link address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "ELF section flags are independent properties"
+)]
 pub struct ImageSection {
     /// Section name.
     pub name: String,

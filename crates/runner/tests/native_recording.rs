@@ -6,6 +6,7 @@
 //! The fixture folds every HID pad and touch entry into `checksum` (fixtures/input/fixture.c),
 //! so a replay that applies any input on another HID update fails the mark's memory
 //! assertion, not only the screen hashes.
+#![expect(clippy::unwrap_used, reason = "acceptance tests assert by panicking")]
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
