@@ -4,6 +4,7 @@
 //! host pointers and no C++ internals: every structure is plain data that can
 //! be validated before it is sent.
 
+#![warn(missing_docs)]
 mod breakpoint;
 mod elf_image;
 mod memory_read_request;

@@ -26,7 +26,9 @@ pub trait Memory: Send {
 /// Registers of the innermost frame: r0-r15 and the VFP single-precision words.
 #[derive(Debug, Clone)]
 pub struct Registers {
+    /// r0-r15 values, when read.
     pub core: [Option<u32>; 16],
+    /// VFP register words, when read.
     pub vfp: Vec<Option<u32>>,
 }
 
@@ -42,11 +44,15 @@ pub enum Query {
 }
 
 #[derive(Debug, Clone)]
+/// What `inspect` answers: the frame, depth and variable query.
 pub struct Inspect {
+    /// Frame index, 0 is innermost.
     pub frame: u32,
     /// Inlined frames hidden at the innermost frame, as the last source stop showed it.
     pub hidden: u32,
+    /// Maximum expansion depth.
     pub depth: u32,
+    /// Variable or expression to show.
     pub query: Query,
 }
 

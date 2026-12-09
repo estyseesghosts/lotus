@@ -18,6 +18,7 @@ pub(crate) type Reader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 /// Read-only bytes compared with guest memory; larger images are refused.
 pub const MAX_VERIFIED_BYTES: usize = 16 << 20;
 
+/// Parsed ELF symbols, line table and DWARF context for one image.
 pub struct Symbols {
     /// `Context` caches parsed units in `OnceCell`s and is not `Sync`; the mutex lets
     /// a bound image be shared across the supervisor's async tasks.
@@ -43,8 +44,11 @@ pub struct Symbols {
 /// an outer frame the call site of the frame it inlines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameView {
+    /// Source file path.
     pub file: String,
+    /// Line number.
     pub line: u32,
+    /// Column number.
     pub column: u32,
     /// Inlined frames above this one's concrete function.
     pub depth: usize,
@@ -69,15 +73,20 @@ pub enum ReturnAddress {
 /// On ARM the CFA is the caller's SP at the call, so SP equals it after the return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameRule {
+    /// Register holding the caller's stack pointer.
     pub cfa_register: u16,
+    /// Offset from it.
     pub cfa_offset: i64,
+    /// Where the return address is.
     pub return_address: ReturnAddress,
 }
 
 /// How one register of the caller is recovered at a PC (DWARF 5, 6.4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterRule {
+    /// No rule; the value is unspecified.
     Undefined,
+    /// Unchanged from the caller.
     SameValue,
     /// Saved at CFA + offset.
     Offset(i64),
@@ -93,69 +102,97 @@ pub enum RegisterRule {
 /// register rule the row states. Registers without a rule are unspecified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnwindRow {
+    /// Register holding the CFA.
     pub cfa_register: u16,
+    /// Offset from it.
     pub cfa_offset: i64,
+    /// Return-address column.
     pub return_address: u16,
+    /// Register rules the row states.
     pub rules: Vec<RegisterRuleEntry>,
 }
 
 /// One row of an unwind row's register rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegisterRuleEntry {
+    /// Register number.
     pub register: u16,
+    /// How to recover it.
     pub rule: RegisterRule,
 }
 
 /// One sized function symbol: name, start address and byte size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FunctionSymbol<'a> {
+    /// Symbol name.
     pub name: &'a str,
+    /// Start address.
     pub start: u32,
+    /// Byte size.
     pub size: u64,
 }
 
 /// Source line for an address, with whether it starts a statement.
 #[derive(Debug, Clone, Copy)]
 pub struct LineLocation<'a> {
+    /// Source file.
     pub file: &'a SourceFile,
+    /// Line number.
     pub line: u32,
+    /// Whether the address starts a statement.
     pub statement_start: bool,
 }
 
 /// The sized function containing an address.
 #[derive(Debug, Clone, Copy)]
 pub struct FunctionLocation<'a> {
+    /// First address.
     pub start: u32,
+    /// One past the last address.
     pub end: u32,
+    /// Symbol name.
     pub name: &'a str,
 }
 
 /// One allocated ELF section at its link address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImageSection {
+    /// Section name.
     pub name: String,
+    /// Link address.
     pub address: u32,
+    /// Byte size.
     pub size: u32,
+    /// Writable at runtime.
     pub writable: bool,
+    /// Executable at runtime.
     pub executable: bool,
     /// Read-only section bytes the host compares with guest memory.
     pub verified: bool,
 }
 
 #[derive(Debug, Serialize)]
+/// Where an address lands, as [`Symbols::locate`] reports it.
 pub struct Location {
+    /// Guest address.
     pub address: u32,
     /// Allocated ELF section containing the address; `None` means the address is
     /// outside this image and nothing else is reported.
     pub section: Option<String>,
+    /// Containing symbol name.
     pub symbol: Option<String>,
+    /// Offset inside the symbol.
     pub offset: Option<u64>,
+    /// Source file, when the line table knows it.
     pub file: Option<String>,
+    /// Source line.
     pub line: Option<u32>,
+    /// Source column.
     pub column: Option<u32>,
 }
 
 impl Symbols {
+    /// Parse one ELF image.
     pub fn parse(bytes: &[u8]) -> io::Result<Self> {
         let image = crate::elf_image::ElfImage::parse(bytes)?;
         Ok(Self {
@@ -213,6 +250,7 @@ impl Symbols {
             .expect("Symbols.context mutex poisoned: a thread panicked while holding it")
     }
 
+    /// Resolve an address to its section, symbol and source position.
     pub fn locate(&self, address: u32) -> io::Result<Location> {
         let pc = u64::from(address & !1);
         let Some(section) = self.section(address & !1) else {
@@ -252,6 +290,7 @@ impl Symbols {
         })
     }
 
+    /// Resolve a symbol name or address query to matching addresses.
     pub fn resolve(&self, query: &str) -> io::Result<Vec<u32>> {
         if query.is_empty() || query.len() > 1024 {
             return Err(io::Error::other("invalid symbol query"));
@@ -281,6 +320,7 @@ impl Symbols {
             .collect())
     }
 
+    /// Number of symbols.
     pub fn count(&self) -> usize {
         self.symbols.len()
     }
