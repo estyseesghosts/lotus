@@ -4,6 +4,7 @@
 mod context;
 mod measure;
 mod module_map;
+mod reports;
 mod s01;
 mod s02;
 mod s03;

@@ -109,13 +109,24 @@ pub(crate) fn findings(root: &Path) -> Result<Vec<Finding>> {
 /// Options for `cargo xtask structure`.
 pub(crate) struct RunOptions<'a> {
     pub(crate) report: bool,
+    /// A named non-failing report (`qualified-types`, `imported-functions`, `bool-params`).
+    pub(crate) report_kind: Option<&'a str>,
     pub(crate) rule: Option<&'a str>,
     pub(crate) json: bool,
 }
 
 /// `cargo xtask structure`: measurements with `--report`, rules otherwise.
 pub(crate) fn run(root: &Path, options: &RunOptions<'_>) -> Result<bool> {
-    let RunOptions { report, rule, json } = *options;
+    let RunOptions {
+        report,
+        report_kind,
+        rule,
+        json,
+    } = *options;
+    if let Some(kind) = report_kind {
+        super::reports::print(root, kind, json)?;
+        return Ok(true);
+    }
     if report {
         super::measure::print(root, rule, json)?;
         return Ok(true);

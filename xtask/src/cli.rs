@@ -32,6 +32,7 @@ pub(crate) enum Command {
     },
     Structure {
         report: bool,
+        report_kind: Option<String>,
         rule: Option<String>,
         json: bool,
     },
@@ -113,26 +114,43 @@ fn only(name: &str, rest: &[String], allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Parse `structure [--report] [--rule ID] [--json]`.
+/// `--report` kinds that are non-failing reports rather than measurements.
+const REPORT_KINDS: [&str; 3] = ["qualified-types", "imported-functions", "bool-params"];
+
+/// Parse `structure [--report [KIND]] [--rule ID] [--json]`.
 fn parse_structure(rest: &[String]) -> Result<Command> {
     let rule = value(rest, "--rule")?;
     let mut report = false;
+    let mut report_kind = None;
     let mut json = false;
     let mut skip = false;
-    for arg in rest {
+    for (index, arg) in rest.iter().enumerate() {
         if skip {
             skip = false;
             continue;
         }
         match arg.as_str() {
-            "--report" => report = true,
+            "--report" => {
+                report = true;
+                if let Some(next) = rest.get(index + 1) {
+                    if REPORT_KINDS.contains(&next.as_str()) {
+                        report_kind = Some(next.clone());
+                    }
+                }
+            }
             "--json" => json = true,
             "--rule" => skip = true,
             other if rule.as_deref() == Some(other) => {}
+            other if report_kind.as_deref() == Some(other) => {}
             other => bail!("unexpected argument {other} for `structure`"),
         }
     }
-    Ok(Command::Structure { report, rule, json })
+    Ok(Command::Structure {
+        report,
+        report_kind,
+        rule,
+        json,
+    })
 }
 
 /// Parse `accept <platform> [--native] [--display x11|wayland]`.
@@ -282,10 +300,16 @@ pub(crate) fn dispatch(command: Command, root: &Path) -> Result<bool> {
             };
             crate::ratchet::run(root, mode)
         }
-        Command::Structure { report, rule, json } => crate::structure::run(
+        Command::Structure {
+            report,
+            report_kind,
+            rule,
+            json,
+        } => crate::structure::run(
             root,
             &crate::structure::RunOptions {
                 report,
+                report_kind: report_kind.as_deref(),
                 rule: rule.as_deref(),
                 json,
             },
