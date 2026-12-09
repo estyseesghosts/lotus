@@ -217,7 +217,7 @@ fn spawn_tool(
     command.creation_flags(0x0800_0004);
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = match command.spawn() {
+    let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             return Err(State::Failed {
@@ -235,6 +235,7 @@ fn spawn_tool(
         match crate::process_job::ProcessJob::attach(pid, budget.map(|limit| limit.cpu_seconds)) {
             Ok(job) => Containment { job },
             Err(error) => {
+                let mut child = child;
                 if let Err(error) = child.start_kill() {
                     tracing::debug!(%error, "could not kill a build child that failed to start");
                 }
