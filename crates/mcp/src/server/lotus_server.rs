@@ -233,13 +233,6 @@ pub async fn record_test_operation(
             omit_screen_hashes,
             assertions,
         } => {
-            host.require_control()?;
-            let recording = host
-                .recording_service()
-                .record_test(host.session_registry(), session)?
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, "no test recording on this session")
-                })?;
             let assertions = assertions
                 .into_iter()
                 .map(|value| {
@@ -258,20 +251,36 @@ pub async fn record_test_operation(
                 omit_screen_hashes,
                 assertions,
             };
-            let export = lotus_runner::recording::export(&recording, &options)?;
-            let directory = host
-                .config()
-                .storage_root
-                .join(lotus_runner::recording::DIRECTORY)
-                .join(&options.name);
-            lotus_runner::recording::write(&export, &directory)?;
-            Ok(serde_json::json!({
-                "directory": directory,
-                "scenario": export.yaml,
-                "manifest": export.manifest,
-            }))
+            export_test_recording(host, session, &options)
         }
     }
+}
+
+/// Export one test recording under the storage root and describe the result.
+fn export_test_recording(
+    host: &Supervisor,
+    session: &str,
+    options: &lotus_runner::recording::ExportOptions,
+) -> io::Result<Value> {
+    host.require_control()?;
+    let recording = host
+        .recording_service()
+        .record_test(host.session_registry(), session)?
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "no test recording on this session")
+        })?;
+    let export = lotus_runner::recording::export(&recording, options)?;
+    let directory = host
+        .config()
+        .storage_root
+        .join(lotus_runner::recording::DIRECTORY)
+        .join(&options.name);
+    lotus_runner::recording::write(&export, &directory)?;
+    Ok(serde_json::json!({
+        "directory": directory,
+        "scenario": export.yaml,
+        "manifest": export.manifest,
+    }))
 }
 
 pub(crate) fn json<T: serde::Serialize>(value: &T) -> io::Result<Value> {

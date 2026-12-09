@@ -1,7 +1,11 @@
 use crate::tool_arguments::EvidenceTraceSlice;
 use base64::prelude::*;
+use lotus_session::artifacts::Artifact;
+use lotus_session::investigation::{
+    ArtifactState, InvestigationDetails, ReferenceState, SessionReference,
+};
+use lotus_session::supervisor::Supervisor;
 use lotus_session::supervisor::{investigation, investigation_target_identity};
-use lotus_session::{investigation::SessionReference, supervisor::Supervisor};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -43,12 +47,51 @@ pub fn export(
         include_notes,
         replay_scenario,
     } = selections;
-    if !host.allows_control() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "host control required",
+    require_control(host)?;
+    check_selections(screenshots, trace_slices)?;
+    let view = investigation(host, id)?;
+    if view.record.revision != expected_revision {
+        return Err(invalid(
+            "investigation revision mismatch; reload before exporting",
         ));
     }
+    let replay = replay_scenario.map(portable_replay).transpose()?;
+    let details = view.record.details;
+    let catalog = host.asset_service().artifacts();
+    let (images, observations) = collect_screenshots(host, &details, &catalog, screenshots)?;
+    let traces = collect_traces(&details, view.trace_states);
+    let slices = collect_trace_slices(host, &details, &catalog, trace_slices)?;
+    let sessions = collect_sessions(host, &details, view.session_states);
+    let notes = include_notes.then(|| notes(&details));
+    let manifest = json!({
+        "version": 1, "investigation_id": id, "revision": expected_revision, "notes": notes,
+        "declared_build_hashes": details.build_hashes, "declared_content_hashes": details.content_hashes,
+        "sessions": sessions, "traces": traces, "trace_slices": slices,
+        "screenshot_observations": observations, "images": images,
+        "replay": replay,
+        "unknown": [
+                    "PICA draw history (capture a CiTrace to investigate draws)",
+                    "Whether the application reproduces the issue unless verified by a replay run"],
+    });
+    let bytes = serde_json::to_vec(&manifest)?;
+    let bundle = hash(&bytes);
+    publish(host, &bundle, &bytes)?;
+    Ok(json!({"bundle": bundle, "uri": format!("lotus://evidence/{bundle}"), "bytes": bytes.len()}))
+}
+
+fn require_control(host: &Supervisor) -> io::Result<()> {
+    if host.allows_control() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "host control required",
+        ))
+    }
+}
+
+/// Refuse repeated selections and out-of-budget trace slices before any read.
+fn check_selections(screenshots: &[String], trace_slices: &[EvidenceTraceSlice]) -> io::Result<()> {
     if screenshots.len() > 2
         || screenshots.iter().collect::<BTreeSet<_>>().len() != screenshots.len()
     {
@@ -69,15 +112,16 @@ pub fn export(
             "select up to two distinct saved traces with limits of 1–128 events",
         ));
     }
-    let view = investigation(host, id)?;
-    if view.record.revision != expected_revision {
-        return Err(invalid(
-            "investigation revision mismatch; reload before exporting",
-        ));
-    }
-    let replay = replay_scenario.map(portable_replay).transpose()?;
-    let details = view.record.details;
-    let catalog = host.asset_service().artifacts();
+    Ok(())
+}
+
+/// Encoded screenshots and one observation per selection that could not be included.
+fn collect_screenshots(
+    host: &Supervisor,
+    details: &InvestigationDetails,
+    catalog: &[Artifact],
+    screenshots: &[String],
+) -> io::Result<(Vec<Value>, Vec<Value>)> {
     let mut images = Vec::new();
     let mut observations = Vec::new();
     for uri in screenshots {
@@ -121,9 +165,28 @@ pub fn export(
             "data": BASE64_STANDARD.encode(png),
         }));
     }
-    let traces = details.traces.iter().zip(view.trace_states).map(|(trace, state)| {
-        json!({"uri": trace.uri, "sha256": trace.sha256, "status": state, "capture_included": false})
-    }).collect::<Vec<_>>();
+    Ok((images, observations))
+}
+
+/// One row per saved trace reference with its live availability.
+fn collect_traces(details: &InvestigationDetails, states: Vec<ArtifactState>) -> Vec<Value> {
+    details
+        .traces
+        .iter()
+        .zip(states)
+        .map(|(trace, state)| {
+            json!({"uri": trace.uri, "sha256": trace.sha256, "status": state, "capture_included": false})
+        })
+        .collect()
+}
+
+/// Decoded CiTrace slices, or an observation saying why one is not included.
+fn collect_trace_slices(
+    host: &Supervisor,
+    details: &InvestigationDetails,
+    catalog: &[Artifact],
+    trace_slices: &[EvidenceTraceSlice],
+) -> io::Result<Vec<Value>> {
     let mut slices = Vec::new();
     for slice in trace_slices {
         let reference = details
@@ -167,31 +230,32 @@ pub fn export(
                 .unwrap_or_else(|| observation("invalid_trace")),
         );
     }
-    let sessions = details.sessions.iter().zip(view.session_states).map(|(reference, state)| {
-        json!({"reference": reference, "status": state, "observation": observe_session(host, reference)})
-    }).collect::<Vec<_>>();
+    Ok(slices)
+}
 
-    let notes = include_notes.then(|| {
-        json!({
-            "confidence": "unverified", "title": details.title, "purpose": details.purpose,
-            "hypotheses": details.hypotheses, "next_steps": details.next_steps,
-            "sources": details.sources, "breakpoints": details.breakpoints,
+/// One row per saved session reference with its live state and observation.
+fn collect_sessions(
+    host: &Supervisor,
+    details: &InvestigationDetails,
+    states: Vec<ReferenceState>,
+) -> Vec<Value> {
+    details
+        .sessions
+        .iter()
+        .zip(states)
+        .map(|(reference, state)| {
+            json!({"reference": reference, "status": state, "observation": observe_session(host, reference)})
         })
-    });
-    let manifest = json!({
-        "version": 1, "investigation_id": id, "revision": expected_revision, "notes": notes,
-        "declared_build_hashes": details.build_hashes, "declared_content_hashes": details.content_hashes,
-        "sessions": sessions, "traces": traces, "trace_slices": slices,
-        "screenshot_observations": observations, "images": images,
-        "replay": replay,
-        "unknown": [
-                    "PICA draw history (capture a CiTrace to investigate draws)",
-                    "Whether the application reproduces the issue unless verified by a replay run"],
-    });
-    let bytes = serde_json::to_vec(&manifest)?;
-    let bundle = hash(&bytes);
-    publish(host, &bundle, &bytes)?;
-    Ok(json!({"bundle": bundle, "uri": format!("lotus://evidence/{bundle}"), "bytes": bytes.len()}))
+        .collect()
+}
+
+/// The client-supplied notes, marked unverified.
+fn notes(details: &InvestigationDetails) -> Value {
+    json!({
+        "confidence": "unverified", "title": details.title, "purpose": details.purpose,
+        "hypotheses": details.hypotheses, "next_steps": details.next_steps,
+        "sources": details.sources, "breakpoints": details.breakpoints,
+    })
 }
 
 fn portable_replay(path: &Path) -> io::Result<Value> {

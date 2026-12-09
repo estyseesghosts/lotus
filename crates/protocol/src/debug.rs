@@ -2,6 +2,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::debug_validation;
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum SettingValue {
@@ -605,347 +607,48 @@ impl DebugCommand {
 }
 
 impl DebugCommand {
+    #[rustfmt::skip]
     pub fn validate(&self) -> Result<(), &'static str> {
         match self {
-            Self::BootHomeMenu { region } if *region > 6 => Err("HOME region 0..6"),
-            Self::Titles { media, limit, .. } if *media > 2 || !(1..=128).contains(limit) => {
-                Err("titles media 0..2, limit 1..128")
-            }
-            Self::StorageBrowse { path, limit, .. }
-                if path.len() > 1024 || !(1..=128).contains(limit) =>
-            {
-                Err("storage path/page budget")
-            }
-            Self::CheatAdd {
-                name,
-                code,
-                comments,
-                ..
-            } if name.is_empty()
-                || name.len() > 128
-                || code.is_empty()
-                || code.len() > 8192
-                || comments.len() > 1024 =>
-            {
-                Err("cheat name/code/comment budget")
-            }
-            Self::Matrix {
-                profiles,
-                frames,
-                checkpoints,
-                repeats,
-            } => {
-                if !(2..=8).contains(&profiles.len())
-                    || !(1..=3).contains(repeats)
-                    || !(1..=600).contains(frames)
-                    || checkpoints.is_empty()
-                    || checkpoints.len() > 32
-                    || checkpoints.iter().any(|f| *f == 0 || f > frames)
-                    || checkpoints.windows(2).any(|p| p[0] >= p[1])
-                {
-                    return Err("matrix requires 2..8 profiles, 1..3 repeats, ordered checkpoints within 1..600 frames");
-                }
-                for profile in profiles {
-                    if profile.name.is_empty()
-                        || profile.name.len() > 64
-                        || profile.settings.len() > 64
-                    {
-                        return Err("matrix profile exceeds limits");
-                    }
-                    for (name, value) in &profile.settings {
-                        Self::SettingsSet {
-                            name: name.clone(),
-                            value: value.clone(),
-                        }
-                        .validate()?;
-                    }
-                }
-                Ok(())
-            }
-            Self::CaptureScaled { scale } if !(1..=4).contains(scale) => Err("capture scale 1..4"),
-            Self::RunUntil {
-                predicate,
-                frames,
-                timeout_ms,
-            } => {
-                if !(1..=600).contains(frames) || !(1..=20_000).contains(timeout_ms) {
-                    return Err("predicate run budget: 1..600 frames, 1..20000 host milliseconds");
-                }
-                match predicate {
-                    Predicate::Pc { core, .. } | Predicate::Memory { core, .. } if *core > 3 => {
-                        Err("invalid predicate core")
-                    }
-                    Predicate::Memory { address, width, .. } if matches!(width, 1 | 2 | 4 | 8) => {
-                        range(*address, *width, 8)
-                    }
-                    Predicate::Memory { .. } => Err("predicate memory width 1/2/4/8"),
-                    Predicate::Svc { id, .. } if *id > 255 => Err("invalid SVC predicate"),
-                    Predicate::Log { regex } if regex.is_empty() || regex.len() > 256 => {
-                        Err("log regex length 1..256")
-                    }
-                    _ => Ok(()),
-                }
-            }
-            Self::RewindConfigure {
-                capacity,
-                budget_mib,
-                ..
-            } if !(1..=128).contains(capacity) || !(16..=256).contains(budget_mib) => {
-                Err("rewind capacity 1..128, memory budget 16..256 MiB")
-            }
-            Self::RewindConfigure {
-                interval_frames: Some(interval),
-                ..
-            } if !(1..=60).contains(interval) => Err("rewind interval 1..60 frames"),
-            Self::RewindConfigure {
-                compression_level: Some(level),
-                ..
-            } if !(-7..=19).contains(level) => Err("rewind compression_level -7..19"),
-            Self::RewindConfigure {
-                compression_queue: Some(queue),
-                ..
-            } if *queue > 4 => Err("rewind compression_queue 0..4"),
-            Self::ReverseStep { core } if *core > 3 => Err("invalid core"),
-            Self::Fork { count, overrides } if !(1..=3).contains(count) || overrides.len() > 32 => {
-                Err("fork requires 1..3 siblings and at most 32 overrides")
-            }
-            Self::InputState { owner, state } => {
-                if owner != "live" && owner != "scenario" {
-                    return Err("input owner live or scenario");
-                }
-                if state.buttons >= (1 << 18)
-                    || state.x >= 320
-                    || state.y >= 240
-                    || state
-                        .circle_pad
-                        .iter()
-                        .chain(state.c_stick.iter())
-                        .any(|v| !v.is_finite() || v.abs() > 1.)
-                    || state
-                        .acceleration
-                        .iter()
-                        .any(|v| !v.is_finite() || v.abs() > 16.)
-                    || state
-                        .gyroscope
-                        .iter()
-                        .any(|v| !v.is_finite() || v.abs() > 4000.)
-                    || !state.slider_3d.is_finite()
-                    || !(0. ..=1.).contains(&state.slider_3d)
-                    || !state.volume.is_finite()
-                    || !(0. ..=1.).contains(&state.volume)
-                {
-                    return Err("invalid peripheral input range");
-                }
-                Ok(())
-            }
-            Self::ScanNarrow { mode, value, upper } => match mode {
-                ScanMode::Exact if value.is_none() => Err("exact scan requires value"),
-                ScanMode::Range if value.is_none() || upper.is_none() || value > upper => {
-                    Err("scan requires ordered range")
-                }
-                _ => Ok(()),
-            },
-            Self::SettingsList { offset, limit } if *offset > 512 || !(1..=32).contains(limit) => {
-                Err("invalid settings page")
-            }
-            Self::SettingsSet { name, value }
-                if name.len() > 128
-                    || serde_json::to_vec(value)
-                        .map_err(|_| "invalid setting value")?
-                        .len()
-                        > 8192 =>
-            {
-                Err("setting name or value exceeds budget")
-            }
-            Self::GpuConfigure { stop_events, .. }
-                if stop_events.len() > 8 || stop_events.iter().any(|e| *e > 7) =>
-            {
-                Err("PICA events 0..7")
-            }
-            Self::GpuConfigure {
-                capture: Some(GpuCapture::Counters),
-                stop_events,
-                ..
-            } if !stop_events.is_empty() => Err("stop_events need capture events or more"),
-            Self::GpuConfigure {
-                draw_range: Some([first, last]),
-                ..
-            } if first > last => Err("draw_range: [first, last]"),
-            Self::GpuConfigure {
-                max_draws: Some(budget),
-                ..
-            } if !(1..=4096).contains(budget) => Err("max_draws 1..4096"),
-            Self::Surface {
-                width,
-                height,
-                format,
-                ..
-            } if *width == 0
-                || *height == 0
-                || *width > 1024
-                || *height > 1024
-                || width % 8 != 0
-                || height % 8 != 0
-                || *format > 13 =>
-            {
-                Err("invalid texture surface")
-            }
-            Self::Symbolize { addresses } if addresses.len() > 128 => Err("symbolize cap 128"),
-            Self::SourceBreakpointSet { file, line } | Self::SourceExcerpt { file, line, .. }
-                if file.is_empty() || file.len() > 1024 || *line == 0 =>
-            {
-                Err("source file 1..1024 bytes and line from 1")
-            }
-            Self::SourceExcerpt { context, .. } if *context > 32 => Err("excerpt context 0..32"),
-            Self::SourceStep {
-                core,
-                max_instructions,
-                ..
-            } if *core > 3 || !(1..=100_000).contains(max_instructions) => {
-                Err("source step core 0..3, max_instructions 1..100000")
-            }
-            Self::InspectVariable {
-                core, frame, depth, ..
-            }
-            | Self::InspectExpression {
-                core, frame, depth, ..
-            } if *core > 3 || *frame > 63 || *depth > 8 => {
-                Err("variable inspection core 0..3, frame 0..63, depth 0..8")
-            }
-            Self::InspectVariable {
-                name: Some(name), ..
-            } if name.is_empty() || name.len() > 256 => Err("variable name 1..256 bytes"),
-            Self::InspectExpression { expression, .. }
-                if expression.trim().is_empty() || expression.len() > 256 =>
-            {
-                Err("expression 1..256 bytes")
-            }
-            Self::Build { profile } if profile.is_empty() || profile.len() > 64 => {
-                Err("build profile name 1..64 bytes")
-            }
-            Self::ResolveSymbol { query } if query.len() > 1024 => {
-                Err("symbol query exceeds budget")
-            }
-            Self::RunTo { core, .. }
-            | Self::StepOver { core }
-            | Self::StepOut { core }
-            | Self::CrashReport { core }
-                if *core > 3 =>
-            {
-                Err("invalid core")
-            }
-            Self::Scan {
-                address,
-                length,
-                width,
-                ..
-            } => {
-                range(*address, *length, 1 << 20)?;
-                if !matches!(width, 1 | 2 | 4 | 8) || length % width != 0 {
-                    return Err("invalid scan width");
-                }
-                Ok(())
-            }
-            Self::ScanResults { limit, .. } if !(1..=256).contains(limit) => {
-                Err("invalid scan page")
-            }
-            Self::PointerChain { offsets, .. } if offsets.len() > 32 => {
-                Err("pointer chain exceeds 32 hops")
-            }
-            Self::BreakpointConfigure { condition, log, .. } => {
-                if log.as_ref().is_some_and(|s| s.len() > 512) {
-                    return Err("logpoint text exceeds budget");
-                }
-                match condition {
-                    Some(Condition::RegisterEquals { register, .. }) if *register > 16 => {
-                        Err("condition register 0..16")
-                    }
-                    Some(Condition::MemoryEquals { address, width, .. })
-                        if matches!(width, 1 | 2 | 4 | 8) =>
-                    {
-                        range(*address, *width, 8)
-                    }
-                    Some(Condition::MemoryEquals { .. }) => Err("invalid condition width"),
-                    _ => Ok(()),
-                }
-            }
-            Self::Advance { frames } if !(1..=600).contains(frames) => Err("advance 1..600 frames"),
-            Self::Disassemble {
-                address, length, ..
-            }
-            | Self::ReadMemory { address, length } => range(*address, *length, 4096),
-            Self::WriteMemory { address, bytes } => range(
-                *address,
-                bytes.len().try_into().map_err(|_| "write too large")?,
-                4096,
-            ),
-            Self::Step { core, count } if *core > 3 || !(1..=100_000).contains(count) => {
-                Err("step requires core 0..3 and count 1..100000")
-            }
-            Self::Registers { core }
-            | Self::WriteRegister { core, .. }
-            | Self::Backtrace { core, .. }
-                if *core > 3 =>
-            {
-                Err("invalid core")
-            }
-            Self::WriteRegister { register, .. } | Self::WriteThreadRegister { register, .. }
-                if *register > 82 =>
-            {
-                Err("invalid register")
-            }
-            Self::Backtrace { limit, .. } if !(1..=128).contains(limit) => {
-                Err("backtrace limit 1..128")
-            }
-            Self::BreakpointSet {
-                address,
-                length,
-                kind,
-            } => {
-                range(*address, *length, 65536)?;
-                if *kind == BreakpointKind::Execute && !matches!(length, 2 | 4) {
-                    return Err("execution breakpoint length must be 2 or 4");
-                }
-                Ok(())
-            }
-            Self::SaveState { name }
-            | Self::LoadState { name }
-            | Self::MovieRecord { name }
-            | Self::MoviePlay { name, .. }
-                if name.is_empty()
-                    || name.len() > 32
-                    || !name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
-            {
-                Err("state name must be 1..32 letters, digits, '_' or '-'")
-            }
-            Self::Events { limit, .. } | Self::Logs { limit, .. } if !(1..=128).contains(limit) => {
-                Err("stream limit 1..128")
-            }
-            // Lotus's GDB server waits for pushed `stopped` notifications (crates/gdb wait_for_stop).
-            Self::EventsConfigure {
-                notify: Some(notify),
-                ..
-            } if !notify.contains(&EventCategory::Stopped) => {
-                Err("notify must include stopped; Lotus's debugger waits for it")
-            }
-            Self::StateHash { chunk_kib, .. }
-                if !(4..=65536).contains(chunk_kib) || !chunk_kib.is_power_of_two() =>
-            {
-                Err("chunk_kib must be a power of two, 4..65536")
-            }
-            Self::StateHash {
-                dump: Some(name), ..
-            } if name.is_empty()
-                || name.len() > 32
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
-            {
-                Err("dump name must be 1..32 letters, digits, '_' or '-'")
-            }
-            _ => Ok(()),
+            Self::BootHomeMenu { .. } | Self::Titles { .. } | Self::StorageBrowse { .. }
+            | Self::CheatAdd { .. } | Self::Matrix { .. } => debug_validation::validate_content(self),
+            Self::CaptureScaled { .. } | Self::RunUntil { .. } | Self::RewindConfigure { .. }
+            | Self::ReverseStep { .. } => debug_validation::validate_capture(self),
+            Self::Fork { .. } | Self::InputState { .. } | Self::ScanNarrow { .. }
+            | Self::SettingsList { .. } | Self::SettingsSet { .. } => debug_validation::validate_host(self),
+            Self::GpuConfigure { .. } | Self::Surface { .. } => debug_validation::validate_gpu(self),
+            Self::Symbolize { .. } | Self::SourceBreakpointSet { .. }
+            | Self::SourceExcerpt { .. } | Self::SourceStep { .. } => debug_validation::validate_source(self),
+            Self::InspectVariable { .. } | Self::InspectExpression { .. } | Self::Build { .. }
+            | Self::ResolveSymbol { .. } => debug_validation::validate_inspection(self),
+            Self::RunTo { .. } | Self::StepOver { .. } | Self::StepOut { .. }
+            | Self::CrashReport { .. } | Self::Scan { .. } | Self::ScanResults { .. }
+            | Self::PointerChain { .. } | Self::BreakpointConfigure { .. } => debug_validation::validate_memory(self),
+            Self::Advance { .. } | Self::Disassemble { .. } | Self::ReadMemory { .. }
+            | Self::WriteMemory { .. } | Self::Step { .. } | Self::Registers { .. }
+            | Self::WriteRegister { .. } | Self::Backtrace { .. }
+            | Self::WriteThreadRegister { .. } => debug_validation::validate_execution(self),
+            Self::BreakpointSet { .. } => debug_validation::validate_breakpoints(self),
+            Self::SaveState { .. } | Self::LoadState { .. } | Self::MovieRecord { .. }
+            | Self::MoviePlay { .. } | Self::Events { .. } | Self::Logs { .. } => debug_validation::validate_state(self),
+            Self::EventsConfigure { .. } | Self::StateHash { .. } => debug_validation::validate_streams(self),
+            Self::Status | Self::Load { .. } | Self::Reset | Self::Stop
+            | Self::SettingsGet { .. } | Self::SettingsDiff | Self::Handles | Self::GpuDraws
+            | Self::CitraceStart | Self::CitraceStop | Self::CitraceStatus | Self::CitraceReplay
+            | Self::GpuDraw { .. } | Self::ShaderTrace { .. } | Self::LoadSymbols { .. }
+            | Self::SourceBreakpointRemove { .. } | Self::SourceBreakpoints
+            | Self::BuildStatus { .. } | Self::BuildCancel { .. } | Self::RelaunchBuild { .. }
+            | Self::CompareBuilds { .. } | Self::Deadlocks | Self::Threads
+            | Self::ThreadRegisters { .. } | Self::HioForward { .. } | Self::HioReply { .. }
+            | Self::Processes | Self::MemoryMap | Self::Suspend { .. }
+            | Self::BreakpointRemove { .. } | Self::Breakpoints | Self::States | Self::Perf
+            | Self::AudioFocus { .. } | Self::AudioCapture { .. } | Self::AssetMount { .. }
+            | Self::NfcRemove | Self::DspInspect | Self::DspLoadFirmware | Self::RewindStatus
+            | Self::ReverseContinue | Self::MovieStop | Self::MovieStatus
+            | Self::InstallCia { .. } | Self::ContentTransform { .. }
+            | Self::SystemRegenerate { .. } | Self::Cheats | Self::CheatEnable { .. }
+            | Self::CheatRemove { .. } | Self::Continue | Self::Pause
+            | Self::LeaseAcquire { .. } | Self::LeaseRelease { .. } | Self::Trace { .. } => Ok(()),
         }
     }
 
@@ -1018,7 +721,7 @@ impl DebugCommand {
     }
 }
 
-fn range(address: u32, length: u32, maximum: u32) -> Result<(), &'static str> {
+pub(super) fn range(address: u32, length: u32, maximum: u32) -> Result<(), &'static str> {
     if length == 0 || length > maximum || u64::from(address) + u64::from(length) > 1u64 << 32 {
         Err("invalid or oversized guest range")
     } else {

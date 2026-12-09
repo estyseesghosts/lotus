@@ -52,9 +52,6 @@
 "S03 crates/desktop/src/settings_window/editors.rs SettingsWindow::form_row" = 173
 "S03 crates/desktop/src/settings_window/shared.rs SettingsWindow::render_pane" = 93
 "S03 crates/desktop/src/workspace_bridge.rs translate" = 88
-"S03 crates/mcp/src/evidence.rs export" = 155
-"S03 crates/mcp/src/server/lotus_server.rs record_test_operation" = 81
-"S03 crates/protocol/src/debug.rs DebugCommand::validate" = 341
 "S03 crates/runner/src/assertions.rs evaluate" = 176
 "S03 crates/runner/src/assertions.rs validate" = 136
 "S03 crates/runner/src/bisect.rs run" = 128
@@ -86,7 +83,6 @@
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 54
-"S05 crates/protocol/src/debug.rs production-lines" = 1007
 "S05 crates/runner/src/execution.rs production-lines" = 875
 "S05 crates/session/src/build.rs production-lines" = 1029
 "S05 crates/session/src/source_debug.rs production-lines" = 934
@@ -139,7 +135,6 @@
 "S07 crates/desktop/tests/native_inspector.rs rmcp::handler::server::wrapper::Parameters, rmcp::model::CallToolResult" = 1
 "S07 crates/desktop/tests/native_inspector.rs std::collections::BTreeMap, std::future::Future, std::io::ErrorKind, std::io::Read, std::io::Write, std::net::Ipv4Addr, std::net::SocketAddr, std::net::TcpListener, std::net::TcpStream, std::path::PathBuf, std::sync::atomic::Ordering, std::time::Duration, std::time::Instant" = 1
 "S07 crates/gdb/src/manager.rs std::collections::BTreeMap, std::io, std::net::SocketAddr, std::sync::Arc, std::sync::Mutex" = 1
-"S07 crates/mcp/src/evidence.rs lotus_session::investigation::SessionReference, lotus_session::supervisor::Supervisor" = 1
 "S07 crates/mcp/src/evidence.rs std::collections::BTreeSet, std::fs::self, std::fs::File, std::io::self, std::io::Read, std::io::Write, std::path::Path" = 1
 "S07 crates/runner/src/assessment.rs crate::assertions::AssertionResult, crate::assertions::Outcome, crate::execution::self, crate::execution::RunReport, crate::Scenario" = 1
 "S07 crates/runner/src/assessment.rs std::fs, std::io, std::path::Path" = 1
@@ -443,9 +438,7 @@
 "clippy::too_many_lines crates/desktop/tests/input_routing.rs" = 2
 "clippy::too_many_lines crates/desktop/tests/native_inspector.rs" = 6
 "clippy::too_many_lines crates/desktop/tests/responsive_controller.rs" = 4
-"clippy::too_many_lines crates/mcp/src/evidence.rs" = 2
-"clippy::too_many_lines crates/mcp/src/server/lotus_server.rs" = 3
-"clippy::too_many_lines crates/protocol/src/debug.rs" = 2
+"clippy::too_many_lines crates/mcp/src/server/lotus_server.rs" = 1
 "clippy::too_many_lines crates/runner/src/assertions.rs" = 4
 "clippy::too_many_lines crates/runner/src/execution.rs" = 4
 "clippy::too_many_lines crates/runner/src/recording.rs" = 2

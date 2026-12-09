@@ -27,6 +27,7 @@ pub const PROTOCOL_VERSION_MINOR: u16 = 0;
 pub const MIN_SUPPORTED_MINOR: u16 = 0;
 
 pub mod control;
+mod debug_validation;
 
 pub mod debug;
 pub mod debug_schema;
