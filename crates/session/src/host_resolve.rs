@@ -404,11 +404,11 @@ fn resolve_config_paths(config: &mut HostConfig, base: &Path) {
     for profile in config.build_profiles.values_mut() {
         profile.root = resolve_relative(base, &profile.root);
         // `output`, `elf`, `map` and `sources` are relative to `root` by
-        // construction: `build::validate` rejects an absolute or escaping path, so
+        // construction: `build_profile::validate` rejects an absolute or escaping path, so
         // resolving them here would make every explicit build profile fail startup.
         match &mut profile.tool {
-            crate::build::BuildTool::Make { program, .. }
-            | crate::build::BuildTool::CmakePreset { program, .. } => {
+            crate::build_profile::BuildTool::Make { program, .. }
+            | crate::build_profile::BuildTool::CmakePreset { program, .. } => {
                 *program = resolve_relative(&profile.root, program);
             }
         }
@@ -684,7 +684,8 @@ mod tests {
         let profile = &resolved.config.build_profiles["app"];
         assert_eq!(profile.root, path.parent().unwrap().join("project"));
         assert_eq!(profile.output, PathBuf::from("out/app.3dsx"));
-        crate::build::validate("app", profile).expect("resolved profile passes startup validation");
+        crate::build_profile::validate("app", profile)
+            .expect("resolved profile passes startup validation");
         let _ = fs::remove_dir_all(fixture.base);
     }
 

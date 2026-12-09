@@ -29,6 +29,8 @@ use super::Supervisor;
 use crate::policy::SnapshotSlot;
 use sha2::Sha256;
 
+const INFO_POISONED: &str = "SessionHandle.info mutex poisoned: a thread panicked while holding it";
+
 /// Ask the worker to decorate the reply, except for build commands.
 async fn decorate(
     handle: &SessionHandle,
@@ -341,8 +343,13 @@ impl Supervisor {
         result["symbols"] = count.into();
         result["sections"] =
             serde_json::to_value(image.index.sections()).map_err(io::Error::other)?;
-        lock(&handle.symbols).bind(image);
-        if !lock(&handle.source_breakpoints).is_empty() {
+        lock(&handle.symbols, "SessionHandle.symbols").bind(image);
+        if !lock(
+            &handle.source_breakpoints,
+            "SessionHandle.source_breakpoints",
+        )
+        .is_empty()
+        {
             // The worker sets breakpoints only while paused (`debug.h`, "mutation requires
             // paused execution"), like other mutations.
             handle.set_playing(false);
@@ -388,10 +395,11 @@ impl Supervisor {
         handle.cancel_input(true);
         let status = self.load_with_gpu_admission(&mut native, &content).await?;
         observe(handle, &native, &status);
-        lock(&handle.symbols).set_asset(record.elf.as_ref().map(|elf| elf.asset.clone()));
+        lock(&handle.symbols, "SessionHandle.symbols")
+            .set_asset(record.elf.as_ref().map(|elf| elf.asset.clone()));
         let breakpoints = self.rebind_source_breakpoints(handle, &mut native).await;
         self.budgets.clear_recordings(id);
-        lock(&handle.info).asset = Some(record.output.asset.clone());
+        lock(&handle.info, INFO_POISONED).asset = Some(record.output.asset.clone());
         self.settings_service.bump_revision();
         handle.record(Actor::Host, "relaunch_build");
         let epoch = native.epoch();
@@ -428,10 +436,17 @@ impl Supervisor {
         native: &mut NativeSession,
     ) -> Option<serde_json::Value> {
         crate::source_debug::retire(&handle.source_breakpoints, native).await;
-        if lock(&handle.source_breakpoints).is_empty() {
+        if lock(
+            &handle.source_breakpoints,
+            "SessionHandle.source_breakpoints",
+        )
+        .is_empty()
+        {
             return None;
         }
-        let asset = lock(&handle.symbols).asset()?.to_string();
+        let asset = lock(&handle.symbols, "SessionHandle.symbols")
+            .asset()?
+            .to_string();
         Some(
             match self.bind_symbols(handle, native, &asset, &|| Ok(())).await {
                 Ok(bound) => serde_json::json!({"rebound": asset, "image": bound}),

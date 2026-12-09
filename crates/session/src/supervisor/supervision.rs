@@ -307,7 +307,7 @@ pub(super) async fn deliver_input(handle: Arc<SessionHandle>) {
             if handle.is_closed() {
                 return;
             }
-            if lock(&handle.mailbox).len() == 0 {
+            if lock(&handle.mailbox, "SessionHandle.mailbox").len() == 0 {
                 break;
             }
             // Wait for the session before choosing the state, so the newest one is sent.
@@ -316,7 +316,7 @@ pub(super) async fn deliver_input(handle: Arc<SessionHandle>) {
                 return;
             }
             let item = {
-                let mut mailbox = lock(&handle.mailbox);
+                let mut mailbox = lock(&handle.mailbox, "SessionHandle.mailbox");
                 let Some(item) = mailbox.queue.pop_front() else {
                     break;
                 };
@@ -333,7 +333,7 @@ pub(super) async fn deliver_input(handle: Arc<SessionHandle>) {
                 recording::note_input(&handle, &native, item.state, &item.owner, item.actor, reply);
             }
             drop(native);
-            let mut mailbox = lock(&handle.mailbox);
+            let mut mailbox = lock(&handle.mailbox, "SessionHandle.mailbox");
             mailbox.in_flight = None;
             let mut telemetry = handle.telemetry();
             match result {

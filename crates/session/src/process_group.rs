@@ -30,7 +30,7 @@ impl ProcessGroup {
         let live = self
             .live
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+            .expect("ProcessGroup.live mutex poisoned: a thread panicked while holding it");
         if *live {
             self.kill();
         }
@@ -41,7 +41,7 @@ impl ProcessGroup {
         let mut live = self
             .live
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+            .expect("ProcessGroup.live mutex poisoned: a thread panicked while holding it");
         if *live {
             self.kill();
             *live = false;

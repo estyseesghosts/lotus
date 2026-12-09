@@ -442,7 +442,9 @@ impl LotusWindow {
         let latest = controller.latest.clone();
         let preview_visible = controller.preview_visible();
         ui.poll_started();
-        let mut update = ui.lock_update(&latest);
+        let mut update = latest
+            .lock()
+            .expect("Update mutex poisoned: a thread panicked while holding it");
         let changed = self.apply_update(&mut update, preview_visible, cx);
         drop(update);
         ui.poll_completed();

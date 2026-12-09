@@ -7,7 +7,7 @@
 //! `published_preview_sequence`) → window poll (`polls_*`) → installed images
 //! (`installed_preview_sequence`) → render (`renders`). Ages are measured at snapshot time.
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 use std::time::Instant;
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -65,8 +65,6 @@ pub struct UiMetrics {
     base: Instant,
     polls_started: AtomicU64,
     polls_completed: AtomicU64,
-    /// Polls that found the shared `Update` lock poisoned and recovered it.
-    polls_recovered: AtomicU64,
     last_poll_us: AtomicU64,
     previews_installed: AtomicU64,
     installed_preview_sequence: AtomicU64,
@@ -85,7 +83,6 @@ impl Default for UiMetrics {
             base: Instant::now(),
             polls_started: AtomicU64::new(0),
             polls_completed: AtomicU64::new(0),
-            polls_recovered: AtomicU64::new(0),
             last_poll_us: AtomicU64::new(0),
             previews_installed: AtomicU64::new(0),
             installed_preview_sequence: AtomicU64::new(0),
@@ -147,19 +144,6 @@ impl UiMetrics {
             .store(self.now_us().max(1), Ordering::Relaxed);
     }
 
-    /// Lock the shared state for a poll. A panic elsewhere while holding it poisons the
-    /// mutex. The window recovers it like the controller does
-    /// (`lock` in desktop_controller.rs), so subsequent publications can still be read.
-    /// Each recovery is counted and logged.
-    pub fn lock_update<'a, T>(&self, latest: &'a Mutex<T>) -> MutexGuard<'a, T> {
-        latest.lock().unwrap_or_else(|poisoned: PoisonError<_>| {
-            let count = self.polls_recovered.fetch_add(1, Ordering::Relaxed) + 1;
-            eprintln!("lotus-desktop: shared window state was poisoned; recovered ({count})");
-            latest.clear_poison();
-            poisoned.into_inner()
-        })
-    }
-
     #[must_use]
     pub fn snapshot(&self) -> serde_json::Value {
         let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
@@ -171,7 +155,6 @@ impl UiMetrics {
         serde_json::json!({
             "polls_started": load(&self.polls_started),
             "polls_completed": load(&self.polls_completed),
-            "polls_recovered": load(&self.polls_recovered),
             "poll_age_ms": self.age_ms(&self.last_poll_us),
             "previews_installed": load(&self.previews_installed),
             "installed_preview_sequence": load(&self.installed_preview_sequence),
@@ -189,29 +172,6 @@ impl UiMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-
-    #[test]
-    fn a_poisoned_update_is_recovered_counted_and_cleared() {
-        let metrics = UiMetrics::default();
-        let latest = Arc::new(Mutex::new(1u32));
-        let poisoner = latest.clone();
-        let _ = std::thread::spawn(move || {
-            let mut guard = poisoner.lock().expect("lock");
-            *guard = 2;
-            panic!("poison the shared state");
-        })
-        .join();
-        assert!(latest.is_poisoned());
-        // Every following poll still reads and writes the state.
-        for value in 3..6 {
-            let mut guard = metrics.lock_update(&latest);
-            assert_eq!(*guard, value - 1);
-            *guard = value;
-        }
-        assert!(!latest.is_poisoned());
-        assert_eq!(metrics.snapshot()["polls_recovered"], 1);
-    }
 
     #[test]
     fn ages_are_absent_until_the_first_event() {

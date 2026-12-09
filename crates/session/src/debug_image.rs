@@ -206,7 +206,7 @@ pub(crate) async fn validate(
 ) -> io::Result<bool> {
     let lock = || {
         slot.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .expect("SymbolSlot mutex poisoned: a thread panicked while holding it")
     };
     let epoch = native.epoch();
     // Scope the guard so it ends before the await below (MutexGuard is not

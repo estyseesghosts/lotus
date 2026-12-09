@@ -11,6 +11,9 @@ use super::lock;
 use super::HostConfig;
 use super::Supervisor;
 
+const WAKE_POISONED: &str = "AssetIndex.wake mutex poisoned: a thread panicked while holding it";
+const HOOK_POISONED: &str = "AssetIndex.hook mutex poisoned: a thread panicked while holding it";
+
 /// Cached listing of every approved content handle and the directories that failed.
 #[derive(Clone, Default)]
 pub(super) struct AssetSnapshot {
@@ -34,13 +37,13 @@ pub(super) struct AssetIndex {
 impl AssetIndex {
     pub(super) fn new(snapshot: AssetSnapshot) -> Self {
         let index = Self::default();
-        *lock(&index.snapshot) = snapshot;
+        *lock(&index.snapshot, "AssetIndex.snapshot") = snapshot;
         index
     }
 
     pub(super) fn request(&self) {
         self.dirty.fetch_add(1, Ordering::AcqRel);
-        if let Some(wake) = &*lock(&self.wake) {
+        if let Some(wake) = &*lock(&self.wake, WAKE_POISONED) {
             // A full channel already means a scan is pending; it will observe the new
             // generation when it runs.
             let _sent = wake.try_send(());
@@ -49,7 +52,7 @@ impl AssetIndex {
 
     pub(super) fn publish(&self, mut snapshot: AssetSnapshot, generation: u64) {
         snapshot.generation = generation;
-        *lock(&self.snapshot) = snapshot;
+        *lock(&self.snapshot, "AssetIndex.snapshot") = snapshot;
     }
 
     /// Publish only if no request arrived while the snapshot was being taken.
@@ -63,12 +66,12 @@ impl AssetIndex {
 
     /// Start the periodic refresh thread unless one is running already.
     pub(super) fn start(&self, host: std::sync::Weak<Supervisor>) {
-        let mut worker = lock(&self.worker);
+        let mut worker = lock(&self.worker, "AssetIndex.worker");
         if worker.is_some() {
             return;
         }
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        *lock(&self.wake) = Some(sender);
+        *lock(&self.wake, WAKE_POISONED) = Some(sender);
         let spawned = std::thread::Builder::new()
             .name("lotus-assets".into())
             .spawn(move || {
@@ -77,7 +80,9 @@ impl AssetIndex {
                 {
                     let Some(host) = host.upgrade() else { break };
                     let generation = host.asset_service.asset_index.dirty.load(Ordering::Acquire);
-                    if let Some(hook) = lock(&host.asset_service.asset_index.hook).take() {
+                    if let Some(hook) =
+                        lock(&host.asset_service.asset_index.hook, HOOK_POISONED).take()
+                    {
                         hook();
                     }
                     let snapshot = scan_assets(
@@ -96,8 +101,8 @@ impl AssetIndex {
 
 impl Drop for AssetIndex {
     fn drop(&mut self) {
-        *lock(&self.wake) = None;
-        if let Some(worker) = lock(&self.worker).take() {
+        *lock(&self.wake, WAKE_POISONED) = None;
+        if let Some(worker) = lock(&self.worker, "AssetIndex.worker").take() {
             drop(worker.join());
         }
     }
@@ -113,7 +118,7 @@ pub(super) static SCAN_TEST_LOCK: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 impl AssetIndex {
     pub(super) fn set_scan_hook(&self, hook: Box<dyn FnOnce() + Send>) {
-        *lock(&self.hook) = Some(hook);
+        *lock(&self.hook, HOOK_POISONED) = Some(hook);
     }
 }
 

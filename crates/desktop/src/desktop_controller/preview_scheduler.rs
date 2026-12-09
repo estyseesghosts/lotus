@@ -43,7 +43,10 @@ impl PreviewScheduler {
     /// The measured visible set, or the logical workspace before the first
     /// layout reported one, with the generation of that set.
     fn visible_state(&self) -> (Vec<String>, u64) {
-        let measured = lock(&self.visible);
+        let measured = lock(
+            &self.visible,
+            "visible mutex poisoned: a thread panicked while holding it",
+        );
         if measured.measured {
             return (measured.sessions.clone(), measured.generation);
         }
@@ -79,9 +82,12 @@ impl PreviewScheduler {
                 }
             }
             if previewed != visible {
-                lock(&self.published)
-                    .previews
-                    .retain(|session, _| visible.contains(session));
+                lock(
+                    &self.published,
+                    "published mutex poisoned: a thread panicked while holding it",
+                )
+                .previews
+                .retain(|session, _| visible.contains(session));
                 previewed.clone_from(&visible);
             }
             if !self.preview_visible.load(Ordering::Acquire) {
@@ -111,11 +117,16 @@ impl PreviewScheduler {
                         .is_ok_and(|summary| summary.telemetry.epoch > epoch);
                     let current = scheduler.visible_state();
                     if !preview_is_current(generation, &session, &current, newer_epoch) {
-                        lock(&scheduler.slots.metrics).stale_dropped += 1;
+                        lock(&scheduler.slots.metrics, "scheduler.slots.metrics mutex poisoned: a thread panicked while holding it").stale_dropped += 1;
                         return;
                     }
                     let sequence = scheduler.preview_sequence.fetch_add(1, Ordering::AcqRel) + 1;
-                    lock(&scheduler.published).previews.insert(
+                    lock(
+                        &scheduler.published,
+                        "scheduler.published mutex poisoned: a thread panicked while holding it",
+                    )
+                    .previews
+                    .insert(
                         session.clone(),
                         Preview {
                             session,

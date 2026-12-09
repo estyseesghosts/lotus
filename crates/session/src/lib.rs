@@ -9,6 +9,8 @@ pub mod artifacts;
 pub(crate) mod asset_catalog;
 mod assets;
 mod build;
+mod build_profile;
+mod build_record;
 mod build_store;
 pub(crate) mod card_store;
 mod debug_image;
@@ -17,6 +19,7 @@ pub(crate) mod failure;
 pub mod host_resolve;
 pub mod investigation;
 pub mod native_session;
+mod poison;
 pub(crate) mod policy;
 pub(crate) mod preview_ring;
 #[cfg(unix)]

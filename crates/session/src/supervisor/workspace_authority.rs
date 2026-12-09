@@ -27,17 +27,20 @@ pub struct WorkspaceAuthority {
 impl WorkspaceAuthority {
     /// Called once by a windowed frontend; workspace changes are refused until then.
     pub fn enable_workspace(&self, defaults: crate::workspace::SplitDefaults) {
-        lock(&self.workspace).set_defaults(defaults);
+        lock(&self.workspace, "WorkspaceAuthority.workspace").set_defaults(defaults);
         self.workspace_available.store(true, Ordering::Release);
     }
 
     /// Window layout for `lotus_status` and `lotus_workspace get`.
     #[must_use]
     pub fn workspace(&self) -> crate::workspace::Status {
-        let workspace = lock(&self.workspace);
+        let workspace = lock(&self.workspace, "WorkspaceAuthority.workspace");
         let snapshot = workspace.snapshot();
-        let resolved = lock(&self.workspace_resolved)
-            .filter(|resolved| resolved.revision == snapshot.revision);
+        let resolved = lock(
+            &self.workspace_resolved,
+            "WorkspaceAuthority.workspace_resolved",
+        )
+        .filter(|resolved| resolved.revision == snapshot.revision);
         crate::workspace::Status {
             available: self.workspace_available.load(Ordering::Acquire),
             resolved: resolved
@@ -50,7 +53,10 @@ impl WorkspaceAuthority {
     /// The window reports how it resolved `Auto` for the current revision (lotus#69).
     /// Display only: never changes the workspace revision, a worker or renderer settings.
     pub fn report_workspace_resolved(&self, resolved: crate::workspace::Resolved) {
-        *lock(&self.workspace_resolved) = Some(resolved);
+        *lock(
+            &self.workspace_resolved,
+            "WorkspaceAuthority.workspace_resolved",
+        ) = Some(resolved);
     }
 
     /// Commits one workspace operation atomically or refuses it. MCP needs control
@@ -75,10 +81,12 @@ impl WorkspaceAuthority {
                 "host has not enabled control for this client",
             ));
         }
-        let registry = lock(&sessions.registry);
-        let result = lock(&self.workspace).apply(operation, expected_revision, |id| {
-            registry.sessions.contains_key(id)
-        });
+        let registry = lock(&sessions.registry, "SessionRegistry.registry");
+        let result = lock(&self.workspace, "WorkspaceAuthority.workspace").apply(
+            operation,
+            expected_revision,
+            |id| registry.sessions.contains_key(id),
+        );
         drop(registry);
         result.map_err(|error| {
             let (kind, category) = match error {

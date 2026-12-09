@@ -17,6 +17,8 @@ use super::super::supervisor::observe;
 use super::super::Actor;
 use super::super::Supervisor;
 
+const INFO_POISONED: &str = "SessionHandle.info mutex poisoned: a thread panicked while holding it";
+
 pub(crate) async fn run_stop(
     host: &Supervisor,
     handle: &Arc<SessionHandle>,
@@ -92,7 +94,7 @@ pub(crate) async fn run(
         if matches!(command, DebugCommand::Load { .. } | DebugCommand::Reset) {
             handle.cancel_input(true);
         } else {
-            lock(&handle.mailbox).forget();
+            lock(&handle.mailbox, "SessionHandle.mailbox").forget();
         }
     }
     let epoch_before = native.epoch();
@@ -185,7 +187,7 @@ async fn execute_final(
                 .await?;
             observe(handle, native, &result);
             host.budgets.clear_recordings(id);
-            lock(&handle.info).asset = Some(asset.clone());
+            lock(&handle.info, INFO_POISONED).asset = Some(asset.clone());
             host.settings_service.bump_revision();
             Ok(result)
         }
@@ -218,7 +220,7 @@ async fn decorate_frames(
     };
     if let Some(pointer) = frames_at(result) {
         if crate::debug_image::validate(&handle.symbols, native).await? {
-            let slot = lock(&handle.symbols);
+            let slot = lock(&handle.symbols, "SessionHandle.symbols");
             let image = slot.image.as_ref().ok_or_else(|| slot.missing())?;
             for frame in result
                 .pointer_mut(pointer)
@@ -233,7 +235,7 @@ async fn decorate_frames(
             }
             result["elf_sha256"] = image.elf_sha256.clone().into();
             result["image"] = image.describe();
-        } else if let Some(reason) = lock(&handle.symbols).dropped() {
+        } else if let Some(reason) = lock(&handle.symbols, "SessionHandle.symbols").dropped() {
             result["symbols_unavailable"] = reason.into();
         }
     }
@@ -255,7 +257,7 @@ pub(crate) fn release_debug_lease(
     owner: &str,
     client: &str,
 ) -> io::Result<()> {
-    let mut lease = lock(&handle.lease);
+    let mut lease = lock(&handle.lease, "SessionHandle.lease");
     if owner != client || lease.as_deref() != Some(client) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -268,7 +270,7 @@ pub(crate) fn release_debug_lease(
 }
 
 pub(crate) fn check_lease(handle: &SessionHandle, client: &str) -> io::Result<()> {
-    if lock(&handle.lease)
+    if lock(&handle.lease, "SessionHandle.lease")
         .as_ref()
         .is_some_and(|owner| owner != client)
     {
@@ -333,7 +335,7 @@ async fn execute_native(
     }
     host.import_debug_artifacts(id, &handle.root, &mut result)?;
     if matches!(command, DebugCommand::CrashReport { .. }) {
-        let build = lock(&handle.info)
+        let build = lock(&handle.info, INFO_POISONED)
             .asset
             .as_deref()
             .and_then(|asset| host.builds.content_record(asset));

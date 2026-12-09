@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use crate::artifacts::NewArtifact;
 pub use crate::artifacts::{Artifact, ArtifactQuota};
-pub use crate::build::{BuildProfile, BuildTool};
+pub use crate::build_profile::{BuildProfile, BuildTool};
+pub(super) use crate::poison::lock;
 #[cfg(test)]
 use asset_index::AssetIndex;
 #[cfg(test)]
@@ -72,7 +73,6 @@ pub use settings_change::SettingStatus;
 pub use settings_change::SettingsTarget;
 pub use settings_service::SettingsService;
 pub(super) use supervisor::actor_client;
-pub(super) use supervisor::lock;
 pub(super) use supervisor::pause_if_running;
 pub(super) use supervisor::unix_ms;
 pub use supervisor::Supervisor;
@@ -122,6 +122,7 @@ mod tests {
     use super::*;
     use std::io;
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
     fn host(name: &str, control: bool) -> (PathBuf, Supervisor) {
@@ -356,19 +357,33 @@ mod tests {
             ..AssetSnapshot::default()
         };
         assert!(!index.publish_if_current(stale, generation));
-        assert_eq!(lock(&index.snapshot).handles, vec!["before".to_string()]);
+        assert_eq!(
+            lock(
+                &index.snapshot,
+                "AssetIndex.snapshot mutex poisoned: a thread panicked while holding it",
+            )
+            .handles,
+            vec!["before".to_string()]
+        );
         let fresh_generation = index.dirty.load(Ordering::Acquire);
         let fresh = AssetSnapshot {
             handles: vec!["fresh".into()],
             ..AssetSnapshot::default()
         };
         assert!(index.publish_if_current(fresh, fresh_generation));
-        assert_eq!(lock(&index.snapshot).handles, vec!["fresh".to_string()]);
+        assert_eq!(
+            lock(
+                &index.snapshot,
+                "AssetIndex.snapshot mutex poisoned: a thread panicked while holding it",
+            )
+            .handles,
+            vec!["fresh".to_string()]
+        );
     }
 
     #[test]
     fn a_stalled_scan_does_not_block_reads_and_is_retried() {
-        let _scan_guard = lock(&SCAN_TEST_LOCK);
+        let _scan_guard = lock(&SCAN_TEST_LOCK, "scan test lock");
         let (base, host) = host("stalled", true);
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -421,7 +436,7 @@ mod tests {
     /// because authorization is rechecked against the catalog on use.
     #[test]
     fn approve_returns_before_stalled_scan_and_resolves_immediately() {
-        let _scan_guard = lock(&SCAN_TEST_LOCK);
+        let _scan_guard = lock(&SCAN_TEST_LOCK, "scan test lock");
         let (base, host) = host("approve-stalled", true);
         let host = Arc::new(host);
         let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -466,7 +481,7 @@ mod tests {
     /// resolve rechecks the catalog, never the cached listing.
     #[test]
     fn revoke_during_stalled_scan_refuses_immediately() {
-        let _scan_guard = lock(&SCAN_TEST_LOCK);
+        let _scan_guard = lock(&SCAN_TEST_LOCK, "scan test lock");
         let (base, host) = host("revoke-stalled", true);
         let host = Arc::new(host);
         let file = base.join("content/doomed.3dsx");
@@ -749,5 +764,22 @@ mod tests {
             HostConfig::new(std::env::current_exe().expect("exe"), std::env::temp_dir());
         config.max_sessions = MAX_SESSIONS_LIMIT + 1;
         assert!(Supervisor::new(config).is_err());
+    }
+
+    /// A panicked holder is a bug; the next lock must name the owner instead of
+    /// continuing with possibly torn state.
+    #[test]
+    #[should_panic(expected = "Owner.field mutex poisoned: a thread panicked while holding it")]
+    fn a_poisoned_lock_panics_with_the_owner_name() {
+        let mutex = Arc::new(Mutex::new(0u32));
+        let poisoner = mutex.clone();
+        std::thread::spawn(move || {
+            let _guard = poisoner.lock().expect("poisoner lock");
+            panic!("poison the mutex");
+        })
+        .join()
+        .expect_err("the poisoner thread panicked");
+        assert!(mutex.is_poisoned(), "the spawned thread poisoned the mutex");
+        drop(lock(&mutex, "Owner.field"));
     }
 }

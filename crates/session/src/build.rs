@@ -7,11 +7,15 @@
 //! `SystemRoot`, `TEMP` and `TMP`. A successful build's outputs are copied into this host's
 //! storage under the build's ID and hashed there, so a session keeps the exact files it
 //! loaded while later builds of any profile run.
-use serde::{Deserialize, Serialize};
+use crate::build_profile::{invalid, BuildProfile, BuildTool};
+use crate::build_record::BuildRecord;
+use crate::poison::lock;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -67,256 +71,10 @@ pub(crate) fn check_build_tree(root: &Path, max_bytes: u64) -> io::Result<u64> {
     Ok(bytes)
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
-}
-
-pub(super) fn invalid(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message.into())
-}
-
-/// One project's build, from host configuration only.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct BuildProfile {
-    /// Project root; the tool runs here and every other path is relative to it.
-    pub root: PathBuf,
-    pub tool: BuildTool,
-    /// Built content: a `.3dsx` (loaded by `relaunch_build`) or a `.cia` (installed).
-    pub output: PathBuf,
-    /// Companion ELF with DWARF, bound after a relaunch.
-    #[serde(default)]
-    pub elf: Option<PathBuf>,
-    /// Optional linker map retained with the build.
-    #[serde(default)]
-    pub map: Option<PathBuf>,
-    /// Source directory for `source_excerpt`, registered as source root `build:<name>`.
-    #[serde(default)]
-    pub sources: Option<PathBuf>,
-    /// The tool's whole environment, apart from `SystemRoot`, `TEMP` and `TMP`.
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    #[serde(default = "default_timeout")]
-    pub timeout_secs: u64,
-}
-
-fn default_timeout() -> u64 {
-    600
-}
-
-/// The build command. Neither form passes through a shell.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum BuildTool {
-    /// `<program> [-j <jobs>] [targets…]`, e.g. devkitPro's msys2 `make`.
-    Make {
-        program: PathBuf,
-        #[serde(default)]
-        targets: Vec<String>,
-        #[serde(default)]
-        jobs: Option<u32>,
-    },
-    /// `<program> --build --preset <preset>`.
-    CmakePreset { program: PathBuf, preset: String },
-}
-
-impl BuildTool {
-    pub(super) fn program(&self) -> &Path {
-        match self {
-            Self::Make { program, .. } | Self::CmakePreset { program, .. } => program,
-        }
-    }
-
-    pub(super) fn args(&self) -> Vec<String> {
-        match self {
-            Self::Make { targets, jobs, .. } => jobs
-                .iter()
-                .flat_map(|jobs| ["-j".to_string(), jobs.to_string()])
-                .chain(targets.iter().cloned())
-                .collect(),
-            Self::CmakePreset { preset, .. } => {
-                vec!["--build".into(), "--preset".into(), preset.clone()]
-            }
-        }
-    }
-}
-
-/// A relative path that cannot leave the root: only normal components.
-fn contained(key: &str, path: &Path) -> io::Result<()> {
-    if path.as_os_str().is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_)))
-    {
-        return Err(invalid(format!(
-            "{key} must be a relative path inside the project root"
-        )));
-    }
-    Ok(())
-}
-
-/// A make target or CMake preset: no option (`-`), variable assignment (`=`) or shell text.
-fn word(key: &str, text: &str) -> io::Result<()> {
-    let ok = !text.is_empty()
-        && text.len() <= 128
-        && !text.starts_with('-')
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-/".contains(&b));
-    if ok {
-        Ok(())
-    } else {
-        Err(invalid(format!("{key} {text:?} must be a plain name")))
-    }
-}
-
-/// Check a configured profile and canonicalize its root and program.
-pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildProfile> {
-    validate_name(name)?;
-    let mut profile = profile.clone();
-    validate_root(name, &mut profile)?;
-    validate_paths(&profile)?;
-    validate_tool(name, &mut profile)?;
-    validate_env(&profile)?;
-    if !(1..=3600).contains(&profile.timeout_secs) {
-        return Err(invalid("build timeout_secs 1..3600"));
-    }
-    Ok(profile)
-}
-
-fn validate_name(name: &str) -> io::Result<()> {
-    if name.is_empty()
-        || name.len() > 64
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return Err(invalid(format!("build profile name {name:?}")));
-    }
-    Ok(())
-}
-
-fn validate_root(name: &str, profile: &mut BuildProfile) -> io::Result<()> {
-    profile.root = profile
-        .root
-        .canonicalize()
-        .map_err(|e| invalid(format!("build_profiles[{name}].root: {e}")))?;
-    if !profile.root.is_dir() {
-        return Err(invalid(format!(
-            "build_profiles[{name}].root is not a directory"
-        )));
-    }
-    Ok(())
-}
-
-/// Every configured input and output stays inside the project root.
-fn validate_paths(profile: &BuildProfile) -> io::Result<()> {
-    contained("output", &profile.output)?;
-    let kind = profile
-        .output
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    if !matches!(kind.as_deref(), Some("3dsx" | "cia")) {
-        return Err(invalid("build output must be a .3dsx or .cia file"));
-    }
-    if let Some(elf) = &profile.elf {
-        contained("elf", elf)?;
-    }
-    if let Some(map) = &profile.map {
-        contained("map", map)?;
-    }
-    if let Some(sources) = &profile.sources {
-        contained("sources", sources)?;
-    }
-    Ok(())
-}
-
-fn validate_tool(name: &str, profile: &mut BuildProfile) -> io::Result<()> {
-    let program = match &mut profile.tool {
-        BuildTool::Make {
-            program,
-            targets,
-            jobs,
-        } => {
-            if targets.len() > 16 {
-                return Err(invalid("at most 16 make targets"));
-            }
-            for target in targets.iter() {
-                word("make target", target)?;
-            }
-            if jobs.is_some_and(|jobs| !(1..=64).contains(&jobs)) {
-                return Err(invalid("make jobs 1..64"));
-            }
-            program
-        }
-        BuildTool::CmakePreset { program, preset } => {
-            word("CMake preset", preset)?;
-            program
-        }
-    };
-    *program = program
-        .canonicalize()
-        .map_err(|e| invalid(format!("build_profiles[{name}] program: {e}")))?;
-    if !program.is_file() {
-        return Err(invalid(format!(
-            "build_profiles[{name}] program is not a file"
-        )));
-    }
-    #[cfg(windows)]
-    if !program
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    {
-        return Err(invalid("build program must be an .exe on Windows"));
-    }
-    Ok(())
-}
-
-fn validate_env(profile: &BuildProfile) -> io::Result<()> {
-    if profile.env.len() > 64
-        || profile.env.iter().any(|(key, value)| {
-            key.is_empty()
-                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                || key.as_bytes()[0].is_ascii_digit()
-                || value.contains('\0')
-        })
-    {
-        return Err(invalid("build env: at most 64 NAME=value entries"));
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct BuiltFile {
-    /// Approved asset handle of the stored copy.
-    pub asset: String,
-    pub file: String,
-    pub sha256: String,
-    pub bytes: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct BuildRecord {
-    pub job: u64,
-    pub profile: String,
-    /// `3dsx` or `cia`.
-    pub kind: String,
-    pub output: BuiltFile,
-    pub elf: Option<BuiltFile>,
-    pub map: Option<BuiltFile>,
-    pub build_id: Option<String>,
-    /// `DW_AT_producer` strings: compiler version and recorded flags.
-    pub producers: Vec<String>,
-    pub program: String,
-    pub args: Vec<String>,
-    pub duration_ms: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -386,8 +144,8 @@ struct Job {
 
 impl Job {
     fn summary(&self) -> Value {
-        let state = lock(&self.state).clone();
-        let finished = *lock(&self.finished_ms);
+        let state = lock(&self.state, "Builds.state").clone();
+        let finished = *lock(&self.finished_ms, "Builds.finished_ms");
         let mut value = json!({
             "job": self.id,
             "profile": self.profile,
@@ -459,7 +217,7 @@ fn spawn_tool(
     command.creation_flags(0x0800_0004);
     #[cfg(unix)]
     command.process_group(0);
-    let child = match command.spawn() {
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             return Err(State::Failed {
@@ -477,7 +235,7 @@ fn spawn_tool(
         match crate::process_job::ProcessJob::attach(pid, budget.map(|limit| limit.cpu_seconds)) {
             Ok(job) => Containment { job },
             Err(error) => {
-                if let Err(error) = child.kill().await {
+                if let Err(error) = child.start_kill() {
                     tracing::debug!(%error, "could not kill a build child that failed to start");
                 }
                 return Err(State::Failed {
@@ -585,7 +343,7 @@ impl Builds {
     }
 
     pub(crate) fn cancel_all(&self) {
-        let jobs = lock(&self.jobs);
+        let jobs = lock(&self.jobs, "Builds.jobs");
         self.closing.store(true, Ordering::Release);
         for job in jobs.values() {
             job.cancel.send_replace(true);
@@ -593,10 +351,10 @@ impl Builds {
     }
 
     pub(crate) async fn close(&self) {
-        let jobs: Vec<_> = lock(&self.jobs).values().cloned().collect();
+        let jobs: Vec<_> = lock(&self.jobs, "Builds.jobs").values().cloned().collect();
         for job in jobs {
             let finished = job.finished.notified();
-            if matches!(*lock(&job.state), State::Running) {
+            if matches!(*lock(&job.state, "BuildJob.state"), State::Running) {
                 finished.await;
             }
         }
@@ -609,11 +367,13 @@ impl Builds {
         let rest = handle.strip_prefix("build:")?;
         let (profile, rest) = rest.split_once(':')?;
         let (id, kind) = rest.split_once(':').unwrap_or((rest, ""));
-        let job = lock(&self.jobs).get(&id.parse().ok()?)?.clone();
+        let job = lock(&self.jobs, "Builds.jobs")
+            .get(&id.parse().ok()?)?
+            .clone();
         if job.profile != profile {
             return None;
         }
-        let State::Succeeded(record) = &*lock(&job.state) else {
+        let State::Succeeded(record) = &*lock(&job.state, "BuildJob.state") else {
             return None;
         };
         let file = match kind {
@@ -627,9 +387,9 @@ impl Builds {
 
     /// Asset handles of every successful build.
     pub(crate) fn assets(&self) -> Vec<String> {
-        lock(&self.jobs)
+        lock(&self.jobs, "Builds.jobs")
             .values()
-            .filter_map(|job| match &*lock(&job.state) {
+            .filter_map(|job| match &*lock(&job.state, "BuildJob.state") {
                 State::Succeeded(record) => Some(record.clone()),
                 _ => None,
             })
@@ -648,11 +408,11 @@ impl Builds {
     }
 
     pub(crate) fn record(&self, id: u64) -> io::Result<BuildRecord> {
-        let job = lock(&self.jobs)
+        let job = lock(&self.jobs, "Builds.jobs")
             .get(&id)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no build job {id}")))?;
-        let state = lock(&job.state).clone();
+        let state = lock(&job.state, "BuildJob.state").clone();
         match state {
             State::Succeeded(record) => Ok(*record),
             state => Err(invalid(format!("build job {id} is {}", state.name()))),
@@ -678,10 +438,10 @@ impl Builds {
     ) -> io::Result<BuildRecord> {
         let job = self.start_job(name, Some(budget))?;
         let finished = job.finished.notified();
-        if matches!(*lock(&job.state), State::Running) {
+        if matches!(*lock(&job.state, "BuildJob.state"), State::Running) {
             finished.await;
         }
-        let state = lock(&job.state);
+        let state = lock(&job.state, "BuildJob.state");
         match &*state {
             State::Succeeded(record) => Ok(*record.clone()),
             State::Failed { reason, .. } => Err(io::Error::other(reason.clone())),
@@ -717,13 +477,13 @@ impl Builds {
 
     /// Take a job slot, evicting finished jobs when the host is at capacity.
     fn reserve_job(self: &Arc<Self>, name: &str, profile: &BuildProfile) -> io::Result<Arc<Job>> {
-        let mut jobs = lock(&self.jobs);
+        let mut jobs = lock(&self.jobs, "Builds.jobs");
         if self.closing.load(Ordering::Acquire) {
             return Err(io::Error::other("the build host is closing"));
         }
         let running: Vec<&Arc<Job>> = jobs
             .values()
-            .filter(|job| matches!(*lock(&job.state), State::Running))
+            .filter(|job| matches!(*lock(&job.state, "BuildJob.state"), State::Running))
             .collect();
         if let Some(job) = running
             .iter()
@@ -745,7 +505,10 @@ impl Builds {
         }
         while jobs.len() >= MAX_JOBS {
             let evict = jobs.iter().find(|(_, job)| {
-                !matches!(*lock(&job.state), State::Running | State::Succeeded(_))
+                !matches!(
+                    *lock(&job.state, "BuildJob.state"),
+                    State::Running | State::Succeeded(_)
+                )
             });
             let Some((&id, job)) = evict else {
                 return Err(io::Error::new(
@@ -759,7 +522,7 @@ impl Builds {
             }
             jobs.remove(&id);
         }
-        let mut next = lock(&self.next);
+        let mut next = lock(&self.next, "Builds.next");
         *next += 1;
         let (cancel, _) = tokio::sync::watch::channel(false);
         let job = Arc::new(Job {
@@ -805,8 +568,8 @@ impl Builds {
                         exit_code: None,
                     },
                 };
-                *lock(&task_job.finished_ms) = Some(now_ms());
-                let mut current = lock(&task_job.state);
+                *lock(&task_job.finished_ms, "BuildJob.finished_ms") = Some(now_ms());
+                let mut current = lock(&task_job.state, "BuildJob.state");
                 *current = if *task_job.cancel.borrow() {
                     State::Cancelled
                 } else {
@@ -815,7 +578,7 @@ impl Builds {
                 task_job.finished.notify_waiters();
             });
         if let Err(error) = task {
-            *lock(&job.state) = State::Failed {
+            *lock(&job.state, "BuildJob.state") = State::Failed {
                 reason: error.to_string(),
                 exit_code: None,
             };
@@ -897,11 +660,11 @@ impl Builds {
     }
 
     pub(crate) fn cancel(&self, id: u64) -> io::Result<Value> {
-        let job = lock(&self.jobs)
+        let job = lock(&self.jobs, "Builds.jobs")
             .get(&id)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no build job {id}")))?;
-        let state = lock(&job.state);
+        let state = lock(&job.state, "BuildJob.state");
         if !matches!(*state, State::Running) {
             return Err(invalid(format!("build job {id} already finished")));
         }
@@ -931,15 +694,18 @@ impl Builds {
                     })
                 })
                 .collect();
-            let jobs: Vec<Value> = lock(&self.jobs).values().map(|job| job.summary()).collect();
+            let jobs: Vec<Value> = lock(&self.jobs, "Builds.jobs")
+                .values()
+                .map(|job| job.summary())
+                .collect();
             return Ok(json!({"profiles": profiles, "jobs": jobs}));
         };
-        let job = lock(&self.jobs)
+        let job = lock(&self.jobs, "Builds.jobs")
             .get(&id)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no build job {id}")))?;
         let mut value = job.summary();
-        let log = lock(&job.log);
+        let log = lock(&job.log, "BuildJob.log");
         let lines: Vec<Value> = log
             .lines
             .iter()
@@ -1032,7 +798,7 @@ fn pump(
             let keep = len.min(LINE_BYTES + 1 - line.len());
             line.extend_from_slice(&chunk[..keep]);
             if end.is_some() || (chunk.is_empty() && !line.is_empty()) {
-                lock(&job.log).push(
+                lock(&job.log, "BuildJob.log").push(
                     stream,
                     String::from_utf8_lossy(&line)
                         .trim_end_matches('\r')
@@ -1051,6 +817,8 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build_profile::validate;
+    use std::path::Path;
 
     fn profile(root: &Path, program: &Path) -> BuildProfile {
         BuildProfile {

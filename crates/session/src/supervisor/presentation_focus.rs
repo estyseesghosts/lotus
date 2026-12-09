@@ -23,7 +23,7 @@ pub struct PresentationFocus {
 impl PresentationFocus {
     /// Clear `id`'s priority focus when it stops.
     pub(super) fn clear_focused(&self, id: &str) {
-        let mut focused = lock(&self.focused);
+        let mut focused = lock(&self.focused, "PresentationFocus.focused");
         if focused.as_deref() == Some(id) {
             *focused = None;
         }
@@ -36,7 +36,7 @@ impl PresentationFocus {
         if !focus_priority {
             return;
         }
-        let previous = lock(&self.focused).replace(id.to_string());
+        let previous = lock(&self.focused, "PresentationFocus.focused").replace(id.to_string());
         if previous.as_deref() == Some(id) {
             return;
         }
@@ -76,7 +76,7 @@ impl PresentationFocus {
         // The previous holder is muted concurrently: a stalled worker delays only its own
         // mute, and may keep audio until it answers.
         let previous = {
-            let mut focus = lock(&self.audio_focus);
+            let mut focus = lock(&self.audio_focus, "PresentationFocus.audio_focus");
             if enabled {
                 focus.replace(id.to_string()).filter(|old| old != id)
             } else {
@@ -105,7 +105,7 @@ impl PresentationFocus {
         };
         let (muted, result) = tokio::join!(mute, apply);
         if result.is_err() && enabled {
-            let mut focus = lock(&self.audio_focus);
+            let mut focus = lock(&self.audio_focus, "PresentationFocus.audio_focus");
             if focus.as_deref() == Some(id) {
                 *focus = None;
             }
@@ -124,12 +124,12 @@ impl PresentationFocus {
     ) -> io::Result<()> {
         sessions.handle(id)?;
         self.set_focus(id, sessions, focus_priority);
-        *lock(&self.focus_request) = Some(id.to_string());
+        *lock(&self.focus_request, "PresentationFocus.focus_request") = Some(id.to_string());
         Ok(())
     }
 
     #[must_use]
     pub fn take_focus_request(&self) -> Option<String> {
-        lock(&self.focus_request).take()
+        lock(&self.focus_request, "PresentationFocus.focus_request").take()
     }
 }

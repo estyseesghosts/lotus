@@ -34,7 +34,7 @@ pub(super) struct Reservation<'a> {
 
 impl Reservation<'_> {
     pub(super) fn commit(mut self, handle: Arc<SessionHandle>) {
-        let mut registry = lock(&self.registry.registry);
+        let mut registry = lock(&self.registry.registry, "SessionRegistry.registry");
         registry.pending -= 1;
         registry.sessions.insert(self.id.clone(), handle);
         self.committed = true;
@@ -46,7 +46,7 @@ impl Drop for Reservation<'_> {
         if self.committed {
             return;
         }
-        let mut registry = lock(&self.registry.registry);
+        let mut registry = lock(&self.registry.registry, "SessionRegistry.registry");
         registry.pending -= 1;
         if let Some(card) = &self.card {
             registry.mounted.remove(card);
@@ -62,7 +62,11 @@ pub struct SessionRegistry {
 
 impl SessionRegistry {
     pub fn sessions(&self) -> Vec<String> {
-        lock(&self.registry).sessions.keys().cloned().collect()
+        lock(&self.registry, "SessionRegistry.sessions")
+            .sessions
+            .keys()
+            .cloned()
+            .collect()
     }
 
     /// Every session with its latest gauges; never waits on a worker.
@@ -87,15 +91,21 @@ impl SessionRegistry {
     }
 
     pub fn mounted_cards(&self) -> BTreeMap<String, String> {
-        lock(&self.registry).mounted.clone()
+        lock(&self.registry, "SessionRegistry.sessions")
+            .mounted
+            .clone()
     }
 
     pub(super) fn handles(&self) -> Vec<Arc<SessionHandle>> {
-        lock(&self.registry).sessions.values().cloned().collect()
+        lock(&self.registry, "SessionRegistry.sessions")
+            .sessions
+            .values()
+            .cloned()
+            .collect()
     }
 
     pub(super) fn handle(&self, id: &str) -> io::Result<Arc<SessionHandle>> {
-        lock(&self.registry)
+        lock(&self.registry, "SessionRegistry.sessions")
             .sessions
             .get(id)
             .cloned()
@@ -115,7 +125,7 @@ impl SessionRegistry {
         max_sessions: usize,
         closing: &AtomicBool,
     ) -> io::Result<Reservation<'_>> {
-        let mut registry = lock(&self.registry);
+        let mut registry = lock(&self.registry, "SessionRegistry.sessions");
         if closing.load(Ordering::Acquire) {
             return Err(io::Error::other("host is shutting down"));
         }
@@ -191,7 +201,7 @@ impl SessionRegistry {
     /// (a frontend that dropped its images, e.g. after switching sessions).
     pub fn forget_preview(&self, id: &str) {
         if let Ok(handle) = self.handle(id) {
-            *lock(&handle.previewed) = None;
+            *lock(&handle.previewed, "SessionHandle.previewed") = None;
         }
     }
 
@@ -212,7 +222,7 @@ impl SessionRegistry {
         let key = (epoch, frames);
         let playing = handle.is_playing();
         let paused = !playing && native.state() == SessionState::Paused;
-        if paused && *lock(&handle.previewed) == Some(key) {
+        if paused && *lock(&handle.previewed, "SessionHandle.previewed") == Some(key) {
             return None;
         }
         let preview = native.preview_with_policy(playing).await;
@@ -222,7 +232,7 @@ impl SessionRegistry {
         // The worker's ring may reuse the exact slot even though the tile has no image.
         let deliver = native.preview_metrics().fresh
             || (paused && shown == Some(frames) && !captured.is_empty());
-        *lock(&handle.previewed) = (paused && deliver).then_some(key);
+        *lock(&handle.previewed, "SessionHandle.previewed") = (paused && deliver).then_some(key);
         deliver.then_some(captured)
     }
 

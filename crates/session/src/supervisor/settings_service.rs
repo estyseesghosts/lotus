@@ -180,7 +180,7 @@ impl SettingsService {
                 self.known_card(card)?;
                 let desired = self.settings.resolve(Some(card))?;
                 let handle = {
-                    let registry = lock(&sessions.registry);
+                    let registry = lock(&sessions.registry, "SessionRegistry.registry");
                     registry
                         .mounted
                         .get(card)
@@ -218,7 +218,7 @@ impl SettingsService {
         primary: bool,
     ) -> io::Result<(crate::settings_store::Resolution, serde_json::Value)> {
         let native = handle.native.lock().await;
-        let session = lock(&handle.settings).clone();
+        let session = lock(&handle.settings, "SessionHandle.settings").clone();
         let mut effective = session.snapshot.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -383,7 +383,11 @@ impl SettingsService {
             }
             SettingsTarget::Session { session } => {
                 let handle = sessions.handle(session)?;
-                let keys: Vec<String> = lock(&handle.settings).runtime.keys().cloned().collect();
+                let keys: Vec<String> = lock(&handle.settings, "SessionHandle.settings")
+                    .runtime
+                    .keys()
+                    .cloned()
+                    .collect();
                 self.set_runtime(
                     session,
                     keys.iter().cloned().map(|key| (key, None)),
@@ -423,7 +427,7 @@ impl SettingsService {
             Store::Card(card) => Some(card.as_str()),
         };
         let previous = self.settings.resolve(card)?;
-        let mounted: Vec<_> = lock(&sessions.registry)
+        let mounted: Vec<_> = lock(&sessions.registry, "SessionRegistry.registry")
             .sessions
             .values()
             .filter_map(|handle| {
@@ -598,7 +602,7 @@ impl SettingsService {
                 ));
             }
         }
-        if let Some(snapshot) = &mut lock(&handle.settings).snapshot {
+        if let Some(snapshot) = &mut lock(&handle.settings, "SessionHandle.settings").snapshot {
             snapshot.settings.insert(key.into(), next.clone());
         }
         handle.record(actor, "settings");
@@ -656,7 +660,7 @@ impl SettingsService {
             SettingsTarget::Session { session } => {
                 let handle = sessions.handle(session)?;
                 let mut resolution = self.settings.resolve(handle.info().card())?;
-                resolution.apply_runtime(&lock(&handle.settings).runtime);
+                resolution.apply_runtime(&lock(&handle.settings, "SessionHandle.settings").runtime);
                 resolution
             }
         };
@@ -709,12 +713,15 @@ impl SettingsService {
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
         for (key, value) in changes {
-            let snapshot = lock(&handle.settings).snapshot.clone().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "this session was restored from a checkpoint and runs with its settings",
-                )
-            })?;
+            let snapshot = lock(&handle.settings, "SessionHandle.settings")
+                .snapshot
+                .clone()
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "this session was restored from a checkpoint and runs with its settings",
+                    )
+                })?;
             if self.settings.managed().contains_key(&key) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -731,7 +738,7 @@ impl SettingsService {
                         native.branch(),
                     )?;
                 }
-                let mut settings = lock(&handle.settings);
+                let mut settings = lock(&handle.settings, "SessionHandle.settings");
                 match value {
                     Some(value) => settings.runtime.insert(key, value),
                     None => settings.runtime.remove(&key),
@@ -765,7 +772,7 @@ impl SettingsService {
             native
                 .apply_profile(&BTreeMap::from([(key.clone(), setting)]))
                 .await?;
-            let mut settings = lock(&handle.settings);
+            let mut settings = lock(&handle.settings, "SessionHandle.settings");
             match value {
                 Some(value) => settings.runtime.insert(key, value),
                 None => settings.runtime.remove(&key),

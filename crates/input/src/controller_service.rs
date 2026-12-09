@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use super::controller_backend::ControllerBackend;
@@ -23,12 +23,6 @@ pub struct ControllerService {
     running: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
-}
-
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl ControllerService {
@@ -86,7 +80,14 @@ impl ControllerService {
     /// Currently connected devices, in connection order.
     #[must_use]
     pub fn devices(&self) -> Vec<Device> {
-        let mut devices: Vec<_> = lock(&self.devices).by_handle.values().cloned().collect();
+        let mut devices: Vec<_> = self
+            .devices
+            .lock()
+            .expect("ControllerService.devices mutex poisoned: a thread panicked while holding it")
+            .by_handle
+            .values()
+            .cloned()
+            .collect();
         devices.sort_by_key(|device| device.id);
         devices
     }

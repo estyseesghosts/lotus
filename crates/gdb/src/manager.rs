@@ -127,7 +127,10 @@ impl Manager {
         self.host.require_control()?;
         target.check(&self.host)?;
         let mut entry = {
-            let mut registry = self.registry.lock().unwrap_or_else(|err| err.into_inner());
+            let mut registry = self
+                .registry
+                .lock()
+                .expect("Manager.registry mutex poisoned: a thread panicked while holding it");
             if registry.closed {
                 return Err(crate::packet::disconnected());
             }
@@ -200,7 +203,10 @@ impl Manager {
     /// Drain all active listeners before a host-owned runtime exits.
     pub async fn close(&self) {
         let slots = {
-            let mut registry = self.registry.lock().unwrap_or_else(|err| err.into_inner());
+            let mut registry = self
+                .registry
+                .lock()
+                .expect("Manager.registry mutex poisoned: a thread panicked while holding it");
             registry.closed = true;
             std::mem::take(&mut registry.slots)
         };
@@ -223,7 +229,7 @@ impl Manager {
     fn slot(&self, session: &str) -> Option<Arc<Slot>> {
         self.registry
             .lock()
-            .unwrap_or_else(|err| err.into_inner())
+            .expect("Manager.registry mutex poisoned: a thread panicked while holding it")
             .slots
             .get(session)
             .cloned()

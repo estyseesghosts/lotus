@@ -317,7 +317,7 @@ impl Budgets {
     fn ledger(&self) -> std::sync::MutexGuard<'_, Ledger> {
         self.holders
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .expect("Budgets.holders mutex poisoned: a thread panicked while holding it")
     }
 
     /// Admit `session` to enable (`enable`) or disable `tool`. Take this before awaiting the

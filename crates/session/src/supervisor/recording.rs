@@ -116,7 +116,7 @@ pub(super) fn note_input(
     actor: Actor,
     reply: &serde_json::Value,
 ) {
-    let mut recording = lock(&handle.recording);
+    let mut recording = lock(&handle.recording, "SessionHandle.recording");
     let Some(recording) = recording.as_mut() else {
         return;
     };
@@ -142,7 +142,7 @@ pub(super) fn note_intervention(
     command: &lotus_protocol::debug::DebugCommand,
     client: &str,
 ) {
-    let mut recording = lock(&handle.recording);
+    let mut recording = lock(&handle.recording, "SessionHandle.recording");
     let Some(recording) = recording.as_mut() else {
         return;
     };
@@ -234,7 +234,7 @@ impl RecordingService {
         // Without it an input lands between CPU slices, mid-frame, and cannot be replayed at
         // a frame (lotus#95).
         native.require(lotus_protocol::capabilities::feature::INPUT_BOUNDARY)?;
-        if lock(&handle.recording)
+        if lock(&handle.recording, "SessionHandle.recording")
             .as_ref()
             .is_some_and(TestRecording::is_active)
         {
@@ -276,7 +276,7 @@ impl RecordingService {
         }
         let recording =
             recording_snapshot(&info, asset, &content, &handle.root, &native, owner, actor);
-        *lock(&handle.recording) = Some(recording.clone());
+        *lock(&handle.recording, "SessionHandle.recording") = Some(recording.clone());
         handle.record(actor, "record_test_start");
         Ok(recording)
     }
@@ -324,7 +324,7 @@ impl RecordingService {
         check_lease(&handle, actor_client(actor))?;
         // Scope the recording guard so it ends before take_mark awaits.
         let _recording_checked: bool = {
-            let mut guard = lock(&handle.recording);
+            let mut guard = lock(&handle.recording, "SessionHandle.recording");
             let recording = guard.as_mut().ok_or_else(not_recording)?;
             if !recording.same_guest(native.epoch()) || !recording.is_active() {
                 return Err(io::Error::other(
@@ -427,7 +427,7 @@ impl RecordingService {
             memory,
             source: actor.into(),
         };
-        let mut guard = lock(&handle.recording);
+        let mut guard = lock(&handle.recording, "SessionHandle.recording");
         let recording = guard.as_mut().ok_or_else(not_recording)?;
         if recording
             .marks
@@ -452,14 +452,14 @@ impl RecordingService {
         let handle = access.sessions.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
-        if lock(&handle.recording).is_none() {
+        if lock(&handle.recording, "SessionHandle.recording").is_none() {
             return Err(not_recording());
         }
         handle.set_playing(false);
         pause_if_running(&mut native).await?;
         let status = native.status().await?;
         observe(&handle, &native, &status);
-        let mut recording = lock(&handle.recording);
+        let mut recording = lock(&handle.recording, "SessionHandle.recording");
         let recording = recording.as_mut().ok_or_else(not_recording)?;
         if recording.same_guest(native.epoch()) && recording.stopped_at_frame.is_none() {
             recording.stopped_at_frame = status["frames"].as_u64();
@@ -476,7 +476,7 @@ impl RecordingService {
     ) -> io::Result<Option<TestRecording>> {
         let handle = sessions.handle(id)?;
         let epoch = handle.telemetry().epoch;
-        let mut recording = lock(&handle.recording);
+        let mut recording = lock(&handle.recording, "SessionHandle.recording");
         if let Some(recording) = recording.as_mut() {
             if recording.is_active() {
                 recording.same_guest(epoch);
@@ -488,7 +488,10 @@ impl RecordingService {
     /// Discard the session's recording.
     pub fn record_test_discard(&self, access: &RecordingAccess<'_>, id: &str) -> io::Result<()> {
         require_control(access.allow_control)?;
-        *lock(&access.sessions.handle(id)?.recording) = None;
+        *lock(
+            &access.sessions.handle(id)?.recording,
+            "SessionHandle.recording",
+        ) = None;
         Ok(())
     }
 }

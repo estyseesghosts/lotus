@@ -13,7 +13,7 @@ use super::debug::DEBUG_IN_FLIGHT;
 use super::debug::DEBUG_PER_SESSION;
 use super::debug_requires_control;
 use super::debug_result;
-use super::operation::lock;
+use super::operation::{lock, ACTIVE_DEBUG_POISONED, PUBLISHED_POISONED};
 use super::surface_image;
 use super::update::wake_window;
 use super::Actor;
@@ -68,7 +68,7 @@ impl CommandExecutor {
     /// Selects `id` and asks [`CommandExecutor::show_selected`] to show it.
     pub(super) fn select(&self, id: String) {
         // Under the same lock the loop reads both with, so it never shows a stale id.
-        let mut update = lock(&self.published);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
         update.selected = id;
         self.reveal.store(true, Ordering::Release);
     }
@@ -97,7 +97,7 @@ impl CommandExecutor {
                     status.snapshot
                 })
         };
-        let mut update = lock(&self.published);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
         let changed = update.workspace != snapshot;
         if changed {
             update.workspace = snapshot;
@@ -128,7 +128,7 @@ impl CommandExecutor {
                 None
             }
             Command::Inspect(tile) => {
-                lock(&self.published).inspect_tile = tile; // Validated on next publish.
+                lock(&self.published, PUBLISHED_POISONED).inspect_tile = tile; // Validated on next publish.
                 None
             }
             Command::DebugAt {
@@ -212,7 +212,7 @@ impl CommandExecutor {
         let executor = self.clone();
         tokio::spawn(async move {
             let result = executor.execute(command, trace_generation).await;
-            let mut update = lock(&executor.published);
+            let mut update = lock(&executor.published, PUBLISHED_POISONED);
             match result {
                 Ok(()) => update.error.clear(),
                 Err(error) => update.error = error.to_string(),
@@ -287,7 +287,7 @@ impl CommandExecutor {
             Command::Abort(id) => host.abort(&id, actor).await?,
             Command::Workspace(operation) => {
                 let snapshot = self.commit(&operation, None, actor)?;
-                lock(&self.published).workspace = snapshot;
+                lock(&self.published, PUBLISHED_POISONED).workspace = snapshot;
             }
             Command::WorkspaceAt(operation, revision) => self.workspace_at(&operation, revision)?,
             Command::WorkspaceResolved(resolved) => self.report_resolved(resolved),
@@ -390,7 +390,7 @@ impl CommandExecutor {
 
     async fn open_trace(&self, path: PathBuf, trace_generation: Option<u64>) -> io::Result<()> {
         let view = tokio::task::spawn_blocking(move || Inspection::load_trace(&path)).await;
-        let mut update = lock(&self.published);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
         if trace_generation == Some(self.result_generation.load(Ordering::Acquire))
             && self.inspection_selection.borrow().panel == Panel::Result
         {
@@ -413,7 +413,7 @@ impl CommandExecutor {
         let snapshot = match self.commit(operation, Some(revision), Actor::Desktop) {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                let mut update = lock(&self.published);
+                let mut update = lock(&self.published, PUBLISHED_POISONED);
                 let sequence = update
                     .workspace_rejection
                     .as_ref()
@@ -425,7 +425,7 @@ impl CommandExecutor {
                 return Err(error);
             }
         };
-        let mut update = lock(&self.published);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
         if let lotus_session::workspace::Layout::Single { session, .. } = &snapshot.layout {
             // A desktop drop returning to single view also selects the remaining
             // tile, but only after the revision check succeeds.
@@ -448,7 +448,7 @@ impl CommandExecutor {
         if !gdb_target.current(&self.host) {
             return;
         }
-        let mut update = lock(&self.published);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
         if matches!(
             update.gdb_feedback.get(&target),
             Some(GdbFeedback::Pending(_))
@@ -471,7 +471,7 @@ impl CommandExecutor {
                 GdbAction::Stop => executor.gdb.stop(&gdb_target).await,
                 GdbAction::Status => executor.gdb.status(&gdb_target).map(|_| ()),
             };
-            let mut update = lock(&executor.published);
+            let mut update = lock(&executor.published, PUBLISHED_POISONED);
             if gdb_target.current(&executor.host) && target.resolve(&update.sessions).is_some() {
                 match result {
                     Ok(()) => {
@@ -506,8 +506,8 @@ impl CommandExecutor {
             DebugAction::CompareGpuDraws { .. } => ("compare_draws".into(), false),
             DebugAction::PreviewGpuTexture { .. } => ("preview_saved_texture".into(), false),
         };
-        let mut update = lock(&self.published);
-        let mut active = lock(&self.active_debug);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
+        let mut active = lock(&self.active_debug, ACTIVE_DEBUG_POISONED);
         let allowed = active.len() < DEBUG_IN_FLIGHT
             && active
                 .values()
@@ -575,7 +575,7 @@ impl CommandExecutor {
             let status = executor
                 .run_debug(&target, panel, action, cancellation)
                 .await;
-            let mut update = lock(&executor.published);
+            let mut update = lock(&executor.published, PUBLISHED_POISONED);
             if let Some(request) = Arc::make_mut(&mut update.debug_requests)
                 .iter_mut()
                 .find(|request| request.id == id && matches!(request.status, DebugStatus::Running))
@@ -583,17 +583,17 @@ impl CommandExecutor {
                 request.status = status;
                 wake_window(&executor.window_updates, &executor.preview_visible);
             }
-            lock(&executor.active_debug).remove(&id);
+            lock(&executor.active_debug, ACTIVE_DEBUG_POISONED).remove(&id);
         });
     }
 
     pub(super) fn cancel_debug(&self, id: u64) {
-        let mut update = lock(&self.published);
+        let mut update = lock(&self.published, PUBLISHED_POISONED);
         if let Some(request) = Arc::make_mut(&mut update.debug_requests)
             .iter_mut()
             .find(|request| request.id == id && matches!(request.status, DebugStatus::Running))
         {
-            let mut active = lock(&self.active_debug);
+            let mut active = lock(&self.active_debug, ACTIVE_DEBUG_POISONED);
             if let Some((_, cancellation)) = active.get(&id) {
                 let dispatched = cancellation.cancel();
                 if !dispatched {

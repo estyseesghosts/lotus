@@ -560,7 +560,7 @@ impl SettingsStore {
         let _guard = self
             .writing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .expect("SettingsStore.writing mutex poisoned: a thread panicked while holding it");
         let lock_dir = self.storage_root.join("settings");
         fs::create_dir_all(&lock_dir)?;
         let lock = File::options()

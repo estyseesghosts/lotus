@@ -35,7 +35,10 @@ impl AudioFocusFollower {
         loop {
             let target = selection.borrow_and_update().clone();
             let retry = {
-                let mut requested = lock(&requested);
+                let mut requested = lock(
+                    &requested,
+                    "requested mutex poisoned: a thread panicked while holding it",
+                );
                 let start = !target.is_empty() && (requested.0 != target || requested.1);
                 if start {
                     *requested = (target.clone(), false);
@@ -59,7 +62,10 @@ impl AudioFocusFollower {
                     )
                     .await;
                     if result.is_err() {
-                        let mut requested = lock(&requested);
+                        let mut requested = lock(
+                            &requested,
+                            "requested mutex poisoned: a thread panicked while holding it",
+                        );
                         if requested.0 == target {
                             requested.1 = true;
                             wake.notify_one();
@@ -67,7 +73,11 @@ impl AudioFocusFollower {
                     }
                 });
             }
-            let failed = lock(&requested).1;
+            let failed = lock(
+                &requested,
+                "requested mutex poisoned: a thread panicked while holding it",
+            )
+            .1;
             tokio::select! {
                 changed = selection.changed() => if changed.is_err() { return },
                 // A failure: wait a second, unless the selection moves on first.

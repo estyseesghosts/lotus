@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use lotus_input::layout::Mapping;
@@ -156,8 +156,21 @@ pub struct LayoutStatus {
     pub unbound: Vec<lotus_input::layout::Action>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// Poison messages name the field so a panic points at the owner.
+const LAYOUTS_POISONED: &str =
+    "InputRouting.layouts mutex poisoned: a thread panicked while holding it";
+const ROUTER_POISONED: &str =
+    "InputRouting.router mutex poisoned: a thread panicked while holding it";
+const DEVICES_POISONED: &str =
+    "InputRouting.devices mutex poisoned: a thread panicked while holding it";
+const METRICS_POISONED: &str =
+    "InputRouting.metrics mutex poisoned: a thread panicked while holding it";
+
+fn lock<'a, T>(mutex: &'a Mutex<T>, what: &'static str) -> MutexGuard<'a, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(_) => panic!("{what} mutex poisoned: a thread panicked while holding it"),
+    }
 }
 
 fn input_state(state: GuestState) -> InputState {
@@ -191,7 +204,7 @@ impl InputRouting {
         let revision = self.host.settings_service().settings_revision();
         let live = self.host.session_registry().sessions();
         let wanted: Vec<String> = {
-            let layouts = lock(&self.layouts);
+            let layouts = lock(&self.layouts, LAYOUTS_POISONED);
             let stale = force || layouts.revision != Some(revision);
             live.iter()
                 .filter(|s| stale || !layouts.sessions.contains_key(*s))
@@ -220,8 +233,8 @@ impl InputRouting {
                 Some((session, status, Arc::new(Mapping::new(&resolved, profile))))
             })
             .collect();
-        let mut router = lock(&self.router);
-        let mut layouts = lock(&self.layouts);
+        let mut router = lock(&self.router, ROUTER_POISONED);
+        let mut layouts = lock(&self.layouts, LAYOUTS_POISONED);
         layouts.sessions.retain(|session, _| live.contains(session));
         let mut changed = Vec::new();
         for (session, status, mapping) in resolved {
@@ -237,7 +250,7 @@ impl InputRouting {
     /// for one session reach its mailbox in the order they were composed.
     /// `Supervisor::submit_input` only queues, so a stalled worker blocks nobody here.
     fn route(&self, change: impl FnOnce(&mut Router) -> Vec<(String, GuestState)>) {
-        let mut router = lock(&self.router);
+        let mut router = lock(&self.router, ROUTER_POISONED);
         let changed = change(&mut router);
         self.submit(&mut router, changed);
     }
@@ -246,7 +259,7 @@ impl InputRouting {
     #[must_use]
     pub fn device_metrics(&self) -> Vec<DeviceMetrics> {
         let now = Instant::now();
-        let devices = lock(&self.devices);
+        let devices = lock(&self.devices, DEVICES_POISONED);
         let mut list: Vec<DeviceMetrics> = devices
             .iter()
             .map(|(id, counters)| counters.report(*id, now))
@@ -268,7 +281,7 @@ impl InputRouting {
                 .is_err_and(|error| error.kind() == std::io::ErrorKind::Unsupported)
             {
                 // A worker without `analog_input` still takes buttons and touch.
-                lock(&self.metrics).analog_dropped += 1;
+                lock(&self.metrics, METRICS_POISONED).analog_dropped += 1;
                 input.circle_pad = [0.0; 2];
                 input.c_stick = [0.0; 2];
                 result = self
@@ -277,7 +290,7 @@ impl InputRouting {
             }
             if let Err(error) = result {
                 tracing::debug!(%session, %error, "input refused");
-                lock(&self.metrics).refused += 1;
+                lock(&self.metrics, METRICS_POISONED).refused += 1;
                 // `Supervisor::handle` reports an unknown session as PermissionDenied, the
                 // same kind as disabled control, so ask the registry.
                 if self.host.session_registry().sessions().contains(&session) {
@@ -294,7 +307,9 @@ impl InputRouting {
     /// The session keyboard input currently targets, if any.
     #[must_use]
     pub(crate) fn keyboard_target(&self) -> Option<String> {
-        lock(&self.router).keyboard_target().map(str::to_string)
+        lock(&self.router, ROUTER_POISONED)
+            .keyboard_target()
+            .map(str::to_string)
     }
 
     /// Keyboard buttons (3DS bits) for the session keyboard input targets, if any.
@@ -305,7 +320,11 @@ impl InputRouting {
     /// Keyboard keys held (GPUI names) for the session keyboard input targets, mapped through
     /// that session's input layout (lotus#63).
     pub fn keyboard_keys(&self, session: Option<&str>, keys: std::collections::BTreeSet<String>) {
-        if session.is_some_and(|s| !lock(&self.layouts).sessions.contains_key(s)) {
+        if session.is_some_and(|s| {
+            !lock(&self.layouts, LAYOUTS_POISONED)
+                .sessions
+                .contains_key(s)
+        }) {
             self.sync_layouts(false);
         }
         self.route(|router| router.keyboard_keys(session, keys));
@@ -334,11 +353,14 @@ impl InputRouting {
             {
                 return Err(format!("session {session} is not running"));
             }
-            if !lock(&self.layouts).sessions.contains_key(session) {
+            if !lock(&self.layouts, LAYOUTS_POISONED)
+                .sessions
+                .contains_key(session)
+            {
                 self.sync_layouts(false);
             }
         }
-        let mut router = lock(&self.router);
+        let mut router = lock(&self.router, ROUTER_POISONED);
         let changed = router
             .assign(device, session, replace)
             .map_err(|error| error.to_string())?;
@@ -348,13 +370,13 @@ impl InputRouting {
 
     /// Report the next controller to press a button ([`InputRouting::controllers`]).
     pub fn identify(&self) {
-        lock(&self.router).identify();
+        lock(&self.router, ROUTER_POISONED).identify();
     }
 
     /// Connected controllers, remembered assignments and identification state.
     #[must_use]
     pub fn controllers(&self) -> Controllers {
-        let router = lock(&self.router);
+        let router = lock(&self.router, ROUTER_POISONED);
         let (identifying, identified, identifications) = router.identification();
         Controllers {
             pads: router.pads(),
@@ -366,12 +388,12 @@ impl InputRouting {
     }
 
     pub(crate) fn guest_state(&self, session: &str) -> GuestState {
-        lock(&self.router).compose(session)
+        lock(&self.router, ROUTER_POISONED).compose(session)
     }
 
     pub fn event(&self, event: &Event) {
         let started = Instant::now();
-        let mut router = lock(&self.router);
+        let mut router = lock(&self.router, ROUTER_POISONED);
         let session = router.assigned(event.device).map(str::to_owned);
         let changed = router.event(event);
         let submitted = session
@@ -384,7 +406,7 @@ impl InputRouting {
         let latency = SystemTime::now()
             .duration_since(event.time)
             .unwrap_or_default();
-        let mut devices = lock(&self.devices);
+        let mut devices = lock(&self.devices, DEVICES_POISONED);
         let counters = devices.entry(event.device).or_default();
         counters.session.clone_from(&session);
         counters.received += 1;
@@ -446,7 +468,7 @@ impl InputRouting {
             .sessions()
             .into_iter()
             .collect();
-        let mut router = lock(&self.router);
+        let mut router = lock(&self.router, ROUTER_POISONED);
         let targeted: BTreeSet<String> = router
             .assignments()
             .into_values()
@@ -468,7 +490,7 @@ impl InputRouting {
     #[must_use]
     pub fn status(&self) -> serde_json::Value {
         let controllers = self.controllers();
-        let router = lock(&self.router);
+        let router = lock(&self.router, ROUTER_POISONED);
         let assignments: serde_json::Map<String, serde_json::Value> = router
             .assignments()
             .into_iter()
@@ -485,8 +507,8 @@ impl InputRouting {
             },
             "router": router.metrics(),
             "devices": self.device_metrics(),
-            "layouts": lock(&self.layouts).sessions,
-            "submission": *lock(&self.metrics),
+            "layouts": lock(&self.layouts, LAYOUTS_POISONED).sessions,
+            "submission": *lock(&self.metrics, METRICS_POISONED),
         })
     }
 

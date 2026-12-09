@@ -317,7 +317,8 @@ impl NativeSession {
         *session
             .kill
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = session.worker.kill_switch();
+            .expect("NativeSession.kill mutex poisoned: a thread panicked while holding it") =
+            session.worker.kill_switch();
         if reply.data["debug_api"] == true {
             session.refresh_profile().await?;
             session.startup_defaults = session.settings_values.clone();
@@ -429,7 +430,8 @@ impl NativeSession {
         *self
             .kill
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = replacement.worker.kill_switch();
+            .expect("NativeSession.kill mutex poisoned: a thread panicked while holding it") =
+            replacement.worker.kill_switch();
         replacement.kill = self.kill.clone();
         let prepared_movie = self.prepared_movie.take();
         *self = replacement;
@@ -734,7 +736,7 @@ pub(crate) fn file_hash(path: &Path) -> io::Result<String> {
     };
     if let Some((cached, hash)) = hash_cache()
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .expect("worker hash cache mutex poisoned: a thread panicked while holding it")
         .get(&canonical)
     {
         if *cached == before {
@@ -747,7 +749,7 @@ pub(crate) fn file_hash(path: &Path) -> io::Result<String> {
     }
     hash_cache()
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .expect("worker hash cache mutex poisoned: a thread panicked while holding it")
         .insert(canonical, (before, hash.clone()));
     Ok(hash)
 }

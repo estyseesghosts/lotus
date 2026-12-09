@@ -9,6 +9,7 @@
 //! One writer at a time replaces the file atomically. An approval that cannot be written
 //! is not kept in memory, so the UI can report the failure instead of pretending it worked.
 
+use crate::poison::lock;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
@@ -101,18 +102,20 @@ impl AssetCatalog {
     /// Approved files, by handle.
     #[must_use]
     pub(crate) fn assets(&self) -> BTreeMap<String, PathBuf> {
-        lock(&self.document).assets.clone()
+        lock(&self.document, "AssetCatalog.document").assets.clone()
     }
 
     /// Approved directories, by handle.
     #[must_use]
     pub(crate) fn directories(&self) -> BTreeMap<String, PathBuf> {
-        lock(&self.document).directories.clone()
+        lock(&self.document, "AssetCatalog.document")
+            .directories
+            .clone()
     }
 
     /// Borrow both approval maps under the one catalog lock (E5).
     pub(crate) fn approvals(&self) -> std::sync::MutexGuard<'_, Document> {
-        lock(&self.document)
+        lock(&self.document, "AssetCatalog.document")
     }
 
     /// Approve a file. Returns its handle; an already approved path keeps its handle.
@@ -125,7 +128,7 @@ impl AssetCatalog {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "content must be a .3dsx file")
             })?;
-        let mut document = lock(&self.document);
+        let mut document = lock(&self.document, "AssetCatalog.document");
         if let Some((handle, _)) = document.assets.iter().find(|(_, known)| **known == path) {
             return Ok(handle.clone());
         }
@@ -147,7 +150,7 @@ impl AssetCatalog {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "choose a named directory")
             })?;
-        let mut document = lock(&self.document);
+        let mut document = lock(&self.document, "AssetCatalog.document");
         if let Some((handle, _)) = document
             .directories
             .iter()
@@ -166,7 +169,7 @@ impl AssetCatalog {
     /// Remove an approval. `false` when the handle is not a local approval (a configuration
     /// handle cannot be revoked here) or was already gone.
     pub(crate) fn revoke(&self, handle: &str) -> io::Result<bool> {
-        let mut document = lock(&self.document);
+        let mut document = lock(&self.document, "AssetCatalog.document");
         if !document.assets.contains_key(handle) && !document.directories.contains_key(handle) {
             return Ok(false);
         }
@@ -208,10 +211,6 @@ impl AssetCatalog {
         }
         result.map_err(label)
     }
-}
-
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 fn unique(document: &Document, namespace: &str, name: &str) -> String {

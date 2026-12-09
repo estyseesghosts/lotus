@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::supervisor::{canonical, labeled};
 use super::ArtifactQuota;
 use super::BuildProfile;
 use super::SourceRoot;
@@ -71,6 +70,16 @@ fn default_prefer_vulkan() -> bool {
 
 fn default_max_sessions() -> usize {
     DEFAULT_MAX_SESSIONS
+}
+
+/// `path.canonicalize()` with an error naming the host configuration key and path.
+pub(crate) fn canonical(key: &str, path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize()
+        .map_err(|error| labeled(key, path, &error))
+}
+
+pub(crate) fn labeled(key: &str, path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{key}: {}: {error}", path.display()))
 }
 
 impl HostConfig {

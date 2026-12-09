@@ -33,7 +33,7 @@ impl RootOwnership {
     /// Whether this host currently holds the storage-root lock.
     #[must_use]
     pub fn owns_root(&self) -> bool {
-        lock(&self.ownership).is_some()
+        lock(&self.ownership, "RootOwnership.ownership").is_some()
     }
 
     /// Take the storage-root lock out of this host and return it; the caller
@@ -42,6 +42,6 @@ impl RootOwnership {
     /// `host-state.json`): releasing earlier would let a successor claim
     /// the root and publish its own state under the same path.
     pub fn release_root(&self) -> Option<crate::root_lock::HostLock> {
-        lock(&self.ownership).take()
+        lock(&self.ownership, "RootOwnership.ownership").take()
     }
 }

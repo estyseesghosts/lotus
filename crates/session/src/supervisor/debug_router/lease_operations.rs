@@ -20,7 +20,7 @@ pub(crate) fn run(
         if owner != client {
             return Err(io::Error::other("lease owner must match this connection"));
         }
-        let mut lease = lock(&handle.lease);
+        let mut lease = lock(&handle.lease, "SessionHandle.lease");
         if lease.as_ref().is_some_and(|owner| owner != client) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

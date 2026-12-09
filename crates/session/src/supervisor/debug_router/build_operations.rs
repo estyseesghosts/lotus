@@ -10,6 +10,8 @@ use super::super::lock;
 use super::super::session_handle::SessionHandle;
 use super::super::Supervisor;
 
+const INFO_POISONED: &str = "SessionHandle.info mutex poisoned: a thread panicked while holding it";
+
 pub(crate) async fn run(
     host: &Supervisor,
     handle: &SessionHandle,
@@ -25,7 +27,7 @@ pub(crate) async fn run(
         }
         DebugCommand::BuildStatus { job, log_from } => {
             let mut status = host.builds.status(*job, *log_from)?;
-            status["active_asset"] = serde_json::json!(lock(&handle.info).asset);
+            status["active_asset"] = serde_json::json!(lock(&handle.info, INFO_POISONED).asset);
             Ok(status)
         }
         DebugCommand::BuildCancel { job } => {

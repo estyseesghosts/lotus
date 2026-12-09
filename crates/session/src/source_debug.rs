@@ -25,11 +25,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+use crate::poison::lock;
+
+const REGISTRY: &str = "DebugSourceRegistry.entries";
+const SLOT: &str = "DebugSourceSlot.image";
 
 #[derive(Debug, Clone)]
 struct Site {
@@ -161,7 +160,7 @@ pub(crate) async fn bound(
     native: &mut NativeSession,
 ) -> io::Result<Arc<DebugImage>> {
     validate(slot, native).await?;
-    let slot = lock(slot);
+    let slot = lock(slot, SLOT);
     slot.image.clone().ok_or_else(|| slot.missing())
 }
 
@@ -213,7 +212,7 @@ async fn set_bound(
     expected_hashes: Option<(String, String)>,
 ) -> io::Result<Value> {
     let armed = arm(native, image_parts(image), file, line).await?;
-    let mut registry = lock(registry);
+    let mut registry = lock(registry, REGISTRY);
     registry.next += 1;
     let id = registry.next;
     let entry = SourceBreakpoint {
@@ -234,7 +233,7 @@ pub(crate) async fn remove(
     native: &mut NativeSession,
     id: u64,
 ) -> io::Result<Value> {
-    let entry = lock(registry)
+    let entry = lock(registry, REGISTRY)
         .entries
         .remove(&id)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown source breakpoint"))?;
@@ -256,7 +255,7 @@ pub(crate) async fn list(
         .filter_map(|bp| bp["id"].as_u64())
         .collect();
     let epoch = native.epoch();
-    let registry = lock(registry);
+    let registry = lock(registry, REGISTRY);
     let entries: Vec<Value> = registry
         .entries
         .iter()
@@ -285,14 +284,14 @@ pub(crate) async fn rearm(
     registry: &Mutex<SourceBreakpoints>,
     native: &mut NativeSession,
 ) -> Value {
-    let Some(image) = lock(slot).image.clone() else {
+    let Some(image) = lock(slot, SLOT).image.clone() else {
         return Value::Array(Vec::new());
     };
-    let ids: Vec<u64> = lock(registry).entries.keys().copied().collect();
+    let ids: Vec<u64> = lock(registry, REGISTRY).entries.keys().copied().collect();
     let mut results = Vec::new();
     for id in ids {
         let Some((file, line, previous, matching_image)) =
-            lock(registry).entries.get_mut(&id).map(|entry| {
+            lock(registry, REGISTRY).entries.get_mut(&id).map(|entry| {
                 let matching = entry
                     .expected_hashes
                     .as_ref()
@@ -310,7 +309,7 @@ pub(crate) async fn rearm(
         } else {
             Err(investigation_image_mismatch())
         };
-        let mut registry = lock(registry);
+        let mut registry = lock(registry, REGISTRY);
         let Some(entry) = registry.entries.get_mut(&id) else {
             continue;
         };
@@ -331,7 +330,7 @@ pub(crate) async fn rearm(
 pub(crate) async fn retire(registry: &Mutex<SourceBreakpoints>, native: &mut NativeSession) {
     let epoch = native.epoch();
     let stale: Vec<Site> = {
-        let mut registry = lock(registry);
+        let mut registry = lock(registry, REGISTRY);
         let mut stale = Vec::new();
         for entry in registry.entries.values_mut() {
             if entry
@@ -353,7 +352,7 @@ pub(crate) async fn retire(registry: &Mutex<SourceBreakpoints>, native: &mut Nat
 
 /// Record why unarmed source breakpoints stay pending.
 pub(crate) fn defer(registry: &Mutex<SourceBreakpoints>, reason: &str) {
-    for entry in lock(registry).entries.values_mut() {
+    for entry in lock(registry, REGISTRY).entries.values_mut() {
         if entry.armed.is_none() {
             entry.pending = Some(reason.to_string());
         }
@@ -536,7 +535,7 @@ pub(crate) fn presented_hidden(
     pc: u32,
     sequence: &Value,
 ) -> u32 {
-    lock(slot)
+    lock(slot, SLOT)
         .presented
         .as_ref()
         .filter(|p| p.epoch == epoch && p.pc == pc && &p.sequence == sequence)
@@ -555,7 +554,7 @@ pub(crate) async fn step(
     let epoch = native.epoch();
     let before = native.status().await?["stop"]["sequence"].clone();
     let start = pc(native, core).await?;
-    let shown = lock(slot)
+    let shown = lock(slot, SLOT)
         .presented
         .as_ref()
         .filter(|p| p.epoch == epoch && p.pc == start.pc && p.sequence == before)
@@ -574,7 +573,7 @@ pub(crate) async fn step(
     .await?;
     let after = native.status().await?["stop"]["sequence"].clone();
     let location = &result["location"];
-    lock(slot).presented = location["pc"].as_u64().map(|pc| Presented {
+    lock(slot, SLOT).presented = location["pc"].as_u64().map(|pc| Presented {
         epoch,
         pc: pc as u32,
         sequence: after,

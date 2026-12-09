@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::build::{invalid, BuildProfile, BuildRecord, BuiltFile};
+use crate::build_profile::{invalid, BuildProfile};
+use crate::build_record::{BuildRecord, BuiltFile};
 
 const MAX_ELF: u64 = 128 << 20;
 const MAX_MAP: u64 = 16 << 20;

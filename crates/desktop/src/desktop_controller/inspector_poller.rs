@@ -73,7 +73,11 @@ impl InspectorPoller {
                 .summary(&target.id)
                 .is_ok_and(|summary| target.resolve(std::slice::from_ref(&summary)).is_some());
         if !current {
-            lock(&self.slots.metrics).stale_dropped += 1;
+            lock(
+                &self.slots.metrics,
+                "slots.metrics mutex poisoned: a thread panicked while holding it",
+            )
+            .stale_dropped += 1;
         }
         current
     }
@@ -85,7 +89,11 @@ impl InspectorPoller {
         value: &Value,
     ) -> bool {
         if !target.accepts_reply(value) {
-            lock(&self.slots.metrics).stale_dropped += 1;
+            lock(
+                &self.slots.metrics,
+                "slots.metrics mutex poisoned: a thread panicked while holding it",
+            )
+            .stale_dropped += 1;
             return false;
         }
         self.current(target, generation)
@@ -119,12 +127,19 @@ impl InspectorPoller {
             )
             .await;
             if let Ok(value) = result {
-                let mut update = lock(&loops.published);
+                let mut update = lock(
+                    &loops.published,
+                    "loops.published mutex poisoned: a thread panicked while holding it",
+                );
                 if loops.current_reply(&target, generation, &value)
                     && target.is_current(&update.inspected, &update.sessions)
                 {
                     update.registers = Some((target, Arc::new(value)));
-                    lock(&state).registers = key;
+                    lock(
+                        &state,
+                        "state mutex poisoned: a thread panicked while holding it",
+                    )
+                    .registers = key;
                 }
             }
         });
@@ -154,9 +169,12 @@ impl InspectorPoller {
             }
             let selected = self.inspected.borrow().clone();
             // New inspector polls yield to explicit commands on this worker.
-            if lock(&self.active_debug)
-                .values()
-                .any(|(target, _)| target.id == selected)
+            if lock(
+                &self.active_debug,
+                "active_debug mutex poisoned: a thread panicked while holding it",
+            )
+            .values()
+            .any(|(target, _)| target.id == selected)
             {
                 continue;
             }
@@ -183,7 +201,10 @@ impl InspectorPoller {
                 panel.command(offset)
             };
             let Some(command) = command else {
-                let mut keys = lock(&state);
+                let mut keys = lock(
+                    &state,
+                    "state mutex poisoned: a thread panicked while holding it",
+                );
                 keys.inspection = Some(view_key);
                 keys.last_view = None;
                 continue;
@@ -236,7 +257,10 @@ impl InspectorPoller {
         generation: u64,
     ) {
         let registers_due = {
-            let mut keys = lock(state);
+            let mut keys = lock(
+                state,
+                "state mutex poisoned: a thread panicked while holding it",
+            );
             if key.is_none() {
                 keys.registers = None;
             }
@@ -452,7 +476,10 @@ fn inspection_due(
     offset: u64,
     paused: bool,
 ) -> bool {
-    let keys = lock(state);
+    let keys = lock(
+        state,
+        "state mutex poisoned: a thread panicked while holding it",
+    );
     match &keys.inspection {
         None => true,
         Some((old_target, old_selection, frame)) => {
@@ -516,7 +543,11 @@ async fn fetch(
         let count = cpu_model_count(loops, state, &request.target).await;
         if let Some(count) = count {
             value["arm11_cores"] = count.into();
-            lock(state).cpu_model = Some((request.target.clone(), count));
+            lock(
+                state,
+                "state mutex poisoned: a thread panicked while holding it",
+            )
+            .cpu_model = Some((request.target.clone(), count));
         }
     }
     Ok(value)
@@ -528,11 +559,14 @@ async fn cpu_model_count(
     state: &Mutex<InspectorKeys>,
     target: &SessionTarget,
 ) -> Option<u32> {
-    let known = lock(state)
-        .cpu_model
-        .as_ref()
-        .filter(|(owner, _)| owner == target)
-        .map(|(_, count)| *count);
+    let known = lock(
+        state,
+        "state mutex poisoned: a thread panicked while holding it",
+    )
+    .cpu_model
+    .as_ref()
+    .filter(|(owner, _)| owner == target)
+    .map(|(_, count)| *count);
     if let Some(count) = known {
         return Some(count);
     }
@@ -558,7 +592,10 @@ fn cached_view(
     request: &InspectRequest,
     reply: &InspectionReply,
 ) -> Option<Arc<Inspection>> {
-    let keys = lock(state);
+    let keys = lock(
+        state,
+        "state mutex poisoned: a thread panicked while holding it",
+    );
     keys.inspection
         .as_ref()
         .filter(|(old_target, old_selection, _)| {
@@ -576,13 +613,19 @@ fn publish_inspection(
     reply: InspectionReply,
     view: Arc<Inspection>,
 ) {
-    let mut update = lock(&loops.published);
+    let mut update = lock(
+        &loops.published,
+        "loops.published mutex poisoned: a thread panicked while holding it",
+    );
     let current = loops.inspection_selection.borrow();
     let already_published = update
         .inspection
         .as_ref()
         .is_some_and(|snapshot| Arc::ptr_eq(&snapshot.view, &view));
-    let mut keys = lock(state);
+    let mut keys = lock(
+        state,
+        "state mutex poisoned: a thread panicked while holding it",
+    );
     keys.inspected_at = Instant::now();
     if loops.current(&request.target, request.generation)
         && current.panel == request.panel

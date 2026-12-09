@@ -98,7 +98,10 @@ impl StatusTicker {
                 .host
                 .asset_service()
                 .artifact_usage(self.shared.host.session_registry());
-            let mut update = lock(&self.shared.published);
+            let mut update = lock(
+                &self.shared.published,
+                "shared.published mutex poisoned: a thread panicked while holding it",
+            );
             if *update.cards != cards {
                 update.cards = Arc::new(cards);
             }
@@ -198,7 +201,11 @@ impl StatusTicker {
             serve_tasks.push(tokio::spawn(self.clone().serve_mcp()));
         }
         if let Some((endpoint, listener)) = local {
-            lock(&self.shared.published).mcp = McpLink::Shared;
+            lock(
+                &self.shared.published,
+                "shared.published mutex poisoned: a thread panicked while holding it",
+            )
+            .mcp = McpLink::Shared;
             let server = windowed_mcp(self.gdb.clone());
             let published = self.shared.published.clone();
             // The published policy is authoritative for the handshake;
@@ -218,7 +225,10 @@ impl StatusTicker {
                     )
                     .await
                 {
-                    let mut update = lock(&published);
+                    let mut update = lock(
+                        &published,
+                        "published mutex poisoned: a thread panicked while holding it",
+                    );
                     update.error = format!("Local MCP: {error}");
                     update.mcp = McpLink::Closed;
                 }
@@ -255,7 +265,10 @@ impl StatusTicker {
                     .clone()
             }));
         let waiting = self.waiting();
-        let mut update = lock(&self.shared.published);
+        let mut update = lock(
+            &self.shared.published,
+            "shared.published mutex poisoned: a thread panicked while holding it",
+        );
         if !sessions.iter().any(|s| s.info.id == update.selected) {
             // A stopped tile collapses the split to the other one (lotus#67); keep
             // showing that rather than replacing it with the first session.
@@ -312,7 +325,10 @@ impl StatusTicker {
     /// changed.
     fn sync_inspected(&self, selected: &str) -> bool {
         let inspected = {
-            let mut update = lock(&self.shared.published);
+            let mut update = lock(
+                &self.shared.published,
+                "shared.published mutex poisoned: a thread panicked while holding it",
+            );
             let shown = update.workspace.layout.visible();
             let split = matches!(
                 update.workspace.layout,
@@ -331,7 +347,12 @@ impl StatusTicker {
                 .clone()
                 .unwrap_or_else(|| selected.to_string());
             update.retain_current_inspection();
-            for (target, cancellation) in lock(&self.active_debug).values() {
+            for (target, cancellation) in lock(
+                &self.active_debug,
+                "active_debug mutex poisoned: a thread panicked while holding it",
+            )
+            .values()
+            {
                 if target.resolve(&update.sessions).is_none() {
                     cancellation.cancel();
                 }
@@ -360,7 +381,10 @@ impl StatusTicker {
         let now = Instant::now();
         if let Some(previous) = *ticked_at {
             let interval = now.duration_since(previous).as_secs_f64() * 1e3;
-            let mut metrics = lock(&self.shared.slots.metrics);
+            let mut metrics = lock(
+                &self.shared.slots.metrics,
+                "shared.slots.metrics mutex poisoned: a thread panicked while holding it",
+            );
             metrics.ticks += 1;
             metrics.session_publications += u64::from(rows_changed);
             metrics.tick_interval_ms = interval;
@@ -403,7 +427,12 @@ impl StatusTicker {
                 Ok(_) | Err(_) => {}
             }
         }
-        for (_, cancellation) in lock(&self.active_debug).values() {
+        for (_, cancellation) in lock(
+            &self.active_debug,
+            "active_debug mutex poisoned: a thread panicked while holding it",
+        )
+        .values()
+        {
             cancellation.cancel();
         }
         for task in background {
@@ -454,42 +483,60 @@ impl StatusTicker {
 
     /// Operations older than [`SLOW`], for the toolbar instead of a frozen window.
     fn waiting(&self) -> Vec<String> {
-        lock(&self.shared.slots.in_flight)
-            .iter()
-            .filter(|(_, started)| started.elapsed() >= SLOW)
-            .map(|((kind, session), started)| {
-                let short = session.get(..8).unwrap_or(session);
-                format!("{kind} on {short} {:.1} s", started.elapsed().as_secs_f64())
-            })
-            .collect()
+        lock(
+            &self.shared.slots.in_flight,
+            "shared.slots.in_flight mutex poisoned: a thread panicked while holding it",
+        )
+        .iter()
+        .filter(|(_, started)| started.elapsed() >= SLOW)
+        .map(|((kind, session), started)| {
+            let short = session.get(..8).unwrap_or(session);
+            format!("{kind} on {short} {:.1} s", started.elapsed().as_secs_f64())
+        })
+        .collect()
     }
 
     /// Every outstanding desktop operation with its age, for `frontend_metrics.pending`.
     fn pending_operations(&self) -> Vec<PendingOperation> {
-        lock(&self.shared.slots.in_flight)
-            .iter()
-            .map(|((kind, session), started)| PendingOperation {
-                kind,
-                session: session.clone(),
-                age_ms: started.elapsed().as_secs_f64() * 1e3,
-            })
-            .collect()
+        lock(
+            &self.shared.slots.in_flight,
+            "shared.slots.in_flight mutex poisoned: a thread panicked while holding it",
+        )
+        .iter()
+        .map(|((kind, session), started)| PendingOperation {
+            kind,
+            session: session.clone(),
+            age_ms: started.elapsed().as_secs_f64() * 1e3,
+        })
+        .collect()
     }
 
     async fn serve_mcp(self) {
         let server = windowed_mcp(self.gdb.clone());
         let link = match server.serve(rmcp::transport::stdio()).await {
             Ok(service) => {
-                lock(&self.shared.published).mcp = McpLink::Attached;
+                lock(
+                    &self.shared.published,
+                    "shared.published mutex poisoned: a thread panicked while holding it",
+                )
+                .mcp = McpLink::Attached;
                 drop(service.waiting().await);
                 McpLink::Closed
             }
             Err(error) => {
-                lock(&self.shared.published).error = format!("MCP: {error}");
+                lock(
+                    &self.shared.published,
+                    "shared.published mutex poisoned: a thread panicked while holding it",
+                )
+                .error = format!("MCP: {error}");
                 McpLink::Closed
             }
         };
-        lock(&self.shared.published).mcp = link;
+        lock(
+            &self.shared.published,
+            "shared.published mutex poisoned: a thread panicked while holding it",
+        )
+        .mcp = link;
     }
 }
 

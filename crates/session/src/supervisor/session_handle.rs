@@ -9,6 +9,8 @@ use crate::telemetry::{Actor, Telemetry};
 use super::lock;
 use super::SessionInfo;
 
+const INFO_POISONED: &str = "SessionHandle.info mutex poisoned: a thread panicked while holding it";
+
 /// A session's lock domain. Lock order: `native`, then `info`, `mailbox`, `telemetry`.
 pub(super) struct SessionHandle {
     pub(super) info: Mutex<SessionInfo>,
@@ -96,13 +98,13 @@ impl SessionHandle {
     }
 
     pub(super) fn info(&self) -> SessionInfo {
-        lock(&self.info).clone()
+        lock(&self.info, INFO_POISONED).clone()
     }
     pub(super) fn telemetry(&self) -> MutexGuard<'_, Telemetry> {
-        lock(&self.telemetry)
+        lock(&self.telemetry, "SessionHandle.telemetry")
     }
     pub(super) fn release_tool_budgets(&self) {
-        self.budgets.release(&lock(&self.info).id);
+        self.budgets.release(&lock(&self.info, INFO_POISONED).id);
     }
     pub(super) fn record(&self, actor: Actor, operation: &str) {
         self.telemetry().record(actor, operation);
@@ -119,7 +121,7 @@ impl SessionHandle {
     }
     /// Start this session's supervision and input tasks. Requires a Tokio runtime.
     pub(super) fn start(self: &Arc<Self>) {
-        *lock(&self.tasks) = vec![
+        *lock(&self.tasks, "SessionHandle.tasks") = vec![
             tokio::spawn(super::supervision::supervise(self.clone())),
             tokio::spawn(super::supervision::deliver_input(self.clone())),
         ];
@@ -136,7 +138,7 @@ impl SessionHandle {
     }
     /// Drop pending live input (load, reset, direct input, stop).
     pub(super) fn cancel_input(&self, forget: bool) {
-        let mut mailbox = lock(&self.mailbox);
+        let mut mailbox = lock(&self.mailbox, "SessionHandle.mailbox");
         let mut telemetry = self.telemetry();
         mailbox.cancel(&mut telemetry.input, forget);
         telemetry.input.pending = 0;

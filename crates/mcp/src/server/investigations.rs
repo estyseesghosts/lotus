@@ -207,9 +207,9 @@ fn investigation_operation(
     replay_path: Option<PathBuf>,
 ) -> io::Result<Value> {
     let selection = || {
-        attached
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        attached.lock().expect(
+            "LotusServer.attached_investigation mutex poisoned: a thread panicked while holding it",
+        )
     };
     match operation {
         InvestigationOperation::List => {

@@ -6,12 +6,15 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use super::controller_service::lock;
 use super::device::{Device, Devices};
 use super::device_id::DeviceId;
 use super::diagnostics::Counters;
 use super::event::{Event, EventKind};
 use super::raw_event::RawEvent;
+
+/// A panicked holder leaves the device table inconsistent; there is no
+/// safe value to recover.
+const DEVICES_POISONED: &str = "Worker.devices mutex poisoned: a thread panicked while holding it";
 
 pub(super) struct Worker {
     pub(super) devices: Arc<Mutex<Devices>>,
@@ -21,7 +24,7 @@ pub(super) struct Worker {
 
 impl Worker {
     pub(super) fn handle(&self, raw: RawEvent) {
-        let mut devices = lock(&self.devices);
+        let mut devices = self.devices.lock().expect(DEVICES_POISONED);
         let (device, kind, time) = match raw {
             RawEvent::Connected {
                 handle,

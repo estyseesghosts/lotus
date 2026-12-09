@@ -2,12 +2,13 @@
 //! lifetimes; settings, assets, recording, profiles and debug dispatch
 //! live in their owner leaves and are reached through accessors.
 
+use crate::poison::lock;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lotus_protocol::envelope::SessionUuid;
@@ -68,16 +69,6 @@ pub struct Supervisor {
     pub(super) root_ownership: RootOwnership,
 }
 
-/// `path.canonicalize()` with an error naming the host configuration key and path.
-pub(crate) fn canonical(key: &str, path: &Path) -> io::Result<PathBuf> {
-    path.canonicalize()
-        .map_err(|error| labeled(key, path, &error))
-}
-
-pub(crate) fn labeled(key: &str, path: &Path, error: &io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{key}: {}: {error}", path.display()))
-}
-
 pub(super) fn observe(handle: &SessionHandle, native: &NativeSession, status: &serde_json::Value) {
     if !native.state().is_active() {
         handle.release_tool_budgets();
@@ -101,12 +92,6 @@ pub(crate) fn unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
-}
-
-/// Registry state stays consistent across a panicking holder: every critical
-/// section is a single map update, so recover the guard instead of cascading.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn actor_client(actor: Actor) -> &'static str {
@@ -259,7 +244,7 @@ impl Supervisor {
             None => crate::root_lock::HostLock::acquire(&config.storage_root)?,
         };
         for (name, profile) in &mut config.build_profiles {
-            *profile = crate::build::validate(name, profile)?;
+            *profile = crate::build_profile::validate(name, profile)?;
             if let Some(sources) = &profile.sources {
                 config.source_roots.insert(
                     format!("build:{name}"),
@@ -581,7 +566,7 @@ impl Supervisor {
         observe(&handle, &native, &status);
         self.rebind_source_breakpoints(&handle, &mut native).await;
         self.budgets.clear_recordings(id);
-        lock(&handle.info).asset = Some(asset.to_string());
+        lock(&handle.info, "SessionHandle.info").asset = Some(asset.to_string());
         self.settings_service.bump_revision();
         handle.record(actor, "load");
         Ok((handle.info(), native.epoch()))
@@ -726,7 +711,7 @@ impl Supervisor {
                 "this worker does not list analog_input; stick input would be ignored",
             ));
         }
-        let mut mailbox = lock(&handle.mailbox);
+        let mut mailbox = lock(&handle.mailbox, "SessionHandle.mailbox");
         let mut telemetry = handle.telemetry();
         mailbox.submit(
             super::supervision::Queued {
@@ -776,7 +761,7 @@ impl Supervisor {
         let mut native = match tokio::time::timeout(CLOSE_DEADLINE, handle.native.lock()).await {
             Ok(native) => native,
             Err(_) => {
-                forced = lock(&handle.kill).terminate();
+                forced = lock(&handle.kill, "SessionHandle.kill").terminate();
                 match tokio::time::timeout(RELEASE_DEADLINE, handle.native.lock()).await {
                     Ok(native) => native,
                     Err(_) => {
@@ -832,26 +817,33 @@ impl Supervisor {
             }
         }
         // Both tasks observe `closed` at their next wake-up and never wait on another session.
-        let tasks = std::mem::take(&mut *lock(&handle.tasks));
+        let tasks = std::mem::take(&mut *lock(&handle.tasks, "SessionHandle.tasks"));
         for task in tasks {
             let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
         }
         self.unregister(id);
-        if matches!(lock(&handle.info).kind, SessionKind::Secondary { .. }) {
+        if matches!(
+            lock(&handle.info, "SessionHandle.info").kind,
+            SessionKind::Secondary { .. }
+        ) {
             self.cards.discard_scratch(&handle.root, end)?;
         }
         result
     }
 
     pub(super) fn unregister(&self, id: &str) {
-        let mut registry = lock(&self.session_registry.registry);
+        let mut registry = lock(&self.session_registry.registry, "SessionRegistry.registry");
         registry.sessions.remove(id);
         registry.mounted.retain(|_, owner| owner != id);
         self.settings_service.bump_revision();
         drop(registry);
         self.budgets.release(id);
         self.presentation_focus.clear_focused(id);
-        lock(&self.workspace_authority.workspace).remove(id);
+        lock(
+            &self.workspace_authority.workspace,
+            "WorkspaceAuthority.workspace",
+        )
+        .remove(id);
     }
 
     /// Host memory as admission sees it: the largest worker working set as the estimate.
@@ -1030,12 +1022,12 @@ impl Supervisor {
 
     /// Replace the frontend's self-reported loop metrics (desktop only).
     pub fn set_frontend_metrics(&self, metrics: serde_json::Value) {
-        *lock(&self.frontend_metrics) = metrics;
+        *lock(&self.frontend_metrics, "Supervisor.frontend_metrics") = metrics;
     }
 
     #[must_use]
     pub fn frontend_metrics(&self) -> serde_json::Value {
-        lock(&self.frontend_metrics).clone()
+        lock(&self.frontend_metrics, "Supervisor.frontend_metrics").clone()
     }
 
     /// Whether [`Self::close`] has started.
@@ -1063,7 +1055,8 @@ impl Supervisor {
         let waiting = Instant::now();
         loop {
             let outcome = {
-                let mut registry = lock(&self.session_registry.registry);
+                let mut registry =
+                    lock(&self.session_registry.registry, "SessionRegistry.registry");
                 match registry.mounted.get(card).cloned() {
                     None => {
                         *registry.cloning.entry(card.to_string()).or_default() += 1;
@@ -1108,7 +1101,7 @@ impl Supervisor {
                     .await
                     .map_err(io::Error::other)?
             };
-            let mut registry = lock(&self.session_registry.registry);
+            let mut registry = lock(&self.session_registry.registry, "SessionRegistry.registry");
             if let Some(count) = registry.cloning.get_mut(card) {
                 *count -= 1;
                 if *count == 0 {

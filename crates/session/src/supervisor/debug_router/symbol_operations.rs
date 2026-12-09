@@ -39,7 +39,7 @@ pub(crate) async fn run(
         let profile = native.profile_hash().to_owned();
         crate::debug_image::validate(&handle.symbols, native).await?;
         let (source, dropped) = {
-            let slot = lock(&handle.symbols);
+            let slot = lock(&handle.symbols, "SessionHandle.symbols");
             let source = slot
                 .image
                 .as_ref()
@@ -67,7 +67,7 @@ pub(crate) async fn run(
     }
     if let DebugCommand::Symbolize { addresses } = command {
         crate::debug_image::validate(&handle.symbols, native).await?;
-        let slot = lock(&handle.symbols);
+        let slot = lock(&handle.symbols, "SessionHandle.symbols");
         let image = slot.image.as_ref().ok_or_else(|| slot.missing())?;
         let locations: io::Result<Vec<_>> = addresses
             .iter()
@@ -80,7 +80,7 @@ pub(crate) async fn run(
     }
     if let DebugCommand::ResolveSymbol { query } = command {
         crate::debug_image::validate(&handle.symbols, native).await?;
-        let slot = lock(&handle.symbols);
+        let slot = lock(&handle.symbols, "SessionHandle.symbols");
         let image = slot.image.as_ref().ok_or_else(|| slot.missing())?;
         return Ok(serde_json::json!({"addresses":image.index.resolve(query)?,
             "elf_sha256":image.elf_sha256, "epoch":native.epoch(), "image":image.describe()}));

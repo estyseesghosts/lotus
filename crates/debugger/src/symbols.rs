@@ -171,7 +171,7 @@ impl Symbols {
     fn context(&self) -> std::sync::MutexGuard<'_, addr2line::Context<Reader>> {
         self.context
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .expect("Symbols.context mutex poisoned: a thread panicked while holding it")
     }
 
     pub fn locate(&self, address: u32) -> io::Result<Location> {

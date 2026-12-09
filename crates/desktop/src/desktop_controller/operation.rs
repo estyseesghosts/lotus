@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::MutexGuard;
-use std::sync::PoisonError;
 use std::time::Instant;
 
 #[cfg(debug_assertions)]
@@ -65,15 +64,25 @@ thread_local! {
 #[cfg(debug_assertions)]
 static LOCK_ORDER: Mutex<BTreeSet<(usize, usize)>> = Mutex::new(BTreeSet::new());
 
-/// Lock `mutex`, recovering from poison: published state is plain data
-/// replaced whole, so a poisoned lock holds no torn state worth
-/// cascading. Debug builds assert the held-lock acquisition order.
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> HeldLock<'_, T> {
+/// Message for a poisoned shared `Update` lock.
+pub(super) const PUBLISHED_POISONED: &str =
+    "Update mutex poisoned: a thread panicked while holding it";
+
+/// Message for a poisoned active-debug map.
+pub(super) const ACTIVE_DEBUG_POISONED: &str =
+    "active debug mutex poisoned: a thread panicked while holding it";
+
+/// Lock `mutex`, panicking with `what` if a thread panicked while holding it.
+/// Debug builds assert the held-lock acquisition order.
+pub(super) fn lock<'a, T>(mutex: &'a Mutex<T>, what: &'static str) -> HeldLock<'a, T> {
     #[cfg(debug_assertions)]
     let addr = mutex as *const Mutex<T> as usize;
     #[cfg(debug_assertions)]
     note_acquisition(addr);
-    let guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    let guard = match mutex.lock() {
+        Ok(guard) => guard,
+        Err(_) => panic!("{what} mutex poisoned: a thread panicked while holding it"),
+    };
     #[cfg(debug_assertions)]
     HELD_LOCKS.with(|held| held.borrow_mut().push(addr));
     HeldLock {
@@ -109,11 +118,18 @@ fn note_acquisition(addr: usize) {
 /// saturated).
 pub(super) fn begin(slots: &OperationSlots, kind: &'static str, session: &str) -> bool {
     let metrics = &slots.metrics;
-    let mut in_flight = lock(&slots.in_flight);
+    let mut in_flight = lock(
+        &slots.in_flight,
+        "slots.in_flight mutex poisoned: a thread panicked while holding it",
+    );
     let key = (kind, session.to_string());
     if in_flight.contains_key(&key) {
         drop(in_flight);
-        lock(metrics).saturated += 1;
+        lock(
+            metrics,
+            "metrics mutex poisoned: a thread panicked while holding it",
+        )
+        .saturated += 1;
         return false;
     }
     in_flight.insert(key, Instant::now());
@@ -131,9 +147,16 @@ pub(super) async fn timed<T>(
 ) -> T {
     let started = Instant::now();
     let output = operation.await;
-    lock(&slots.in_flight).remove(&(kind, session.to_string()));
+    lock(
+        &slots.in_flight,
+        "slots.in_flight mutex poisoned: a thread panicked while holding it",
+    )
+    .remove(&(kind, session.to_string()));
     let ms = started.elapsed().as_secs_f64() * 1e3;
-    let mut metrics = lock(&slots.metrics);
+    let mut metrics = lock(
+        &slots.metrics,
+        "slots.metrics mutex poisoned: a thread panicked while holding it",
+    );
     let stats = match kind {
         "preview" => &mut metrics.preview,
         "registers" => &mut metrics.registers,

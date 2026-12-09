@@ -90,7 +90,7 @@ impl AssetService {
         let live = sessions.sessions();
         let total = batch.iter().map(|item| item.bytes.len() as u64).sum();
         let (reservation, directory, retry) = {
-            let mut store = lock(&self.artifacts);
+            let mut store = lock(&self.artifacts, "ArtifactStore.artifacts");
             let reservation = store.reserve(session, batch.len(), total, &live, Instant::now())?;
             let retry = store.take_undeleted();
             (reservation, store.directory().to_path_buf(), retry)
@@ -104,12 +104,16 @@ impl AssetService {
             })
             .collect();
         if !undeleted.is_empty() {
-            lock(&self.artifacts).defer_delete(undeleted);
+            lock(&self.artifacts, "ArtifactStore.artifacts").defer_delete(undeleted);
         }
         match crate::artifacts::write_batch(&directory, session, batch) {
-            Ok(written) => Ok(lock(&self.artifacts).commit(&reservation, written, Instant::now())),
+            Ok(written) => Ok(lock(&self.artifacts, "ArtifactStore.artifacts").commit(
+                &reservation,
+                written,
+                Instant::now(),
+            )),
             Err(error) => {
-                lock(&self.artifacts).abandon(&reservation);
+                lock(&self.artifacts, "ArtifactStore.artifacts").abandon(&reservation);
                 Err(error)
             }
         }
@@ -119,17 +123,21 @@ impl AssetService {
     #[must_use]
     pub fn artifact_usage(&self, sessions: &SessionRegistry) -> crate::artifacts::Usage {
         let live = sessions.sessions();
-        lock(&self.artifacts).usage(&live)
+        lock(&self.artifacts, "ArtifactStore.artifacts").usage(&live)
     }
 
     pub fn assets(&self) -> Vec<String> {
-        lock(&self.asset_index.snapshot).handles.clone()
+        lock(&self.asset_index.snapshot, "AssetIndex.snapshot")
+            .handles
+            .clone()
     }
 
     /// Configured and user-approved asset directories that cannot be listed now.
     #[must_use]
     pub fn unavailable_asset_directories(&self) -> BTreeMap<String, String> {
-        lock(&self.asset_index.snapshot).unavailable.clone()
+        lock(&self.asset_index.snapshot, "AssetIndex.snapshot")
+            .unavailable
+            .clone()
     }
 
     /// The application-owned content directory (`<storage_root>/content`).
@@ -240,12 +248,13 @@ impl AssetService {
 
     #[must_use]
     pub fn artifacts(&self) -> Vec<Artifact> {
-        lock(&self.artifacts).list()
+        lock(&self.artifacts, "ArtifactStore.artifacts").list()
     }
     /// Resolve only catalogued immutable captures, never interpret a URI as a path. An
     /// evicted or released URI fails with `NotFound` and says so.
     pub fn read_artifact(&self, uri: &str) -> io::Result<Vec<u8>> {
-        let (artifact, path) = lock(&self.artifacts).open_artifact(uri)?;
+        let (artifact, path) =
+            lock(&self.artifacts, "ArtifactStore.artifacts").open_artifact(uri)?;
         let file = fs::File::open(path).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
                 io::Error::new(io::ErrorKind::NotFound, "artifact expired while being read")
@@ -274,7 +283,8 @@ impl AssetService {
         cancellation: &DebugCancellation,
     ) -> io::Result<Vec<u8>> {
         cancellation.check()?;
-        let (artifact, path) = lock(&self.artifacts).open_artifact(uri)?;
+        let (artifact, path) =
+            lock(&self.artifacts, "ArtifactStore.artifacts").open_artifact(uri)?;
         if artifact.session != session {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -308,7 +318,7 @@ impl AssetService {
     /// Delete artifacts now. All URIs must be catalogued, or nothing is released.
     pub fn release_artifacts(&self, uris: &[String]) -> io::Result<usize> {
         self.require_control()?;
-        let files = lock(&self.artifacts).release(uris)?;
+        let files = lock(&self.artifacts, "ArtifactStore.artifacts").release(uris)?;
         for path in &files {
             drop(fs::remove_file(path));
         }
@@ -317,7 +327,7 @@ impl AssetService {
     /// Keep an artifact until released (or unpin it). Limited to the session's floor.
     pub fn pin_artifact(&self, uri: &str, pinned: bool) -> io::Result<Artifact> {
         self.require_control()?;
-        lock(&self.artifacts).pin(uri, pinned)
+        lock(&self.artifacts, "ArtifactStore.artifacts").pin(uri, pinned)
     }
 }
 
