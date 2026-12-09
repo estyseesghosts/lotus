@@ -174,15 +174,7 @@ impl Endpoint {
                 let mut stream = self.connect_ready().await?;
                 match shared_host::handshake::client_bridge(&mut stream, &policy, &root).await {
                     Ok((read, write)) => {
-                        // No true half-close on named pipes: after stdin
-                        // EOF keep draining until the server closes or
-                        // the drain limit passes (E4 trap; K2 verifies).
-                        return shared_host::bridge::pipe_stdio(
-                            read,
-                            write,
-                            shared_host::bridge::HalfClose::KeepOpen,
-                        )
-                        .await;
+                        return shared_host::bridge::pipe_stdio(read.unsplit(write)).await;
                     }
                     Err(HandshakeError::Restarted) if !retried => {
                         // The host restarted between the state read and the

@@ -279,7 +279,7 @@ mod tests {
     use super::*;
     use crate::lotus_window::shared_commands;
     use crate::lotus_window::{
-        focus_console, seed_one_session, set_host_sessions, test_preview, test_preview_detached,
+        focus_console, seed_one_session, set_host_sessions, test_preview, test_preview_ends,
     };
     use gpui::{px, size, Context, VisualTestContext, Window};
     use lotus_session::supervisor::SessionSummary;
@@ -513,7 +513,7 @@ mod tests {
     ) -> LotusWindow {
         use lotus_session::supervisor::{SessionInfo, SessionKind};
         use lotus_session::telemetry::Telemetry;
-        let (mut view, detached) = test_preview_detached(window, cx);
+        let (mut view, detached) = test_preview_ends(window, cx);
         *slot.lock().expect("detached slot") = Some(detached);
         let summary = SessionSummary {
             info: SessionInfo {

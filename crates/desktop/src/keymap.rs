@@ -196,7 +196,7 @@ mod tests {
     use crate::lotus_window::{
         control_of, error_text, focus_console, held_keys_of, preferences_of, registry_of,
         seed_live_two, seed_one_session, seed_two_sessions_view, sessions_of, set_control,
-        set_controller, test_preview, test_preview_detached, touch_at, workspace_of, LotusWindow,
+        set_controller, test_preview, test_preview_ends, touch_at, workspace_of, LotusWindow,
     };
 
     fn harness() -> (gpui::Entity<LotusWindow>, &'static mut VisualTestContext) {
@@ -229,7 +229,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let (view, detached) = test_preview_detached(window, cx);
+            let (view, detached) = test_preview_ends(window, cx);
             *stored.lock().expect("detached slot") = Some(detached);
             view
         });
@@ -579,7 +579,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let (mut view, detached) = test_preview_detached(window, cx);
+            let (mut view, detached) = test_preview_ends(window, cx);
             *stored.lock().expect("detached slot") = Some(detached);
             seed_two_sessions_view(&mut view, cx);
             view
@@ -688,8 +688,7 @@ mod tests {
     ) {
         use crate::desktop_controller::Command;
         use lotus_session::supervisor::SessionKind;
-        let test_host = crate::test_host::TestHost::new();
-        let handle = test_host.handle();
+        let (handle, test_host) = crate::test_host::TestHost::new();
         let create = handle.clone();
         let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {

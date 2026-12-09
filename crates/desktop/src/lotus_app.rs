@@ -14,6 +14,9 @@ use crate::shutdown::Shutdown;
 /// quit sequence; reopen restores the main window.
 pub struct LotusApp {
     pub(crate) shutdown: Rc<RefCell<Shutdown>>,
+    /// The running controller, owned here so the window and the shutdown
+    /// sequence share its lifetime (G2). Dropping it joins its thread.
+    controller: Option<crate::desktop_controller::DesktopController>,
     window: Option<WindowHandle<LotusWindow>>,
 }
 
@@ -22,6 +25,7 @@ impl LotusApp {
     pub fn new(shutdown: Rc<RefCell<Shutdown>>) -> Self {
         Self {
             shutdown,
+            controller: None,
             window: None,
         }
     }
@@ -31,9 +35,13 @@ impl LotusApp {
         self.window = Some(window);
     }
 
-    /// Wire the live controller into the shutdown sequence.
-    pub fn set_controller(&mut self, handle: crate::desktop_controller::ControllerHandle) {
-        self.shutdown.borrow_mut().set_controller(handle);
+    /// Take ownership of the running controller and wire its handle into
+    /// the shutdown sequence.
+    pub fn adopt_controller(&mut self, controller: crate::desktop_controller::DesktopController) {
+        self.shutdown
+            .borrow_mut()
+            .set_controller(controller.handle());
+        self.controller = Some(controller);
     }
 
     /// Begin the one quit sequence now (the unpublishable-Ready path).

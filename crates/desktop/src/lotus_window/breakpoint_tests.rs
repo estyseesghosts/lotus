@@ -20,6 +20,41 @@ mod tests {
     use std::time::Duration;
     use std::time::Instant;
 
+    /// The native-worker controller for one scenario, kept for the process
+    /// lifetime: these ignored tests own no shutdown path, and joining an
+    /// unordered controller on drop would trip its debug assertion.
+    fn live_controller(config: HostConfig) -> crate::desktop_controller::ControllerHandle {
+        let started =
+            crate::desktop_controller::DesktopController::start_owned(config, McpMode::Off, None)
+                .expect("the breakpoint host starts");
+        let handle = started.handle();
+        std::mem::forget(started);
+        handle
+    }
+
+    /// The fixture window: a live controller, the CPU panel and one
+    /// secondary session created from the approved `fixture` asset.
+    fn breakpoint_window(
+        config: HostConfig,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<'_, LotusWindow>,
+    ) -> LotusWindow {
+        let mut view = LotusWindow::new(
+            Some(live_controller(config)),
+            String::new(),
+            McpMode::Off,
+            window,
+            cx,
+        );
+        view.preferences = crate::desktop_preferences::install(None, cx);
+        shared_commands::show_panel(&mut view, Panel::Cpu, cx);
+        view.send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: Some("fixture".into()),
+        });
+        view
+    }
+
     /// Live native-worker fixture for the breakpoint scenarios: a paused
     /// session showing the CPU panel at its first instruction. `address`
     /// is that instruction's address.
@@ -102,16 +137,7 @@ mod tests {
                 cx,
             );
         });
-        let (entity, cx) = app.add_window_view(|window, cx| {
-            let mut view = LotusWindow::new(Some(config), McpMode::Off, window, cx);
-            view.preferences = crate::desktop_preferences::install(None, cx);
-            shared_commands::show_panel(&mut view, Panel::Cpu, cx);
-            view.send(Command::Create {
-                kind: SessionKind::Secondary { parent: None },
-                asset: Some("fixture".into()),
-            });
-            view
-        });
+        let (entity, cx) = app.add_window_view(|window, cx| breakpoint_window(config, window, cx));
         cx.simulate_resize(gpui::size(px(1400.), px(1000.)));
         bp_wait(&entity, cx, "session launch", &|view, cx| {
             !view.navigation.read(cx).selected().is_empty()

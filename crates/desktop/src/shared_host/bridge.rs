@@ -31,12 +31,20 @@ pub(crate) enum HalfClose {
     KeepOpen,
 }
 
-/// Relay process stdin/stdout to the host stream halves.
-pub(crate) async fn pipe_stdio<R, W>(read: R, write: W, half_close: HalfClose) -> io::Result<()>
+/// Relay process stdin/stdout to one connected host stream (E4): copy
+/// stdin to the stream, and on stdin EOF half-close where the transport
+/// supports it, then drain the replies.
+pub(crate) async fn pipe_stdio<S>(stream: S) -> io::Result<()>
 where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin,
 {
+    let (read, write) = tokio::io::split(stream);
+    // Named pipes have no true half-close (E4 trap; K2 verifies), so the
+    // Windows bridge keeps the write side open and drains instead.
+    #[cfg(windows)]
+    let half_close = HalfClose::KeepOpen;
+    #[cfg(not(windows))]
+    let half_close = HalfClose::ShutdownWrite;
     relay_stdio(
         tokio::io::stdin(),
         tokio::io::stdout(),

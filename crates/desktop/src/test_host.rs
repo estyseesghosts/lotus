@@ -1,7 +1,8 @@
 //! Live test host: a real supervisor + mock-native worker + controller.
 //!
-//! Constructed only in tests. `TestHost::drop` shuts the controller down by
-//! dropping it (its `Drop` joins the supervisor thread and clears state).
+//! Constructed only in tests. `new` returns the controller handle with the
+//! host; `TestHost::drop` asks the controller to run its E2 shutdown
+//! sequence and waits for the report before joining its thread.
 
 use std::path::PathBuf;
 
@@ -17,8 +18,9 @@ pub(crate) struct TestHost {
 }
 
 impl TestHost {
-    /// Start with one primary session created from a dummy asset.
-    pub(crate) fn new() -> Self {
+    /// Start with a real supervisor and controller over the mock-native
+    /// worker; returns the handle the window uses.
+    pub(crate) fn new() -> (ControllerHandle, Self) {
         let directory =
             std::env::temp_dir().join(format!("lotus-test-host-{}", SessionUuid::generate()));
         std::fs::create_dir_all(&directory).expect("test host directory");
@@ -29,10 +31,14 @@ impl TestHost {
         config.assets.insert("demo".into(), asset);
         let controller =
             DesktopController::start(config, McpMode::Off).expect("test host controller starts");
-        Self {
-            directory,
-            controller: Some(controller),
-        }
+        let handle = controller.handle();
+        (
+            handle,
+            Self {
+                directory,
+                controller: Some(controller),
+            },
+        )
     }
 
     /// The window handle for this host's controller.
@@ -52,7 +58,19 @@ impl TestHost {
 
 impl Drop for TestHost {
     fn drop(&mut self) {
-        drop(self.controller.take());
+        if let Some(controller) = self.controller.take() {
+            let receiver = controller.handle().shutdown();
+            // The sequence runs on the controller thread, so wait for its
+            // report before `DesktopController::drop` joins that thread.
+            match receiver.blocking_recv() {
+                Ok(report) => assert!(
+                    report.failures.is_empty(),
+                    "test host shutdown reported failures: {report:?}"
+                ),
+                Err(error) => panic!("test host shutdown report was lost: {error}"),
+            }
+            drop(controller);
+        }
         drop(std::fs::remove_dir_all(&self.directory));
     }
 }

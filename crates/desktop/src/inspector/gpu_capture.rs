@@ -816,7 +816,7 @@ mod tests {
         > = std::rc::Rc::new(Mutex::new(None));
         let slot = detached_slot.clone();
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let (mut view, detached) = crate::lotus_window::test_preview_detached(window, cx);
+            let (mut view, detached) = crate::lotus_window::test_preview_ends(window, cx);
             *slot.lock().expect("slot") = Some(detached);
             crate::lotus_window::show_panel_of(&mut view, Panel::Gpu, cx);
             view

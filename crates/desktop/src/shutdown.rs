@@ -63,13 +63,6 @@ pub(crate) type ShutdownReceiver = tokio::sync::oneshot::Receiver<ControllerShut
 type FlushStep = Arc<dyn Fn(&mut App) -> Result<(), String> + Send + Sync>;
 type StopHost = Arc<dyn Fn() -> ShutdownReceiver + Send + Sync>;
 
-fn flush_preferences(cx: &mut App) -> Result<(), String> {
-    // flush_on_quit already publishes the deferred Settings field values
-    // (settings_window::flush_pending) before the final persist flush.
-    crate::desktop_preferences::flush_on_quit(cx);
-    Ok(())
-}
-
 /// Owns the quit sequence. `begin` is idempotent: the first call runs the
 /// steps, later calls (in flight or done) resolve with the same report.
 pub struct Shutdown {
@@ -86,7 +79,9 @@ impl Shutdown {
         let (available, available_rx) = tokio::sync::watch::channel(None);
         Self {
             phase: Arc::new(Mutex::new(ShutdownPhase::Running)),
-            flush_step: Arc::new(flush_preferences),
+            // Publishes the deferred Settings values, then flushes every
+            // queue and reports each write that fails.
+            flush_step: Arc::new(crate::desktop_preferences::try_flush_on_quit),
             stop_host: None,
             available,
             available_rx,
@@ -331,8 +326,7 @@ mod tests {
     /// the old supervisor value is still alive).
     #[test]
     fn real_controller_shutdown_releases_root_after_clearing_state() {
-        let host = crate::test_host::TestHost::new();
-        let handle = host.handle();
+        let (handle, host) = crate::test_host::TestHost::new();
         let root = host.storage_root();
         let policy = crate::shared_host::RequestPolicy::of(
             handle.host().config(),
@@ -366,6 +360,60 @@ mod tests {
         let lock = lotus_session::root_lock::HostLock::acquire(&root)
             .expect("root reacquirable after sequence, supervisor still alive");
         drop(lock);
+        drop(report);
+    }
+
+    /// E2 root handoff: a successor waiting on the root acquires it after the
+    /// quitting host cleared its state, so the successor's own `host-state.json`
+    /// survives the old host's exit. A release before the clear would let the
+    /// old host delete the successor's file.
+    #[test]
+    fn a_waiting_successor_publishes_after_the_root_is_released() {
+        let (handle, host) = crate::test_host::TestHost::new();
+        let root = host.storage_root();
+        let policy = crate::shared_host::RequestPolicy::of(
+            handle.host().config(),
+            crate::shared_host::BackendKind::from_resolved(
+                lotus_session::host_resolve::Backend::CitnLo,
+                &handle.host().config().worker,
+            ),
+        );
+        crate::shared_host::write_state(&root, &policy, crate::shared_host::HostState::Ready, None)
+            .expect("the quitting host published Ready");
+        let successor_root = root.clone();
+        let successor_policy = policy.clone();
+        let successor = std::thread::spawn(move || {
+            let lock = loop {
+                match lotus_session::root_lock::HostLock::acquire(&successor_root) {
+                    Ok(lock) => break lock,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                }
+            };
+            crate::shared_host::write_state(
+                &successor_root,
+                &successor_policy,
+                crate::shared_host::HostState::Ready,
+                None,
+            )
+            .expect("the successor publishes its own state");
+            lock
+        });
+        let receiver = handle.shutdown();
+        let report = handle.runtime().block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), receiver)
+                .await
+                .expect("shutdown within bound")
+                .expect("report sent")
+        });
+        let successor_lock = successor.join().expect("successor thread");
+        let document = crate::shared_host::read_state(&root)
+            .expect("the successor's state survives the old host's exit");
+        assert_eq!(
+            document.state,
+            crate::shared_host::HostState::Ready,
+            "the successor's Ready state was not cleared by the quitting host"
+        );
+        drop(successor_lock);
         drop(report);
     }
 }

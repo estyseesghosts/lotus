@@ -7,9 +7,7 @@ use gpui::Entity;
 pub(crate) mod tests {
     use super::*;
     use crate::debugger_palette as palette;
-    use crate::lotus_window::preview::{
-        set_host_control, set_host_sessions, test_preview_detached,
-    };
+    use crate::lotus_window::preview::{set_host_control, set_host_sessions, test_preview_ends};
     use crate::lotus_window::shared_commands;
     use crate::lotus_window::LotusWindow;
     use gpui::{px, Focusable, TestAppContext};
@@ -257,7 +255,7 @@ pub(crate) mod tests {
         > = std::rc::Rc::new(Mutex::new(None));
         let slot = detached_slot.clone();
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let (view, detached) = test_preview_detached(window, cx);
+            let (view, detached) = test_preview_ends(window, cx);
             *slot.lock().expect("detached slot") = Some(detached);
             view
         });

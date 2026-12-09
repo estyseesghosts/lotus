@@ -291,17 +291,31 @@ impl DesktopPreferences {
 /// Flush the installed document from an application-termination path. Runs
 /// any Silvestris flush hooks first so queues other than this one also drain.
 pub(crate) fn flush_on_quit(cx: &mut App) {
+    if let Err(error) = try_flush_on_quit(cx) {
+        tracing::warn!(%error, "cannot flush desktop preferences on quit");
+    }
+}
+
+/// The flush behind [`flush_on_quit`], returning every failure so the quit
+/// sequence can put them in its report instead of only logging them (E2).
+pub(crate) fn try_flush_on_quit(cx: &mut App) -> Result<(), String> {
     // A Settings field defers its value until submit or blur. Publish the
     // last typed value before the queues take their final snapshot.
     crate::settings_window::flush_pending(cx);
     persist_queue::run_flush_hooks(cx);
+    let mut failures = Vec::new();
     if let Some(entity) = get(cx) {
         if let Err(error) = entity.update(cx, |prefs, cx| prefs.flush_now(cx)) {
-            tracing::warn!(%error, "cannot flush desktop preferences on quit");
+            failures.push(format!("desktop preferences: {error}"));
         }
     }
     if let Err(error) = persist_queue::flush_all(cx) {
-        tracing::warn!(%error, "cannot flush queued preferences on quit");
+        failures.push(format!("queued preferences: {error}"));
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
     }
 }
 

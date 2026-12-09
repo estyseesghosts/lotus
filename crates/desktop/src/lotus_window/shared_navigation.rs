@@ -818,7 +818,7 @@ mod tests {
     fn open_source_drag() -> (SourceDragFixture, &'static mut VisualTestContext) {
         use lotus_session::telemetry::Actor;
 
-        let test_host = crate::test_host::TestHost::new();
+        let (test_handle, test_host) = crate::test_host::TestHost::new();
         let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| cx.set_reduce_motion(true));
         app.update(|cx| {
@@ -829,7 +829,7 @@ mod tests {
         });
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
-            view.controller = Some(test_host.handle());
+            view.controller = Some(test_handle.clone());
             view.preferences.update(cx, |prefs, cx| {
                 prefs.mutate(cx, |store| {
                     store.values.sessions_open = true;
@@ -900,7 +900,7 @@ mod tests {
                 None,
                 Actor::Mcp,
                 host.session_registry(),
-                host.allows_control(),
+                host.config().allows_control(),
             )
             .unwrap();
         let single_revision = single.revision;
@@ -1027,7 +1027,7 @@ mod tests {
                 Some(tiled.revision),
                 Actor::Mcp,
                 fx.host.session_registry(),
-                fx.host.allows_control(),
+                fx.host.config().allows_control(),
             )
             .unwrap();
         let vertical_clone = vertical.clone();

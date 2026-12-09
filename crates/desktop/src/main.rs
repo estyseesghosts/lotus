@@ -13,6 +13,7 @@ use std::time::Instant;
 use gpui::App;
 use gpui::AppContext;
 use gpui::Bounds;
+use lotus_desktop::desktop_controller::DesktopController;
 use lotus_desktop::desktop_controller::McpMode;
 use lotus_desktop::lotus_window::LotusWindow;
 #[cfg(windows)]
@@ -274,9 +275,13 @@ fn run_window(
             }) => (Some(root), Some(policy), Some(ownership)),
             None => (None, None, None),
         };
-        let build = |window: &mut gpui::Window, cx: &mut App| match ownership {
-            Some(ownership) => cx.new(|cx| LotusWindow::new_host(config, ownership, window, cx)),
-            None => cx.new(|cx| LotusWindow::new(Some(config), mcp, window, cx)),
+        // The app delegate owns the controller (G2): the window receives
+        // only its handle, and Shutdown is wired to the same handle.
+        let (controller, startup_error) = start_controller(config, mcp, ownership, &delegate);
+        let window_controller = controller.clone();
+        let window_error = startup_error.clone();
+        let build = move |window: &mut gpui::Window, cx: &mut App| {
+            cx.new(|cx| LotusWindow::new(window_controller, window_error, mcp, window, cx))
         };
         let opened = silvestris::chrome::open_window(options, cx, build);
         let handle = match opened {
@@ -301,23 +306,15 @@ fn run_window(
             }
         };
         delegate.borrow_mut().set_window(handle);
-        let (started, startup_error) = handle
-            .update(cx, |view, _, _| {
-                (
-                    view.controller_started(),
-                    view.startup_error_text().to_string(),
-                )
-            })
-            .unwrap_or((false, "the LOTUS window closed during startup".to_string()));
-        if let Ok(Some(controller)) = handle.update(cx, |view, _, _| view.controller_handle()) {
-            delegate.borrow_mut().set_controller(controller);
-        }
-        if let (Some(root), Some(policy)) = (&root, &policy) {
-            if !publish_startup_state(root, policy, started, &startup_error, &delegate, cx) {
-                return;
-            }
-        } else if !started {
-            eprintln!("LOTUS: {startup_error}");
+        if !finish_startup(
+            &root,
+            &policy,
+            controller.is_some(),
+            &startup_error,
+            &delegate,
+            cx,
+        ) {
+            return;
         }
         #[cfg(windows)]
         drop(handle.update(cx, |_, window, _| ensure_visible(window)));
@@ -325,34 +322,91 @@ fn run_window(
     });
 }
 
-/// Publish the startup state for a claimed host (E2.6). Returns false
-/// when the caller must stop: Ready unpublishable (shutdown sequence
-/// runs, then exit 1) or the controller never started (Failed state
-/// published for waiting bridges, then quit).
-fn publish_startup_state(
-    root: &Path,
-    policy: &RequestPolicy,
+/// Start the desktop controller and hand it to the app delegate, which
+/// owns it (G2). Returns the window handle and the startup error, empty
+/// when the controller started.
+fn start_controller(
+    config: HostConfig,
+    mcp: McpMode,
+    ownership: Option<HostLock>,
+    delegate: &std::rc::Rc<std::cell::RefCell<lotus_desktop::lotus_app::LotusApp>>,
+) -> (
+    Option<lotus_desktop::desktop_controller::ControllerHandle>,
+    String,
+) {
+    match DesktopController::start_owned(config, mcp, ownership) {
+        Ok(started) => {
+            let handle = started.handle();
+            delegate.borrow_mut().adopt_controller(started);
+            (Some(handle), String::new())
+        }
+        Err(error) => (None, error.to_string()),
+    }
+}
+
+/// Act on the published startup state. Returns false when the caller
+/// must stop the window.
+fn finish_startup(
+    root: &Option<PathBuf>,
+    policy: &Option<RequestPolicy>,
     started: bool,
     startup_error: &str,
     delegate: &std::rc::Rc<std::cell::RefCell<lotus_desktop::lotus_app::LotusApp>>,
     cx: &mut App,
 ) -> bool {
+    let (Some(root), Some(policy)) = (root, policy) else {
+        if !started {
+            eprintln!("LOTUS: {startup_error}");
+        }
+        return true;
+    };
+    match publish_startup_state(root, policy, started, startup_error) {
+        Startup::Continue => true,
+        Startup::Quit => {
+            cx.quit();
+            false
+        }
+        Startup::ExitFailure => {
+            // A host bridges cannot discover is not a shared host:
+            // run the shutdown sequence, then exit nonzero.
+            let delegate = delegate.clone();
+            cx.spawn(async move |cx| {
+                let task = cx.update(|cx| delegate.borrow().begin_shutdown(cx));
+                let report = task.await;
+                tracing::debug!(?report, "shutdown finished before exit");
+                std::process::exit(1);
+            })
+            .detach();
+            false
+        }
+    }
+}
+
+/// What the caller does after the startup state is published.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Startup {
+    /// The window keeps running.
+    Continue,
+    /// The controller never started: quit after reporting it.
+    Quit,
+    /// Ready could not be published: run the shutdown sequence, then
+    /// exit 1.
+    ExitFailure,
+}
+
+/// Publish the startup state for a claimed host (E2.6).
+fn publish_startup_state(
+    root: &Path,
+    policy: &RequestPolicy,
+    started: bool,
+    startup_error: &str,
+) -> Startup {
     if started {
         match publish_ready(root, policy) {
-            Ok(()) => true,
+            Ok(()) => Startup::Continue,
             Err(message) => {
-                // A host bridges cannot discover is not a shared host:
-                // run the shutdown sequence, then exit nonzero.
                 eprintln!("{message}");
-                let delegate = delegate.clone();
-                cx.spawn(async move |cx| {
-                    let task = cx.update(|cx| delegate.borrow().begin_shutdown(cx));
-                    let report = task.await;
-                    tracing::debug!(?report, "shutdown finished before exit");
-                    std::process::exit(1);
-                })
-                .detach();
-                false
+                Startup::ExitFailure
             }
         }
     } else {
@@ -370,8 +424,7 @@ fn publish_startup_state(
             );
         }
         eprintln!("LOTUS: {startup_error}");
-        cx.quit();
-        false
+        Startup::Quit
     }
 }
 
@@ -391,6 +444,8 @@ fn publish_ready(root: &Path, policy: &RequestPolicy) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::publish_ready;
+    use super::publish_startup_state;
+    use super::Startup;
     use lotus_desktop::shared_host;
     use lotus_desktop::shared_host::RequestPolicy;
     use lotus_session::supervisor::HostConfig;
@@ -425,6 +480,39 @@ mod tests {
         assert!(
             message.ends_with("; bridges cannot attach to this host"),
             "message states the consequence: {message}"
+        );
+        drop(std::fs::remove_dir_all(&root));
+    }
+
+    /// E2.6: an unpublishable Ready is the exit-1 decision, and a
+    /// controller that never started quits instead.
+    #[cfg(unix)]
+    #[test]
+    fn unpublishable_ready_exits_and_a_missing_controller_quits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "lotus-startup-fail-{}",
+            lotus_protocol::envelope::SessionUuid::generate()
+        ));
+        std::fs::create_dir_all(&root).expect("root dir");
+        let config = HostConfig::new(std::env::current_exe().expect("exe"), &root);
+        let policy = RequestPolicy::of(&config, shared_host::BackendKind::Custom);
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500))
+            .expect("make root read-only");
+        let ready = publish_startup_state(&root, &policy, true, "");
+        let missing = publish_startup_state(&root, &policy, false, "worker missing");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+            .expect("restore root");
+        assert_eq!(
+            ready,
+            Startup::ExitFailure,
+            "a host bridges cannot discover must exit nonzero"
+        );
+        assert_eq!(
+            missing,
+            Startup::Quit,
+            "a controller that never started quits"
         );
         drop(std::fs::remove_dir_all(&root));
     }

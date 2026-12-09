@@ -46,46 +46,40 @@ pub(crate) fn spawn_wake_loop(handle: &ControllerHandle, cx: &mut Context<'_, Lo
     .detach();
 }
 
-/// A preview window on a detached controller. With `wake`, the production
-/// poll wake loop runs so `publish` wakes `poll`; legacy previews leave it
-/// off because their tests set view state directly and a heartbeat poll
-/// would overwrite it with the detached snapshot. Returns the detached ends.
+/// A preview window on a detached controller, with the production poll wake
+/// loop running so `publish` wakes `poll`. The detached ends are retained for
+/// the test process; use [`test_preview_ends`] when the test publishes.
 #[cfg(test)]
-fn preview_detached(
+pub(crate) fn test_preview(window: &mut Window, cx: &mut Context<'_, LotusWindow>) -> LotusWindow {
+    let (view, detached) = test_preview_ends(window, cx);
+    RETAINED_PREVIEW_ENDS.with(|ends| ends.borrow_mut().push(detached));
+    view
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Detached ends for previews created inside `add_window_view`, where the
+    /// closure can return only the view and the test does not publish.
+    static RETAINED_PREVIEW_ENDS: std::cell::RefCell<Vec<crate::desktop_controller::DetachedController>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A preview window plus its detached ends, for tests that publish.
+#[cfg(test)]
+pub(crate) fn test_preview_ends(
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
-    wake: bool,
 ) -> (LotusWindow, crate::desktop_controller::DetachedController) {
     // `build` adopts the installed preferences via `ensure`, exactly as in
     // production; a test that installed a file-backed entity keeps it.
     let (handle, detached) = ControllerHandle::detached();
-    let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+    let mut view = LotusWindow::new(None, String::new(), McpMode::Off, window, cx);
     view.controller = Some(handle);
     view.inspector
         .update(cx, |pane, cx| pane.choose(Panel::Cpu, cx));
     view.shell.recent = Pane::Sessions;
-    if wake {
-        spawn_wake_loop(view.controller.as_ref().expect("detached handle"), cx);
-    }
+    spawn_wake_loop(view.controller.as_ref().expect("detached handle"), cx);
     (view, detached)
-}
-
-/// A detached preview window with its wake loop running. Returns the ends.
-#[cfg(test)]
-pub(crate) fn test_preview_detached(
-    window: &mut Window,
-    cx: &mut Context<'_, LotusWindow>,
-) -> (LotusWindow, crate::desktop_controller::DetachedController) {
-    preview_detached(window, cx, true)
-}
-
-/// A detached preview window without a wake loop (see `preview_detached`).
-/// The ends are forgotten so queued commands never see a disconnect.
-#[cfg(test)]
-pub(crate) fn test_preview(window: &mut Window, cx: &mut Context<'_, LotusWindow>) -> LotusWindow {
-    let (view, detached) = preview_detached(window, cx, false);
-    std::mem::forget(detached);
-    view
 }
 
 /// Test accessors for suites outside `lotus_window` (keymap conformance):

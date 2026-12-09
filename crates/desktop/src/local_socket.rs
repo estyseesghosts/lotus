@@ -165,12 +165,7 @@ impl Endpoint {
                 let mut stream = self.connect().await?;
                 match shared_host::handshake::client_bridge(&mut stream, &policy, &root).await {
                     Ok((read, write)) => {
-                        return shared_host::bridge::pipe_stdio(
-                            read,
-                            write,
-                            shared_host::bridge::HalfClose::ShutdownWrite,
-                        )
-                        .await;
+                        return shared_host::bridge::pipe_stdio(read.unsplit(write)).await;
                     }
                     Err(HandshakeError::Restarted) if !retried => {
                         // The host restarted between the state read and the

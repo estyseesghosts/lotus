@@ -8,7 +8,8 @@ use silvestris::command::Invocation;
 use silvestris::core::command::{CommandId, MenuEntry};
 
 use super::super::{
-    set_host_assets, set_host_control, set_host_sessions, test_preview, LotusWindow,
+    set_host_assets, set_host_control, set_host_sessions, test_preview, test_preview_ends,
+    LotusWindow,
 };
 use super::{session_command_id, GlobalCommand, SessionCommand};
 use crate::inspection::Panel;
@@ -662,7 +663,7 @@ fn detached_stop_window() -> StopWindow {
         silvestris::test_support::initialize(silvestris::ThemePreference::default(), cx)
     });
     let (view, cx) = app.add_window_view(move |window, cx| {
-        let (mut view, detached) = crate::lotus_window::test_preview_detached(window, cx);
+        let (mut view, detached) = test_preview_ends(window, cx);
         *stored.lock().expect("detached slot") = Some(detached);
         set_host_sessions(&mut view, vec![session("a", 1)]);
         view.navigation

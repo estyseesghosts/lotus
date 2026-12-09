@@ -43,7 +43,7 @@ pub(crate) use preview::{
     held_keys_of, panel_input_of, preferences_of, push_inspector_of, registry_of, seed_live_two,
     seed_one_session, seed_two_sessions_view, sessions_of, set_control, set_controller,
     set_host_assets, set_host_control, set_host_sessions, show_panel_of, test_preview,
-    test_preview_detached, touch_at, workspace_of,
+    test_preview_ends, touch_at, workspace_of,
 };
 pub(crate) mod shared_commands;
 mod shared_navigation;

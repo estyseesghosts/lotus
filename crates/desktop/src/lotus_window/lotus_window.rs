@@ -45,7 +45,6 @@ use gpui::Render;
 use gpui::SharedString;
 use gpui::Styled;
 use gpui::Window;
-use lotus_session::supervisor::HostConfig;
 #[cfg(test)]
 use lotus_session::supervisor::SessionKind;
 #[cfg(test)]
@@ -57,7 +56,6 @@ use serde_json::Value;
 
 use crate::desktop_controller::Command;
 use crate::desktop_controller::ControllerHandle;
-use crate::desktop_controller::DesktopController;
 #[cfg(test)]
 use crate::desktop_controller::McpLink;
 use crate::desktop_controller::McpMode;
@@ -205,24 +203,12 @@ struct CreatedChildren {
 /// Start the controller and the preferences/command owners, in the
 /// original creation order.
 fn create_children(
-    config: Option<HostConfig>,
+    controller: Option<ControllerHandle>,
+    startup_error: String,
     mcp: McpMode,
-    ownership: Option<lotus_session::root_lock::HostLock>,
     window: &mut Window,
     cx: &mut Context<'_, LotusWindow>,
 ) -> CreatedChildren {
-    // Until E2 owns the controller at app level, the started controller
-    // lives for the process; the window holds only its handle.
-    let (controller, startup_error) = match config {
-        Some(config) => match DesktopController::start_owned(config, mcp, ownership) {
-            Ok(started) => {
-                let handle = Box::leak(Box::new(started)).handle();
-                (Some(handle), String::new())
-            }
-            Err(error) => (None, error.to_string()),
-        },
-        None => (None, String::new()),
-    };
     if let Some(controller) = &controller {
         spawn_wake_loop(controller, cx);
     }
@@ -357,35 +343,27 @@ fn observe_preferences(
 }
 
 impl LotusWindow {
-    /// Open the window for a host, or detached for tests.
+    /// Open the window over `controller` (owned by the application), or
+    /// with the startup error when the controller failed to start.
     pub fn new(
-        config: Option<HostConfig>,
+        controller: Option<ControllerHandle>,
+        startup_error: String,
         mcp: McpMode,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        Self::build(config, mcp, None, window, cx)
-    }
-
-    /// Open the shared host with storage ownership already claimed by the launcher.
-    pub fn new_host(
-        config: HostConfig,
-        ownership: lotus_session::root_lock::HostLock,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> Self {
-        Self::build(Some(config), McpMode::Shared, Some(ownership), window, cx)
+        Self::build(controller, startup_error, mcp, window, cx)
     }
 
     pub(super) fn build(
-        config: Option<HostConfig>,
+        controller: Option<ControllerHandle>,
+        startup_error: String,
         mcp: McpMode,
-        ownership: Option<lotus_session::root_lock::HostLock>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         let focus = install_window_hooks(window, mcp, cx);
-        let children = create_children(config, mcp, ownership, window, cx);
+        let children = create_children(controller, startup_error, mcp, window, cx);
         let subscriptions = subscribe_children(
             &children.preferences,
             &children.inspector_panel,
@@ -715,7 +693,7 @@ mod tests {
     use super::super::set_host_control;
     use super::super::set_host_sessions;
     use super::super::test_preview;
-    use super::super::test_preview_detached;
+    use super::super::test_preview_ends;
     use super::super::GuestKeyEdge;
     use super::super::Metrics;
     use super::super::ScreenLayout;
@@ -1667,7 +1645,7 @@ mod tests {
         use gpui::TestAppContext;
         use lotus_session::supervisor::SessionKind;
 
-        let test_host = crate::test_host::TestHost::new();
+        let (_test_handle, test_host) = crate::test_host::TestHost::new();
         let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
         app.update(|cx| {
             silvestris::test_support::initialize(
@@ -1883,7 +1861,7 @@ mod tests {
         use gpui::size;
         use lotus_session::telemetry::Actor;
 
-        let test_host = crate::test_host::TestHost::new();
+        let (_test_handle, test_host) = crate::test_host::TestHost::new();
         let (view, cx) = tiled_window(&test_host);
         cx.simulate_resize(size(px(1280.), px(880.)));
         tiled_wait(
@@ -1936,7 +1914,7 @@ mod tests {
                 None,
                 Actor::Mcp,
                 host.session_registry(),
-                host.allows_control(),
+                host.config().allows_control(),
             )
             .expect("single");
         let single_revision = single.revision;
@@ -2005,7 +1983,7 @@ mod tests {
             Some(fx.single_revision),
             Actor::Mcp,
             fx.host.session_registry(),
-            fx.host.allows_control(),
+            fx.host.config().allows_control(),
         );
         let tiled = tiled.expect("horizontal tile");
         let revision = tiled.revision;
@@ -2042,7 +2020,7 @@ mod tests {
                 Some(revision),
                 Actor::Mcp,
                 fx.host.session_registry(),
-                fx.host.allows_control(),
+                fx.host.config().allows_control(),
             )
             .expect(what);
         let next_revision = next.revision;
@@ -2063,7 +2041,7 @@ mod tests {
                 Some(revision),
                 Actor::Mcp,
                 fx.host.session_registry(),
-                fx.host.allows_control(),
+                fx.host.config().allows_control(),
             )
             .expect("swap");
         let swapped_revision = swapped.revision;
@@ -2648,7 +2626,7 @@ mod tests {
                 Some(revision),
                 Actor::Mcp,
                 fx.host.session_registry(),
-                fx.host.allows_control(),
+                fx.host.config().allows_control(),
             )
             .expect("retile replacement");
         let retiled_revision = retiled.revision;
@@ -2781,7 +2759,7 @@ mod tests {
                 Some(fx.host.workspace_authority().workspace().snapshot.revision),
                 Actor::Mcp,
                 fx.host.session_registry(),
-                fx.host.allows_control(),
+                fx.host.config().allows_control(),
             )
             .expect("untile");
         let untiled_revision = untiled.revision;
@@ -2848,9 +2826,11 @@ mod tests {
     fn failed_startup_shows_error_and_disables_every_command() {
         use super::shared_commands::GlobalCommand;
         use super::shared_commands::SessionCommand;
+        use crate::desktop_controller::DesktopController;
         use gpui::px;
         use gpui::size;
         use gpui::TestAppContext;
+        use lotus_session::supervisor::HostConfig;
         let worker =
             std::env::temp_dir().join(format!("lotus-no-such-worker-{}", std::process::id()));
         let root = std::env::temp_dir().join(format!(
@@ -2865,8 +2845,18 @@ mod tests {
                 cx,
             )
         });
-        let (view, cx) = app
-            .add_window_view(|window, cx| LotusWindow::new(Some(config), McpMode::Off, window, cx));
+        let (controller, startup_error) =
+            match DesktopController::start_owned(config, McpMode::Off, None) {
+                Ok(started) => {
+                    let handle = started.handle();
+                    std::mem::forget(started);
+                    (Some(handle), String::new())
+                }
+                Err(error) => (None, error.to_string()),
+            };
+        let (view, cx) = app.add_window_view(|window, cx| {
+            LotusWindow::new(controller, startup_error, McpMode::Off, window, cx)
+        });
         cx.simulate_resize(size(px(1000.), px(720.)));
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -2941,7 +2931,7 @@ mod tests {
             );
         });
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = LotusWindow::new(None, String::new(), McpMode::Off, window, cx);
             view.controller = Some(handle.clone());
             view
         });
@@ -3018,7 +3008,7 @@ mod tests {
         let mut app = TestAppContext::single();
         app.update(|cx| initialize(ThemePreference::explicit(ThemeId::GEIST_DARK), cx));
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = LotusWindow::new(None, String::new(), McpMode::Off, window, cx);
             view.controller = Some(handle.clone());
             view
         });
@@ -3088,7 +3078,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
+            let mut view = LotusWindow::new(None, String::new(), McpMode::Off, window, cx);
             view.controller = Some(handle.clone());
             {
                 let pane = view.inspector.clone();
@@ -3173,7 +3163,7 @@ mod tests {
             )
         });
         let (view, cx) = app.add_window_view(move |window, cx| {
-            let mut view = test_preview_detached(window, cx).0;
+            let mut view = test_preview_ends(window, cx).0;
             view.controller = Some(handle.clone());
             view
         });
@@ -3232,7 +3222,7 @@ mod tests {
                         Some(revision),
                         Actor::Mcp,
                         controller.host().session_registry(),
-                        controller.host().allows_control(),
+                        controller.host().config().allows_control(),
                     )
                     .expect("single(B)");
             })
