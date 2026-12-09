@@ -10,7 +10,7 @@
     # drop releases the flock regardless.
     "<impl Drop for HostLock>::drop",
 ]
-"crates/desktop/src/lotus_window/console_policy.rs" = [
+"crates/desktop/src/workspace_pane/console_policy.rs" = [
     # All three fault-guard `||` -> `&&` mutants (line 57) are
     # equivalent: every input where they differ from the original is
     # either rejected by the model solver (negative/infinite/NaN

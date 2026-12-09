@@ -86,7 +86,7 @@ missed / timeout), and how each miss was closed:
 | `session/src/host_resolve.rs` | 55 / 25 / 5 / 25 / 0 | 19 killed by new direct tests; 6 in `cfg(windows)` bodies allowlisted. |
 | `session/src/asset_catalog.rs` | 48 / 35 / 10 / 2 / 1 | Both misses killed by new tests; the timeout (`unique` suffix `*=`) never terminates, killed by hang. |
 | `desktop/src/workspace_bridge.rs` | 86 / 71 / 12 / 3 / 0 | All 3 `translate` misses killed by new tests. |
-| `desktop/src/lotus_window/console_policy.rs` | 50 / 44 / 3 / 3 / 0 | Misses are the three line-57 guard mutants, allowlisted under `pane_bounds`; the line-171 boundary mutant is allowlisted under `split_plan`. |
+| `desktop/src/workspace_pane/console_policy.rs` | 50 / 44 / 3 / 3 / 0 | Misses are the three line-57 guard mutants, allowlisted under `pane_bounds`; the line-171 boundary mutant is allowlisted under `split_plan`. |
 | `desktop/src/lotus_window/targeting.rs` | 8 / 6 / 2 / 0 / 0 | Absent-focused-session test added before the run. |
 | `desktop/src/shared_host/request_policy.rs` | 24 / 17 / 7 / 0 / 0 | New unit tests added before the run. |
 
