@@ -8,7 +8,8 @@
 
 [equivalent]
 "crates/session/src/root_lock.rs" = [
-    { mutant = "replace < with <= in try_lock_impl", reason = "`<` vs `<=` on the SETTLE guard differs only at the exact equality instant (one extra 200us poll, then exits); the cfg(not(unix)) try_lock_impl body does not compile on Linux (Windows is Phase K)." },
+    { mutant = "replace < with <= in try_lock_impl", reason = "`<` vs `<=` on the SETTLE guard differs only at the exact equality instant (one extra 200us poll, then exits)." },
+    { mutant = "replace try_lock_impl -> Result<(), TryLockError> with Ok(())", reason = "The surviving one is the cfg(not(unix)) body at :37, which Linux never compiles; Windows is Phase K. The cfg(unix) variant of the same mutant is killed by the contention tests." },
     { mutant = "replace <impl Drop for HostLock>::drop with ()", reason = "HostLock::drop's explicit unlock() is redundant: closing the fd on drop releases the flock regardless." },
 ]
 "crates/desktop/src/workspace_pane/console_policy.rs" = [

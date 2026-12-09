@@ -90,27 +90,35 @@ missed / timeout), and how each miss was closed:
 | `desktop/src/lotus_window/targeting.rs` | 8 / 6 / 2 / 0 / 0 | Absent-focused-session test added before the run. |
 | `desktop/src/shared_host/request_policy.rs` | 24 / 17 / 7 / 0 / 0 | New unit tests added before the run. |
 
-Equivalent mutants are listed in `xtask/mutants-allow.toml` by file
-and function name; the listing granularity is the function, so each
-entry names the single mutant it excuses and the tests kill the
-rest. Current entries:
+Equivalent mutants are listed in `xtask/mutants-allow.toml` by file and
+a substring of cargo-mutants' mutant name (`<file>:<line>:<col>: <change>
+in <function>`), so each entry names the mutants it excuses and a different
+mutant in the same function is still reported. The gate reads the mutant
+`name` from `mutants.out/outcomes.json`. Current entries:
 
-- `root_lock.rs`: `try_lock_impl` (`<` → `<=` differs only at the
-  equality instant; the `cfg(not(unix))` body does not compile on
-  Linux) and `<impl Drop for HostLock>::drop` (explicit `unlock()`
-  is redundant with close-on-drop).
-- `console_policy.rs`: `pane_bounds` (all three fault-guard
-  `||` → `&&` mutants at line 57: every differing input is rejected
-  by the model solver (negative/infinite/NaN extents —
-  probe-verified) or has a zero extent, which the solver accepts
-  but without two pane groups, so `pane_bounds` still returns
-  `None`) and `split_plan` (common-scale `<` → `<=` at line 171:
-  f32 ratio differences near 0.5 lie on a 2^-24 grid that never
-  equals fl(1e-3)).
-- `workspace.rs`: `Workspace::apply` (line 634 Auto-check mutant:
-  model orientation never reaches the Snapshot) and
-  `Workspace::remove` (line 707 focus comparison: layout always
-  changes when a shown session is removed).
-- `host_resolve.rs`: `expand_env` and `data_root_impl` — only
-  their `cfg(windows)` bodies (Phase K); the non-windows bodies
-  are test-killed.
+- `root_lock.rs`, re-run with the per-mutant allowlist (12 tested /
+  5 caught / 3 unviable / 3 missed / 1 timeout, unchanged): `<` → `<=`
+  on the SETTLE guard (differs only at the equality instant);
+  `try_lock_impl` → `Ok(())` on the `cfg(not(unix))` body (Linux never
+  compiles it; the `cfg(unix)` variant of the same mutant is killed);
+  `<impl Drop for HostLock>::drop` → `()` (the explicit `unlock()` is
+  redundant with close-on-drop).
+- `console_policy.rs`: the three fault-guard `||` → `&&` mutants in
+  `pane_bounds` (every differing input is rejected by the model solver
+  (negative/infinite/NaN extents — probe-verified) or has a zero extent,
+  which the solver accepts but without two pane groups, so `pane_bounds`
+  still returns `None`) and the common-scale `<` → `<=` in `split_plan`
+  (f32 ratio differences near 0.5 lie on a 2^-24 grid that never equals
+  fl(1e-3)).
+- `workspace.rs`: the Auto-check mutant in `Workspace::apply` (the model
+  orientation never reaches the Snapshot) and the no-change guard in
+  `Workspace::remove` (the layout always changes when a shown session is
+  removed).
+- `host_resolve.rs`: the mutants in the `cfg(windows)` bodies of
+  `expand_env` and `data_root_impl` (Phase K); the non-Windows bodies are
+  test-killed.
+
+The remaining files were last run before the allowlist became per-mutant;
+the counts above are their recorded first runs. Re-running
+`cargo xtask mutants` refreshes them, and any newly exposed survivor must
+get a test or its own reasoned entry.
