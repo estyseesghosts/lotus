@@ -271,6 +271,10 @@ async fn finish_debug(
 
 impl NativeSession {
     /// Start the native worker in `root` and record its manifest.
+    ///
+    /// # Panics
+    ///
+    /// If the kill-switch mutex is poisoned: a thread panicked while holding it.
     pub async fn spawn(executable: &Path, root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
         let root = native_path(root)?;

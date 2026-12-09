@@ -652,7 +652,11 @@ impl WorkspacePane {
     /// Install a committed snapshot directly (test previews seed the
     /// bridge this way instead of publishing through the controller).
     pub(crate) fn seed_snapshot(&mut self, snapshot: Snapshot) {
-        self.bridge.acknowledge(snapshot);
+        assert_eq!(
+            self.bridge.acknowledge(snapshot),
+            crate::workspace_bridge::Admission::Applied,
+            "a committed snapshot applies"
+        );
         self.mounted.tiled_stale = true;
     }
     /// The focused viewport of the acknowledged snapshot.

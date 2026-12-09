@@ -74,6 +74,11 @@ impl<'a> VariableInspector<'a> {
     /// Frames, variables and values of the stopped guest. `registers` and
     /// `thumb` describe the innermost frame; the caller guarantees the guest
     /// stays stopped.
+    ///
+    /// # Panics
+    ///
+    /// If an expression query reached the expression arm without a parsed
+    /// expression; parsing runs first and returns its error instead.
     pub async fn inspect<M: Memory>(
         &self,
         memory: &mut M,

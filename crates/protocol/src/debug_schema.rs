@@ -1,10 +1,19 @@
 //! Generated contract for the shared CLI, MCP and desktop debug-command parser.
 /// JSON schema of the shared debug command.
+///
+/// # Panics
+///
+/// If the schema cannot be serialized; `DebugCommand` is a plain serde type.
 pub fn schema() -> serde_json::Value {
     serde_json::to_value(schemars::schema_for!(crate::debug::DebugCommand))
         .expect("schema serializes")
 }
 /// Sorted operation names the schema exposes.
+///
+/// # Panics
+///
+/// If the generated schema is not a tagged command union or a variant has no
+/// operation tag.
 pub fn operations() -> Vec<String> {
     let schema = schema();
     let mut names = schema["oneOf"]

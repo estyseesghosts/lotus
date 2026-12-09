@@ -79,6 +79,10 @@ impl ControllerService {
     }
 
     /// Currently connected devices, in connection order.
+    ///
+    /// # Panics
+    ///
+    /// If the devices mutex is poisoned: a thread panicked while holding it.
     #[must_use]
     pub fn devices(&self) -> Vec<Device> {
         let mut devices: Vec<_> = self

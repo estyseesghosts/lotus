@@ -138,6 +138,10 @@ impl Manager {
     }
 
     /// Start or move the listener for a target on `port`; 0 picks a free port.
+    ///
+    /// # Panics
+    ///
+    /// If the registry mutex is poisoned: a thread panicked while holding it.
     pub async fn start(&self, target: Target, port: u16) -> io::Result<Status> {
         self.host.require_control()?;
         target.check(&self.host)?;
@@ -217,6 +221,10 @@ impl Manager {
     }
 
     /// Drain all active listeners before a host-owned runtime exits.
+    ///
+    /// # Panics
+    ///
+    /// If the registry mutex is poisoned: a thread panicked while holding it.
     pub async fn close(&self) {
         let slots = {
             let mut registry = self

@@ -46,7 +46,8 @@ impl AppDelegate for LotusApp {
     fn should_terminate(&mut self, cx: &mut App) -> Terminate {
         let task = self.shutdown.borrow_mut().begin(cx);
         Terminate::Later(cx.spawn(async move |_| {
-            task.await;
+            let report = task.await;
+            tracing::debug!(?report, "quit sequence finished");
         }))
     }
 

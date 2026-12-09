@@ -491,6 +491,11 @@ impl ArtifactStore {
     }
 
     /// Pin or unpin. A session may pin at most its floor, so pins never starve others.
+    ///
+    /// # Panics
+    ///
+    /// If the catalogued entry disappears between the floor check and its
+    /// update; `&mut self` rules that out.
     pub fn pin(&mut self, uri: &str, pinned: bool) -> io::Result<Artifact> {
         let floor = self.floor();
         let Some(entry) = self.entries.get(uri) else {

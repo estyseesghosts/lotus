@@ -26,6 +26,7 @@ use super::super::OptionTarget;
 /// construction: a new [`DebugCommand`] variant fails to compile here
 /// until it is routed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
 pub(crate) enum DebugRoute {
     HostPresentation,
     Build,

@@ -96,6 +96,10 @@ impl Server {
     }
 
     /// Stop the listener and wait for its tasks.
+    ///
+    /// # Panics
+    ///
+    /// If the completion slot is empty; `wait_for` returns only after it is set.
     pub async fn stop(&self) -> io::Result<()> {
         self.shutdown.send_replace(true);
         self.done

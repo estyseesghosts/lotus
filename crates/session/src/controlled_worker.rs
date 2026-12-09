@@ -128,6 +128,10 @@ impl KillSwitch {
 
 impl ControlledWorker {
     /// Launch, retain stderr locally, and complete a bounded handshake.
+    ///
+    /// # Panics
+    ///
+    /// If the just-spawned child has no process ID; a running process always has one.
     pub async fn spawn(spec: &WorkerSpec, timeout: Duration) -> io::Result<Self> {
         check_timeout(timeout)?;
         fs::create_dir_all(&spec.storage_root)?;

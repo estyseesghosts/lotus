@@ -12,6 +12,7 @@ use crate::lotus_window::ScreenLayout;
 use crate::workspace_pane::Zoom;
 
 /// What invoking a command should do, decided without touching state.
+#[must_use]
 pub(super) enum RootAction {
     /// Nothing (unresolvable target); the caller does not even release input.
     None,

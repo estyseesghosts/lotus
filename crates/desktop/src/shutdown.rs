@@ -42,6 +42,7 @@ pub struct StepFailure {
 
 /// Outcome of the whole sequence. A report with no failures is a clean quit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use]
 pub struct ShutdownReport {
     /// Steps that failed; empty is a clean quit.
     pub failures: Vec<StepFailure>,

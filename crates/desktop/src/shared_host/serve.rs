@@ -22,6 +22,7 @@ pub(crate) const MAX_CLIENTS: usize = 64;
 /// Why a peer was refused. Both variants refuse: a peer whose credentials
 /// cannot be read is not trusted by default (fail closed, E4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
 pub(crate) enum PeerRefusal {
     /// The kernel reports a different uid than ours.
     OtherUser,

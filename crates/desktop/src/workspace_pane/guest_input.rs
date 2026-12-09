@@ -66,6 +66,7 @@ pub(crate) fn guest_key(view: &mut WorkspacePane, session: &str, key: &str, edge
 
 /// Whether `retarget_touch` changed the touch's session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
 pub(crate) enum TouchTarget {
     Unchanged,
     Moved,
@@ -156,7 +157,7 @@ impl GuestInput {
 
 #[cfg(test)]
 mod tests {
-    use super::GuestInput;
+    use super::{GuestInput, TouchTarget};
 
     #[test]
     fn a_key_up_without_a_press_does_not_report_a_change() {
@@ -171,8 +172,6 @@ mod tests {
 
     #[test]
     fn retargeting_a_touch_drops_the_old_coordinates_until_set() {
-        use super::TouchTarget;
-
         let mut input = GuestInput::default();
         assert_eq!(input.retarget_touch("a"), TouchTarget::Moved);
         input.set_touch(Some((10, 20)));
@@ -201,7 +200,7 @@ mod tests {
         let mut input = GuestInput::default();
         assert!(!input.release_all());
         input.press("x");
-        input.retarget_touch("a");
+        assert_eq!(input.retarget_touch("a"), TouchTarget::Moved);
         assert!(input.release_all());
         assert!(input.held_keys().is_empty());
         assert!(input.touch_session().is_none());
@@ -210,7 +209,7 @@ mod tests {
     #[test]
     fn forgetting_a_session_only_clears_its_own_pointer_target() {
         let mut input = GuestInput::default();
-        input.retarget_touch("a");
+        assert_eq!(input.retarget_touch("a"), TouchTarget::Moved);
         input.set_touch(Some((3, 4)));
         assert!(!input.forget_touch_session("b"));
         assert_eq!(input.touching(), Some((3, 4)));

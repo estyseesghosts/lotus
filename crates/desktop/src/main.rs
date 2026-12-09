@@ -345,7 +345,8 @@ fn publish_startup_state(
                 let delegate = delegate.clone();
                 cx.spawn(async move |cx| {
                     let task = cx.update(|cx| delegate.borrow().begin_shutdown(cx));
-                    task.await;
+                    let report = task.await;
+                    tracing::debug!(?report, "shutdown finished before exit");
                     std::process::exit(1);
                 })
                 .detach();
