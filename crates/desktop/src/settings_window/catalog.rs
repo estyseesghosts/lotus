@@ -1,18 +1,15 @@
 //! Pane catalog, category navigation and settings search.
 
-use super::shared::{category_artwork, group_from, group_id, BANDS};
+use super::shared::{category_artwork, group_id, BANDS};
 use super::ClickEvent;
-use super::Context;
+use super::Descriptor;
 use super::Group;
 use super::SharedString;
-use super::Window;
-use gpui::{div, AnyElement, AppContext, Entity, StatefulInteractiveElement};
-use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
-use silvestris::controls::{Button, ControlSize, TextField, TextFieldEvent};
+use gpui::{div, AnyElement, App, InteractiveElement, StatefulInteractiveElement, Window};
+use gpui::{IntoElement, ParentElement, Styled};
+use silvestris::controls::{Button, ControlSize};
 use silvestris::preferences::{PreferenceCategory, PreferencePane};
 use silvestris::ActiveTheme;
-
-use super::SettingsWindow;
 
 pub(super) fn categories() -> Vec<PreferenceCategory> {
     BANDS
@@ -34,81 +31,19 @@ pub(super) fn categories() -> Vec<PreferenceCategory> {
         .collect()
 }
 
-pub(super) fn show_group(
-    view: &mut SettingsWindow,
-    group: Group,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    let host = view.preferences_host.clone();
-    host.update(cx, |host, cx| {
-        host.select(Some(group_id(group).into()), window, cx);
-    });
-    after_navigation(view, cx);
-}
-
-fn after_navigation(window: &mut SettingsWindow, cx: &mut Context<'_, SettingsWindow>) {
-    crate::settings_window::bindings::cancel_binding_capture(window, cx);
-    window.prefs.pane_scroll = gpui::ScrollHandle::new();
-    window.prefs.reveal = None;
-    if let Some(search) = &window.prefs.search {
-        search.update(cx, |field, cx| field.set_text("", cx));
-    }
-    sync_selected_group(window, cx);
-    cx.notify();
-}
-
-pub(super) fn sync_selected_group(
-    window: &mut SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    let host = window.preferences_host.clone();
-    let current = host.read(cx).current().cloned();
-    if let Some(group) = current.as_deref().and_then(group_from) {
-        window.group = group;
-        if group == Group::Controls {
-            crate::settings_window::controllers::refresh_controllers(window, cx);
-        }
-    }
-}
-
-pub(super) fn search_field(
-    view: &mut SettingsWindow,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> Entity<TextField> {
-    view.prefs
-        .search
-        .get_or_insert_with(|| {
-            let field = cx.new(|cx| {
-                let mut field = TextField::new(window, cx);
-                field.set_label("Search Settings", cx);
-                field.set_placeholder("Search Settings", cx);
-                field.set_size(ControlSize::Small, cx);
-                field.set_search(true, cx);
-                field
-            });
-            cx.subscribe(&field, |_, _, event, cx| {
-                if matches!(event, TextFieldEvent::Changed) {
-                    cx.notify();
-                }
-            })
-            .detach();
-            field
-        })
-        .clone()
-}
-
+/// Search results for `query` over `rows`. Choosing a result is the caller's
+/// job, so this module owns no window state.
 pub(super) fn render_search(
-    window: &SettingsWindow,
+    rows: &[&'static Descriptor],
     query: &str,
-    cx: &mut Context<'_, SettingsWindow>,
+    on_find: impl Fn(&'static Descriptor, &mut Window, &mut App) + 'static,
+    cx: &mut App,
 ) -> AnyElement {
     let words: Vec<_> = query.split_whitespace().collect();
-    let rows: Vec<_> = BANDS
+    let on_find = std::rc::Rc::new(on_find);
+    let rows: Vec<_> = rows
         .iter()
-        .flat_map(|(_, groups)| groups.iter().copied())
-        .flat_map(|group| window.rows(group))
+        .copied()
         .filter(|setting| {
             let haystack = format!(
                 "{} {} {} {} {} {}",
@@ -150,13 +85,10 @@ pub(super) fn render_search(
                         setting.label.clone(),
                     )
                     .size(ControlSize::Small)
-                    .on_click(cx.listener(
-                        move |view, _: &ClickEvent, window, cx| {
-                            show_group(view, setting.group, window, cx);
-                            view.prefs.tabs.insert(setting.group, setting.subgroup);
-                            view.prefs.reveal = Some(setting);
-                        },
-                    )),
+                    .on_click({
+                        let on_find = on_find.clone();
+                        move |_: &ClickEvent, window, cx| on_find(setting, window, cx)
+                    }),
                 )
                 .child(
                     div()
@@ -169,12 +101,7 @@ pub(super) fn render_search(
     results.into_any_element()
 }
 
-pub(super) fn subgroups(window: &SettingsWindow, group: Group) -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = Vec::new();
-    for d in window.rows(group) {
-        if !out.contains(&d.subgroup) {
-            out.push(d.subgroup);
-        }
-    }
-    out
+/// Groups declared by the catalog in display order.
+pub(super) fn groups() -> impl Iterator<Item = Group> {
+    BANDS.iter().flat_map(|(_, groups)| groups.iter().copied())
 }

@@ -1,14 +1,25 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
-use gpui::{div, ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled};
+use gpui::{div, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled};
 use lotus_input::router::AssignMode;
 use lotus_input::DeviceId;
+use lotus_session::supervisor::Supervisor;
 use silvestris::controls::{Button, ControlSize, PopUpButton};
 use silvestris::preferences::{Form, FormRow};
 
-use super::SettingsWindow;
 use crate::{input_routing, session_tree};
+
+/// What the controller pane asks its window to do. The pane itself owns no
+/// host or router side effects, so it queues them and the window applies them.
+pub(super) enum PanelIntent {
+    Refresh,
+    Assign {
+        device: DeviceId,
+        session: Option<String>,
+    },
+}
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -17,120 +28,126 @@ pub(super) struct Panel {
     pub(super) sessions: Vec<(String, String)>,
     pub(super) secondaries: Vec<String>,
     error: Option<String>,
+    intents: super::intents::Intents<PanelIntent>,
 }
 
-pub(super) fn refresh_controllers(
-    window: &mut SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    let devices = window
-        .controllers
-        .routing
-        .as_ref()
-        .map(|input| input.controllers());
-    let mut secondaries = Vec::new();
-    let sessions = window
-        .host
-        .iter()
-        .flat_map(|host| host.session_registry().summaries())
-        .filter(|row| row.info.asset.is_some() && row.telemetry.state.is_active())
-        .map(|row| {
-            if matches!(
-                row.info.kind,
-                lotus_session::supervisor::SessionKind::Secondary { .. }
-            ) {
-                secondaries.push(row.info.id.clone());
-            }
-            let label = format!(
-                "{} · {}",
-                session_tree::session_label(&row.info),
-                session_tree::short_id(&row.info.id)
-            );
-            (row.info.id, label)
-        })
-        .collect();
-    if window.controllers.devices != devices
-        || window.controllers.sessions != sessions
-        || window.controllers.secondaries != secondaries
-    {
-        window.controllers.devices = devices;
-        window.controllers.sessions = sessions;
-        window.controllers.secondaries = secondaries;
-        cx.notify();
+impl Panel {
+    pub(super) fn drain(&mut self) -> Vec<PanelIntent> {
+        self.intents.drain()
     }
-}
 
-fn assign_from_settings(
-    window: &mut SettingsWindow,
-    device: DeviceId,
-    session: Option<&str>,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    if !window.control {
-        return;
+    pub(super) fn set_wake(&mut self, wake: Rc<dyn Fn(&mut App)>) {
+        self.intents = super::intents::Intents::new(wake);
     }
-    if let Some(input) = &window.controllers.routing {
-        window.controllers.error = input
+
+    /// Re-read the connected pads and the sessions they can drive. Returns
+    /// whether anything shown changed.
+    pub(super) fn refresh(&mut self, host: Option<&Supervisor>) -> bool {
+        let devices = self.routing.as_ref().map(|input| input.controllers());
+        let mut secondaries = Vec::new();
+        let sessions = host
+            .iter()
+            .flat_map(|host| host.session_registry().summaries())
+            .filter(|row| row.info.asset.is_some() && row.telemetry.state.is_active())
+            .map(|row| {
+                if matches!(
+                    row.info.kind,
+                    lotus_session::supervisor::SessionKind::Secondary { .. }
+                ) {
+                    secondaries.push(row.info.id.clone());
+                }
+                let label = format!(
+                    "{} · {}",
+                    session_tree::session_label(&row.info),
+                    session_tree::short_id(&row.info.id)
+                );
+                (row.info.id, label)
+            })
+            .collect();
+        if self.devices != devices || self.sessions != sessions || self.secondaries != secondaries {
+            self.devices = devices;
+            self.sessions = sessions;
+            self.secondaries = secondaries;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Assign one pad to a session. Returns whether the router was touched.
+    pub(super) fn assign(
+        &mut self,
+        control: bool,
+        device: DeviceId,
+        session: Option<&str>,
+    ) -> bool {
+        if !control {
+            return false;
+        }
+        let Some(input) = &self.routing else {
+            return false;
+        };
+        self.error = input
             .assign(device, session, AssignMode::KeepExisting)
             .err();
-        refresh_controllers(window, cx);
-        cx.notify();
+        true
     }
-}
 
-pub(super) fn render_controllers(
-    window: &SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> impl IntoElement {
-    let panel = &window.controllers;
-    let root = div()
-        .flex()
-        .flex_col()
-        .gap(crate::ui_scale::ui_px(6.0, cx))
-        .child(
-            div()
-                .font_weight(crate::theme::palette(cx).heading_weight)
-                .child("Controller Assignments"),
-        );
-    let Some(listing) = &panel.devices else {
-        return root.child("Controller routing is unavailable.");
-    };
-    let at_capacity = listing
-        .pads
-        .iter()
-        .filter(|pad| pad.session.is_some())
-        .count()
-        >= lotus_input::router::MAX_ASSIGNED;
-    let form = controller_form(window, panel, listing, at_capacity, cx);
-    root.when(listing.pads.is_empty(), |root| {
-        root.child("No controllers connected.")
-    })
-    .when(
-        panel.sessions.is_empty() && !listing.pads.is_empty(),
-        |root| root.child("Load a guest in a session to assign a controller."),
-    )
-    .when(!listing.pads.is_empty(), |root| {
-        root.child(
-            Button::new(
-                "identify-controller",
-                if listing.identifying {
-                    "Press a Controller Button…"
-                } else {
-                    "Identify Controller"
-                },
-            )
-            .size(ControlSize::Small)
-            .disabled(listing.identifying)
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                if let Some(input) = &view.controllers.routing {
-                    input.identify();
-                    refresh_controllers(view, cx);
-                }
-            })),
+    pub(super) fn render(&self, control: bool, cx: &mut App) -> impl IntoElement {
+        let panel = self;
+        let root = div()
+            .flex()
+            .flex_col()
+            .gap(crate::ui_scale::ui_px(6.0, cx))
+            .child(
+                div()
+                    .font_weight(crate::theme::palette(cx).heading_weight)
+                    .child("Controller Assignments"),
+            );
+        let Some(listing) = &panel.devices else {
+            return root.child("Controller routing is unavailable.");
+        };
+        let at_capacity = listing
+            .pads
+            .iter()
+            .filter(|pad| pad.session.is_some())
+            .count()
+            >= lotus_input::router::MAX_ASSIGNED;
+        let form = panel.controller_form(control, listing, at_capacity);
+        root.when(listing.pads.is_empty(), |root| {
+            root.child("No controllers connected.")
+        })
+        .when(
+            panel.sessions.is_empty() && !listing.pads.is_empty(),
+            |root| root.child("Load a guest in a session to assign a controller."),
         )
-    })
-    .child(form)
-    .children(panel.error.clone())
+        .when(!listing.pads.is_empty(), |root| {
+            root.child(
+                Button::new(
+                    "identify-controller",
+                    if listing.identifying {
+                        "Press a Controller Button…"
+                    } else {
+                        "Identify Controller"
+                    },
+                )
+                .size(ControlSize::Small)
+                .disabled(listing.identifying)
+                .on_click({
+                    let intents = panel.intents.clone();
+                    let routing = panel.routing.clone();
+                    move |_: &ClickEvent, _, cx| {
+                        if let Some(input) = &routing {
+                            input.identify();
+                        }
+                        intents.send(PanelIntent::Refresh, cx);
+                    }
+                }),
+            )
+        })
+        .child(form)
+        .children(panel.error.clone())
+    }
 }
 
 #[cfg(all(test, debug_assertions))]
@@ -141,6 +158,7 @@ pub(super) fn render_controllers(
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
+    use crate::settings_window::SettingsWindow;
     use gpui::{px, Modifiers, TestAppContext, VisualTestContext};
     use lotus_input::{DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
@@ -251,7 +269,7 @@ mod tests {
                 cx,
             );
             view.controllers.routing = Some(input.clone());
-            crate::settings_window::catalog::show_group(&mut view, Group::Controls, window, cx);
+            view.show_group(Group::Controls, window, cx);
             view
         });
         cx.simulate_resize(gpui::size(px(780.), px(580.)));
@@ -289,6 +307,10 @@ mod tests {
         let option = cx.debug_bounds("popup-item-1").expect("assignment option");
         cx.simulate_click(option.center(), Modifiers::default());
         draw_controllers(cx);
+    }
+
+    fn refresh_controllers(view: &mut SettingsWindow, cx: &mut gpui::Context<'_, SettingsWindow>) {
+        view.refresh_controllers(cx);
     }
 
     fn pair_pads(fx: &ControllersFixture, cx: &mut VisualTestContext) {
@@ -400,70 +422,79 @@ mod tests {
 }
 
 /// One assignment row per pad and one row per remembered controller.
-fn controller_form(
-    view: &SettingsWindow,
-    panel: &Panel,
-    listing: &input_routing::Controllers,
-    at_capacity: bool,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> Form {
-    let mut form = Form::new(200.0);
-    for pad in &listing.pads {
-        let mut available = vec![(None, SharedString::from("Unassigned"))];
-        let mut occupied = Vec::new();
-        for (id, label) in &panel.sessions {
-            if let Some(other) = listing
-                .pads
+impl Panel {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "control and capacity are independent row conditions"
+    )]
+    fn controller_form(
+        &self,
+        control: bool,
+        listing: &input_routing::Controllers,
+        at_capacity: bool,
+    ) -> Form {
+        let panel = self;
+        let mut form = Form::new(200.0);
+        for pad in &listing.pads {
+            let mut available = vec![(None, SharedString::from("Unassigned"))];
+            let mut occupied = Vec::new();
+            for (id, label) in &panel.sessions {
+                if let Some(other) = listing.pads.iter().find(|other| {
+                    other.id != pad.id && other.session.as_deref() == Some(id.as_str())
+                }) {
+                    occupied.push(format!("{label} (controller {})", other.id));
+                } else {
+                    available.push((Some(id.clone()), SharedString::from(label.clone())));
+                }
+            }
+            let selected = available.iter().position(|(id, _)| *id == pad.session);
+            let device = pad.id;
+            let label = format!("{} ({device})", pad.name);
+            let capacity_blocked = at_capacity && pad.session.is_none();
+            let items = available.iter().map(|(_, label)| label.clone()).collect();
+            let intents = panel.intents.clone();
+            let assignment = PopUpButton::new(format!("assign-{device}"), label.clone(), items)
+                .selected(selected)
+                .min_width(150.)
+                .disabled(
+                    !control || capacity_blocked || (pad.session.is_none() && available.len() == 1),
+                )
+                .on_choose(move |index: &usize, _, cx| {
+                    if let Some((session, _)) = available.get(*index) {
+                        intents.send(
+                            PanelIntent::Assign {
+                                device,
+                                session: session.clone(),
+                            },
+                            cx,
+                        );
+                    }
+                });
+            let mut row = FormRow::new(label, assignment);
+            if listing.identified == Some(device) {
+                row = row.note("Identified by button press.");
+            } else if capacity_blocked {
+                row = row.note("Two controllers are already assigned. Unassign one first.");
+            } else if !occupied.is_empty() {
+                row = row.note(format!(
+                    "Unassign the other controller first to use {}.",
+                    occupied.join(", ")
+                ));
+            }
+            form = form.row(row);
+        }
+        for remembered in &listing.remembered {
+            if let Some((_, session)) = panel
+                .sessions
                 .iter()
-                .find(|other| other.id != pad.id && other.session.as_deref() == Some(id.as_str()))
+                .find(|(id, _)| *id == remembered.session)
             {
-                occupied.push(format!("{label} (controller {})", other.id));
-            } else {
-                available.push((Some(id.clone()), SharedString::from(label.clone())));
+                form = form.row(FormRow::new(
+                    remembered.name.clone(),
+                    div().child(format!("Disconnected · last assigned to {session}")),
+                ));
             }
         }
-        let selected = available.iter().position(|(id, _)| *id == pad.session);
-        let device = pad.id;
-        let label = format!("{} ({device})", pad.name);
-        let capacity_blocked = at_capacity && pad.session.is_none();
-        let items = available.iter().map(|(_, label)| label.clone()).collect();
-        let assignment = PopUpButton::new(format!("assign-{device}"), label.clone(), items)
-            .selected(selected)
-            .min_width(150.)
-            .disabled(
-                !view.control
-                    || capacity_blocked
-                    || (pad.session.is_none() && available.len() == 1),
-            )
-            .on_choose(cx.listener(move |view, index: &usize, _, cx| {
-                if let Some((session, _)) = available.get(*index) {
-                    assign_from_settings(view, device, session.as_deref(), cx);
-                }
-            }));
-        let mut row = FormRow::new(label, assignment);
-        if listing.identified == Some(device) {
-            row = row.note("Identified by button press.");
-        } else if capacity_blocked {
-            row = row.note("Two controllers are already assigned. Unassign one first.");
-        } else if !occupied.is_empty() {
-            row = row.note(format!(
-                "Unassign the other controller first to use {}.",
-                occupied.join(", ")
-            ));
-        }
-        form = form.row(row);
+        form
     }
-    for remembered in &listing.remembered {
-        if let Some((_, session)) = panel
-            .sessions
-            .iter()
-            .find(|(id, _)| *id == remembered.session)
-        {
-            form = form.row(FormRow::new(
-                remembered.name.clone(),
-                div().child(format!("Disconnected · last assigned to {session}")),
-            ));
-        }
-    }
-    form
 }

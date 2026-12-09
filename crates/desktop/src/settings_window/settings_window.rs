@@ -15,135 +15,32 @@
 
 use std::sync::Arc;
 
-use gpui::{App, AppContext, Context, FocusHandle, IntoElement, Render, Window, WindowHandle};
-use lotus_session::supervisor::{SettingChange, SettingStatus, SettingsTarget, Supervisor};
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    div, AnyElement, App, AppContext, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, Keystroke, ParentElement, Render, SharedString, Styled, Window, WindowHandle,
+};
+use lotus_session::supervisor::{SettingChange, SettingStatus, Supervisor};
 use lotus_session::telemetry::Actor;
-use lotus_settings::{Availability, Descriptor, Group, Kind, Owner, Registry, Scope};
+use lotus_settings::{Descriptor, Group, Kind, Owner, Registry, Scope};
 use serde_json::Value;
+use silvestris::controls::Segment;
+use silvestris::preferences::{
+    self as prefs, Form, FormRow, FormRowLayout, PreferenceCategory, PreferencesHost,
+    PreferencesSizing, TabView,
+};
 use silvestris::ActiveTheme;
 
 use crate::desktop_preferences::DesktopPreferences;
-use crate::input_routing::InputRouting;
+use crate::theme;
 
-/// Apply and persist one scale edit from the Settings section. The section
-/// owns no copy: this is the consumer half of its change callback.
-fn persist_scale(scale: silvestris::core::scale_preferences::ScalePreferences, cx: &mut App) {
-    silvestris::scaling::set_preferences(scale, cx);
-    if let Some(preferences) = crate::desktop_preferences::get(cx) {
-        preferences.update(cx, |prefs, cx| {
-            prefs.mutate(cx, |store| store.ui.scale = scale);
-        });
-    }
-    if let Some(registry) = silvestris::command::application_registry(cx) {
-        silvestris::scale_commands::refresh(&registry, cx);
-    }
-}
-
-/// What the window edits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Target {
-    Global,
-    /// One card's saved overrides; its primary may be stopped.
-    Card(String),
-    Secondary(String),
-}
-
-impl Target {
-    pub(super) fn scope(&self) -> Scope {
-        match self {
-            Target::Global => Scope::Global,
-            Target::Card(_) => Scope::Primary,
-            Target::Secondary(_) => Scope::SecondaryRuntime,
-        }
-    }
-
-    pub(super) fn settings_target(&self) -> SettingsTarget {
-        match self {
-            Target::Global => SettingsTarget::Global,
-            Target::Card(card) => SettingsTarget::Card { card: card.clone() },
-            Target::Secondary(session) => SettingsTarget::Session {
-                session: session.clone(),
-            },
-        }
-    }
-
-    /// The `source` a value saved at this target reports.
-    pub(super) fn layer(&self) -> &'static str {
-        match self {
-            Target::Global => "global",
-            Target::Card(_) => "card",
-            Target::Secondary(_) => "runtime",
-        }
-    }
-}
-
-/// MCP link text for Settings, pushed by the root when it changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct McpStatusText(&'static str);
-
-impl McpStatusText {
-    pub(crate) fn new(text: &'static str) -> Self {
-        Self(text)
-    }
-
-    pub(crate) fn as_str(&self) -> &'static str {
-        self.0
-    }
-}
-
-/// Status snapshots the root pushes into Settings.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct RootStatus {
-    pub(super) mcp_status: McpStatusText,
-    pub(super) presence_status: crate::presence::Status,
-}
-
-impl RootStatus {
-    pub(crate) fn new(mcp_status: McpStatusText, presence_status: crate::presence::Status) -> Self {
-        Self {
-            mcp_status,
-            presence_status,
-        }
-    }
-}
-
-/// Root-supplied inputs captured when Settings opens.
-#[derive(Clone)]
-pub(crate) struct RootInputs {
-    routing: Option<Arc<InputRouting>>,
-    status: RootStatus,
-}
-
-impl RootInputs {
-    pub(crate) fn new(routing: Option<Arc<InputRouting>>, status: RootStatus) -> Self {
-        Self { routing, status }
-    }
-}
-
-/// The loaded settings report and the lists that arrive with it. `generation`
-/// is the stale-report guard: a load for a previous target is dropped.
-#[derive(Default)]
-pub(super) struct ReportState {
-    pub(super) report: Option<Value>,
-    pub(super) report_error: Option<String>,
-    pub(super) generation: u64,
-    pub(super) cards: Vec<String>,
-    pub(super) presets: Vec<String>,
-}
-
-/// Asset-list state: the last listing shown and the approval panel state.
-pub(super) struct AssetsState {
-    pub(super) seen: Vec<String>,
-    pub(super) panel: std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>>,
-}
-
-/// Bridge from the window-controls setting callback to the preferences entity.
-pub(super) struct ControlSideBridge {
-    pub(super) tx:
-        tokio::sync::mpsc::UnboundedSender<silvestris::core::presentation::WindowControlSide>,
-    pub(super) rx:
-        tokio::sync::mpsc::UnboundedReceiver<silvestris::core::presentation::WindowControlSide>,
-}
+use super::appearance::ControlSideBridge;
+use super::assets::AssetsState;
+use super::report::ReportState;
+use super::shared::{
+    closing, group_from, group_id, subgroup_label, subgroups, RootInputs, RootStatus, Target,
+    LABEL_WIDTH, OVERVIEW_TITLE,
+};
 
 /// Emitted when the Settings window closes.
 pub(crate) enum SettingsEvent {
@@ -172,7 +69,7 @@ pub(crate) fn open(
         let switched = handle.update(cx, |view, window, cx| {
             view.control = control;
             view.controllers.routing = routing;
-            view.set_mcp_status(status.mcp_status, cx);
+            view.root_status.mcp_status = status.mcp_status;
             view.root_status = status;
             view.set_target(target.clone(), cx);
             window.activate_window();
@@ -191,15 +88,7 @@ pub(crate) fn open(
     // origin is reused, and the pane sets the size (settings_window/shared.rs).
     let options = super::shared::settings_options(saved, cx);
     let build = |window: &mut Window, cx: &mut App| {
-        super::shared::build_settings_window(
-            window,
-            cx,
-            &preferences,
-            host,
-            control,
-            inputs,
-            target,
-        )
+        build_settings_window(window, cx, &preferences, host, control, inputs, target)
     };
     let opened = silvestris::chrome::open_window(options, cx, build);
     match opened {
@@ -218,9 +107,7 @@ pub(crate) fn open(
 pub(crate) fn flush_pending(cx: &mut App) {
     if let Some(Opened(handle)) = cx.try_global::<Opened>() {
         let handle = *handle;
-        if let Err(error) = handle.update(cx, |view, _window, cx| {
-            crate::settings_window::editors::commit_pending(view, cx)
-        }) {
+        if let Err(error) = handle.update(cx, |view, _window, cx| view.commit_pending(cx)) {
             tracing::warn!(%error, "cannot commit pending settings fields on quit");
         }
     }
@@ -232,7 +119,7 @@ pub(crate) fn flush_pending(cx: &mut App) {
 use super::shared::bounds_from;
 
 pub(crate) struct SettingsWindow {
-    pub(super) preferences: gpui::Entity<DesktopPreferences>,
+    pub(super) preferences: Entity<DesktopPreferences>,
     pub(super) root_status: RootStatus,
     pub(super) host: Option<Arc<Supervisor>>,
     pub(super) control: bool,
@@ -247,29 +134,20 @@ pub(crate) struct SettingsWindow {
     pub(super) prefs: super::shared::PreferencesState,
     /// One host owns Settings navigation, measurement and scroll state. It is
     /// recreated only when the target's category set changes.
-    pub(super) preferences_host: gpui::Entity<silvestris::preferences::PreferencesHost>,
+    pub(super) preferences_host: Entity<PreferencesHost>,
     pub(super) controllers: super::controllers::Panel,
     pub(super) binding_editor: super::bindings::Editor,
     /// One retained entity: rebuilding it per render would lose field focus
     /// and drag state. It reads the runtime scale every frame.
-    pub(super) scale_section: gpui::Entity<silvestris::preferences::ScaleSection>,
+    pub(super) scale_section: Entity<silvestris::preferences::ScaleSection>,
     /// Bridge from `WindowControlsSetting`'s callback, which has no `App`, to
     /// the preferences entity. The callback never touches storage itself.
     pub(super) control_side: ControlSideBridge,
 }
 
 impl SettingsWindow {
-    pub(super) fn initial_assets_panel(
-        preferences: &gpui::Entity<DesktopPreferences>,
-        cx: &App,
-    ) -> std::rc::Rc<std::cell::RefCell<silvestris::file_panel::PanelState>> {
-        std::rc::Rc::new(std::cell::RefCell::new(
-            preferences.read(cx).values().assets_panel.clone(),
-        ))
-    }
-
     pub(super) fn new(
-        preferences: gpui::Entity<DesktopPreferences>,
+        preferences: Entity<DesktopPreferences>,
         host: Option<Arc<Supervisor>>,
         control: bool,
         inputs: RootInputs,
@@ -277,13 +155,15 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        super::shared::spawn_host_watcher(host.clone(), window, cx);
-        let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
-        let scale_section = cx.new(|cx| {
-            silvestris::preferences::ScaleSection::new(window, cx).on_change(persist_scale)
-        });
+        let wake: std::rc::Rc<dyn Fn(&mut App)> = {
+            let this = cx.entity().downgrade();
+            std::rc::Rc::new(move |cx: &mut App| {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+        };
+        let scale_section = super::appearance::scale_section(window, cx);
         let host_owner = cx.entity().downgrade();
-        let assets_panel = Self::initial_assets_panel(&preferences, cx);
+        let assets_panel = super::assets::initial_panel(&preferences, cx);
         let mut view = Self {
             preferences,
             root_status: inputs.status,
@@ -292,31 +172,28 @@ impl SettingsWindow {
             target,
             group: Group::General,
             report_state: ReportState::default(),
-            assets: AssetsState {
-                seen: Vec::new(),
-                panel: assets_panel,
-            },
+            assets: AssetsState::new(assets_panel),
             error: None,
             focus: cx.focus_handle(),
             prefs: super::shared::PreferencesState::default(),
-            preferences_host: cx
-                .new(|_| super::shared::make_preferences_host(host_owner, Vec::new(), 0.0)),
+            preferences_host: cx.new(|_| make_preferences_host(host_owner, Vec::new(), 0.0)),
             controllers: super::controllers::Panel::default(),
             binding_editor: super::bindings::Editor::default(),
             scale_section,
-            control_side: ControlSideBridge {
-                tx: control_side_tx,
-                rx: control_side_rx,
-            },
+            control_side: ControlSideBridge::new(),
         };
+        view.prefs.set_wake(wake.clone());
+        view.controllers.set_wake(wake.clone());
+        view.binding_editor.set_wake(wake.clone());
+        view.assets.set_wake(wake);
         view.controllers.routing = inputs.routing;
-        crate::settings_window::controllers::refresh_controllers(&mut view, cx);
-        crate::settings_window::bindings::init_binding_editor(&mut view, window, cx);
+        view.spawn_host_watcher(window, cx);
+        view.refresh_controllers(cx);
+        view.init_binding_editor(window, cx);
         let this = cx.entity().downgrade();
         let categories = crate::settings_window::catalog::categories();
         let chrome_height = cx.theme().metrics.titlebar_height;
-        view.preferences_host =
-            cx.new(|_| super::shared::make_preferences_host(this, categories, chrome_height));
+        view.preferences_host = cx.new(|_| make_preferences_host(this, categories, chrome_height));
         view.refresh(cx);
         view
     }
@@ -351,28 +228,6 @@ impl SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub(crate) fn set_mcp_status(&mut self, text: McpStatusText, cx: &mut Context<'_, Self>) {
-        if self.root_status.mcp_status != text {
-            self.root_status.mcp_status = text;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn drain_control_side(&mut self, cx: &mut Context<'_, Self>) {
-        while let Ok(side) = self.control_side.rx.try_recv() {
-            self.apply_window_control_side(side, cx);
-        }
-    }
-
-    pub(super) fn apply_window_control_side(
-        &mut self,
-        side: silvestris::core::presentation::WindowControlSide,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.preferences
-            .update(cx, |prefs, cx| prefs.set_window_control_side(cx, side));
-    }
-
     pub(super) fn set_target(&mut self, target: Target, cx: &mut Context<'_, Self>) {
         if self.target != target {
             self.target = target;
@@ -380,20 +235,21 @@ impl SettingsWindow {
             self.prefs.field_errors.clear();
             self.prefs.reset_card = None;
             self.binding_editor.clear_scope();
-            crate::settings_window::bindings::cancel_binding_capture(self, cx);
+            if self.binding_editor.cancel_capture() {
+                cx.notify();
+            }
             let owner = cx.entity().downgrade();
             let categories = crate::settings_window::catalog::categories();
             let chrome_height = cx.theme().metrics.titlebar_height;
             let group = self.group;
             self.preferences_host =
-                cx.new(|_| super::shared::make_preferences_host(owner, categories, chrome_height));
+                cx.new(|_| make_preferences_host(owner, categories, chrome_height));
             self.preferences_host.update(cx, |host, cx| {
                 host.controller_mut()
-                    .set_current(Some(super::shared::group_id(group).into()));
+                    .set_current(Some(group_id(group).into()));
                 cx.notify();
             });
-            self.report_state.report = None;
-            self.report_state.report_error = None;
+            self.report_state.clear();
             self.error = None;
         }
         self.refresh(cx);
@@ -428,43 +284,11 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let (report, cards, presets, layout) = loading.await;
             this.update(cx, |view, cx| {
-                view.apply_report(generation, report, cards, presets, layout, cx);
+                apply_report(view, generation, report, cards, presets, layout, cx);
             })
             .ok();
         })
         .detach();
-    }
-
-    /// Apply a report only if it belongs to the target still selected. A
-    /// response for the previous target is dropped rather than painted.
-    pub(super) fn apply_report(
-        &mut self,
-        generation: u64,
-        report: Result<Value, std::io::Error>,
-        cards: Result<Vec<String>, std::io::Error>,
-        presets: Vec<String>,
-        layout: Option<lotus_input::layout::Resolved>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if self.report_state.generation != generation {
-            return;
-        }
-        match report {
-            Ok(report) => {
-                self.report_state.report = Some(report);
-                self.report_state.report_error = None;
-            }
-            Err(error) => {
-                self.report_state.report = None;
-                self.report_state.report_error = Some(error.to_string());
-            }
-        }
-        if let Ok(cards) = cards {
-            self.report_state.cards = cards;
-        }
-        self.report_state.presets = presets;
-        self.binding_editor.layout = layout;
-        cx.notify();
     }
 
     /// Save (`Some`) or remove (`None`) one value at the current target.
@@ -530,7 +354,10 @@ impl SettingsWindow {
     }
 
     pub(super) fn reset_card(&mut self, target: Target, cx: &mut Context<'_, Self>) {
-        if self.target != target || !matches!(target, Target::Card(_)) || !saved_editable(self) {
+        if self.target != target
+            || !matches!(target, Target::Card(_))
+            || !self.report_state.saved_editable(&self.target, self.control)
+        {
             return;
         }
         let Some(host) = self.host.clone() else {
@@ -594,41 +421,14 @@ impl SettingsWindow {
             .collect()
     }
 
-    /// Effective value and its source for one row.
     pub(super) fn value(&self, descriptor: &Descriptor, cx: &App) -> (Value, String) {
-        match descriptor.owner {
-            Owner::Desktop => {
-                let stored = self.preferences.read(cx).value(&descriptor.key);
-                let value = stored.clone().unwrap_or_else(|| descriptor.default.clone());
-                let source = if value == descriptor.default {
-                    "default"
-                } else {
-                    "desktop.json"
-                };
-                (value, source.into())
-            }
-            Owner::Host => (
-                self.host
-                    .as_ref()
-                    .and_then(|host| host_value(host, &descriptor.key))
-                    .unwrap_or_else(|| descriptor.default.clone()),
-                "host.json".into(),
-            ),
-            Owner::Azahar | Owner::Input | Owner::Debugger => {
-                let entry = self
-                    .report_state
-                    .report
-                    .as_ref()
-                    .map(|report| &report["settings"][&descriptor.key]);
-                match entry {
-                    Some(entry) if !entry.is_null() => (
-                        entry["value"].clone(),
-                        entry["source"].as_str().unwrap_or("default").to_string(),
-                    ),
-                    _ => (descriptor.default.clone(), "default".into()),
-                }
-            }
-        }
+        super::shared::value(
+            descriptor,
+            &self.preferences,
+            self.host.as_deref(),
+            &self.report_state,
+            cx,
+        )
     }
 
     pub(super) fn editable(
@@ -648,11 +448,11 @@ impl SettingsWindow {
                     Err("This host is read-only (allow_control is off).")
                 } else if self.report_state.report.is_none() {
                     Err("Saved settings are unavailable.")
-                } else if saved_read_only(self) {
+                } else if self.report_state.saved_read_only(&self.target) {
                     Err("The saved settings file is read-only until it can be repaired.")
                 } else if source == "managed" {
                     Err("Managed by the host configuration profile.")
-                } else if self.unavailable_on_mounted_worker(descriptor) {
+                } else if self.report_state.unavailable_on_mounted_worker(descriptor) {
                     Err("Unavailable on the mounted worker backend.")
                 } else {
                     Ok(())
@@ -661,174 +461,801 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn unavailable_on_mounted_worker(&self, descriptor: &Descriptor) -> bool {
-        matches!(descriptor.availability, Availability::BranchOnly { .. })
-            && self
-                .report_state
-                .report
-                .as_ref()
-                .and_then(|report| report["effective_settings"].as_object())
-                .is_some_and(|settings| {
-                    !settings.is_empty() && !settings.contains_key(&descriptor.key)
-                })
+    pub(super) fn pending_note(&self, key: &str) -> Option<String> {
+        self.report_state.pending_note(self.host.as_deref(), key)
+    }
+}
+
+impl SettingsWindow {
+    pub(super) fn show_group(
+        &mut self,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let host = self.preferences_host.clone();
+        host.update(cx, |host, cx| {
+            host.select(Some(group_id(group).into()), window, cx);
+        });
+        self.after_navigation(cx);
     }
 
-    /// Pending restarts for saved settings, and the limit in effect for an unset or zero
-    /// host budget, which the field alone cannot show (`Policy::budget`, lotus#56).
-    pub(super) fn pending_note(&self, key: &str) -> Option<String> {
-        if let Some(note) = self.host.as_deref().and_then(|host| budget_note(host, key)) {
-            return Some(note);
+    fn after_navigation(&mut self, cx: &mut Context<'_, Self>) {
+        if self.binding_editor.cancel_capture() {
+            cx.notify();
         }
-        let report = self.report_state.report.as_ref()?;
-        if let Some(cards) = report["pending_cards"][key].as_array() {
-            return Some(if cards.len() == 1 {
-                "Restart required on one mounted card.".into()
+        self.prefs.pane_scroll = gpui::ScrollHandle::new();
+        self.prefs.reveal = None;
+        if let Some(search) = &self.prefs.search {
+            search.update(cx, |field, cx| field.set_text("", cx));
+        }
+        self.sync_selected_group(cx);
+        cx.notify();
+    }
+
+    pub(super) fn sync_selected_group(&mut self, cx: &mut Context<'_, Self>) {
+        let host = self.preferences_host.clone();
+        let current = host.read(cx).current().cloned();
+        if let Some(group) = current.as_deref().and_then(group_from) {
+            self.group = group;
+            if group == Group::Controls {
+                self.refresh_controllers(cx);
+            }
+        }
+    }
+
+    pub(super) fn refresh_controllers(&mut self, cx: &mut Context<'_, Self>) {
+        if self.controllers.refresh(self.host.as_deref()) {
+            cx.notify();
+        }
+    }
+
+    /// Install the key interceptor and the live-preview poll.
+    pub(super) fn init_binding_editor(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        let handle = window.window_handle();
+        let this = cx.entity().downgrade();
+        let on_key: super::bindings::KeyHandler = std::rc::Rc::new(move |keystroke, cx| {
+            this.update(cx, |view, cx| view.capture_key(keystroke, cx))
+                .ok();
+        });
+        super::bindings::intercept_keys(&mut self.binding_editor, handle, on_key, cx);
+
+        if self.controllers.routing.is_some() {
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(33))
+                    .await;
+                if this
+                    .update(cx, |view, cx| {
+                        let visible = view
+                            .preferences_host
+                            .read_with(cx, |host, _| host.current().cloned())
+                            .and_then(|id| group_from(&id))
+                            == Some(Group::Controls)
+                            && view.prefs.tabs.get(&Group::Controls) == Some(&"Bindings");
+                        if visible {
+                            let target = view.target.clone();
+                            let sessions = view.controllers.sessions.clone();
+                            let routing = view.controllers.routing.clone();
+                            if view.binding_editor.refresh_preview(
+                                &target,
+                                &sessions,
+                                routing.as_deref(),
+                            ) {
+                                cx.notify();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn capture_key(&mut self, keystroke: &Keystroke, cx: &mut Context<'_, Self>) {
+        use super::bindings::Capture;
+        match self.binding_editor.capture_key(keystroke) {
+            Capture::Held => cx.stop_propagation(),
+            Capture::Ignored => {}
+            Capture::Hinted | Capture::Cancelled => {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            Capture::Bound {
+                descriptor,
+                binding,
+            } => {
+                cx.stop_propagation();
+                self.add_binding(descriptor, binding, cx);
+            }
+        }
+    }
+
+    fn add_binding(
+        &mut self,
+        descriptor: &'static Descriptor,
+        binding: lotus_input::layout::Binding,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let mut bindings = self.binding_editor.bindings(descriptor).to_vec();
+        if !bindings.contains(&binding) {
+            bindings.push(binding);
+            self.write(descriptor, Some(serde_json::json!(bindings)), cx);
+        }
+    }
+
+    /// Apply what the binding editor queued during the last frame.
+    fn apply_binding_intents(&mut self, cx: &mut Context<'_, Self>) {
+        use super::bindings::EditorIntent;
+        for intent in self.binding_editor.drain() {
+            match intent {
+                EditorIntent::StartCapture(descriptor) => {
+                    self.binding_editor.start_capture(descriptor);
+                    cx.notify();
+                }
+                EditorIntent::CancelCapture => {
+                    if self.binding_editor.cancel_capture() {
+                        cx.notify();
+                    }
+                }
+                EditorIntent::AddBinding {
+                    descriptor,
+                    binding,
+                } => self.add_binding(descriptor, binding, cx),
+                EditorIntent::RemoveBinding {
+                    descriptor,
+                    binding,
+                } => {
+                    let mut entries = self.binding_editor.bindings(descriptor).to_vec();
+                    if let Some(index) = entries.iter().position(|entry| *entry == binding) {
+                        entries.remove(index);
+                        self.write(descriptor, Some(serde_json::json!(entries)), cx);
+                    }
+                }
+                EditorIntent::SelectPreviewSession(session) => {
+                    self.binding_editor.set_preview_session(session);
+                    let target = self.target.clone();
+                    let sessions = self.controllers.sessions.clone();
+                    let routing = self.controllers.routing.clone();
+                    if self
+                        .binding_editor
+                        .refresh_preview(&target, &sessions, routing.as_deref())
+                    {
+                        cx.notify();
+                    }
+                    cx.notify();
+                }
+                EditorIntent::Reveal(descriptor) => {
+                    if self.binding_editor.cancel_capture() {
+                        cx.notify();
+                    }
+                    self.prefs.reveal = Some(descriptor);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Apply what the preference editors queued during the last frame.
+    fn apply_preference_intents(&mut self, cx: &mut Context<'_, Self>) {
+        use super::editors::PreferenceIntent;
+        for intent in self.prefs.drain() {
+            match intent {
+                PreferenceIntent::Changed(key) => {
+                    if !self.prefs.fields.contains_key(&key) {
+                        continue;
+                    }
+                    self.prefs.dirty.insert(key.clone());
+                    if self.prefs.field_errors.remove(&key).is_some() {
+                        cx.notify();
+                    }
+                }
+                PreferenceIntent::Submitted { key, text, field } => {
+                    if self.prefs.fields.get(&key) != Some(&field) {
+                        continue;
+                    }
+                    self.prefs.dirty.remove(&key);
+                    let Some(descriptor) = Registry::builtin().get(&key) else {
+                        continue;
+                    };
+                    let (current, source) = self.value(descriptor, cx);
+                    if self.editable(descriptor, &source).is_err() {
+                        continue;
+                    }
+                    match super::shared::parse_field(descriptor, &text) {
+                        Ok(next) if next != current => self.write(descriptor, Some(next), cx),
+                        Ok(_) => {}
+                        Err(error) => {
+                            self.prefs.field_errors.insert(key, error);
+                            cx.notify();
+                        }
+                    }
+                }
+                PreferenceIntent::Write { descriptor, value } => {
+                    self.write(descriptor, value, cx);
+                }
+                PreferenceIntent::Override(descriptor) => {
+                    let (value, source) = self.value(descriptor, cx);
+                    if matches!(self.target, Target::Card(_)) && source != self.target.layer() {
+                        let value = if matches!(descriptor.kind, Kind::Bindings { .. }) {
+                            serde_json::json!(self.binding_editor.bindings(descriptor))
+                        } else {
+                            value
+                        };
+                        self.write(descriptor, Some(value), cx);
+                    }
+                }
+                PreferenceIntent::ConfirmResetCard(target) => {
+                    if self.target == target {
+                        self.prefs.reset_card = Some(target);
+                        cx.notify();
+                    }
+                }
+                PreferenceIntent::CancelResetCard => {
+                    self.prefs.reset_card = None;
+                    cx.notify();
+                }
+                PreferenceIntent::ResetCard => {
+                    if let Some(target) = self.prefs.reset_card.take() {
+                        self.reset_card(target, cx);
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// One registry row, with the window facts its control and note need.
+    pub(super) fn form_row(
+        &mut self,
+        descriptor: &'static Descriptor,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> FormRow {
+        let (value, source) = self.value(descriptor, cx);
+        let editable = self.editable(descriptor, &source);
+        let binding = matches!(descriptor.kind, Kind::Bindings { .. });
+        let ready = !binding
+            || (self.binding_editor.layout.is_some()
+                && !self.binding_editor.pending.contains(&self.target));
+        let overridden = match descriptor.owner {
+            Owner::Desktop => value != descriptor.default,
+            _ => source == self.target.layer(),
+        };
+        let card_value = matches!(self.target, Target::Card(_))
+            && descriptor.owner.saved_in_layers()
+            && source != "managed";
+        let enabled = ready && editable.is_ok() && (!card_value || overridden);
+        let state = super::editors::RowState {
+            value,
+            editable,
+            binding,
+            ready,
+            overridden,
+            card_value,
+            enabled,
+        };
+        let facts = super::editors::RowFacts {
+            target: &self.target,
+            host_present: self.host.is_some(),
+            control: self.control,
+            report_present: self.report_state.report.is_some(),
+            pending: self.pending_note(&descriptor.key),
+        };
+        let presets = self.report_state.presets.clone();
+        let row = self.prefs.form_row(
+            &super::editors::RowInput {
+                descriptor,
+                state,
+                presets: &presets,
+                bindings: &self.binding_editor,
+                facts,
+            },
+            window,
+            cx,
+        );
+        // A row can be mounted outside the window's render (tests, panels);
+        // apply what its controls queued as soon as the row is rebuilt.
+        self.apply_preference_intents(cx);
+        row
+    }
+
+    /// Publish every field whose text changed but whose submit or blur never
+    /// ran. Quit calls this before the preferences queues flush.
+    fn commit_pending(&mut self, cx: &mut Context<'_, Self>) {
+        let dirty: Vec<String> = self.prefs.dirty.drain().collect();
+        for key in dirty {
+            let Some(descriptor) = Registry::builtin().get(&key) else {
+                continue;
+            };
+            let Some(field) = self.prefs.fields.get(&key).cloned() else {
+                continue;
+            };
+            let (current, source) = self.value(descriptor, cx);
+            if self.editable(descriptor, &source).is_err() {
+                continue;
+            }
+            match super::shared::parse_field(descriptor, field.read(cx).text()) {
+                Ok(next) if next != current => self.write(descriptor, Some(next), cx),
+                Ok(_) => {}
+                Err(error) => {
+                    self.prefs.field_errors.insert(key, error);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Apply what the asset section queued during the last frame.
+    fn apply_asset_intents(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        use super::assets::AssetIntent;
+        for intent in self.assets.drain() {
+            match intent {
+                AssetIntent::Refresh => {
+                    if let Some(host) = &self.host {
+                        host.asset_service().refresh_assets();
+                    }
+                    cx.notify();
+                }
+                AssetIntent::AddFile => self.assets.add(self.host.clone(), false, window, cx),
+                AssetIntent::AddFolder => self.assets.add(self.host.clone(), true, window, cx),
+                AssetIntent::Remove(target) => self.assets.remove(self.host.clone(), target, cx),
+                AssetIntent::Error(error) => {
+                    self.prefs.asset_error = error;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn apply_controller_intents(&mut self, cx: &mut Context<'_, Self>) {
+        for intent in self.controllers.drain() {
+            match intent {
+                super::controllers::PanelIntent::Refresh => self.refresh_controllers(cx),
+                super::controllers::PanelIntent::Assign { device, session } => {
+                    if self
+                        .controllers
+                        .assign(self.control, device, session.as_deref())
+                    {
+                        self.refresh_controllers(cx);
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn find_setting(
+        &mut self,
+        setting: &'static Descriptor,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.show_group(setting.group, window, cx);
+        self.prefs.tabs.insert(setting.group, setting.subgroup);
+        self.prefs.reveal = Some(setting);
+    }
+}
+
+/// Register `settings.close` (Escape, keymap-spec R8) in the application
+/// registry, once. The handler runs inside this window's dispatch, so it
+/// must work through its `&mut Window` parameter: a nested
+/// `WindowHandle::update` on the same window fails because gpui has the
+/// window taken out while dispatching.
+pub(crate) fn register_close_command(
+    registry: &Entity<silvestris::command::CommandRegistry>,
+    cx: &mut App,
+) {
+    let id = silvestris::core::command::CommandId::new("settings.close");
+    if registry.read(cx).descriptors().get(&id).is_some() {
+        return;
+    }
+    registry.update(cx, |registry, cx| {
+        registry
+            .register(
+                silvestris::core::command::CommandDescriptor::action(
+                    "settings.close",
+                    "Close Settings",
+                )
+                .shortcut("escape"),
+                |_, window, cx| {
+                    if let Some(Some(view)) = window.root::<SettingsWindow>() {
+                        let preferences = view.read(cx).preferences.clone();
+                        closing(&preferences, window, cx);
+                        view.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
+                        window.remove_window();
+                    }
+                },
+                cx,
+            )
+            .expect("unique settings.close command");
+    });
+}
+
+/// Build the Settings window entity and its close hook.
+pub(super) fn build_settings_window(
+    window: &mut Window,
+    cx: &mut App,
+    preferences: &Entity<DesktopPreferences>,
+    host: Option<Arc<Supervisor>>,
+    control: bool,
+    inputs: RootInputs,
+    target: Target,
+) -> Entity<SettingsWindow> {
+    cx.new(|cx| {
+        let view = SettingsWindow::new(
+            preferences.clone(),
+            host,
+            control,
+            inputs,
+            target,
+            window,
+            cx,
+        );
+        let remember = preferences.clone();
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            closing(&remember, window, cx);
+            drop(this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed)));
+            true
+        });
+        view
+    })
+}
+
+/// Push the root's current status snapshots into the open Settings window.
+pub(crate) fn update_open_status(status: RootStatus, cx: &mut App) {
+    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
+        let handle = *handle;
+        drop(handle.update(cx, |view, _, cx| {
+            view.root_status.mcp_status = status.mcp_status;
+            if view.root_status.presence_status != status.presence_status {
+                view.root_status.presence_status = status.presence_status;
+                cx.notify();
+            }
+        }));
+    }
+}
+
+/// Close the Settings window; the main window calls this when it closes.
+pub(crate) fn close(cx: &mut App) {
+    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
+        let handle = *handle;
+        drop(handle.update(cx, |view, window, cx| {
+            closing(&view.preferences, window, cx);
+            cx.emit(SettingsEvent::Closed);
+            window.remove_window();
+        }));
+    }
+}
+
+/// Build the single host that owns outer Settings navigation, measurement and
+/// scroll state. The pane callback delegates to Lotus's one content builder.
+pub(super) fn make_preferences_host(
+    owner: gpui::WeakEntity<SettingsWindow>,
+    categories: Vec<PreferenceCategory>,
+    chrome_height: f32,
+) -> PreferencesHost {
+    PreferencesHost::new(
+        OVERVIEW_TITLE,
+        categories,
+        PreferencesSizing::new(prefs::WINDOW_WIDTH, chrome_height),
+        move |id, window, cx| {
+            owner
+                .update(cx, |view, cx| view.pane_content(id, window, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        },
+    )
+}
+
+impl SettingsWindow {
+    /// Reload on any settings change in this process (the window's own edits,
+    /// MCP, presets: `Supervisor::settings_revision`, checked at the router's
+    /// 250 ms) and on activation, which picks up edits another process saved
+    /// meanwhile.
+    pub(super) fn spawn_host_watcher(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(host) = self.host.clone() {
+            cx.spawn(async move |this, cx| {
+                let mut seen = host.settings_service().settings_revision();
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(250))
+                        .await;
+                    let now = host.settings_service().settings_revision();
+                    let changed = now != seen;
+                    seen = now;
+                    let assets = host.asset_service().assets();
+                    if this
+                        .update(cx, |view, cx| {
+                            if changed {
+                                view.refresh(cx);
+                            }
+                            if view.assets.observe(assets) {
+                                cx.notify();
+                            }
+                            view.refresh_controllers(cx);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() {
+                view.refresh(cx);
             } else {
-                format!("Restart required on {} mounted cards.", cards.len())
+                if view.binding_editor.cancel_capture() {
+                    cx.notify();
+                }
+                view.binding_editor.window_deactivated();
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn render_preferences(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let search = self.prefs.search_field(window, cx);
+        let query = search.read(cx).text().trim().to_lowercase();
+        let host = self.preferences_host.clone();
+        host.update(cx, |host, cx| {
+            host.retain(window, cx);
+        });
+        self.sync_selected_group(cx);
+        let title = host.read(cx).title();
+        window.set_window_title(&title);
+        // Search and scope are Lotus application behaviour. They are a plain
+        // header inside the content area, not a second navigation toolbar.
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(crate::ui_scale::ui_px(12.0, cx))
+            .px(crate::ui_scale::ui_px(12.0, cx))
+            .py(crate::ui_scale::ui_px(6.0, cx))
+            .child({
+                let this = cx.entity().downgrade();
+                let on_choose = move |target, cx: &mut App| {
+                    this.update(cx, |view, cx| view.set_target(target, cx)).ok();
+                };
+                crate::settings_window::scope::scope_popup(
+                    &self.target,
+                    &self.report_state.cards,
+                    &self.controllers,
+                    cx,
+                    on_choose,
+                )
+            })
+            .child(
+                div()
+                    .w(crate::ui_scale::ui_px(166.0, cx))
+                    .child(search.clone()),
+            );
+        let content = if query.is_empty() {
+            host.clone().into_any_element()
+        } else {
+            let rows: Vec<&'static Descriptor> = crate::settings_window::catalog::groups()
+                .flat_map(|group| self.rows(group))
+                .collect();
+            let this = cx.entity().downgrade();
+            let on_find = move |setting, window: &mut Window, cx: &mut App| {
+                this.update(cx, |view, cx| view.find_setting(setting, window, cx))
+                    .ok();
+            };
+            crate::settings_window::catalog::render_search(&rows, &query, on_find, cx)
+        };
+        let root = div()
+            .id("settings-root")
+            .debug_selector(|| "settings-root".into())
+            .track_focus(&self.focus)
+            .key_context(crate::keymap::SETTINGS)
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(matches!(self.target, Target::Card(_)), |root| {
+                let saved = self.report_state.saved_editable(&self.target, self.control);
+                let target = self.target.clone();
+                root.child(
+                    div()
+                        .px(crate::ui_scale::ui_px(16.0, cx))
+                        .py(crate::ui_scale::ui_px(8.0, cx))
+                        .child(self.prefs.card_reset_control(&target, saved, cx)),
+                )
+            })
+            .child(header)
+            .child(content);
+        let this = cx.entity().downgrade();
+        let on_key_up = move |key: &str, cx: &mut App| {
+            this.update(cx, |view, _| view.binding_editor.release_captured(key))
+                .unwrap_or(false)
+        };
+        silvestris::chrome::WindowFrame::new(title)
+            .role(silvestris::window_role::WindowRole::Preferences)
+            .child(super::bindings::release_captured_on_key_up(root, on_key_up))
+            .into_any_element()
+    }
+
+    /// Lotus's one pane-content builder, called by `PreferencesHost` with the
+    /// selected pane id. Unknown ids get a safe pane rather than a panic.
+    fn pane_content(
+        &mut self,
+        id: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let Some(group) = group_from(id) else {
+            return div().child("Unknown settings pane").into_any_element();
+        };
+        self.group = group;
+        self.render_pane(group, window, cx)
+    }
+
+    fn render_pane(
+        &mut self,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let all_rows = self.rows(group);
+        let pane_subgroups = subgroups(&all_rows);
+        let rows = self.prefs.pane_rows(group, all_rows);
+        let body = self.pane_body(group, &rows, window, cx);
+        let mut tab_view = TabView::new(SharedString::from(format!("pane-{}", group_id(group))))
+            // The preferences host measures the pane to fit the window. An
+            // intrinsic tab view reports its natural height instead of the
+            // fill height, and sizes its box to the pane width.
+            .size_mode(silvestris::controls::TabSizeMode::Intrinsic)
+            .scroll_handle(self.prefs.pane_scroll.clone());
+        if rows.tabbed {
+            let this = cx.entity().downgrade();
+            let tabs = pane_subgroups
+                .iter()
+                .map(|s| Segment::new(*s, subgroup_label(s)))
+                .collect();
+            tab_view = tab_view.tabs(tabs, rows.tab).on_select(move |id, _, cx| {
+                let id = id.clone();
+                this.update(cx, |view, cx| {
+                    if let Some(s) = subgroups(&view.rows(group))
+                        .into_iter()
+                        .find(|s| *s == id.as_ref())
+                    {
+                        if view.binding_editor.cancel_capture() {
+                            cx.notify();
+                        }
+                        view.prefs.tabs.insert(group, s);
+                        view.prefs.pane_scroll = gpui::ScrollHandle::new();
+                        cx.notify();
+                    }
+                })
+                .ok();
             });
         }
-        let details = &report["pending_details"][key];
-        if details["status"] != "pending" {
-            return None;
+        tab_view.child(body).into_any_element()
+    }
+
+    /// Group-specific sections followed by the form rows, one form per subgroup.
+    fn pane_body(
+        &mut self,
+        group: Group,
+        rows: &super::editors::PaneRows,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let notes = super::editors::status_notes(
+            group,
+            &super::editors::StatusFacts {
+                target: &self.target,
+                error: self.error.as_deref(),
+                report_error: self.report_state.report_error.as_deref(),
+                host_present: self.host.is_some(),
+                report_present: self.report_state.report.is_some(),
+                control: self.control,
+                preferences_writable: self.preferences.read(cx).writable(),
+                mcp_status: self.root_status.mcp_status.as_str(),
+                presence_status: &self.root_status.presence_status,
+                discord_presence: self.preferences.read(cx).values().discord_presence,
+                saved_read_only: self.report_state.saved_read_only(&self.target),
+            },
+            cx,
+        );
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(crate::ui_scale::ui_px(12.0, cx))
+            .children(notes);
+        if group == Group::General && self.target == Target::Global {
+            body = body.child(
+                Form::new(LABEL_WIDTH)
+                    .rows(self.control_side.appearance_rows(&self.preferences, cx)),
+            );
+            // Interface and text scale is application-wide; a card or live
+            // secondary scope must never change it.
+            body = body.child(
+                Form::new(LABEL_WIDTH).separators(true).row(
+                    FormRow::new("Interface and Text Size", self.scale_section.clone())
+                        .layout(FormRowLayout::Stacked),
+                ),
+            );
         }
-        let effective = &details["effective"];
-        if effective.is_null() {
-            Some("Applies at the next start.".into())
-        } else if details["apply"] == "live" {
-            Some(format!("Saved. Current worker value is {effective}."))
-        } else {
-            Some(format!(
-                "Restart required. Current worker value is {effective}."
-            ))
+        if group == Group::SessionsStorage {
+            if let Some(section) = self.assets.section(
+                &self.target,
+                self.host.as_deref(),
+                self.prefs.asset_error.as_deref(),
+                cx,
+            ) {
+                body = body.child(section);
+            }
         }
+        if group == Group::Controls {
+            if rows.tab == "Bindings" {
+                body = body.child(self.binding_editor.render_preview(
+                    &self.target,
+                    &self.controllers.sessions,
+                    cx,
+                ));
+            } else {
+                body = body.child(self.controllers.render(self.control, cx));
+            }
+        }
+        let mut current: Option<&'static str> = None;
+        let mut form_rows = Vec::new();
+        for &descriptor in &rows.rows {
+            if rows.grouped && current != Some(descriptor.subgroup) {
+                if !form_rows.is_empty() {
+                    body = body.child(Form::new(LABEL_WIDTH).rows(std::mem::take(&mut form_rows)));
+                }
+                current = Some(descriptor.subgroup);
+                body = body.child(
+                    div()
+                        .pt(crate::ui_scale::ui_px(4.0, cx))
+                        .font_weight(theme::palette(cx).heading_weight)
+                        .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
+                        .child(subgroup_label(descriptor.subgroup)),
+                );
+            }
+            form_rows.push(self.form_row(descriptor, window, cx));
+        }
+        if !form_rows.is_empty() {
+            body = body.child(Form::new(LABEL_WIDTH).rows(form_rows));
+        }
+        body.into_any_element()
     }
 }
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        self.drain_control_side(cx);
-        crate::settings_window::shared::render_preferences(self, window, cx)
+        self.control_side.drain(&self.preferences, cx);
+        self.apply_controller_intents(cx);
+        self.apply_binding_intents(cx);
+        self.apply_asset_intents(window, cx);
+        self.apply_preference_intents(cx);
+        self.render_preferences(window, cx)
     }
 }
 
 /// A Lotus host setting's current value from the running host, if it reports one.
-/// The limit the supervisor enforces for an optional host budget
-/// (`lotus_session::policy::Policy`), as reported under `policy` by `lotus_status`.
-fn budget_note(host: &Supervisor, key: &str) -> Option<String> {
-    let policy = &host.config().policy;
-    let limit = match key.strip_prefix("lotus.host.policy.")? {
-        "rewind_sessions" => policy.rewind_limit(),
-        "rewind_memory_mib" => policy.rewind_memory_limit(),
-        "gpu_capture_sessions" => policy.gpu_capture_limit(),
-        "snapshot_slots" => policy.snapshot_limit(),
-        _ => return None,
-    };
-    Some(limit.map_or_else(
-        || "In effect: unlimited.".into(),
-        |limit| format!("In effect: {limit}."),
-    ))
-}
-
-fn host_value(host: &Supervisor, key: &str) -> Option<Value> {
-    let config = serde_json::to_value(host.config()).ok()?;
-    let mut value = &config;
-    for part in key.strip_prefix("lotus.host.")?.split('.') {
-        value = value.get(part)?;
+fn apply_report(
+    view: &mut SettingsWindow,
+    generation: u64,
+    report: Result<Value, std::io::Error>,
+    cards: Result<Vec<String>, std::io::Error>,
+    presets: Vec<String>,
+    layout: Option<lotus_input::layout::Resolved>,
+    cx: &mut Context<'_, SettingsWindow>,
+) {
+    if view.report_state.apply(generation, report, cards, presets) {
+        view.binding_editor.layout = layout;
+        cx.notify();
     }
-    Some(value.clone())
-}
-
-/// Allowed values of a choice setting.
-/// A nullable choice offers null ("unset") first.
-pub(super) fn choices(kind: &Kind) -> Option<Vec<Value>> {
-    let (nullable, list): (bool, Vec<Value>) = match kind {
-        Kind::Integer {
-            choices: Some(list),
-            nullable,
-            ..
-        } => (*nullable, list.iter().map(|c| Value::from(*c)).collect()),
-        Kind::String {
-            choices: Some(list),
-            nullable,
-            ..
-        } => (
-            *nullable,
-            list.iter().map(|c| Value::from(c.clone())).collect(),
-        ),
-        _ => return None,
-    };
-    Some(
-        nullable
-            .then_some(Value::Null)
-            .into_iter()
-            .chain(list)
-            .collect(),
-    )
-}
-
-/// Label of a choice; null on a debugger default leaves the request field to the worker.
-pub(super) fn choice_text(descriptor: &Descriptor, value: &Value) -> String {
-    if value.is_null() {
-        return if descriptor.owner == Owner::Debugger {
-            "Worker default".into()
-        } else {
-            "Unset".into()
-        };
-    }
-    descriptor
-        .choice_label(value)
-        .map_or_else(|| display(value), str::to_string)
-}
-
-pub(super) fn display(value: &Value) -> String {
-    match value {
-        Value::Bool(true) => "On".into(),
-        Value::Bool(false) => "Off".into(),
-        Value::Null => "—".into(),
-        Value::String(text) if text.is_empty() => "(empty)".into(),
-        Value::String(text) => text.clone(),
-        Value::Number(number) => number.to_string(),
-        other => {
-            let text = other.to_string();
-            if text.len() > 48 {
-                format!("{}…", &text[..text.floor_char_boundary(47)])
-            } else {
-                text
-            }
-        }
-    }
-}
-
-pub(super) fn reset_label(target: &Target, descriptor: &Descriptor) -> &'static str {
-    match (target, descriptor.owner) {
-        (_, Owner::Desktop) => "Reset to default",
-        (Target::Global, _) => "Reset to default",
-        (Target::Card(_), _) => "Reset to Global",
-        (Target::Secondary(_), _) => "Use inherited binding",
-    }
-}
-
-pub(super) fn saved_editable(view: &SettingsWindow) -> bool {
-    view.control && view.report_state.report.is_some() && !saved_read_only(view)
-}
-
-pub(super) fn saved_read_only(view: &SettingsWindow) -> bool {
-    let name = match view.target {
-        Target::Global => "global.json",
-        Target::Card(_) => "lotus-settings.json",
-        Target::Secondary(_) => return false,
-    };
-    view.report_state
-        .report
-        .as_ref()
-        .and_then(|report| report["read_only"].as_array())
-        .is_some_and(|paths| {
-            paths.iter().filter_map(Value::as_str).any(|path| {
-                std::path::Path::new(path)
-                    .file_name()
-                    .is_some_and(|file| file == name)
-            })
-        })
 }
 
 #[cfg(test)]
@@ -839,7 +1266,9 @@ pub(super) fn saved_read_only(view: &SettingsWindow) -> bool {
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
-    use crate::settings_window::editors::{nice_step, stepper};
+    use crate::settings_window::appearance::persist_scale;
+    use crate::settings_window::editors::stepper;
+    use crate::settings_window::row_support::nice_step;
     use crate::theme;
     use gpui::px;
 
@@ -866,7 +1295,7 @@ mod tests {
         use gpui::{Modifiers, TestAppContext, VisualTestContext};
         use silvestris::{ThemeId, ThemePreference};
         struct Row {
-            settings: gpui::Entity<SettingsWindow>,
+            settings: Entity<SettingsWindow>,
             descriptor: &'static Descriptor,
         }
         impl Render for Row {
@@ -878,7 +1307,7 @@ mod tests {
                 let row = self.settings.update(cx, |settings, cx| {
                     crate::settings_window::editors::form_row(settings, self.descriptor, window, cx)
                 });
-                silvestris::preferences::Form::new(200.0).row(row)
+                Form::new(200.0).row(row)
             }
         }
         fn draw(cx: &mut VisualTestContext) {
@@ -928,7 +1357,7 @@ mod tests {
             });
             cx.simulate_keystrokes("space");
             cx.simulate_event(gpui::KeyUpEvent {
-                keystroke: gpui::Keystroke::parse("space").unwrap(),
+                keystroke: Keystroke::parse("space").unwrap(),
             });
             draw(cx);
             cx.update(|_, cx| {
@@ -956,7 +1385,7 @@ mod tests {
             cx.simulate_click(checkbox.center(), Modifiers::default());
             cx.simulate_keystrokes("space");
             cx.simulate_event(gpui::KeyUpEvent {
-                keystroke: gpui::Keystroke::parse("space").unwrap(),
+                keystroke: Keystroke::parse("space").unwrap(),
             });
             draw(cx);
             cx.update(|window, cx| {
@@ -1330,7 +1759,8 @@ mod tests {
                 // Switching targets advances the generation; A's response
                 // still carries the old one.
                 view.report_state.generation = 2;
-                view.apply_report(
+                apply_report(
+                    view,
                     1,
                     Ok(serde_json::json!({"target": "a"})),
                     Ok(vec!["a".into()]),
@@ -1342,7 +1772,8 @@ mod tests {
                     view.report_state.report.is_none(),
                     "a delayed response for A was painted into B"
                 );
-                view.apply_report(
+                apply_report(
+                    view,
                     2,
                     Ok(serde_json::json!({"target": "b"})),
                     Ok(vec!["b".into()]),

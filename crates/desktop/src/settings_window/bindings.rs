@@ -1,6 +1,8 @@
+use std::rc::Rc;
+
 use gpui::{
-    div, ClickEvent, Context, InteractiveElement, IntoElement, Keystroke, ParentElement,
-    SharedString, Styled, Subscription, Window,
+    div, App, ClickEvent, InteractiveElement, IntoElement, Keystroke, ParentElement, SharedString,
+    Styled, Subscription,
 };
 use lotus_input::layout::{reserved_key, Action, Binding, Direction, Layer, Resolved};
 use lotus_input::router::GuestState;
@@ -10,7 +12,42 @@ use serde_json::Value;
 use silvestris::controls::{Button, ControlSize, PopUpButton};
 use silvestris::ActiveTheme;
 
-use super::{SettingsWindow, Target};
+use super::Target;
+use crate::input_routing::InputRouting;
+
+/// What the binding editor asks its window to do. The editor owns its capture
+/// state, so persistence and preview selection are requests.
+pub(super) enum EditorIntent {
+    StartCapture(&'static Descriptor),
+    CancelCapture,
+    AddBinding {
+        descriptor: &'static Descriptor,
+        binding: Binding,
+    },
+    RemoveBinding {
+        descriptor: &'static Descriptor,
+        binding: Binding,
+    },
+    SelectPreviewSession(Option<String>),
+    Reveal(&'static Descriptor),
+}
+
+/// Result of feeding one key to the capture.
+pub(super) enum Capture {
+    /// Already consumed by this capture: swallow the repeat.
+    Held,
+    /// Nothing is being captured.
+    Ignored,
+    /// A hint was set; swallow the key.
+    Hinted,
+    /// Capture ended without a binding.
+    Cancelled,
+    /// A complete keyboard binding.
+    Bound {
+        descriptor: &'static Descriptor,
+        binding: Binding,
+    },
+}
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -22,6 +59,7 @@ pub(super) struct Editor {
     session: Option<String>,
     live: Option<GuestState>,
     _interceptor: Option<Subscription>,
+    intents: super::intents::Intents<EditorIntent>,
 }
 
 impl Editor {
@@ -30,468 +68,480 @@ impl Editor {
         self.session = None;
         self.live = None;
     }
+
+    pub(super) fn drain(&mut self) -> Vec<EditorIntent> {
+        self.intents.drain()
+    }
+
+    pub(super) fn set_wake(&mut self, wake: Rc<dyn Fn(&mut App)>) {
+        self.intents = super::intents::Intents::new(wake);
+    }
+
+    pub(super) fn set_interceptor(&mut self, interceptor: Subscription) {
+        self._interceptor = Some(interceptor);
+    }
+
+    /// Drop a pending capture. Returns whether one was pending.
+    pub(super) fn cancel_capture(&mut self) -> bool {
+        if self.capture.take().is_some() {
+            self.hint = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Feed one key to the capture.
+    pub(super) fn capture_key(&mut self, keystroke: &Keystroke) -> Capture {
+        // GPUI intercepts before Settings' Escape handler and app actions.
+        if self.consumed.contains(&keystroke.key) {
+            return Capture::Held;
+        }
+        let Some(descriptor) = self.capture else {
+            return Capture::Ignored;
+        };
+        self.consumed.insert(keystroke.key.clone());
+        if keystroke.key == "escape" {
+            self.cancel_capture();
+            return Capture::Cancelled;
+        }
+        let reason = if keystroke.modifiers.modified() {
+            Some("Choose a key without modifiers.".into())
+        } else {
+            reserved_key(&keystroke.key).map(|reason| {
+                format!(
+                    "{} is reserved for {reason}. Choose another key.",
+                    keystroke.key
+                )
+            })
+        };
+        if let Some(reason) = reason {
+            self.hint = Some(reason);
+            return Capture::Hinted;
+        }
+        self.cancel_capture();
+        Capture::Bound {
+            descriptor,
+            binding: Binding::Keyboard {
+                key: keystroke.key.clone(),
+            },
+        }
+    }
+
+    /// Clear the consumed mark on key-up so a held key can be captured again.
+    /// Returns whether the key belonged to the capture.
+    pub(super) fn release_captured(&mut self, key: &str) -> bool {
+        self.consumed.remove(key)
+    }
+
+    pub(super) fn window_deactivated(&mut self) {
+        self.consumed.clear();
+    }
+
+    pub(super) fn start_capture(&mut self, descriptor: &'static Descriptor) {
+        self.capture = Some(descriptor);
+        self.hint = Some("Press a key. Escape cancels.".into());
+    }
+
+    pub(super) fn set_preview_session(&mut self, session: Option<String>) {
+        self.session = session;
+    }
+
+    pub(super) fn bindings<'a>(&'a self, descriptor: &Descriptor) -> &'a [Binding] {
+        action(descriptor)
+            .and_then(|action| self.layout.as_ref()?.bindings.get(&action))
+            .map_or(&[], |entry| entry.bindings.as_slice())
+    }
+
+    pub(super) fn source(&self, descriptor: &Descriptor, target: &Target) -> String {
+        let source = action(descriptor)
+            .and_then(|action| self.layout.as_ref()?.bindings.get(&action))
+            .map(|entry| entry.layer);
+        match source {
+            Some(Layer::Preset) => "From selected preset",
+            Some(Layer::Global) if *target == Target::Global => "Global override",
+            Some(Layer::Global) => "Inherited from Global",
+            Some(Layer::Card) if matches!(target, Target::Card(_)) => "Card override",
+            Some(Layer::Card) => "Inherited from card",
+            Some(Layer::Session) => "Temporary override",
+            None => "",
+        }
+        .into()
+    }
+
+    /// The session whose live pad state the preview shows.
+    pub(super) fn preview_session<'a>(
+        &'a self,
+        target: &Target,
+        sessions: &'a [(String, String)],
+    ) -> Option<&'a str> {
+        if let Target::Secondary(id) = target {
+            return sessions
+                .iter()
+                .find(|(session, _)| session == id)
+                .map(|(id, _)| id.as_str());
+        }
+        self.session
+            .as_deref()
+            .filter(|id| sessions.iter().any(|(session, _)| session == id))
+    }
+
+    /// Re-read the live pad state. Returns whether it changed.
+    pub(super) fn refresh_preview(
+        &mut self,
+        target: &Target,
+        sessions: &[(String, String)],
+        routing: Option<&InputRouting>,
+    ) -> bool {
+        let live = self
+            .preview_session(target, sessions)
+            .zip(routing)
+            .map(|(session, routing)| routing.guest_state(session));
+        if live != self.live {
+            self.live = live;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn binding_row(
+        &self,
+        descriptor: &'static Descriptor,
+        enabled: bool,
+        cx: &mut App,
+    ) -> gpui::Div {
+        let key = &descriptor.key;
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(crate::ui_scale::ui_px(6.0, cx));
+        let bound = self.bindings(descriptor);
+        if self.layout.is_none() {
+            row = row.child("Bindings unavailable");
+        } else if bound.is_empty() {
+            row = row.child("Unbound");
+        }
+        for (index, binding) in bound.iter().enumerate() {
+            let label = binding_label(binding);
+            row = row.child(if enabled {
+                let binding = binding.clone();
+                let intents = self.intents.clone();
+                Button::new(format!("remove-{key}-{index}"), format!("{label} ×"))
+                    .size(ControlSize::Mini)
+                    .tooltip(format!("Remove {label} from {}", descriptor.label))
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        intents.send(
+                            EditorIntent::RemoveBinding {
+                                descriptor,
+                                binding: binding.clone(),
+                            },
+                            cx,
+                        );
+                    })
+                    .into_any_element()
+            } else {
+                div().child(label).into_any_element()
+            });
+        }
+
+        let capture = self.capture.as_ref();
+        let capturing = capture.is_some_and(|active| active.key == *key);
+        let can_add =
+            enabled && matches!(descriptor.kind, Kind::Bindings { max } if bound.len() < max);
+        if can_add {
+            let intents = self.intents.clone();
+            row = row.child(
+                Button::new(
+                    format!("capture-{key}"),
+                    if capturing { "Cancel" } else { "Add Key…" },
+                )
+                .size(ControlSize::Mini)
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    intents.send(
+                        if capturing {
+                            EditorIntent::CancelCapture
+                        } else {
+                            EditorIntent::StartCapture(descriptor)
+                        },
+                        cx,
+                    );
+                }),
+            );
+        }
+        if capturing {
+            row = row.child(self.hint.clone().unwrap_or_default());
+        } else if can_add {
+            let buttons = PadButton::ALL
+                .into_iter()
+                .map(|button| Binding::Button { button });
+            let axes = Axis::ALL.into_iter().flat_map(|axis| {
+                [Direction::Negative, Direction::Positive]
+                    .map(|direction| Binding::Axis { axis, direction })
+            });
+            row = row
+                .child(self.binding_menu(descriptor, "button", "Add Pad Button…", buttons, cx))
+                .child(self.binding_menu(descriptor, "axis", "Add Pad Axis…", axes, cx));
+        }
+        row
+    }
+
+    fn binding_menu(
+        &self,
+        descriptor: &'static Descriptor,
+        id: &str,
+        label: &str,
+        options: impl Iterator<Item = Binding>,
+        _cx: &mut App,
+    ) -> PopUpButton {
+        let existing = self.bindings(descriptor);
+        let options: Vec<_> = options
+            .filter(|binding| !existing.contains(binding))
+            .collect();
+        let items = std::iter::once(SharedString::from(label.to_string()))
+            .chain(
+                options
+                    .iter()
+                    .map(|binding| SharedString::from(binding_label(binding))),
+            )
+            .collect();
+        let intents = self.intents.clone();
+        PopUpButton::new(
+            format!("add-pad-{id}-{}", descriptor.key),
+            descriptor.label.clone(),
+            items,
+        )
+        .selected(Some(0))
+        .on_choose(move |index: &usize, _, cx| {
+            if let Some(binding) = index.checked_sub(1).and_then(|i| options.get(i)) {
+                intents.send(
+                    EditorIntent::AddBinding {
+                        descriptor,
+                        binding: binding.clone(),
+                    },
+                    cx,
+                );
+            }
+        })
+    }
+
+    pub(super) fn render_preview(
+        &self,
+        target: &Target,
+        sessions: &[(String, String)],
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap(crate::ui_scale::ui_px(6.0, cx))
+            .child(
+                div()
+                    .font_weight(crate::theme::palette(cx).heading_weight)
+                    .child("3DS Layout"),
+            );
+        if matches!(target, Target::Secondary(_)) {
+            if self.preview_session(target, sessions).is_none() {
+                panel = panel.child("This secondary session has stopped.");
+            }
+        } else if !sessions.is_empty() {
+            let intents = self.intents.clone();
+            let choices = sessions.to_vec();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
+                    .child("Live input")
+                    .child(
+                        PopUpButton::new(
+                            "binding-preview-session",
+                            "Choose a session",
+                            std::iter::once(SharedString::from("Choose a session"))
+                                .chain(
+                                    sessions
+                                        .iter()
+                                        .map(|(_, label)| SharedString::from(label.clone())),
+                                )
+                                .collect(),
+                        )
+                        .selected(
+                            sessions
+                                .iter()
+                                .position(|(id, _)| {
+                                    Some(id.as_str()) == self.preview_session(target, sessions)
+                                })
+                                .map_or(Some(0), |index| Some(index + 1)),
+                        )
+                        .on_choose(move |index: &usize, _, cx| {
+                            let session = index
+                                .checked_sub(1)
+                                .and_then(|i| choices.get(i))
+                                .map(|(id, _)| id.clone());
+                            intents.send(EditorIntent::SelectPreviewSession(session), cx);
+                        }),
+                    ),
+            );
+        }
+        let live = self.live;
+        panel = panel.child(self.layout_controls(live, cx));
+        if let Some(state) = live {
+            let [x, y] = state.circle_pad;
+            let [cx, cy] = state.c_stick;
+            panel = panel.child(format!(
+                "Circle Pad {x:+.2}, {y:+.2}    C-stick {cx:+.2}, {cy:+.2}"
+            ));
+        }
+        panel
+    }
+
+    fn layout_controls(&self, live: Option<GuestState>, cx: &mut App) -> impl IntoElement {
+        let separator = silvestris::convert::hsla(cx.theme().colors.separator);
+        let mut controls = div()
+            .p(crate::ui_scale::ui_px(8.0, cx))
+            .rounded_md()
+            .border_1()
+            .border_color(separator)
+            .flex()
+            .flex_col()
+            .gap(crate::ui_scale::ui_px(6.0, cx));
+        use Action::{
+            CStickDown, CStickLeft, CStickRight, CStickUp, CirclePadDown, CirclePadLeft,
+            CirclePadRight, CirclePadUp, Down, Home, Left, Right, Select, Start, Up, Zl, Zr, A, B,
+            L, R, X, Y,
+        };
+        let circle = layout_column("Circle Pad", cx)
+            .child(self.action_line(&[(CirclePadUp, "↑")], live, cx))
+            .child(self.action_line(&[(CirclePadLeft, "←"), (CirclePadRight, "→")], live, cx))
+            .child(self.action_line(&[(CirclePadDown, "↓")], live, cx));
+        let dpad = layout_column("D-pad", cx)
+            .child(self.action_line(&[(Up, "↑")], live, cx))
+            .child(self.action_line(&[(Left, "←"), (Right, "→")], live, cx))
+            .child(self.action_line(&[(Down, "↓")], live, cx));
+        let cstick = layout_column("C-stick", cx)
+            .child(self.action_line(&[(CStickUp, "↑")], live, cx))
+            .child(self.action_line(&[(CStickLeft, "←"), (CStickRight, "→")], live, cx))
+            .child(self.action_line(&[(CStickDown, "↓")], live, cx));
+        let face = layout_column("Face Buttons", cx)
+            .child(self.action_line(&[(X, "X")], live, cx))
+            .child(self.action_line(&[(Y, "Y"), (A, "A")], live, cx))
+            .child(self.action_line(&[(B, "B")], live, cx));
+        controls = controls
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(self.action_line(&[(Zl, "ZL"), (L, "L")], live, cx))
+                    .child(self.action_line(&[(R, "R"), (Zr, "ZR")], live, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
+                    .child(circle)
+                    .child(touch_screen(cx))
+                    .child(cstick),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap(crate::ui_scale::ui_px(8.0, cx))
+                    .child(dpad)
+                    .child(self.action_line(
+                        &[(Select, "Select"), (Home, "Home"), (Start, "Start")],
+                        live,
+                        cx,
+                    ))
+                    .child(face),
+            );
+        controls
+    }
+
+    /// One row of buttons for a set of 3DS actions.
+    fn action_line(
+        &self,
+        actions: &[(Action, &str)],
+        live: Option<GuestState>,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .gap(crate::ui_scale::ui_px(5.0, cx))
+            .items_center()
+            .justify_center()
+            .children(actions.iter().map(|&(action, label)| {
+                let key = format!("lotus.input.bind.{}", action.id());
+                let setting = Registry::builtin()
+                    .get(&key)
+                    .expect("registered 3DS action");
+                let bindings = self.bindings(setting);
+                let mapped = bindings
+                    .iter()
+                    .map(binding_label)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let pressed = live.is_some_and(|state| action_pressed(action, state));
+                let intents = self.intents.clone();
+                Button::new(format!("layout-{}", action.id()), label.to_owned())
+                    .size(ControlSize::Mini)
+                    .style(silvestris::controls::ButtonStyle::Textured)
+                    .selected(pressed)
+                    .min_width(30.0)
+                    .tooltip(if mapped.is_empty() {
+                        format!("{}: Unbound", setting.label)
+                    } else {
+                        format!("{}: {mapped}", setting.label)
+                    })
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        intents.send(EditorIntent::Reveal(setting), cx);
+                    })
+            }))
+    }
 }
 
-/// Attach the capture-release key-up listener to a root element. The
-/// guest-binding editor consumes keys on key-down (`capture_key`); this
-/// clears the consumed mark on key-up so a held key can be captured again.
-pub(super) fn release_captured_on_key_up<E>(element: E, cx: &mut Context<'_, SettingsWindow>) -> E
+/// A capture handler that runs on the UI thread.
+pub(super) type KeyHandler = Rc<dyn Fn(&Keystroke, &mut App)>;
+
+/// Install the key interceptor for the capture. `on_key` runs only for this
+/// window, so it is the window's capture handler.
+pub(super) fn intercept_keys(
+    editor: &mut Editor,
+    handle: gpui::AnyWindowHandle,
+    on_key: KeyHandler,
+    cx: &mut App,
+) {
+    let interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() == handle {
+            on_key(&event.keystroke, cx);
+        }
+    });
+    editor.set_interceptor(interceptor);
+}
+
+/// Attach the capture-release key-up listener to a root element. The editor
+/// consumes keys on key-down; this clears the consumed mark so a held key can
+/// be captured again.
+pub(super) fn release_captured_on_key_up<E>(
+    element: E,
+    on_key_up: impl Fn(&str, &mut App) -> bool + 'static,
+) -> E
 where
     E: InteractiveElement,
 {
-    element.on_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, _, cx| {
-        release_captured_key(view, &event.keystroke.key, cx);
-    }))
-}
-
-pub(super) fn init_binding_editor(
-    view: &mut SettingsWindow,
-    window: &Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    let handle = window.window_handle();
-    let this = cx.entity().downgrade();
-    view.binding_editor._interceptor = Some(cx.intercept_keystrokes(move |event, window, cx| {
-        if window.window_handle() == handle {
-            this.update(cx, |view, cx| capture_key(view, &event.keystroke, cx))
-                .ok();
+    element.on_key_up(move |event, _, cx| {
+        if on_key_up(&event.keystroke.key, cx) {
+            cx.stop_propagation();
         }
-    }));
-
-    if view.controllers.routing.is_some() {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(33))
-                .await;
-            if this
-                .update(cx, |view, cx| {
-                    if crate::settings_window::shared::binding_preview_visible(view, cx) {
-                        refresh_binding_preview(view, cx);
-                    }
-                })
-                .is_err()
-            {
-                break;
-            }
-        })
-        .detach();
-    }
-}
-
-pub(super) fn cancel_binding_capture(
-    window: &mut SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    if window.binding_editor.capture.take().is_some() {
-        window.binding_editor.hint = None;
-        cx.notify();
-    }
-}
-
-fn capture_key(
-    window: &mut SettingsWindow,
-    keystroke: &Keystroke,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    // GPUI intercepts before Settings' Escape handler and app actions.
-    if window.binding_editor.consumed.contains(&keystroke.key) {
-        cx.stop_propagation();
-        return;
-    }
-    let Some(descriptor) = window.binding_editor.capture else {
-        return;
-    };
-    cx.stop_propagation();
-    window.binding_editor.consumed.insert(keystroke.key.clone());
-    if keystroke.key == "escape" {
-        cancel_binding_capture(window, cx);
-        return;
-    }
-    let reason = if keystroke.modifiers.modified() {
-        Some("Choose a key without modifiers.".into())
-    } else {
-        reserved_key(&keystroke.key).map(|reason| {
-            format!(
-                "{} is reserved for {reason}. Choose another key.",
-                keystroke.key
-            )
-        })
-    };
-    if let Some(reason) = reason {
-        window.binding_editor.hint = Some(reason);
-        cx.notify();
-        return;
-    }
-    cancel_binding_capture(window, cx);
-    add_binding(
-        window,
-        descriptor,
-        Binding::Keyboard {
-            key: keystroke.key.clone(),
-        },
-        cx,
-    );
-}
-
-pub(super) fn release_captured_key(
-    window: &mut SettingsWindow,
-    key: &str,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    if window.binding_editor.consumed.remove(key) {
-        cx.stop_propagation();
-    }
-}
-
-pub(super) fn bindings<'a>(window: &'a SettingsWindow, descriptor: &Descriptor) -> &'a [Binding] {
-    action(descriptor)
-        .and_then(|action| window.binding_editor.layout.as_ref()?.bindings.get(&action))
-        .map_or(&[], |entry| entry.bindings.as_slice())
-}
-
-pub(super) fn binding_source(window: &SettingsWindow, descriptor: &Descriptor) -> String {
-    let source = action(descriptor)
-        .and_then(|action| window.binding_editor.layout.as_ref()?.bindings.get(&action))
-        .map(|entry| entry.layer);
-    match source {
-        Some(Layer::Preset) => "From selected preset",
-        Some(Layer::Global) if window.target == Target::Global => "Global override",
-        Some(Layer::Global) => "Inherited from Global",
-        Some(Layer::Card) if matches!(window.target, Target::Card(_)) => "Card override",
-        Some(Layer::Card) => "Inherited from card",
-        Some(Layer::Session) => "Temporary override",
-        None => "",
-    }
-    .into()
-}
-
-fn add_binding(
-    window: &mut SettingsWindow,
-    descriptor: &Descriptor,
-    binding: Binding,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    let mut bindings = bindings(window, descriptor).to_vec();
-    if !bindings.contains(&binding) {
-        bindings.push(binding);
-        window.write(descriptor, Some(serde_json::json!(bindings)), cx);
-    }
-}
-
-pub(super) fn binding_row(
-    window: &SettingsWindow,
-    descriptor: &'static Descriptor,
-    enabled: bool,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> gpui::Div {
-    let key = &descriptor.key;
-    let mut row = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(crate::ui_scale::ui_px(6.0, cx));
-    let bound = bindings(window, descriptor);
-    if window.binding_editor.layout.is_none() {
-        row = row.child("Bindings unavailable");
-    } else if bound.is_empty() {
-        row = row.child("Unbound");
-    }
-    for (index, binding) in bound.iter().enumerate() {
-        let label = binding_label(binding);
-        row = row.child(if enabled {
-            let binding = binding.clone();
-            Button::new(format!("remove-{key}-{index}"), format!("{label} ×"))
-                .size(ControlSize::Mini)
-                .tooltip(format!("Remove {label} from {}", descriptor.label))
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    let mut entries = bindings(view, descriptor).to_vec();
-                    if let Some(index) = entries.iter().position(|entry| *entry == binding) {
-                        entries.remove(index);
-                        view.write(descriptor, Some(serde_json::json!(entries)), cx);
-                    }
-                }))
-                .into_any_element()
-        } else {
-            div().child(label).into_any_element()
-        });
-    }
-
-    let capture = window.binding_editor.capture.as_ref();
-    let capturing = capture.is_some_and(|active| active.key == *key);
-    let can_add = enabled && matches!(descriptor.kind, Kind::Bindings { max } if bound.len() < max);
-    if can_add {
-        row = row.child(
-            Button::new(
-                format!("capture-{key}"),
-                if capturing { "Cancel" } else { "Add Key…" },
-            )
-            .size(ControlSize::Mini)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                if capturing {
-                    cancel_binding_capture(view, cx);
-                } else {
-                    start_binding_capture(view, descriptor, cx);
-                }
-            })),
-        );
-    }
-    if capturing {
-        row = row.child(window.binding_editor.hint.clone().unwrap_or_default());
-    } else if can_add {
-        let buttons = PadButton::ALL
-            .into_iter()
-            .map(|button| Binding::Button { button });
-        let axes = Axis::ALL.into_iter().flat_map(|axis| {
-            [Direction::Negative, Direction::Positive]
-                .map(|direction| Binding::Axis { axis, direction })
-        });
-        row = row
-            .child(binding_menu(
-                window,
-                descriptor,
-                "button",
-                "Add Pad Button…",
-                buttons,
-                cx,
-            ))
-            .child(binding_menu(
-                window,
-                descriptor,
-                "axis",
-                "Add Pad Axis…",
-                axes,
-                cx,
-            ));
-    }
-    row
-}
-
-fn binding_menu(
-    window: &SettingsWindow,
-    descriptor: &'static Descriptor,
-    id: &str,
-    label: &str,
-    options: impl Iterator<Item = Binding>,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> PopUpButton {
-    let existing = bindings(window, descriptor);
-    let options: Vec<_> = options
-        .filter(|binding| !existing.contains(binding))
-        .collect();
-    let items = std::iter::once(SharedString::from(label.to_string()))
-        .chain(
-            options
-                .iter()
-                .map(|binding| SharedString::from(binding_label(binding))),
-        )
-        .collect();
-    PopUpButton::new(
-        format!("add-pad-{id}-{}", descriptor.key),
-        descriptor.label.clone(),
-        items,
-    )
-    .selected(Some(0))
-    .on_choose(cx.listener(move |view, index: &usize, _, cx| {
-        if let Some(binding) = index.checked_sub(1).and_then(|i| options.get(i)) {
-            add_binding(view, descriptor, binding.clone(), cx);
-        }
-    }))
-}
-
-pub(super) fn binding_window_deactivated(
-    window: &mut SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    cancel_binding_capture(window, cx);
-    window.binding_editor.consumed.clear();
-}
-
-fn start_binding_capture(
-    window: &mut SettingsWindow,
-    descriptor: &'static Descriptor,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    window.binding_editor.capture = Some(descriptor);
-    window.binding_editor.hint = Some("Press a key. Escape cancels.".into());
-    cx.notify();
-}
-
-fn preview_session(window: &SettingsWindow) -> Option<&str> {
-    let sessions = &window.controllers.sessions;
-    if let Target::Secondary(id) = &window.target {
-        return sessions
-            .iter()
-            .find(|(session, _)| session == id)
-            .map(|(id, _)| id.as_str());
-    }
-    window
-        .binding_editor
-        .session
-        .as_deref()
-        .filter(|id| sessions.iter().any(|(session, _)| session == id))
-}
-
-fn refresh_binding_preview(window: &mut SettingsWindow, cx: &mut Context<'_, SettingsWindow>) {
-    let live = preview_session(window)
-        .zip(window.controllers.routing.as_ref())
-        .map(|(session, routing)| routing.guest_state(session));
-    if live != window.binding_editor.live {
-        window.binding_editor.live = live;
-        cx.notify();
-    }
-}
-
-pub(super) fn render_binding_preview(
-    window: &SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> impl IntoElement {
-    let sessions = window.controllers.sessions.clone();
-    let mut panel = div()
-        .flex()
-        .flex_col()
-        .gap(crate::ui_scale::ui_px(6.0, cx))
-        .child(
-            div()
-                .font_weight(crate::theme::palette(cx).heading_weight)
-                .child("3DS Layout"),
-        );
-    if matches!(window.target, Target::Secondary(_)) {
-        if preview_session(window).is_none() {
-            panel = panel.child("This secondary session has stopped.");
-        }
-    } else if !sessions.is_empty() {
-        panel = panel.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child("Live input")
-                .child(
-                    PopUpButton::new(
-                        "binding-preview-session",
-                        "Choose a session",
-                        std::iter::once(SharedString::from("Choose a session"))
-                            .chain(
-                                sessions
-                                    .iter()
-                                    .map(|(_, label)| SharedString::from(label.clone())),
-                            )
-                            .collect(),
-                    )
-                    .selected(
-                        sessions
-                            .iter()
-                            .position(|(id, _)| Some(id.as_str()) == preview_session(window))
-                            .map_or(Some(0), |index| Some(index + 1)),
-                    )
-                    .on_choose(cx.listener(
-                        move |view, index: &usize, _, cx| {
-                            view.binding_editor.session = index
-                                .checked_sub(1)
-                                .and_then(|i| sessions.get(i))
-                                .map(|(id, _)| id.clone());
-                            refresh_binding_preview(view, cx);
-                            cx.notify();
-                        },
-                    )),
-                ),
-        );
-    }
-    let live = window.binding_editor.live;
-    panel = panel.child(layout_controls(window, live, cx));
-    if let Some(state) = live {
-        let [x, y] = state.circle_pad;
-        let [cx, cy] = state.c_stick;
-        panel = panel.child(format!(
-            "Circle Pad {x:+.2}, {y:+.2}    C-stick {cx:+.2}, {cy:+.2}"
-        ));
-    }
-    panel
-}
-
-fn layout_controls(
-    view: &SettingsWindow,
-    live: Option<GuestState>,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> impl IntoElement {
-    let separator = silvestris::convert::hsla(cx.theme().colors.separator);
-    let mut controls = div()
-        .p(crate::ui_scale::ui_px(8.0, cx))
-        .rounded_md()
-        .border_1()
-        .border_color(separator)
-        .flex()
-        .flex_col()
-        .gap(crate::ui_scale::ui_px(6.0, cx));
-    use Action::{
-        CStickDown, CStickLeft, CStickRight, CStickUp, CirclePadDown, CirclePadLeft,
-        CirclePadRight, CirclePadUp, Down, Home, Left, Right, Select, Start, Up, Zl, Zr, A, B, L,
-        R, X, Y,
-    };
-    let circle = layout_column("Circle Pad", cx)
-        .child(action_line(view, &[(CirclePadUp, "↑")], live, cx))
-        .child(action_line(
-            view,
-            &[(CirclePadLeft, "←"), (CirclePadRight, "→")],
-            live,
-            cx,
-        ))
-        .child(action_line(view, &[(CirclePadDown, "↓")], live, cx));
-    let dpad = layout_column("D-pad", cx)
-        .child(action_line(view, &[(Up, "↑")], live, cx))
-        .child(action_line(view, &[(Left, "←"), (Right, "→")], live, cx))
-        .child(action_line(view, &[(Down, "↓")], live, cx));
-    let cstick = layout_column("C-stick", cx)
-        .child(action_line(view, &[(CStickUp, "↑")], live, cx))
-        .child(action_line(
-            view,
-            &[(CStickLeft, "←"), (CStickRight, "→")],
-            live,
-            cx,
-        ))
-        .child(action_line(view, &[(CStickDown, "↓")], live, cx));
-    let face = layout_column("Face Buttons", cx)
-        .child(action_line(view, &[(X, "X")], live, cx))
-        .child(action_line(view, &[(Y, "Y"), (A, "A")], live, cx))
-        .child(action_line(view, &[(B, "B")], live, cx));
-    controls = controls
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .child(action_line(view, &[(Zl, "ZL"), (L, "L")], live, cx))
-                .child(action_line(view, &[(R, "R"), (Zr, "ZR")], live, cx)),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child(circle)
-                .child(touch_screen(cx))
-                .child(cstick),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap(crate::ui_scale::ui_px(8.0, cx))
-                .child(dpad)
-                .child(action_line(
-                    view,
-                    &[(Select, "Select"), (Home, "Home"), (Start, "Start")],
-                    live,
-                    cx,
-                ))
-                .child(face),
-        );
-    controls
+    })
 }
 
 /// A labelled column of the 3DS layout.
-fn layout_column(label: &'static str, cx: &mut Context<'_, SettingsWindow>) -> gpui::Div {
+fn layout_column(label: &'static str, cx: &mut App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -501,7 +551,7 @@ fn layout_column(label: &'static str, cx: &mut Context<'_, SettingsWindow>) -> g
 }
 
 /// The non-interactive touch screen between the sticks.
-fn touch_screen(cx: &mut Context<'_, SettingsWindow>) -> impl IntoElement {
+fn touch_screen(cx: &mut App) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -513,46 +563,6 @@ fn touch_screen(cx: &mut Context<'_, SettingsWindow>) -> impl IntoElement {
         .border_1()
         .border_color(silvestris::convert::hsla(cx.theme().colors.separator))
         .child("Touch Screen")
-}
-
-/// One row of buttons for a set of 3DS actions.
-fn action_line(
-    view: &SettingsWindow,
-    actions: &[(Action, &str)],
-    live: Option<GuestState>,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .gap(crate::ui_scale::ui_px(5.0, cx))
-        .items_center()
-        .justify_center()
-        .children(actions.iter().map(|&(action, label)| {
-            let key = format!("lotus.input.bind.{}", action.id());
-            let setting = Registry::builtin()
-                .get(&key)
-                .expect("registered 3DS action");
-            let bindings = bindings(view, setting);
-            let mapped = bindings
-                .iter()
-                .map(binding_label)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let pressed = live.is_some_and(|state| action_pressed(action, state));
-            Button::new(format!("layout-{}", action.id()), label.to_owned())
-                .size(ControlSize::Mini)
-                .style(silvestris::controls::ButtonStyle::Textured)
-                .selected(pressed)
-                .min_width(30.0)
-                .tooltip(if mapped.is_empty() {
-                    format!("{}: Unbound", setting.label)
-                } else {
-                    format!("{}: {mapped}", setting.label)
-                })
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    crate::settings_window::shared::reveal_binding(view, setting, cx);
-                }))
-        }))
 }
 
 fn action(descriptor: &Descriptor) -> Option<Action> {
@@ -595,12 +605,12 @@ fn action_pressed(action: Action, state: GuestState) -> bool {
         _ => action.bit().is_some_and(|bit| state.buttons & bit != 0),
     }
 }
-
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
-    use gpui::{px, KeyBinding, Modifiers, TestAppContext, VisualTestContext};
+    use crate::settings_window::SettingsWindow;
+    use gpui::{px, Context, KeyBinding, Modifiers, TestAppContext, VisualTestContext};
     use lotus_input::router::AssignMode;
     use lotus_input::{DeviceId, DeviceInfo, Event, EventKind, InputSnapshot};
     use lotus_protocol::envelope::SessionUuid;
@@ -613,6 +623,26 @@ mod tests {
 
     gpui::actions!(settings_binding_test, [TestShortcut]);
 
+    fn binding_source(view: &SettingsWindow, descriptor: &Descriptor) -> String {
+        view.binding_editor.source(descriptor, &view.target)
+    }
+
+    fn bindings<'a>(view: &'a SettingsWindow, descriptor: &Descriptor) -> &'a [Binding] {
+        view.binding_editor.bindings(descriptor)
+    }
+
+    fn refresh_binding_preview(view: &mut SettingsWindow, cx: &mut Context<'_, SettingsWindow>) {
+        let target = view.target.clone();
+        let sessions = view.controllers.sessions.clone();
+        let routing = view.controllers.routing.clone();
+        if view
+            .binding_editor
+            .refresh_preview(&target, &sessions, routing.as_deref())
+        {
+            cx.notify();
+        }
+    }
+
     /// Live bindings fixture (G3): a mock host with one secondary session
     /// and a connected pad assigned to it, plus the mounted Settings
     /// window on the bindings page at global scope.
@@ -620,7 +650,7 @@ mod tests {
         storage: std::path::PathBuf,
         host: Arc<Supervisor>,
         runtime: tokio::runtime::Runtime,
-        input: Arc<crate::input_routing::InputRouting>,
+        input: Arc<InputRouting>,
         secondary: String,
         shortcut_count: Rc<Cell<i32>>,
         settings: gpui::Entity<SettingsWindow>,
@@ -691,7 +721,7 @@ mod tests {
             ))
             .expect("secondary session")
             .id;
-        let input = crate::input_routing::InputRouting::new(host.clone());
+        let input = InputRouting::new(host.clone());
         let device = DeviceId(1);
         input.event(&Event {
             device,

@@ -22,18 +22,22 @@ mod bindings;
 mod catalog;
 mod controllers;
 mod editors;
+mod intents;
+mod report;
+mod row_support;
 mod scope;
 mod settings_window;
 mod shared;
 
+#[cfg(test)]
+pub(crate) use settings_window::SettingsWindow;
 pub(crate) use settings_window::{
-    flush_pending, open, McpStatusText, RootInputs, RootStatus, SettingsEvent, SettingsWindow,
-    Target,
+    close, flush_pending, open, register_close_command, update_open_status,
 };
-pub(crate) use shared::{close, register_close_command, update_open_status};
+pub(crate) use shared::{McpStatusText, RootInputs, RootStatus, Target};
 
+use editors::display;
 use gpui::Window;
-use gpui::{ClickEvent, Context, SharedString};
-use lotus_settings::{Descriptor, Group, Kind, Owner, Registry};
+use gpui::{ClickEvent, SharedString};
+use lotus_settings::{Descriptor, Group, Kind, Owner};
 use serde_json::Value;
-use settings_window::{choice_text, choices, display, reset_label, Opened};

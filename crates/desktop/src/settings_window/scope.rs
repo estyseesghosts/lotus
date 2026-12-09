@@ -1,33 +1,36 @@
 //! Scope selection for the settings panes.
 
-use super::Context;
-use super::SharedString;
-use super::Target;
 use gpui::div;
-use gpui::{IntoElement, ParentElement, Styled};
+use gpui::App;
+use gpui::{IntoElement, ParentElement, SharedString, Styled};
 use silvestris::controls::PopUpButton;
 use silvestris::preferences::{self as prefs};
 use silvestris::ActiveTheme;
 
-use super::SettingsWindow;
+use super::controllers::Panel;
+use super::Target;
 
+/// The target pop-up. It only reads the target lists; choosing one is handed
+/// back to the caller, which owns the window state.
 pub(super) fn scope_popup(
-    window: &SettingsWindow,
-    cx: &mut Context<'_, SettingsWindow>,
+    target: &Target,
+    cards: &[String],
+    controllers: &Panel,
+    cx: &mut App,
+    on_choose: impl Fn(Target, &mut App) + 'static,
 ) -> impl IntoElement {
     let mut targets: Vec<Target> = std::iter::once(Target::Global)
-        .chain(window.report_state.cards.iter().cloned().map(Target::Card))
+        .chain(cards.iter().cloned().map(Target::Card))
         .chain(
-            window
-                .controllers
+            controllers
                 .secondaries
                 .iter()
                 .cloned()
                 .map(Target::Secondary),
         )
         .collect();
-    if !targets.contains(&window.target) && matches!(window.target, Target::Secondary(_)) {
-        targets.push(window.target.clone());
+    if !targets.contains(target) && matches!(target, Target::Secondary(_)) {
+        targets.push(target.clone());
     }
     let items = targets
         .iter()
@@ -35,8 +38,7 @@ pub(super) fn scope_popup(
             Target::Global => SharedString::from("All Cards (Global)"),
             Target::Card(card) => SharedString::from(format!("Card {card}")),
             Target::Secondary(id) => SharedString::from(
-                window
-                    .controllers
+                controllers
                     .sessions
                     .iter()
                     .find(|(session, _)| session == id)
@@ -47,8 +49,7 @@ pub(super) fn scope_popup(
             ),
         })
         .collect();
-    let selected = targets.iter().position(|t| *t == window.target);
-    let this = cx.entity().downgrade();
+    let selected = targets.iter().position(|t| t == target);
     div()
         .flex()
         .items_center()
@@ -61,7 +62,7 @@ pub(super) fn scope_popup(
                 .min_width(170.0)
                 .on_choose(move |index, _, cx| {
                     if let Some(target) = targets.get(*index).cloned() {
-                        this.update(cx, |view, cx| view.set_target(target, cx)).ok();
+                        on_choose(target, cx);
                     }
                 }),
         )

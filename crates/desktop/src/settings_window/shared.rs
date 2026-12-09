@@ -2,114 +2,106 @@
 //! 347-350; silvestris docs/preferences.md). Overview of category icons,
 //! one pane per registry Group, registry subgroups as the pane's tabs.
 //! The toolbar holds the scope pop-up and a search field for its settings registry.
-use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use super::{
-    display, Descriptor, Group, Kind, Opened, Owner, RootInputs, RootStatus, SettingsEvent,
-    SettingsWindow, Target, Value,
-};
-use crate::theme;
-use gpui::prelude::FluentBuilder;
-use gpui::AppContext as _;
+use super::settings_window::Opened;
+use super::{display, Descriptor, Group, Kind, Owner, Value};
+use crate::input_routing::InputRouting;
+#[cfg(test)]
+use gpui::Context;
 use gpui::{
-    div, px, AnyElement, Bounds, Context, Entity, ImageFormat, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window,
+    div, px, AnyElement, App, Bounds, Entity, ImageFormat, IntoElement, ParentElement, Styled,
+    Window,
 };
-use silvestris::controls::{Segment, TextField};
-use silvestris::preferences::{
-    self as prefs, Form, FormRow, FormRowLayout, PreferenceCategory, PreferencesHost,
-    PreferencesSizing, TabView,
-};
-use silvestris::ActiveTheme;
+use lotus_session::supervisor::{SettingsTarget, Supervisor};
+use lotus_settings::Scope;
+use silvestris::preferences as prefs;
 
-/// Register `settings.close` (Escape, keymap-spec R8) in the application
-/// registry, once. The handler runs inside this window's dispatch, so it
-/// must work through its `&mut Window` parameter: a nested
-/// `WindowHandle::update` on the same window fails because gpui has the
-/// window taken out while dispatching.
-pub(crate) fn register_close_command(
-    registry: &Entity<silvestris::command::CommandRegistry>,
-    cx: &mut gpui::App,
-) {
-    let id = silvestris::core::command::CommandId::new("settings.close");
-    if registry.read(cx).descriptors().get(&id).is_some() {
-        return;
-    }
-    registry.update(cx, |registry, cx| {
-        registry
-            .register(
-                silvestris::core::command::CommandDescriptor::action(
-                    "settings.close",
-                    "Close Settings",
-                )
-                .shortcut("escape"),
-                |_, window, cx| {
-                    if let Some(Some(view)) = window.root::<SettingsWindow>() {
-                        let preferences = view.read(cx).preferences.clone();
-                        closing(&preferences, window, cx);
-                        view.update(cx, |_, cx| cx.emit(SettingsEvent::Closed));
-                        window.remove_window();
-                    }
-                },
-                cx,
-            )
-            .expect("unique settings.close command");
-    });
+/// What the window edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    Global,
+    /// One card's saved overrides; its primary may be stopped.
+    Card(String),
+    Secondary(String),
 }
 
-/// Reload on any settings change in this process (the window's own edits, MCP,
-/// presets: `Supervisor::settings_revision`, checked at the router's 250 ms) and
-/// on activation, which picks up edits another process saved meanwhile.
-pub(super) fn spawn_host_watcher(
-    host: Option<Arc<lotus_session::supervisor::Supervisor>>,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    if let Some(host) = host {
-        cx.spawn(async move |this, cx| {
-            let mut seen = host.settings_service().settings_revision();
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(250))
-                    .await;
-                let now = host.settings_service().settings_revision();
-                let changed = now != seen;
-                seen = now;
-                let assets = host.asset_service().assets();
-                if this
-                    .update(cx, |view, cx| {
-                        if changed {
-                            view.refresh(cx);
-                        }
-                        if view.assets.seen != assets {
-                            view.assets.seen = assets;
-                            cx.notify();
-                        }
-                        crate::settings_window::controllers::refresh_controllers(view, cx);
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-    cx.observe_window_activation(window, |view, window, cx| {
-        if window.is_window_active() {
-            view.refresh(cx);
-        } else {
-            crate::settings_window::bindings::binding_window_deactivated(view, cx);
+impl Target {
+    pub(super) fn scope(&self) -> Scope {
+        match self {
+            Target::Global => Scope::Global,
+            Target::Card(_) => Scope::Primary,
+            Target::Secondary(_) => Scope::SecondaryRuntime,
         }
-    })
-    .detach();
+    }
+
+    pub(super) fn settings_target(&self) -> SettingsTarget {
+        match self {
+            Target::Global => SettingsTarget::Global,
+            Target::Card(card) => SettingsTarget::Card { card: card.clone() },
+            Target::Secondary(session) => SettingsTarget::Session {
+                session: session.clone(),
+            },
+        }
+    }
+
+    /// The `source` a value saved at this target reports.
+    pub(super) fn layer(&self) -> &'static str {
+        match self {
+            Target::Global => "global",
+            Target::Card(_) => "card",
+            Target::Secondary(_) => "runtime",
+        }
+    }
+}
+
+/// MCP link text for Settings, pushed by the root when it changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct McpStatusText(&'static str);
+
+impl McpStatusText {
+    pub(crate) fn new(text: &'static str) -> Self {
+        Self(text)
+    }
+
+    pub(crate) fn as_str(&self) -> &'static str {
+        self.0
+    }
+}
+
+/// Status snapshots the root pushes into Settings.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct RootStatus {
+    pub(super) mcp_status: McpStatusText,
+    pub(super) presence_status: crate::presence::Status,
+}
+
+impl RootStatus {
+    pub(crate) fn new(mcp_status: McpStatusText, presence_status: crate::presence::Status) -> Self {
+        Self {
+            mcp_status,
+            presence_status,
+        }
+    }
+}
+
+/// Root-supplied inputs captured when Settings opens.
+#[derive(Clone)]
+pub(crate) struct RootInputs {
+    pub(super) routing: Option<Arc<InputRouting>>,
+    pub(super) status: RootStatus,
+}
+
+impl RootInputs {
+    pub(crate) fn new(routing: Option<Arc<InputRouting>>, status: RootStatus) -> Self {
+        Self { routing, status }
+    }
 }
 
 /// Window options for the Settings window: fixed preferences size, saved origin.
 pub(super) fn settings_options(
     saved: Option<Bounds<gpui::Pixels>>,
-    cx: &mut gpui::App,
+    cx: &mut App,
 ) -> gpui::WindowOptions {
     let size = gpui::size(px(silvestris::preferences::WINDOW_WIDTH), px(480.0));
     let bounds = saved
@@ -123,63 +115,6 @@ pub(super) fn settings_options(
     )
 }
 
-/// Build the Settings window entity and its close hook.
-pub(super) fn build_settings_window(
-    window: &mut Window,
-    cx: &mut gpui::App,
-    preferences: &Entity<crate::desktop_preferences::DesktopPreferences>,
-    host: Option<Arc<lotus_session::supervisor::Supervisor>>,
-    control: bool,
-    inputs: RootInputs,
-    target: Target,
-) -> Entity<SettingsWindow> {
-    cx.new(|cx| {
-        let view = SettingsWindow::new(
-            preferences.clone(),
-            host,
-            control,
-            inputs,
-            target,
-            window,
-            cx,
-        );
-        let remember = preferences.clone();
-        let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |window, cx| {
-            closing(&remember, window, cx);
-            drop(this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed)));
-            true
-        });
-        view
-    })
-}
-
-/// Push the root's current status snapshots into the open Settings window.
-pub(crate) fn update_open_status(status: RootStatus, cx: &mut gpui::App) {
-    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
-        let handle = *handle;
-        drop(handle.update(cx, |view, _, cx| {
-            view.set_mcp_status(status.mcp_status, cx);
-            if view.root_status.presence_status != status.presence_status {
-                view.root_status.presence_status = status.presence_status;
-                cx.notify();
-            }
-        }));
-    }
-}
-
-/// Close the Settings window; the main window calls this when it closes.
-pub(crate) fn close(cx: &mut gpui::App) {
-    if let Some(Opened(handle)) = cx.try_global::<Opened>() {
-        let handle = *handle;
-        drop(handle.update(cx, |view, window, cx| {
-            closing(&view.preferences, window, cx);
-            cx.emit(SettingsEvent::Closed);
-            window.remove_window();
-        }));
-    }
-}
-
 /// Every way the window closes (title bar, Esc, the main window closing) saves
 /// its bounds and forgets the handle. `remove_window` skips
 /// `on_window_should_close`, so the Esc and main-window paths call this
@@ -187,7 +122,7 @@ pub(crate) fn close(cx: &mut gpui::App) {
 pub(super) fn closing(
     preferences: &Entity<crate::desktop_preferences::DesktopPreferences>,
     window: &Window,
-    cx: &mut gpui::App,
+    cx: &mut App,
 ) {
     // "how a window should be opened after it has been closed" (gpui window.rs
     // `window_bounds`); `bounds()` drifts by the title bar on Windows.
@@ -264,7 +199,7 @@ pub(super) fn group_icon(group: Group) -> Arc<gpui::Image> {
 /// colour Aqua pictorial in Aqua and the monochrome Geist pictogram in Geist.
 /// A Lotus silhouette is kept only where neither family names the domain
 /// honestly (saved sessions and debugger tracing).
-pub(super) fn category_artwork(group: Group, cx: &gpui::App) -> AnyElement {
+pub(super) fn category_artwork(group: Group, cx: &App) -> AnyElement {
     use silvestris::icons::{GeistPictogram, PictorialImage, PictorialState};
     use silvestris::{ActiveTheme, ThemeFamily};
 
@@ -364,189 +299,17 @@ pub(super) const BANDS: [(&str, &[Group]); 3] = [
     ),
 ];
 
-#[derive(Default)]
-pub(super) struct PreferencesState {
-    pub(super) tabs: HashMap<Group, &'static str>,
-    pub(super) fields: HashMap<String, Entity<TextField>>,
-    pub(super) field_errors: HashMap<String, String>,
-    /// Fields whose text changed but has not been submitted. Quit commits
-    /// these before the preferences writer flushes.
-    pub(super) dirty: std::collections::HashSet<String>,
-    pub(super) search: Option<Entity<TextField>>,
-    pub(super) reset_card: Option<Target>,
-    /// Last local-approval failure, shown with the asset list.
-    pub(super) asset_error: Option<String>,
-    pub(super) pane_scroll: gpui::ScrollHandle,
-    pub(super) reveal: Option<&'static Descriptor>,
-}
-
-/// Build the single host that owns outer Settings navigation, measurement and
-/// scroll state. The pane callback delegates to Lotus's one content builder.
-pub(super) fn make_preferences_host(
-    owner: gpui::WeakEntity<SettingsWindow>,
-    categories: Vec<PreferenceCategory>,
-    chrome_height: f32,
-) -> PreferencesHost {
-    PreferencesHost::new(
-        OVERVIEW_TITLE,
-        categories,
-        PreferencesSizing::new(prefs::WINDOW_WIDTH, chrome_height),
-        move |id, window, cx| {
-            owner
-                .update(cx, |view, cx| pane_content(view, id, window, cx))
-                .unwrap_or_else(|_| div().into_any_element())
-        },
-    )
-}
-
-/// One pane's visible rows and how they are grouped.
-struct PaneRows {
-    tabbed: bool,
-    tab: &'static str,
-    grouped: bool,
-    rows: Vec<&'static Descriptor>,
-}
-
-pub(super) fn render_preferences(
-    view: &mut SettingsWindow,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> AnyElement {
-    let search = crate::settings_window::catalog::search_field(view, window, cx);
-    let query = search.read(cx).text().trim().to_lowercase();
-    let host = view.preferences_host.clone();
-    host.update(cx, |host, cx| {
-        host.retain(window, cx);
-    });
-    crate::settings_window::catalog::sync_selected_group(view, cx);
-    let title = host.read(cx).title();
-    window.set_window_title(&title);
-    // Search and scope are Lotus application behaviour. They are a plain
-    // header inside the content area, not a second navigation toolbar.
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(crate::ui_scale::ui_px(12.0, cx))
-        .px(crate::ui_scale::ui_px(12.0, cx))
-        .py(crate::ui_scale::ui_px(6.0, cx))
-        .child(crate::settings_window::scope::scope_popup(view, cx))
-        .child(
-            div()
-                .w(crate::ui_scale::ui_px(166.0, cx))
-                .child(search.clone()),
-        );
-    let content = if query.is_empty() {
-        host.clone().into_any_element()
-    } else {
-        crate::settings_window::catalog::render_search(view, &query, cx)
-    };
-    let root = div()
-        .id("settings-root")
-        .debug_selector(|| "settings-root".into())
-        .track_focus(&view.focus)
-        .key_context(crate::keymap::SETTINGS)
-        .size_full()
-        .flex()
-        .flex_col()
-        .when(matches!(view.target, Target::Card(_)), |root| {
-            root.child(
-                div()
-                    .px(crate::ui_scale::ui_px(16.0, cx))
-                    .py(crate::ui_scale::ui_px(8.0, cx))
-                    .child(crate::settings_window::editors::card_reset_control(
-                        view, cx,
-                    )),
-            )
-        })
-        .child(header)
-        .child(content);
-    silvestris::chrome::WindowFrame::new(title)
-        .role(silvestris::window_role::WindowRole::Preferences)
-        .child(super::bindings::release_captured_on_key_up(root, cx))
-        .into_any_element()
-}
-
-/// Lotus's one pane-content builder, called by `PreferencesHost` with the
-/// selected pane id. Unknown ids get a safe pane rather than a panic.
-fn pane_content(
-    view: &mut SettingsWindow,
-    id: &SharedString,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> AnyElement {
-    let Some(group) = group_from(id) else {
-        return div().child("Unknown settings pane").into_any_element();
-    };
-    view.group = group;
-    render_pane(view, group, window, cx)
-}
-
-fn render_pane(
-    view: &mut SettingsWindow,
-    group: Group,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> AnyElement {
-    let subgroups = crate::settings_window::catalog::subgroups(view, group);
-    let rows = pane_rows(view, group);
-    let body = pane_body(view, group, &rows, window, cx);
-    let mut view = TabView::new(SharedString::from(format!("pane-{}", group_id(group))))
-        // The preferences host measures the pane to fit the window. An
-        // intrinsic tab view reports its natural height instead of the
-        // fill height, and sizes its box to the pane width.
-        .size_mode(silvestris::controls::TabSizeMode::Intrinsic)
-        .scroll_handle(view.prefs.pane_scroll.clone());
-    if rows.tabbed {
-        let this = cx.entity().downgrade();
-        let tabs = subgroups
-            .iter()
-            .map(|s| Segment::new(*s, subgroup_label(s)))
-            .collect();
-        view = view.tabs(tabs, rows.tab).on_select(move |id, _, cx| {
-            let id = id.clone();
-            this.update(cx, |view, cx| {
-                if let Some(s) = crate::settings_window::catalog::subgroups(view, group)
-                    .into_iter()
-                    .find(|s| *s == id.as_ref())
-                {
-                    crate::settings_window::bindings::cancel_binding_capture(view, cx);
-                    view.prefs.tabs.insert(group, s);
-                    view.prefs.pane_scroll = gpui::ScrollHandle::new();
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
-    }
-    view.child(body).into_any_element()
-}
-
-pub(super) fn reveal_binding(
-    window: &mut SettingsWindow,
-    setting: &'static Descriptor,
-    cx: &mut Context<'_, SettingsWindow>,
-) {
-    crate::settings_window::bindings::cancel_binding_capture(window, cx);
-    window.prefs.reveal = Some(setting);
-    cx.notify();
-}
-
-pub(super) fn binding_preview_visible(window: &SettingsWindow, cx: &gpui::App) -> bool {
-    window
-        .preferences_host
-        .read_with(cx, |host, _| host.current().cloned())
-        .and_then(|id| group_from(&id))
-        == Some(Group::Controls)
-        && window.prefs.tabs.get(&Group::Controls) == Some(&"Bindings")
-}
+/// The preference editors' state lives with its editors; the path is kept
+/// here because the window and its tests read it through `shared::`.
+pub(super) use super::editors::PreferencesState;
 
 #[cfg(all(test, debug_assertions))]
 pub(super) fn show_bindings(
-    view: &mut SettingsWindow,
+    view: &mut crate::settings_window::SettingsWindow,
     window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
+    cx: &mut Context<'_, crate::settings_window::SettingsWindow>,
 ) {
-    crate::settings_window::catalog::show_group(view, Group::Controls, window, cx);
+    view.show_group(Group::Controls, window, cx);
     view.prefs.tabs.insert(Group::Controls, "Bindings");
 }
 
@@ -604,6 +367,66 @@ pub(super) fn parse_field(descriptor: &Descriptor, text: &str) -> Result<Value, 
     Ok(value)
 }
 
+/// The registry subgroups of `rows`, in first-seen order.
+/// Effective value and its source for one row.
+pub(super) fn value(
+    descriptor: &Descriptor,
+    preferences: &Entity<crate::desktop_preferences::DesktopPreferences>,
+    host: Option<&Supervisor>,
+    report_state: &super::report::ReportState,
+    cx: &App,
+) -> (Value, String) {
+    match descriptor.owner {
+        Owner::Desktop => {
+            let stored = preferences.read(cx).value(&descriptor.key);
+            let value = stored.clone().unwrap_or_else(|| descriptor.default.clone());
+            let source = if value == descriptor.default {
+                "default"
+            } else {
+                "desktop.json"
+            };
+            (value, source.into())
+        }
+        Owner::Host => (
+            host.and_then(|host| host_value(host, &descriptor.key))
+                .unwrap_or_else(|| descriptor.default.clone()),
+            "host.json".into(),
+        ),
+        Owner::Azahar | Owner::Input | Owner::Debugger => {
+            let entry = report_state
+                .report
+                .as_ref()
+                .map(|report| &report["settings"][&descriptor.key]);
+            match entry {
+                Some(entry) if !entry.is_null() => (
+                    entry["value"].clone(),
+                    entry["source"].as_str().unwrap_or("default").to_string(),
+                ),
+                _ => (descriptor.default.clone(), "default".into()),
+            }
+        }
+    }
+}
+
+fn host_value(host: &Supervisor, key: &str) -> Option<Value> {
+    let config = serde_json::to_value(host.config()).ok()?;
+    let mut value = &config;
+    for part in key.strip_prefix("lotus.host.")?.split('.') {
+        value = value.get(part)?;
+    }
+    Some(value.clone())
+}
+
+pub(super) fn subgroups(rows: &[&'static Descriptor]) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for descriptor in rows {
+        if !out.contains(&descriptor.subgroup) {
+            out.push(descriptor.subgroup);
+        }
+    }
+    out
+}
+
 pub(super) fn subgroup_label(subgroup: &str) -> String {
     // Registry subgroups are short identifiers ("cpu", "audio_input"…).
     subgroup
@@ -636,101 +459,6 @@ pub(super) fn bounds_from(value: &Value) -> Option<Bounds<gpui::Pixels>> {
     ))
 }
 
-/// The descriptors shown in a pane, filtered to the selected tab when tabbed.
-fn pane_rows(view: &mut SettingsWindow, group: Group) -> PaneRows {
-    let subgroups = crate::settings_window::catalog::subgroups(view, group);
-    let tabbed = (2..=MAX_TABS).contains(&subgroups.len());
-    let tab = view
-        .prefs
-        .tabs
-        .get(&group)
-        .copied()
-        .filter(|t| subgroups.contains(t))
-        .or_else(|| subgroups.first().copied())
-        .unwrap_or("");
-    let rows: Vec<&'static Descriptor> = view
-        .rows(group)
-        .into_iter()
-        .filter(|d| !tabbed || d.subgroup == tab)
-        .collect();
-    PaneRows {
-        tabbed,
-        tab,
-        grouped: !tabbed && subgroups.len() > 1,
-        rows,
-    }
-}
-
-/// Group-specific sections followed by the form rows, one form per subgroup.
-fn pane_body(
-    view: &mut SettingsWindow,
-    group: Group,
-    rows: &PaneRows,
-    window: &mut Window,
-    cx: &mut Context<'_, SettingsWindow>,
-) -> AnyElement {
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(crate::ui_scale::ui_px(12.0, cx))
-        .children(crate::settings_window::editors::status_notes(
-            view, group, cx,
-        ));
-    if group == Group::General && view.target == Target::Global {
-        body = body.child(Form::new(LABEL_WIDTH).rows(
-            crate::settings_window::appearance::appearance_rows(view, cx),
-        ));
-        // Interface and text scale is application-wide; a card or live
-        // secondary scope must never change it.
-        body = body.child(
-            Form::new(LABEL_WIDTH).separators(true).row(
-                FormRow::new("Interface and Text Size", view.scale_section.clone())
-                    .layout(FormRowLayout::Stacked),
-            ),
-        );
-    }
-    if group == Group::SessionsStorage {
-        if let Some(section) = crate::settings_window::assets::assets_section(view, cx) {
-            body = body.child(section);
-        }
-    }
-    if group == Group::Controls {
-        if rows.tab == "Bindings" {
-            body = body.child(crate::settings_window::bindings::render_binding_preview(
-                view, cx,
-            ));
-        } else {
-            body = body.child(crate::settings_window::controllers::render_controllers(
-                view, cx,
-            ));
-        }
-    }
-    let mut current: Option<&'static str> = None;
-    let mut form_rows = Vec::new();
-    for &descriptor in &rows.rows {
-        if rows.grouped && current != Some(descriptor.subgroup) {
-            if !form_rows.is_empty() {
-                body = body.child(Form::new(LABEL_WIDTH).rows(std::mem::take(&mut form_rows)));
-            }
-            current = Some(descriptor.subgroup);
-            body = body.child(
-                div()
-                    .pt(crate::ui_scale::ui_px(4.0, cx))
-                    .font_weight(theme::palette(cx).heading_weight)
-                    .text_size(crate::ui_scale::font_px(cx.theme().type_.size_small, cx))
-                    .child(subgroup_label(descriptor.subgroup)),
-            );
-        }
-        form_rows.push(crate::settings_window::editors::form_row(
-            view, descriptor, window, cx,
-        ));
-    }
-    if !form_rows.is_empty() {
-        body = body.child(Form::new(LABEL_WIDTH).rows(form_rows));
-    }
-    body.into_any_element()
-}
-
 #[cfg(test)]
 #[expect(
     clippy::too_many_lines,
@@ -739,6 +467,7 @@ fn pane_body(
 mod tests {
     use super::*;
     use crate::lotus_window::test_preview;
+    use crate::settings_window::SettingsWindow;
     use gpui::Render;
     use gpui::{Focusable, TestAppContext};
     use lotus_session::supervisor::{SettingsTarget, Supervisor};
@@ -859,7 +588,7 @@ mod tests {
                 window,
                 cx,
             );
-            crate::settings_window::catalog::show_group(&mut view, Group::Discord, window, cx);
+            view.show_group(Group::Discord, window, cx);
             view
         });
         let key = "lotus.desktop.discord_application_id";
@@ -1085,12 +814,7 @@ mod tests {
             draw(cx);
             cx.update(|window, cx| {
                 settings.update(cx, |view, cx| {
-                    crate::settings_window::catalog::show_group(
-                        view,
-                        Group::SessionsStorage,
-                        window,
-                        cx,
-                    )
+                    view.show_group(Group::SessionsStorage, window, cx)
                 });
             });
             draw(cx);
@@ -1199,7 +923,7 @@ mod tests {
         };
         cx.update(|window, cx| {
             settings.update(cx, |view, cx| {
-                crate::settings_window::catalog::show_group(view, descriptor.group, window, cx);
+                view.show_group(descriptor.group, window, cx);
                 view.prefs
                     .tabs
                     .insert(descriptor.group, descriptor.subgroup);
@@ -1307,7 +1031,7 @@ mod tests {
         };
         cx.update(|window, cx| {
             settings.update(cx, |view, cx| {
-                crate::settings_window::catalog::show_group(view, descriptor.group, window, cx);
+                view.show_group(descriptor.group, window, cx);
                 view.prefs
                     .tabs
                     .insert(descriptor.group, descriptor.subgroup);
@@ -1663,7 +1387,7 @@ mod tests {
         let before = global["settings"][key]["value"].as_bool().unwrap();
         cx.update(|window, cx| {
             fx.settings.update(cx, |view, cx| {
-                crate::settings_window::catalog::show_group(view, descriptor.group, window, cx);
+                view.show_group(descriptor.group, window, cx);
                 view.prefs
                     .tabs
                     .insert(descriptor.group, descriptor.subgroup);
