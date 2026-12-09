@@ -22,7 +22,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-#[cfg(test)]
 use std::time::Duration;
 
 use gpui::div;
@@ -53,6 +52,10 @@ use lotus_session::workspace;
 use lotus_session::workspace::Layout;
 #[cfg(test)]
 use serde_json::Value;
+use silvestris::command::CommandRegistry;
+use silvestris::core::command::CommandDescriptor;
+use silvestris::core::command::MenuModel;
+use silvestris::menu::PopupMenu;
 
 use crate::desktop_controller::Command;
 use crate::desktop_controller::ControllerHandle;
@@ -75,9 +78,12 @@ use crate::theme;
 use super::host_view;
 use super::icon_button;
 use super::open_content;
-use super::preview::spawn_wake_loop;
 use super::selection;
 use super::shared_commands;
+use super::shared_commands::invoke_global;
+use super::shared_commands::invoke_session;
+use super::shared_commands::GlobalCommand;
+use super::shared_commands::SessionCommand;
 use super::shared_helpers::open_target_is_current;
 #[cfg(test)]
 use super::shared_helpers::GAUGE_COLUMN;
@@ -237,7 +243,7 @@ fn create_children(
                 ratio: values.split_ratio,
             });
     }
-    let shared_commands = shared_commands::SharedCommands::new(window, cx, mcp == McpMode::Shared);
+    let shared_commands = make_shared_commands(window, cx, mcp == McpMode::Shared);
     CreatedChildren {
         controller,
         startup_error,
@@ -297,6 +303,115 @@ fn subscribe_children(
         workspace_entity,
         workspace_events,
     }
+}
+
+/// Spawn the poll wake loop for a controller handle: poll on every
+/// publication, throttled to one poll per display interval, with a
+/// heartbeat so device assignments and focus diagnostics stay live.
+pub(crate) fn spawn_wake_loop(handle: &ControllerHandle, cx: &mut Context<'_, LotusWindow>) {
+    let mut updates = handle.window_updates.clone();
+    cx.spawn(async move |this, cx| {
+        let mut last_poll = None::<std::time::Instant>;
+        loop {
+            tokio::select! {
+                change = updates.changed() => if change.is_err() { break; },
+                () = cx.background_executor().timer(Duration::from_millis(150)) => {}
+            }
+            // Multiple tiles and status updates can arrive in the same display
+            // interval. One poll consumes the newest of each, including updates
+            // that arrive during the wait.
+            if let Some(remaining) =
+                last_poll.and_then(|at| Duration::from_millis(16).checked_sub(at.elapsed()))
+            {
+                cx.background_executor().timer(remaining).await;
+            }
+            updates.borrow_and_update();
+            last_poll = Some(std::time::Instant::now());
+            if this.update(cx, LotusWindow::poll).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Create the window's shared command registry, popup menu and the
+/// application-wide bindings, once at startup (D3).
+fn make_shared_commands(
+    window: &mut Window,
+    cx: &mut Context<'_, LotusWindow>,
+    shared_host: bool,
+) -> shared_commands::SharedCommands {
+    let registry = cx.new(|_| CommandRegistry::default());
+    for command in GlobalCommand::ALL {
+        let owner = cx.weak_entity();
+        registry.update(cx, |registry, cx| {
+            let mut descriptor =
+                CommandDescriptor::action(command.id(), command.id()).enabled(false);
+            if let Some(shortcut) = command.shortcut() {
+                descriptor = descriptor.shortcut(shortcut);
+            }
+            registry
+                .register(
+                    descriptor,
+                    move |_, window, cx| {
+                        owner
+                            .update(cx, |view, cx| invoke_global(view, command, window, cx))
+                            .ok();
+                    },
+                    cx,
+                )
+                .expect("each global UI command is registered once")
+        });
+    }
+    for command in [SessionCommand::Run, SessionCommand::Step] {
+        let owner = cx.weak_entity();
+        let label = match command {
+            SessionCommand::Run => "Run",
+            _ => "Step",
+        };
+        registry.update(cx, |registry, cx| {
+            registry
+                .register(
+                    CommandDescriptor::action(command.focused_id().as_str(), label)
+                        .enabled(false)
+                        .shortcut(match command {
+                            SessionCommand::Run => "space",
+                            _ => ".",
+                        }),
+                    move |_, window, cx| {
+                        drop(owner.update(cx, |view, cx| {
+                            if let Some(target) = view.workspace.read(cx).focused_target() {
+                                invoke_session(view, command, Some(&target), window, cx);
+                            }
+                        }));
+                    },
+                    cx,
+                )
+                .expect("unique focused session command")
+        });
+    }
+    // This registry is the application registry: WindowFrame resolves
+    // InvokeCommand through it, the mounted CommandScope owns the context,
+    // and View edits the same descriptors as the keyboard chords.
+    silvestris::command::set_application_registry(registry.clone(), cx);
+    silvestris::scale_commands::install(&registry, cx);
+    crate::keymap::install(&registry, cx, shared_host)
+        .expect("the keymap registry accepts its default bindings");
+    let menu = cx.new(|cx| {
+        PopupMenu::new(
+            MenuModel {
+                label: "Actions".into(),
+                entries: Vec::new(),
+            },
+            registry.clone(),
+            window,
+            cx,
+        )
+    });
+    // Menu state invalidation must repaint its mounted deferred overlay.
+    cx.observe(&menu, |_, _, cx| cx.notify()).detach();
+    shared_commands::SharedCommands::new(registry, menu)
 }
 
 /// Preferences written from any window (Settings edits included) apply their

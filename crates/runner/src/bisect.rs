@@ -294,7 +294,7 @@ impl Search<'_> {
 }
 
 pub async fn run(host: &Supervisor, path: &Path) -> io::Result<Report> {
-    host.require_control()?;
+    host.config().require_control()?;
     let plan = load_plan(path)?;
     let common = common_dir(&plan.git, &plan.repository).await?;
     let revisions = first_parent_revisions(&plan).await?;

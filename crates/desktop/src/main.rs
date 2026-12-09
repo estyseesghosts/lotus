@@ -305,7 +305,9 @@ fn run_window(
                 return;
             }
         };
-        delegate.borrow_mut().set_window(handle);
+        delegate.borrow_mut().set_reopen(move |cx| {
+            drop(handle.update(cx, |_, window, _| window.activate_window()));
+        });
         if !finish_startup(
             &root,
             &policy,

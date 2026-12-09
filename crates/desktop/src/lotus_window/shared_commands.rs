@@ -17,11 +17,10 @@ mod tests;
 pub(crate) use descriptors::{command_menus, session_command_id, GlobalCommand, SessionCommand};
 #[cfg(test)]
 pub(crate) use dispatch::command_inputs;
-#[cfg(test)]
-pub(crate) use dispatch::invoke_global;
 pub(crate) use dispatch::{
-    clear_popup_commands, dispatch_inspector_command, invoke_session, open_inspector_utilities_at,
-    open_new_session_menu, open_popup_at, popup_action, sync_shared_commands,
+    clear_popup_commands, dispatch_inspector_command, invoke_global, invoke_session,
+    open_inspector_utilities_at, open_new_session_menu, open_popup_at, popup_action,
+    sync_shared_commands,
 };
 #[cfg(test)]
 pub(crate) use intents::toggle_tile_inspector;

@@ -50,6 +50,8 @@ mod shared_navigation;
 mod shared_shell;
 mod shared_toolbar;
 
+#[cfg(test)]
+pub(crate) use lotus_window::spawn_wake_loop;
 pub use lotus_window::LotusWindow;
 
 pub(crate) use shared_helpers::{

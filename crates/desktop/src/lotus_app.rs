@@ -4,11 +4,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, WindowHandle};
+use gpui::App;
 use silvestris::lifecycle::{AppDelegate, QuitCoordinator, Terminate};
 
-use crate::lotus_window::LotusWindow;
 use crate::shutdown::Shutdown;
+
+/// Restores and activates the main window.
+type Reopen = Box<dyn Fn(&mut App)>;
 
 /// The Silvestris application delegate: termination defers to the one
 /// quit sequence; reopen restores the main window.
@@ -17,7 +19,9 @@ pub struct LotusApp {
     /// The running controller, owned here so the window and the shutdown
     /// sequence share its lifetime (G2). Dropping it joins its thread.
     controller: Option<crate::desktop_controller::DesktopController>,
-    window: Option<WindowHandle<LotusWindow>>,
+    /// Restores and activates the main window; the window type stays in
+    /// `main.rs`, which installs this closure.
+    reopen: Option<Reopen>,
 }
 
 impl LotusApp {
@@ -26,13 +30,14 @@ impl LotusApp {
         Self {
             shutdown,
             controller: None,
-            window: None,
+            reopen: None,
         }
     }
 
-    /// Remember the main window for reopen.
-    pub fn set_window(&mut self, window: WindowHandle<LotusWindow>) {
-        self.window = Some(window);
+    /// Remember how to restore the main window for reopen.
+    pub fn set_reopen(&mut self, reopen: impl Fn(&mut App) + 'static) {
+        let reopen: Reopen = Box::new(reopen);
+        self.reopen = Some(reopen);
     }
 
     /// Take ownership of the running controller and wire its handle into
@@ -60,8 +65,8 @@ impl AppDelegate for LotusApp {
     }
 
     fn reopen(&mut self, cx: &mut App) {
-        if let Some(window) = &self.window {
-            drop(window.update(cx, |_, window, _| window.activate_window()));
+        if let Some(reopen) = &self.reopen {
+            reopen(cx);
         }
     }
 }

@@ -1,50 +1,25 @@
-//! Poll wake loop and the detached test-preview window constructor.
+//! The detached test-preview window constructor and its test accessors.
 
-use std::time::Duration;
-
+#[cfg(test)]
 use gpui::Context;
 #[cfg(test)]
 use gpui::Window;
 
+#[cfg(test)]
+use super::lotus_window::spawn_wake_loop;
+#[cfg(test)]
 use super::LotusWindow;
 #[cfg(test)]
-use super::Pane;
 use crate::desktop_controller::ControllerHandle;
+
+#[cfg(test)]
+use super::Pane;
 #[cfg(test)]
 use crate::desktop_controller::McpMode;
 #[cfg(test)]
 use crate::inspection::Panel;
 #[cfg(test)]
 use lotus_session::supervisor::SessionSummary;
-
-/// Spawn the poll wake loop for a handle (production and detached tests).
-pub(crate) fn spawn_wake_loop(handle: &ControllerHandle, cx: &mut Context<'_, LotusWindow>) {
-    let mut updates = handle.window_updates.clone();
-    cx.spawn(async move |this, cx| {
-        let mut last_poll = None::<std::time::Instant>;
-        loop {
-            // The heartbeat samples device assignments and keeps focus diagnostics live.
-            // Controller publications wake the view promptly for frames and controls.
-            tokio::select! {
-                change = updates.changed() => if change.is_err() { break; },
-                () = cx.background_executor().timer(Duration::from_millis(150)) => {}
-            }
-            // Multiple tiles and status updates can arrive in the same display interval.
-            // One poll consumes the newest of each, including updates during the wait.
-            if let Some(remaining) =
-                last_poll.and_then(|at| Duration::from_millis(16).checked_sub(at.elapsed()))
-            {
-                cx.background_executor().timer(remaining).await;
-            }
-            updates.borrow_and_update();
-            last_poll = Some(std::time::Instant::now());
-            if this.update(cx, LotusWindow::poll).is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
-}
 
 /// A preview window on a detached controller, with the production poll wake
 /// loop running so `publish` wakes `poll`. The detached ends are retained for
