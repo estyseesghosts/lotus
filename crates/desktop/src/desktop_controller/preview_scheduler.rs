@@ -75,68 +75,82 @@ impl PreviewScheduler {
         loop {
             ticker.tick().await;
             let (visible, generation) = self.visible_state();
-            for session in &visible {
-                if !previewed.contains(session) {
-                    // The window drops a tile's images when it stops being shown.
-                    self.host.session_registry().forget_preview(session);
-                }
-            }
-            if previewed != visible {
-                lock(
-                    &self.published,
-                    "published mutex poisoned: a thread panicked while holding it",
-                )
-                .previews
-                .retain(|session, _| visible.contains(session));
-                previewed.clone_from(&visible);
-            }
+            self.sync_previewed(&mut previewed, &visible);
             if !self.preview_visible.load(Ordering::Acquire) {
                 continue;
             }
             for session in visible {
-                if !begin(&self.slots, "preview", &session) {
-                    continue;
+                if begin(&self.slots, "preview", &session) {
+                    self.request_preview(session, generation);
                 }
-                let scheduler = self.clone();
-                tokio::spawn(async move {
-                    let Some(frames) = timed(
-                        &scheduler.slots,
-                        "preview",
-                        &session,
-                        scheduler.host.session_registry().preview(&session),
-                    )
-                    .await
-                    else {
-                        return;
-                    };
-                    let epoch = frames.first().map_or(0, |frame| frame.lease.epoch);
-                    let newer_epoch = scheduler
-                        .host
-                        .session_registry()
-                        .summary(&session)
-                        .is_ok_and(|summary| summary.telemetry.epoch > epoch);
-                    let current = scheduler.visible_state();
-                    if !preview_is_current(generation, &session, &current, newer_epoch) {
-                        lock(&scheduler.slots.metrics, "scheduler.slots.metrics mutex poisoned: a thread panicked while holding it").stale_dropped += 1;
-                        return;
-                    }
-                    let sequence = scheduler.preview_sequence.fetch_add(1, Ordering::AcqRel) + 1;
-                    lock(
-                        &scheduler.published,
-                        "scheduler.published mutex poisoned: a thread panicked while holding it",
-                    )
-                    .previews
-                    .insert(
-                        session.clone(),
-                        Preview {
-                            session,
-                            sequence,
-                            frames,
-                        },
-                    );
-                    wake_window(&scheduler.window_updates, &scheduler.preview_visible);
-                });
             }
         }
+    }
+
+    /// Drop images and published previews for sessions no longer drawn.
+    fn sync_previewed(&self, previewed: &mut Vec<String>, visible: &[String]) {
+        for session in visible {
+            if !previewed.contains(session) {
+                // The window drops a tile's images when it stops being shown.
+                self.host.session_registry().forget_preview(session);
+            }
+        }
+        if previewed != visible {
+            lock(
+                &self.published,
+                "published mutex poisoned: a thread panicked while holding it",
+            )
+            .previews
+            .retain(|session, _| visible.contains(session));
+            *previewed = visible.to_vec();
+        }
+    }
+
+    /// Fetch one session's frames in its own task and publish them only if
+    /// the workspace generation, session and epoch still match.
+    fn request_preview(&self, session: String, generation: u64) {
+        let scheduler = self.clone();
+        tokio::spawn(async move {
+            let Some(frames) = timed(
+                &scheduler.slots,
+                "preview",
+                &session,
+                scheduler.host.session_registry().preview(&session),
+            )
+            .await
+            else {
+                return;
+            };
+            let epoch = frames.first().map_or(0, |frame| frame.lease.epoch);
+            let newer_epoch = scheduler
+                .host
+                .session_registry()
+                .summary(&session)
+                .is_ok_and(|summary| summary.telemetry.epoch > epoch);
+            let current = scheduler.visible_state();
+            if !preview_is_current(generation, &session, &current, newer_epoch) {
+                lock(
+                    &scheduler.slots.metrics,
+                    "scheduler.slots.metrics mutex poisoned: a thread panicked while holding it",
+                )
+                .stale_dropped += 1;
+                return;
+            }
+            let sequence = scheduler.preview_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+            lock(
+                &scheduler.published,
+                "scheduler.published mutex poisoned: a thread panicked while holding it",
+            )
+            .previews
+            .insert(
+                session.clone(),
+                Preview {
+                    session,
+                    sequence,
+                    frames,
+                },
+            );
+            wake_window(&scheduler.window_updates, &scheduler.preview_visible);
+        });
     }
 }

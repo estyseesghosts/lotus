@@ -18,6 +18,41 @@ pub(super) struct AudioFocusFollower {
 }
 
 impl AudioFocusFollower {
+    /// Hand audio focus to `target` in its own task; a failure marks the
+    /// target for one retry.
+    fn spawn_handoff(
+        &self,
+        target: String,
+        requested: Arc<Mutex<(String, bool)>>,
+        wake: Arc<tokio::sync::Notify>,
+    ) {
+        let follower = self.clone();
+        tokio::spawn(async move {
+            let result = timed(
+                &follower.slots,
+                "audio focus",
+                &target,
+                follower.host.presentation_focus().focus_audio(
+                    &target,
+                    true,
+                    follower.host.session_registry(),
+                    follower.host.config(),
+                ),
+            )
+            .await;
+            if result.is_err() {
+                let mut requested = lock(
+                    &requested,
+                    "requested mutex poisoned: a thread panicked while holding it",
+                );
+                if requested.0 == target {
+                    requested.1 = true;
+                    wake.notify_one();
+                }
+            }
+        });
+    }
+
     /// Each hand-off runs as its own task, so one stalled worker never
     /// delays focus moving to another (#45); `Supervisor::focus_audio`
     /// orders hand-offs per worker. A failed hand-off is retried after
@@ -45,32 +80,7 @@ impl AudioFocusFollower {
                 start
             };
             if retry && begin(&self.slots, "audio focus", &target) {
-                let (follower, requested, wake) =
-                    (self.clone(), requested.clone(), failed_wake.clone());
-                tokio::spawn(async move {
-                    let result = timed(
-                        &follower.slots,
-                        "audio focus",
-                        &target,
-                        follower.host.presentation_focus().focus_audio(
-                            &target,
-                            true,
-                            follower.host.session_registry(),
-                            follower.host.config(),
-                        ),
-                    )
-                    .await;
-                    if result.is_err() {
-                        let mut requested = lock(
-                            &requested,
-                            "requested mutex poisoned: a thread panicked while holding it",
-                        );
-                        if requested.0 == target {
-                            requested.1 = true;
-                            wake.notify_one();
-                        }
-                    }
-                });
+                self.spawn_handoff(target, requested.clone(), failed_wake.clone());
             }
             let failed = lock(
                 &requested,

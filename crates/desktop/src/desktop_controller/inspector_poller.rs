@@ -182,67 +182,82 @@ impl InspectorPoller {
             }
             let selected = self.inspected.borrow().clone();
             // New inspector polls yield to explicit commands on this worker.
-            if lock(
-                &self.active_debug,
-                "active_debug mutex poisoned: a thread panicked while holding it",
-            )
-            .values()
-            .any(|(target, _)| target.id == selected)
-            {
+            if self.explicit_debug_busy(&selected) {
                 continue;
             }
-            let generation = self.generation.load(Ordering::Acquire);
-            let Ok(summary) = self.host.session_registry().summary(&selected) else {
-                continue;
-            };
-            let target = SessionTarget::from_summary(&summary);
-            let telemetry = &summary.telemetry;
-            let paused = telemetry.state == SessionState::Paused && !telemetry.playing;
-            let key = paused.then(|| (target.clone(), telemetry.frames));
-            self.poll_registers(&state, &selected, &target, &key, generation);
-            let selection = inspection_rx.borrow().clone();
-            let panel = selection.panel;
-            let offset = selection.offset_for(&target);
-            let cpu = selection.cpu_for(&target);
-            let view_key = InspectionRequest {
-                target: target.clone(),
-                selection,
-                generation: telemetry.frames,
-            };
-            if !inspection_due(&state, &target, &view_key, panel, offset, paused) {
-                continue;
-            }
-            let command = if panel == Panel::Cpu {
-                Some(DebugCommand::Registers { core: cpu.core })
-            } else {
-                panel.command(offset)
-            };
-            let Some(command) = command else {
-                let mut keys = lock(
-                    &state,
-                    "state mutex poisoned: a thread panicked while holding it",
-                );
-                keys.inspection = Some(view_key);
-                keys.last_view = None;
-                continue;
-            };
-            if !begin(&self.slots, "inspection", &selected) {
-                continue;
-            }
-            tokio::spawn(inspect_once(
-                self.clone(),
-                state.clone(),
-                InspectRequest {
-                    target,
-                    panel,
-                    offset,
-                    cpu,
-                    command,
-                    view_key,
-                    generation,
-                },
-            ));
+            self.poll_selected(&state, &selected, &inspection_rx);
         }
+    }
+
+    /// Whether an explicit debug command is using this worker.
+    fn explicit_debug_busy(&self, selected: &str) -> bool {
+        lock(
+            &self.active_debug,
+            "active_debug mutex poisoned: a thread panicked while holding it",
+        )
+        .values()
+        .any(|(target, _)| target.id == selected)
+    }
+
+    /// Poll one selected session: registers now, and the panel's inspection
+    /// command when its view or paused frame changed. Each runs as its own task.
+    fn poll_selected(
+        &self,
+        state: &Arc<Mutex<InspectorKeys>>,
+        selected: &str,
+        inspection_rx: &tokio::sync::watch::Receiver<InspectionSelection>,
+    ) {
+        let generation = self.generation.load(Ordering::Acquire);
+        let Ok(summary) = self.host.session_registry().summary(selected) else {
+            return;
+        };
+        let target = SessionTarget::from_summary(&summary);
+        let telemetry = &summary.telemetry;
+        let paused = telemetry.state == SessionState::Paused && !telemetry.playing;
+        let key = paused.then(|| (target.clone(), telemetry.frames));
+        self.poll_registers(state, selected, &target, &key, generation);
+        let selection = inspection_rx.borrow().clone();
+        let panel = selection.panel;
+        let offset = selection.offset_for(&target);
+        let cpu = selection.cpu_for(&target);
+        let view_key = InspectionRequest {
+            target: target.clone(),
+            selection,
+            generation: telemetry.frames,
+        };
+        if !inspection_due(state, &target, &view_key, panel, offset, paused) {
+            return;
+        }
+        let command = if panel == Panel::Cpu {
+            Some(DebugCommand::Registers { core: cpu.core })
+        } else {
+            panel.command(offset)
+        };
+        let Some(command) = command else {
+            let mut keys = lock(
+                state,
+                "state mutex poisoned: a thread panicked while holding it",
+            );
+            keys.inspection = Some(view_key);
+            keys.last_view = None;
+            return;
+        };
+        if !begin(&self.slots, "inspection", selected) {
+            return;
+        }
+        tokio::spawn(inspect_once(
+            self.clone(),
+            state.clone(),
+            InspectRequest {
+                target,
+                panel,
+                offset,
+                cpu,
+                command,
+                view_key,
+                generation,
+            },
+        ));
     }
 
     /// Wait for the next tick or selection change; false when the channel closed.
