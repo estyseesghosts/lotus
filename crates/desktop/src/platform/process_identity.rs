@@ -1,11 +1,17 @@
-//! Process liveness for recorded host PIDs: signal-0 probing with zombie
-//! detection, plus the Unix effective-UID helper transports scope to.
+//! Process identity and liveness for recorded host PIDs.
+//!
+//! This wraps OS facilities: `kill(pid, 0)`, `geteuid` and `OpenProcess` have
+//! no safe binding in our dependencies (`libc` and `windows` expose the raw
+//! FFI), so calling them requires `unsafe`. Performance is not the reason for
+//! the wrapper: each call runs once per probe, and the logic around it (zombie
+//! detection, exit-code checks) does the actual work. The leaf keeps the unsafe
+//! calls in one place and exposes safe `pid_alive` and `effective_uid`.
 
 use std::fs;
 
 /// Whether a recorded host process is still alive.
 #[must_use]
-pub fn pid_alive(pid: u32) -> bool {
+pub(crate) fn pid_alive(pid: u32) -> bool {
     pid_alive_impl(pid)
 }
 
@@ -70,7 +76,7 @@ fn zombie_impl(_pid: u32) -> bool {
 /// and directory, and to check peer credentials.
 #[cfg(unix)]
 #[must_use]
-pub fn effective_uid() -> u32 {
+pub(crate) fn effective_uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
 }

@@ -5,16 +5,8 @@
 //! (the session's command lock serializes both), so a slot is never read while written.
 //! Every read still checks the slot's LTRF header against the lease.
 
-#[cfg(not(windows))]
-mod platform_stub;
-#[cfg(windows)]
-mod platform_windows;
 mod preview_ring;
 
+pub(crate) use crate::platform::Mapping;
 pub(crate) use preview_ring::{header, validate, HEADER};
 pub(crate) use preview_ring::{PreviewReply, WorkerPreviewStats};
-
-#[cfg(not(windows))]
-pub(crate) use platform_stub::Mapping;
-#[cfg(windows)]
-pub(crate) use platform_windows::Mapping;

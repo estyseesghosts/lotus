@@ -1,5 +1,12 @@
-//! Read-only view of one worker's pagefile-backed preview ring section
-//! (Windows only).
+//! Read-only view of one worker's pagefile-backed preview ring section.
+//!
+//! This wraps an OS facility, not application logic: `OpenFileMappingW`,
+//! `MapViewOfFile`, `UnmapViewOfFile` and `CloseHandle` have no safe binding in
+//! our dependencies (`windows-sys` exposes the raw FFI), so calling them
+//! requires `unsafe`. Performance is not the reason for the wrapper: the calls
+//! run once per mapping, and the mapped view is then read as an ordinary
+//! slice. Keeping them in this leaf gives the unsafe code one audit surface
+//! and `preview_ring` a safe `Mapping`.
 
 use std::io;
 

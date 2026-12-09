@@ -15,6 +15,8 @@ use gpui::AppContext;
 use gpui::Bounds;
 use lotus_desktop::desktop_controller::McpMode;
 use lotus_desktop::lotus_window::LotusWindow;
+#[cfg(windows)]
+use lotus_desktop::platform::window_visibility::ensure_visible;
 use lotus_desktop::shared_host;
 use lotus_desktop::shared_host::Blocked;
 use lotus_desktop::shared_host::HostState;
@@ -425,35 +427,5 @@ mod tests {
             "message states the consequence: {message}"
         );
         drop(std::fs::remove_dir_all(&root));
-    }
-}
-
-/// Show the window if the launching process hid it.
-///
-/// A parent that sets `STARTF_USESHOWWINDOW` with `SW_HIDE` (Node's `windowsHide`, used by
-/// MCP clients spawning stdio servers) makes Windows apply `SW_HIDE` to the process's first
-/// show request, which here is GPUI's `SetWindowPlacement` in `WindowsWindow::new`
-/// (gpui_windows `window.rs`). A later `ShowWindow` is honoured (tests/test_window_visible.py).
-#[cfg(windows)]
-fn ensure_visible(window: &gpui::Window) {
-    use raw_window_handle::HasWindowHandle;
-    use raw_window_handle::RawWindowHandle;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-    use windows::Win32::UI::WindowsAndMessaging::ShowWindow;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    // gpui::Window has an inherent `window_handle()`; call the raw-window-handle trait.
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = HWND(win32.hwnd.get() as *mut core::ffi::c_void);
-    // SAFETY: `hwnd` is the live top-level window GPUI just created on this thread.
-    unsafe {
-        if !IsWindowVisible(hwnd).as_bool() {
-            let _was_visible = ShowWindow(hwnd, SW_SHOWNORMAL);
-        }
     }
 }

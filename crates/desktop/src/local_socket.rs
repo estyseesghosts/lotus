@@ -18,6 +18,7 @@ use lotus_session::supervisor::HostConfig;
 use sha2::{Digest, Sha256};
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::platform::process_identity::effective_uid;
 use crate::shared_host::handshake::{HandshakeError, Intent};
 use crate::shared_host::{self, RequestPolicy};
 
@@ -33,7 +34,7 @@ impl Endpoint {
     pub fn for_config(config: &HostConfig) -> io::Result<Self> {
         fs::create_dir_all(&config.storage_root)?;
         let root = fs::canonicalize(&config.storage_root)?;
-        let uid = shared_host::effective_uid();
+        let uid = effective_uid();
         let mut hash = Sha256::new();
         hash.update(root.as_os_str().as_encoded_bytes());
         hash.update(b"\0");
@@ -58,11 +59,7 @@ impl Endpoint {
 
     /// Path of the Unix socket.
     pub fn socket_path(&self) -> io::Result<PathBuf> {
-        Ok(runtime_directory()?.join(format!(
-            "{}-{}.sock",
-            self.name,
-            shared_host::effective_uid()
-        )))
+        Ok(runtime_directory()?.join(format!("{}-{}.sock", self.name, effective_uid())))
     }
 
     /// Whether a live host currently accepts on this endpoint and answers
@@ -234,7 +231,7 @@ impl shared_host::serve::LocalListener for UnixListenerAdapter {
     fn authorize_peer(&self, stream: &Self::Stream) -> Result<(), shared_host::serve::PeerRefusal> {
         shared_host::serve::authorize_peer(
             &stream.peer_cred().map(|credentials| credentials.uid()),
-            shared_host::effective_uid(),
+            effective_uid(),
         )
     }
 }
@@ -266,7 +263,7 @@ fn runtime_directory() -> io::Result<PathBuf> {
         }
         return Ok(dir);
     }
-    let fallback = std::env::temp_dir().join(format!("lotus-{}", shared_host::effective_uid()));
+    let fallback = std::env::temp_dir().join(format!("lotus-{}", effective_uid()));
     fs::create_dir_all(&fallback)?;
     fs::set_permissions(&fallback, fs::Permissions::from_mode(0o700))?;
     match private_failure(&fallback) {
@@ -284,7 +281,7 @@ fn private_failure(dir: &Path) -> Option<&'static str> {
     if !metadata.is_dir() {
         return Some("it is not a directory");
     }
-    if metadata.uid() != shared_host::effective_uid() {
+    if metadata.uid() != effective_uid() {
         return Some("it is owned by another user (owner uid check failed)");
     }
     if metadata.mode() & 0o077 != 0 {

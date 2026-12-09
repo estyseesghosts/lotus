@@ -1,4 +1,7 @@
-//! Shared-memory previews are Windows only; this stub refuses to open.
+//! Non-Windows stand-in for the preview ring mapping.
+//!
+//! Shared-memory previews are a Windows facility, so there is no OS API to
+//! wrap here and no unsafe code: `open` refuses and reads return nothing.
 
 use std::io;
 

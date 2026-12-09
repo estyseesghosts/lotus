@@ -21,6 +21,7 @@ pub(crate) mod failure;
 pub mod host_resolve;
 pub mod investigation;
 pub mod native_session;
+mod platform;
 mod poison;
 pub(crate) mod policy;
 pub(crate) mod preview_ring;

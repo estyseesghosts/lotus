@@ -26,6 +26,7 @@ pub mod lotus_app;
 pub mod lotus_window;
 pub(crate) mod navigation_pane;
 mod pica_texture;
+pub mod platform;
 pub mod preferences;
 pub mod presence;
 mod preview_image;

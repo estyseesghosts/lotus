@@ -18,7 +18,6 @@ use std::time::Duration;
 
 pub(crate) mod bridge;
 pub(crate) mod handshake;
-mod process_liveness;
 mod request_policy;
 pub(crate) mod serve;
 mod spawn;
@@ -28,9 +27,6 @@ mod state_document;
 pub use crate::local_mcp::Endpoint;
 #[cfg(unix)]
 pub use crate::local_socket::Endpoint;
-#[cfg(unix)]
-pub use process_liveness::effective_uid;
-pub use process_liveness::pid_alive;
 pub use request_policy::{check_compatible, BackendKind, Blocked, PolicyDigest, RequestPolicy};
 pub use spawn::{await_ready, root_busy, wait_or_spawn};
 pub use state_document::{
@@ -52,6 +48,8 @@ mod tests {
 
     use super::*;
     use lotus_session::supervisor::HostConfig;
+
+    use crate::platform::process_identity::pid_alive;
 
     fn config(root: &Path) -> HostConfig {
         HostConfig::new("/packages/runtimes/citnlo/ctr-worker", root)
