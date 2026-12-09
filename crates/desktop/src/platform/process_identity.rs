@@ -1,39 +1,33 @@
-//! Process identity and liveness for recorded host PIDs.
+//! Raw OS process identity: the effective UID and an existence probe.
 //!
-//! This wraps OS facilities: `kill(pid, 0)`, `geteuid` and `OpenProcess` have
-//! no safe binding in our dependencies (`libc` and `windows` expose the raw
-//! FFI), so calling them requires `unsafe`. Performance is not the reason for
-//! the wrapper: each call runs once per probe, and the logic around it (zombie
-//! detection, exit-code checks) does the actual work. The leaf keeps the unsafe
-//! calls in one place and exposes safe `pid_alive` and `effective_uid`.
+//! `kill(pid, 0)`, `geteuid` and `OpenProcess` have no safe binding in our
+//! dependencies (`libc` and `windows` expose the raw FFI), so calling them
+//! requires `unsafe`. Performance is not the reason for the wrapper: each call
+//! runs once per probe. This leaf keeps the unsafe calls in one place and
+//! exposes safe functions; the liveness policy (zombie detection) lives in
+//! `shared_host::process_liveness`.
 
-use std::fs;
-
-/// Whether a recorded host process is still alive.
+/// Whether a process with `pid` exists (or belongs to another user).
 #[must_use]
-pub(crate) fn pid_alive(pid: u32) -> bool {
-    pid_alive_impl(pid)
+pub(crate) fn process_exists(pid: u32) -> bool {
+    process_exists_impl(pid)
 }
 
 #[cfg(unix)]
-fn pid_alive_impl(pid: u32) -> bool {
+fn process_exists_impl(pid: u32) -> bool {
     // Signal 0 probes existence and permission only. `kill(-1, 0)` would probe every
     // process, so reject values that cannot be a real pid before narrowing.
     if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
-    // A zombie still answers signal 0 until its parent reaps it, but it cannot serve
-    // requests; a killed host must not keep looking live to a waiting launch.
-    if zombie_impl(pid) {
-        return false;
-    }
-    // SAFETY: kill(pid, 0) has no side effects.
+    // SAFETY: signal 0 performs no action; it only reports whether the pid exists
+    // and whether this process may signal it.
     let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(windows)]
-fn pid_alive_impl(pid: u32) -> bool {
+fn process_exists_impl(pid: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -51,24 +45,7 @@ fn pid_alive_impl(pid: u32) -> bool {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn pid_alive_impl(_pid: u32) -> bool {
-    false
-}
-
-/// Whether `pid` is a zombie waiting to be reaped.
-#[cfg(target_os = "linux")]
-fn zombie_impl(pid: u32) -> bool {
-    // `state` follows the parenthesized command name; the name may itself contain ')'.
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    stat.rsplit_once(')')
-        .and_then(|(_, rest)| rest.trim_start().chars().next())
-        == Some('Z')
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn zombie_impl(_pid: u32) -> bool {
+fn process_exists_impl(_pid: u32) -> bool {
     false
 }
 

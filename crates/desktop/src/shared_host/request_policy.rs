@@ -11,8 +11,8 @@ use lotus_session::supervisor::HostConfig;
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
+use super::process_liveness::pid_alive;
 use super::state_document::{HostState, StateDocument};
-use crate::platform::process_identity::pid_alive;
 
 /// Which worker backend a policy asks for. Taken from the launch
 /// resolver (E3): the packaged backend the resolver selected, or

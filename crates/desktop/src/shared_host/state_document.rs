@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
+use super::process_liveness::pid_alive;
 use super::request_policy::{PolicyDigest, RequestPolicy};
 use super::STATE_VERSION;
-use crate::platform::process_identity::pid_alive;
 
 /// One host process's identity, generated once and carried in the state
 /// document and the transport handshake (E3). Unlike the PID it is never

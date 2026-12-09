@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub(crate) mod bridge;
 pub(crate) mod handshake;
+mod process_liveness;
 mod request_policy;
 pub(crate) mod serve;
 mod spawn;
@@ -48,8 +49,6 @@ mod tests {
 
     use super::*;
     use lotus_session::supervisor::HostConfig;
-
-    use crate::platform::process_identity::pid_alive;
 
     fn config(root: &Path) -> HostConfig {
         HostConfig::new("/packages/runtimes/citnlo/ctr-worker", root)
@@ -82,22 +81,6 @@ mod tests {
         assert!(live_state(&root).is_none());
         clear_state(&root).expect("clear");
         crate::cleanup::remove_dir_if_present(root).expect("remove the test directory");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_zombie_host_is_not_live() {
-        let mut child = std::process::Command::new("true").spawn().expect("spawn");
-        let pid = child.id();
-        // `true` exits immediately; without a wait it remains a zombie in /proc.
-        for _ in 0..100 {
-            if !pid_alive(pid) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(!pid_alive(pid), "a zombie must not look like a live host");
-        child.wait().expect("reap the test host child");
     }
 
     #[test]
