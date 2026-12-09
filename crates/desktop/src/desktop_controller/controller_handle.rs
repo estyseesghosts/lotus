@@ -32,6 +32,10 @@ pub struct ControllerHandle {
     pub(crate) visible: Arc<Mutex<super::VisibleSet>>,
     routing: Arc<InputRouting>,
     host: Arc<Supervisor>,
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "read by the Windows record window and by tests")
+    )]
     runtime: tokio::runtime::Handle,
     shutdown_flag: Arc<AtomicBool>,
     shutdown_rx: Arc<Mutex<Option<crate::shutdown::ShutdownReceiver>>>,
@@ -92,6 +96,10 @@ impl ControllerHandle {
         &self.host
     }
 
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "read by the Windows record window and by tests")
+    )]
     #[must_use]
     pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
         &self.runtime

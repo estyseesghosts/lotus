@@ -309,11 +309,6 @@ impl Budgets {
         }
     }
 
-    #[must_use]
-    pub(crate) fn policy(&self) -> &Policy {
-        &self.policy
-    }
-
     fn ledger(&self) -> std::sync::MutexGuard<'_, Ledger> {
         self.holders
             .lock()

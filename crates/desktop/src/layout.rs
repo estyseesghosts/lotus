@@ -115,19 +115,6 @@ pub(crate) const PILL_GAP: f32 = 6.0;
 mod tests {
     use super::*;
 
-    const OPEN_S: PaneState = PaneState {
-        open: true,
-        width: SESSION_DEFAULT,
-    };
-    const OPEN_I: PaneState = PaneState {
-        open: true,
-        width: INSPECTOR_DEFAULT,
-    };
-    const CLOSED_I: PaneState = PaneState {
-        open: false,
-        width: INSPECTOR_DEFAULT,
-    };
-
     #[test]
     fn dragging_snaps_at_half_the_minimum_in_both_directions() {
         let d = Drag {

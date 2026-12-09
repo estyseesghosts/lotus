@@ -177,17 +177,13 @@ pub(crate) enum Refusal {
     Stale,
     /// The local model differs only in state the public workspace does not own.
     NoChange,
-    /// The local model has no public equivalent.
-    Unrepresentable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GestureKind {
     Row,
-    Tile,
     Divider,
     Header,
-    Keyboard,
 }
 
 /// A user gesture and the public revision captured when it began.
@@ -404,6 +400,7 @@ impl WorkspaceBridge {
 
     /// Whether an acknowledgement for `public_revision` completes the pending proposal.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn accepts(&self, public_revision: u64) -> bool {
         self.pending
             .as_ref()

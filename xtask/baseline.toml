@@ -58,11 +58,5 @@
 "S18 crates/mcp/src/evidence.rs hex" = 3
 
 [clippy]
-"dead_code crates/desktop/src/desktop_controller/controller_handle.rs" = 2
-"dead_code crates/desktop/src/layout.rs" = 3
-"dead_code crates/desktop/src/shared_host/bridge.rs" = 2
-"dead_code crates/desktop/src/workspace_bridge.rs" = 5
-"dead_code crates/protocol/src/ffi.rs" = 11
-"dead_code crates/session/src/policy.rs" = 2
 
 [coverage]

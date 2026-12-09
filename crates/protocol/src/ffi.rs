@@ -3,6 +3,13 @@
 //! These structs are `#[repr(C)]` and contain only fixed-width integers and
 //! fixed-size byte arrays. They never contain `std::string`, `std::vector`,
 //! host pointers or C++ internal layouts.
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the IPC layout is the protocol contract; the worker side is C++ and Rust reads only part of it"
+    )
+)]
 
 /// Number of bytes in a raw SHA-256 digest.
 pub(crate) const SHA256_LEN: usize = 32;

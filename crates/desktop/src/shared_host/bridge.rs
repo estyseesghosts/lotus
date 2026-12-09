@@ -21,6 +21,13 @@ pub(crate) enum HalfClose {
     /// Leave the write half open and just drain replies (Windows named
     /// pipes have no true half-close; the server closing or the drain
     /// limit ends the bridge instead).
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "the Windows named-pipe bridge is its only constructor"
+        )
+    )]
     KeepOpen,
 }
 
