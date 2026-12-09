@@ -2,9 +2,9 @@
 //! listeners. Presentation input arrives prebuilt in `ConsoleData`;
 //! the provider may not borrow the pane while this renders.
 
-use std::cell::RefCell;
-use std::rc::Weak;
-use std::sync::{Arc, Mutex};
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use gpui::{
     div, px, AnyElement, App, AppContext, ClickEvent, Context, Div, FocusHandle, Focusable,
@@ -98,7 +98,7 @@ pub(crate) struct ConsoleView {
     /// The last `Auto` choice and its Fit score, per console.
     held_screens: Option<(workspace::ScreenLayout, f32)>,
     pub(super) focus: FocusHandle,
-    touch: Arc<Mutex<Option<TouchTransform>>>,
+    touch: Rc<Cell<Option<TouchTransform>>>,
     parent: gpui::WeakEntity<super::workspace_pane::WorkspacePane>,
     views: Weak<RefCell<ConsoleViews>>,
 }
@@ -124,7 +124,7 @@ impl ConsoleView {
             data,
             held_screens: None,
             focus,
-            touch: Arc::new(Mutex::new(None)),
+            touch: Rc::new(Cell::new(None)),
             parent,
             views,
         }
@@ -632,14 +632,12 @@ impl ConsoleView {
             .child(
                 gpui::canvas(
                     move |bounds, _, _| {
-                        if let Ok(mut target) = touch.lock() {
-                            *target = Some(TouchTransform {
-                                left: bounds.origin.x.into(),
-                                top: bounds.origin.y.into(),
-                                width: bounds.size.width.into(),
-                                height: bounds.size.height.into(),
-                            });
-                        }
+                        touch.set(Some(TouchTransform {
+                            left: bounds.origin.x.into(),
+                            top: bounds.origin.y.into(),
+                            width: bounds.size.width.into(),
+                            height: bounds.size.height.into(),
+                        }));
                     },
                     |_, _, _, _| (),
                 )
@@ -727,10 +725,7 @@ impl ConsoleView {
     /// a console with no drawn body, is not a touch.
     fn guest_point(&self, position: gpui::Point<Pixels>) -> Option<(u16, u16)> {
         let (x, y) = (f32::from(position.x), f32::from(position.y));
-        self.touch
-            .lock()
-            .ok()
-            .and_then(|rect| rect.as_ref().and_then(|rect| rect.map_logical(x, y)))
+        self.touch.get().and_then(|rect| rect.map_logical(x, y))
     }
 }
 

@@ -23,4 +23,32 @@ exceptions = [
         reason = "The framework file panel takes its provider as Rc<StdFsProvider> and its state store as Rc<dyn PanelStateStore> (silvestris-files/src/file_panel/open.rs:135, :168 at cb3fd8a), and the store must outlive the panel on the UI thread, so the provider and both panel states stay Rc<RefCell<..>> shared between OpenContent and the panel.",
         gsg = "avoid-rc-and-arc",
     },
+    {
+        rule = "GSG",
+        file = "crates/desktop/src/lotus_app.rs",
+        item = "LotusApp",
+        reason = "GPUI installs the app delegate and the quit coordinator as 'static globals on the UI thread, and both must observe the one Shutdown, so it stays Rc<RefCell<Shutdown>> shared by the delegate, QuitCoordinatorGlobal and ShutdownGlobal.",
+        gsg = "avoid-rc-and-arc",
+    },
+    {
+        rule = "GSG",
+        file = "crates/desktop/src/shutdown.rs",
+        item = "ShutdownGlobal",
+        reason = "The on_app_quit guard reads the same Shutdown as the delegate through a GPUI global, which requires 'static ownership; the Rc is the UI-thread share of LotusApp's RefCell.",
+        gsg = "avoid-rc-and-arc",
+    },
+    {
+        rule = "GSG",
+        file = "crates/desktop/src/settings_window/settings_window.rs",
+        item = "SettingsWindow",
+        reason = "The Silvestris file panel takes its state store as Rc<dyn PanelStateStore> (silvestris-files/src/file_panel/open.rs), so the mounted asset panel's PanelState stays Rc<RefCell<..>> on the UI thread.",
+        gsg = "avoid-rc-and-arc",
+    },
+    {
+        rule = "GSG",
+        file = "crates/desktop/src/settings_window/assets.rs",
+        item = "AssetPanelStore",
+        reason = "The panel's PanelStateStore is handed to the framework as Rc<dyn PanelStateStore> and must outlive the panel, so the store keeps Rc<RefCell<PanelState>> on the UI thread.",
+        gsg = "avoid-rc-and-arc",
+    },
 ]
