@@ -20,7 +20,7 @@ pub(super) struct Panel {
 }
 
 impl SettingsWindow {
-    pub(super) fn refresh_controllers(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_controllers(&mut self, cx: &mut Context<'_, Self>) {
         let devices = self
             .controllers
             .routing
@@ -62,7 +62,7 @@ impl SettingsWindow {
         &mut self,
         device: DeviceId,
         session: Option<&str>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if !self.control {
             return;
@@ -76,7 +76,7 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn render_controllers(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_controllers(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let panel = &self.controllers;
         let root = div()
             .flex()

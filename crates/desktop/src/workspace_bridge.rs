@@ -337,7 +337,7 @@ impl WorkspaceBridge {
         &mut self,
         workspace: &mut TiledWorkspace,
         window: &mut Window,
-        cx: &mut Context<TiledWorkspace>,
+        cx: &mut Context<'_, TiledWorkspace>,
     ) -> Result<(), ProjectionError> {
         let root = workspace.focus_handle(cx);
         let outside_focus = window
@@ -1109,7 +1109,7 @@ mod widget_tests {
     }
 
     impl Render for Label {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
             div().size_full().track_focus(&self.focus)
         }
     }
@@ -1140,11 +1140,11 @@ mod widget_tests {
 
     struct Root {
         sidebar: Option<Entity<Label>>,
-        workspace: Entity<silvestris::tiling::TiledWorkspace>,
+        workspace: Entity<TiledWorkspace>,
     }
 
     impl Render for Root {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
             let mut root = div().size_full();
             if let Some(sidebar) = &self.sidebar {
                 root = root.child(sidebar.clone());
@@ -1161,7 +1161,7 @@ mod widget_tests {
             .count()
     }
 
-    fn ratio_of(workspace: &silvestris::tiling::TiledWorkspace) -> f32 {
+    fn ratio_of(workspace: &TiledWorkspace) -> f32 {
         workspace
             .controller()
             .workspace()
@@ -1189,9 +1189,7 @@ mod widget_tests {
                 tests::acknowledge(&mut bridge, tests::split_snapshot("a", "b", 0.5, 10));
                 bridge.controller().expect("the snapshot projects")
             };
-            let agent = cx.new(|cx| {
-                silvestris::tiling::TiledWorkspace::new(controller, Provider, window, cx)
-            });
+            let agent = cx.new(|cx| TiledWorkspace::new(controller, Provider, window, cx));
             let seen = changed.clone();
             cx.subscribe(&agent, move |_, _, event, _| {
                 seen.borrow_mut().push(event.clone());
@@ -1281,9 +1279,7 @@ mod widget_tests {
                 focus: cx.focus_handle(),
             });
             *sidebar_focus.borrow_mut() = Some(sidebar.read(cx).focus.clone());
-            let agent = cx.new(|cx| {
-                silvestris::tiling::TiledWorkspace::new(controller, Provider, window, cx)
-            });
+            let agent = cx.new(|cx| TiledWorkspace::new(controller, Provider, window, cx));
             Root {
                 sidebar: Some(sidebar),
                 workspace: agent,
@@ -1325,9 +1321,7 @@ mod widget_tests {
                 tests::acknowledge(&mut bridge, tests::split_snapshot("a", "b", 0.5, 14));
                 bridge.controller().expect("the snapshot projects")
             };
-            let agent = cx.new(|cx| {
-                silvestris::tiling::TiledWorkspace::new(controller, Provider, window, cx)
-            });
+            let agent = cx.new(|cx| TiledWorkspace::new(controller, Provider, window, cx));
             let seen = changed.clone();
             cx.subscribe(&agent, move |_, _, event, _| {
                 seen.borrow_mut().push(event.clone());
@@ -1391,9 +1385,7 @@ mod widget_tests {
                 tests::acknowledge(&mut bridge, tests::split_snapshot("a", "b", 0.5, 15));
                 bridge.controller().expect("the snapshot projects")
             };
-            let agent = cx.new(|cx| {
-                silvestris::tiling::TiledWorkspace::new(controller, Provider, window, cx)
-            });
+            let agent = cx.new(|cx| TiledWorkspace::new(controller, Provider, window, cx));
             Root {
                 sidebar: None,
                 workspace: agent,

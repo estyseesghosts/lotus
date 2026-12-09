@@ -105,7 +105,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn lock_file(name: &str) -> (std::path::PathBuf, File) {
+    fn lock_file(name: &str) -> (PathBuf, File) {
         let dir =
             std::env::temp_dir().join(format!("lotus-root-lock-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

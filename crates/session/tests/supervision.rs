@@ -1174,7 +1174,7 @@ async fn requests_needing_unadvertised_features_are_refused() {
 async fn session_start_records_settings_drift() {
     let fixture = host("drift", 2);
     let store = fixture.base.join("store").canonicalize().expect("store");
-    let manifest = |root: std::path::PathBuf| -> serde_json::Value {
+    let manifest = |root: PathBuf| -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(root.join("native-manifest.json")).expect("manifest"))
             .expect("json")
     };

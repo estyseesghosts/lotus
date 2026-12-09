@@ -17,7 +17,7 @@ use super::SettingsWindow;
 impl SettingsWindow {
     /// Local content approvals, the application content folder and directory errors. Host
     /// wide, so it is shown only for Global scope; edits are local file-dialog actions.
-    pub(super) fn assets_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn assets_section(&mut self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
         if self.target != Target::Global {
             return None;
         }
@@ -73,7 +73,12 @@ impl SettingsWindow {
     /// Approve a file or directory through the shared Silvestris open
     /// panel (E5), configured like Open Content. The durable write runs
     /// on the background executor, as before.
-    fn add_asset(&mut self, directory: bool, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    fn add_asset(
+        &mut self,
+        directory: bool,
+        window: &mut gpui::Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         use silvestris::file_panel::OpenPanel;
 
         let Some(host) = self.host.clone() else {

@@ -45,7 +45,7 @@ where
 }
 
 impl SettingsWindow {
-    pub(super) fn init_binding_editor(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn init_binding_editor(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         let handle = window.window_handle();
         let this = cx.entity().downgrade();
         self.binding_editor._interceptor =
@@ -76,14 +76,14 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn cancel_binding_capture(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cancel_binding_capture(&mut self, cx: &mut Context<'_, Self>) {
         if self.binding_editor.capture.take().is_some() {
             self.binding_editor.hint = None;
             cx.notify();
         }
     }
 
-    fn capture_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+    fn capture_key(&mut self, keystroke: &Keystroke, cx: &mut Context<'_, Self>) {
         // GPUI intercepts before Settings' Escape handler and app actions.
         if self.binding_editor.consumed.contains(&keystroke.key) {
             cx.stop_propagation();
@@ -123,7 +123,7 @@ impl SettingsWindow {
         );
     }
 
-    pub(super) fn release_captured_key(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn release_captured_key(&mut self, key: &str, cx: &mut Context<'_, Self>) {
         if self.binding_editor.consumed.remove(key) {
             cx.stop_propagation();
         }
@@ -151,7 +151,12 @@ impl SettingsWindow {
         .into()
     }
 
-    fn add_binding(&mut self, descriptor: &Descriptor, binding: Binding, cx: &mut Context<Self>) {
+    fn add_binding(
+        &mut self,
+        descriptor: &Descriptor,
+        binding: Binding,
+        cx: &mut Context<'_, Self>,
+    ) {
         let mut bindings = self.bindings(descriptor).to_vec();
         if !bindings.contains(&binding) {
             bindings.push(binding);
@@ -163,7 +168,7 @@ impl SettingsWindow {
         &self,
         descriptor: &'static Descriptor,
         enabled: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> gpui::Div {
         let key = &descriptor.key;
         let mut row = div()
@@ -242,7 +247,7 @@ impl SettingsWindow {
         id: &str,
         label: &str,
         options: impl Iterator<Item = Binding>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> PopUpButton {
         let existing = self.bindings(descriptor);
         let options: Vec<_> = options
@@ -268,12 +273,16 @@ impl SettingsWindow {
         }))
     }
 
-    pub(super) fn binding_window_deactivated(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn binding_window_deactivated(&mut self, cx: &mut Context<'_, Self>) {
         self.cancel_binding_capture(cx);
         self.binding_editor.consumed.clear();
     }
 
-    fn start_binding_capture(&mut self, descriptor: &'static Descriptor, cx: &mut Context<Self>) {
+    fn start_binding_capture(
+        &mut self,
+        descriptor: &'static Descriptor,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.binding_editor.capture = Some(descriptor);
         self.binding_editor.hint = Some("Press a key. Escape cancels.".into());
         cx.notify();
@@ -293,7 +302,7 @@ impl SettingsWindow {
             .filter(|id| sessions.iter().any(|(session, _)| session == id))
     }
 
-    fn refresh_binding_preview(&mut self, cx: &mut Context<Self>) {
+    fn refresh_binding_preview(&mut self, cx: &mut Context<'_, Self>) {
         let live = self
             .preview_session()
             .zip(self.controllers.routing.as_ref())
@@ -304,7 +313,7 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn render_binding_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_binding_preview(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let sessions = self.controllers.sessions.clone();
         let mut panel = div()
             .flex()

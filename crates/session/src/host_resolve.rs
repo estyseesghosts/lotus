@@ -257,7 +257,7 @@ fn default_preferences(data_root: &Path) -> PathBuf {
 }
 
 /// `data_dir` from a `lotus.json`, resolved against the directory holding that file.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(all(not(windows), not(test)), expect(dead_code))]
 fn data_dir_in(file: &Path) -> io::Result<Option<PathBuf>> {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,

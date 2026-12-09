@@ -36,7 +36,7 @@ pub struct NativeSession {
     /// Worker executable, kept to replace the process on a Vulkan fallback.
     pub(super) executable: PathBuf,
     /// Every setting applied through [`Self::apply_profile`], replayed on a replacement.
-    pub(super) applied: std::collections::BTreeMap<String, lotus_protocol::debug::SettingValue>,
+    pub(super) applied: BTreeMap<String, lotus_protocol::debug::SettingValue>,
     /// Optional control features the worker listed in its hello reply (lotus#42).
     pub(super) features: std::collections::BTreeSet<String>,
     /// Worker serves `preview` from shared memory (`preview: shared_memory_v1` in hello).
@@ -316,7 +316,7 @@ impl NativeSession {
                 .collect(),
             renderer_fallback: None,
             executable: executable.to_path_buf(),
-            applied: std::collections::BTreeMap::new(),
+            applied: BTreeMap::new(),
             shared_preview: reply.data["preview"] == "shared_memory_v1",
             preview_ring: None,
             kill: std::sync::Arc::default(),

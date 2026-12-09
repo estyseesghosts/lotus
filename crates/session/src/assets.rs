@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-pub fn mount(root: &Path, source: &Path, kind: AssetKind) -> io::Result<()> {
+pub(crate) fn mount(root: &Path, source: &Path, kind: AssetKind) -> io::Result<()> {
     let (relative, maximum) = match kind {
         AssetKind::DspFirmware => ("sdmc/3ds/dspfirm.cdc", 4 << 20),
         AssetKind::Otp => ("sysdata/otp.bin", 0x100),

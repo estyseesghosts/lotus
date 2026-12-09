@@ -82,13 +82,13 @@ fn old_and_new_workspaces_serialize_identically_for_one_operation_sequence() {
 mod legacy {
     use serde::{Deserialize, Serialize};
 
-    pub const RATIO_MIN: f32 = 0.2;
-    pub const RATIO_MAX: f32 = 0.8;
-    pub const RATIO_DEFAULT: f32 = 0.5;
+    pub(crate) const RATIO_MIN: f32 = 0.2;
+    pub(crate) const RATIO_MAX: f32 = 0.8;
+    pub(crate) const RATIO_DEFAULT: f32 = 0.5;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
-    pub enum Axis {
+    pub(crate) enum Axis {
         #[default]
         Auto,
         Horizontal,
@@ -97,7 +97,7 @@ mod legacy {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
-    pub enum ScreenLayout {
+    pub(crate) enum ScreenLayout {
         #[default]
         Auto,
         Stacked,
@@ -106,7 +106,7 @@ mod legacy {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
-    pub enum Viewport {
+    pub(crate) enum Viewport {
         #[default]
         First,
         Second,
@@ -114,7 +114,7 @@ mod legacy {
 
     #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
     #[serde(tag = "mode", rename_all = "snake_case")]
-    pub enum Layout {
+    pub(crate) enum Layout {
         #[default]
         Empty,
         Single {
@@ -131,7 +131,7 @@ mod legacy {
     }
 
     impl Layout {
-        pub fn screens_of(&self, id: &str) -> Option<ScreenLayout> {
+        pub(crate) fn screens_of(&self, id: &str) -> Option<ScreenLayout> {
             match self {
                 Layout::Single { session, screens } if session == id => Some(*screens),
                 Layout::Split {
@@ -152,7 +152,7 @@ mod legacy {
             }
         }
 
-        pub fn session_at(&self, viewport: Viewport) -> Option<&str> {
+        pub(crate) fn session_at(&self, viewport: Viewport) -> Option<&str> {
             match self {
                 Layout::Single { session, .. } if viewport == Viewport::First => Some(session),
                 Layout::Split { first, second, .. } => Some(if viewport == Viewport::First {
@@ -166,7 +166,7 @@ mod legacy {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-    pub struct SplitDefaults {
+    pub(crate) struct SplitDefaults {
         pub axis: Axis,
         pub ratio: f32,
     }
@@ -181,7 +181,7 @@ mod legacy {
     }
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-    pub struct Snapshot {
+    pub(crate) struct Snapshot {
         pub revision: u64,
         pub layout: Layout,
         pub focused_viewport: Viewport,
@@ -189,7 +189,7 @@ mod legacy {
 
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(tag = "op", rename_all = "snake_case")]
-    pub enum Operation {
+    pub(crate) enum Operation {
         Tile {
             first: String,
             second: String,
@@ -224,7 +224,7 @@ mod legacy {
     }
 
     #[derive(Debug, Clone, PartialEq, thiserror::Error)]
-    pub enum WorkspaceError {
+    pub(crate) enum WorkspaceError {
         #[error(
             "workspace changed: expected revision {expected}, current {current}; read it again"
         )]
@@ -242,7 +242,7 @@ mod legacy {
     }
 
     #[derive(Debug, Clone)]
-    pub struct Workspace {
+    pub(crate) struct Workspace {
         revision: u64,
         layout: Layout,
         focused: Viewport,
@@ -449,7 +449,7 @@ mod legacy {
             }
         }
 
-        pub fn apply(
+        pub(crate) fn apply(
             &mut self,
             operation: &Operation,
             expected_revision: Option<u64>,

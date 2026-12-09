@@ -757,7 +757,7 @@ mod tests {
         router.event(&event(
             device,
             EventKind::Connected {
-                info: crate::DeviceInfo {
+                info: DeviceInfo {
                     name: "pad".into(),
                     model_uuid: "same-model".into(),
                     vendor_id: None,
@@ -952,7 +952,7 @@ mod tests {
         };
         let device = crate::Device {
             id: DeviceId(7),
-            info: crate::DeviceInfo {
+            info: DeviceInfo {
                 name: "pad".into(),
                 model_uuid: "same-model".into(),
                 vendor_id: None,
@@ -983,7 +983,7 @@ mod tests {
         router.event(&event(
             device,
             EventKind::Connected {
-                info: crate::DeviceInfo {
+                info: DeviceInfo {
                     name: format!("pad {model}"),
                     model_uuid: model.into(),
                     vendor_id: None,

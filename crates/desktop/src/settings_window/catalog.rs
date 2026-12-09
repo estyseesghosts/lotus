@@ -35,7 +35,12 @@ impl SettingsWindow {
             .collect()
     }
 
-    pub(super) fn show_group(&mut self, group: Group, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_group(
+        &mut self,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let host = self.preferences_host.clone();
         host.update(cx, |host, cx| {
             host.select(Some(group_id(group).into()), window, cx);
@@ -43,7 +48,7 @@ impl SettingsWindow {
         self.after_navigation(cx);
     }
 
-    fn after_navigation(&mut self, cx: &mut Context<Self>) {
+    fn after_navigation(&mut self, cx: &mut Context<'_, Self>) {
         self.cancel_binding_capture(cx);
         self.prefs.pane_scroll = gpui::ScrollHandle::new();
         self.prefs.reveal = None;
@@ -54,7 +59,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    pub(super) fn sync_selected_group(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_selected_group(&mut self, cx: &mut Context<'_, Self>) {
         let host = self.preferences_host.clone();
         let current = host.read(cx).current().cloned();
         if let Some(group) = current.as_deref().and_then(group_from) {
@@ -68,7 +73,7 @@ impl SettingsWindow {
     pub(super) fn search_field(
         &mut self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Entity<TextField> {
         self.prefs
             .search
@@ -92,7 +97,7 @@ impl SettingsWindow {
             .clone()
     }
 
-    pub(super) fn render_search(&self, query: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_search(&self, query: &str, cx: &mut Context<'_, Self>) -> AnyElement {
         let words: Vec<_> = query.split_whitespace().collect();
         let rows: Vec<_> = BANDS
             .iter()

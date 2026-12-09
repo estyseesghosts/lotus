@@ -6,7 +6,7 @@ use std::path::PathBuf;
 /// directory. Cargo may place the test executable under
 /// `target/debug/build/<package>/<hash>/out`, so the workspace profile
 /// directory is the fallback. `LOTUS_MOCK_NATIVE` overrides both.
-pub fn mock_worker() -> PathBuf {
+pub(crate) fn mock_worker() -> PathBuf {
     let name = format!("lotus-mock-native{}", std::env::consts::EXE_SUFFIX);
     if let Some(value) = std::env::var_os("LOTUS_MOCK_NATIVE") {
         return PathBuf::from(value);

@@ -22,7 +22,7 @@ const MAX_SEED_BYTES: u64 = 512 << 20;
 
 /// Copy the seed for `worker_sha` into `root/shaders` unless the root already has caches.
 /// Returns `seeded`, `cold` (no seed yet) or `kept`.
-pub fn seed(seeds: &Path, worker_sha: &str, root: &Path) -> io::Result<&'static str> {
+pub(crate) fn seed(seeds: &Path, worker_sha: &str, root: &Path) -> io::Result<&'static str> {
     let target = root.join("shaders");
     if target.exists() {
         return Ok("kept");
@@ -50,7 +50,7 @@ pub fn seed(seeds: &Path, worker_sha: &str, root: &Path) -> io::Result<&'static 
 /// Publish files of a cleanly stopped root into the seed, replacing files whose size or
 /// modification time differ. Each file is renamed into place, so a concurrent seeding
 /// copies either the old or the new file, never a partial one.
-pub fn publish(seeds: &Path, worker_sha: &str, root: &Path) -> io::Result<()> {
+pub(crate) fn publish(seeds: &Path, worker_sha: &str, root: &Path) -> io::Result<()> {
     let source = root.join("shaders");
     if !source.is_dir()
         || worker_sha.len() != 64

@@ -36,7 +36,12 @@ fn elf(address: u32, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-pub async fn decode(root: &Path, address: u32, bytes: &[u8], thumb: bool) -> io::Result<String> {
+pub(crate) async fn decode(
+    root: &Path,
+    address: u32,
+    bytes: &[u8],
+    thumb: bool,
+) -> io::Result<String> {
     if bytes.is_empty() || bytes.len() > 4096 {
         return Err(io::Error::other("decode budget 1..4096 bytes"));
     }

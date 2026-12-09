@@ -335,7 +335,7 @@ impl InputRouting {
 
     /// Keyboard keys held (GPUI names) for the session keyboard input targets, mapped through
     /// that session's input layout (lotus#63).
-    pub fn keyboard_keys(&self, session: Option<&str>, keys: std::collections::BTreeSet<String>) {
+    pub fn keyboard_keys(&self, session: Option<&str>, keys: BTreeSet<String>) {
         if session.is_some_and(|s| {
             !lock(&self.layouts, LAYOUTS_POISONED)
                 .sessions

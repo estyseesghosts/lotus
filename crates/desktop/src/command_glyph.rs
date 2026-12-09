@@ -76,9 +76,9 @@ mod tests {
             fn render(
                 &mut self,
                 _: &mut gpui::Window,
-                _: &mut gpui::Context<Self>,
-            ) -> impl gpui::IntoElement {
-                let colour = gpui::Rgba {
+                _: &mut gpui::Context<'_, Self>,
+            ) -> impl IntoElement {
+                let colour = Rgba {
                     r: 0.0,
                     g: 0.0,
                     b: 0.0,

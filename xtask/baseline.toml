@@ -58,10 +58,8 @@
 "S18 crates/mcp/src/evidence.rs hex" = 3
 
 [clippy]
-"clippy::allow_attributes crates/runner/src/suite.rs" = 2
-"clippy::allow_attributes crates/session/src/host_resolve.rs" = 2
 "clippy::allow_attributes_without_reason crates/runner/src/suite.rs" = 2
-"clippy::allow_attributes_without_reason crates/session/src/host_resolve.rs" = 2
+"clippy::allow_attributes_without_reason crates/session/src/host_resolve.rs" = 1
 "clippy::needless_pass_by_value crates/debugger/src/variables/dwarf.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/inspection/decode.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 2
@@ -121,44 +119,5 @@
 "dead_code crates/desktop/src/workspace_bridge.rs" = 5
 "dead_code crates/protocol/src/ffi.rs" = 11
 "dead_code crates/session/src/policy.rs" = 2
-"elided_lifetimes_in_paths crates/desktop/src/command_glyph.rs" = 1
-"elided_lifetimes_in_paths crates/desktop/src/desktop_preferences.rs" = 4
-"elided_lifetimes_in_paths crates/desktop/src/lotus_window/file_panel_acceptance.rs" = 2
-"elided_lifetimes_in_paths crates/desktop/src/screen_spike.rs" = 4
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/appearance.rs" = 2
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/assets.rs" = 4
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/bindings.rs" = 22
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/catalog.rs" = 10
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/controllers.rs" = 6
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/editors.rs" = 10
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/scope.rs" = 2
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/settings_window.rs" = 21
-"elided_lifetimes_in_paths crates/desktop/src/settings_window/shared.rs" = 10
-"elided_lifetimes_in_paths crates/desktop/src/workspace_bridge.rs" = 4
-"unreachable_pub crates/debugger/src/variables/expression.rs" = 4
-"unreachable_pub crates/desktop/src/inspection/decode.rs" = 2
-"unreachable_pub crates/desktop/src/lotus_window/shared_commands/shared_commands.rs" = 2
-"unreachable_pub crates/desktop/tests/common/mod.rs" = 3
-"unreachable_pub crates/session/src/assets.rs" = 2
-"unreachable_pub crates/session/src/disassembly.rs" = 2
-"unreachable_pub crates/session/src/shader_seed.rs" = 4
-"unreachable_pub crates/session/tests/workspace_ab.rs" = 15
-"unused_qualifications crates/desktop/src/command_glyph.rs" = 2
-"unused_qualifications crates/desktop/src/desktop_preferences.rs" = 9
-"unused_qualifications crates/desktop/src/input_routing.rs" = 2
-"unused_qualifications crates/desktop/src/inspection/trace.rs" = 2
-"unused_qualifications crates/desktop/src/settings_window/shared.rs" = 2
-"unused_qualifications crates/desktop/src/shared_host.rs" = 1
-"unused_qualifications crates/desktop/src/workspace_bridge.rs" = 6
-"unused_qualifications crates/desktop/tests/native_inspector.rs" = 1
-"unused_qualifications crates/input/src/router/router.rs" = 3
-"unused_qualifications crates/protocol/src/ffi.rs" = 8
-"unused_qualifications crates/runner/src/scenario.rs" = 1
-"unused_qualifications crates/session/src/native_session/native_session.rs" = 4
-"unused_qualifications crates/session/src/native_session/profile.rs" = 6
-"unused_qualifications crates/session/src/policy.rs" = 2
-"unused_qualifications crates/session/src/root_lock.rs" = 1
-"unused_qualifications crates/session/src/settings_store.rs" = 11
-"unused_qualifications crates/session/tests/supervision.rs" = 1
 
 [coverage]

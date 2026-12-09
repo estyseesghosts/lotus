@@ -5,7 +5,7 @@ use std::io;
 /// A restricted expression: names, `.member`, `->member`, `[index]`, unary `*` and `&`,
 /// and parentheses. No arithmetic, calls, casts or assignment, so nothing executes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Expr {
+pub(super) enum Expr {
     Name(String),
     Member(Box<Expr>, String),
     Arrow(Box<Expr>, String),
@@ -145,7 +145,7 @@ impl Parser {
 }
 
 /// Parse a restricted expression (grammar on [`Expr`]).
-pub fn parse_expression(text: &str) -> Result<Expr, String> {
+pub(super) fn parse_expression(text: &str) -> Result<Expr, String> {
     if text.len() > 256 {
         return Err("expression exceeds 256 bytes".into());
     }

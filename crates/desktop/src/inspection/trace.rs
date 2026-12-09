@@ -14,7 +14,7 @@ impl Inspection {
         if file.metadata()?.len() > 64 << 20 {
             return Err(io::Error::other("trace exceeds 64 MiB"));
         }
-        Self::parse_trace(std::io::BufReader::new(file))
+        Self::parse_trace(io::BufReader::new(file))
     }
     pub(crate) fn parse_trace(reader: impl io::BufRead) -> io::Result<Self> {
         let mut rows = Vec::new();

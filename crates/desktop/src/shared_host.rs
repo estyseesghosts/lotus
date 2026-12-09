@@ -94,7 +94,7 @@ mod tests {
             if !pid_alive(pid) {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!pid_alive(pid), "a zombie must not look like a live host");
         child.wait().expect("reap the test host child");

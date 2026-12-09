@@ -36,7 +36,7 @@ impl NativeSession {
     /// Startup owns the worker exclusively; hash once after applying the complete profile.
     pub async fn apply_profile(
         &mut self,
-        profile: &std::collections::BTreeMap<String, lotus_protocol::debug::SettingValue>,
+        profile: &BTreeMap<String, lotus_protocol::debug::SettingValue>,
     ) -> io::Result<()> {
         for (name, value) in profile {
             let command = lotus_protocol::debug::DebugCommand::SettingsSet {
@@ -79,7 +79,7 @@ impl NativeSession {
     /// Vulkan instance/device failure, see tools/vulkan_acceptance.py), [`Self::load`]
     /// switches to software and records the reason instead of failing the session.
     pub async fn prefer_vulkan(&mut self) -> io::Result<()> {
-        self.apply_profile(&std::collections::BTreeMap::from([(
+        self.apply_profile(&BTreeMap::from([(
             "graphics_api".to_string(),
             lotus_protocol::debug::SettingValue::Integer(2),
         )]))
@@ -91,7 +91,7 @@ impl NativeSession {
     /// Select software (`Settings::GraphicsAPI::Software` = 0) for a session that would have
     /// preferred Vulkan, recording `reason` as the renderer fallback (GPU admission, lotus#46).
     pub async fn start_on_software(&mut self, reason: String) -> io::Result<()> {
-        self.apply_profile(&std::collections::BTreeMap::from([(
+        self.apply_profile(&BTreeMap::from([(
             "graphics_api".to_string(),
             lotus_protocol::debug::SettingValue::Integer(0),
         )]))

@@ -2769,7 +2769,7 @@ fn large_trace_parses_in_background_and_manifest_closes() {
         );
         let root = fx.root.clone();
         drop(fx.controller);
-        let metadata: serde_json::Value = serde_json::from_slice(
+        let metadata: Value = serde_json::from_slice(
             &std::fs::read(root.join("cards/inspect/native-manifest.json")).expect("manifest"),
         )
         .expect("manifest json");

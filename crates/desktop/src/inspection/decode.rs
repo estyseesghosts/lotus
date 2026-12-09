@@ -94,7 +94,7 @@ pub(crate) struct BreakpointSettings {
 pub(crate) const ROW_CAP: usize = 100_000;
 pub(crate) const TEXT_BUDGET: usize = 32 << 20;
 pub(super) const SNAPSHOT_ROW_CAP: usize = 8192;
-pub const EVENT_PAGE_SIZE: usize = 128;
+pub(super) const EVENT_PAGE_SIZE: usize = 128;
 pub(crate) const DRAW_ROW_CAP: usize = 4096;
 pub(crate) fn clipped(text: &str, limit: usize) -> String {
     if text.len() <= limit {

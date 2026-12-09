@@ -191,7 +191,7 @@ impl Resolution {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             overrides,
-            profile: lotus_input::layout::Profile {
+            profile: layout::Profile {
                 sticks: [stick("circle_pad"), stick("c_stick")],
                 threshold: float("lotus.input.threshold", 0.5),
             },
@@ -323,11 +323,11 @@ pub struct InputSettings {
     /// Selected preset name; the builtin when unset.
     pub preset: Option<String>,
     /// Per-action overrides with their layers.
-    pub overrides: lotus_input::layout::Overrides,
+    pub overrides: layout::Overrides,
     /// Stick and threshold profile.
-    pub profile: lotus_input::layout::Profile,
+    pub profile: layout::Profile,
     /// Overrides that did not parse.
-    pub problems: Vec<lotus_input::layout::Problem>,
+    pub problems: Vec<layout::Problem>,
 }
 
 fn owner(key: &str) -> Option<Owner> {
@@ -1120,7 +1120,7 @@ mod tests {
         assert_eq!(
             runtime.input().overrides[&Action::B],
             (
-                vec![lotus_input::layout::Binding::Keyboard { key: "l".into() }],
+                vec![layout::Binding::Keyboard { key: "l".into() }],
                 InputLayer::Session
             )
         );
@@ -1146,7 +1146,7 @@ mod tests {
 
     fn save_preset(
         store: &SettingsStore,
-        preset: &layout::Preset,
+        preset: &Preset,
         replace: bool,
     ) -> io::Result<(String, Vec<layout::Problem>)> {
         store.change_preset(PresetChange::Save {
@@ -1155,7 +1155,7 @@ mod tests {
         })
     }
 
-    fn mine_preset() -> layout::Preset {
+    fn mine_preset() -> Preset {
         use lotus_input::layout::{Action, Preset};
         let mut mine = Preset::builtin();
         mine.name = "mine".into();

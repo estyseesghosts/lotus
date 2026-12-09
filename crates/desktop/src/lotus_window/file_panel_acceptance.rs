@@ -38,7 +38,7 @@ use silvestris::ThemePreference;
 struct Body;
 
 impl Render for Body {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl gpui::IntoElement {
         div().size_full()
     }
 }
@@ -48,7 +48,7 @@ struct Owner {
 }
 
 impl Render for Owner {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl gpui::IntoElement {
         WindowFrame::new("Document").child(self.body.clone())
     }
 }

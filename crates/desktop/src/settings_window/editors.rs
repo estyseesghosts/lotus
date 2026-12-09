@@ -114,7 +114,7 @@ struct RowState {
 }
 
 impl SettingsWindow {
-    pub(super) fn status_notes(&self, group: Group, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn status_notes(&self, group: Group, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let note = |text: String, color| {
             div()
@@ -192,7 +192,7 @@ impl SettingsWindow {
         out
     }
 
-    pub(super) fn card_reset_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn card_reset_control(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let target = self.target.clone();
         let confirm = self.prefs.reset_card.as_ref() == Some(&target);
         div()
@@ -241,7 +241,7 @@ impl SettingsWindow {
         &mut self,
         descriptor: &'static Descriptor,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> FormRow {
         let state = row_state(self, descriptor, cx);
         let key = descriptor.key.clone();
@@ -267,7 +267,7 @@ impl SettingsWindow {
         value: &Value,
         enabled: bool,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Entity<TextField> {
         let shown = field_text(descriptor, value);
         let field = match self.prefs.fields.get(&descriptor.key) {
@@ -340,7 +340,7 @@ impl SettingsWindow {
     /// Publish every field whose text changed but whose submit or blur never
     /// ran. Quit calls this before the preferences queues flush, so the last
     /// typed value is not replaced by the previous committed one.
-    pub(super) fn commit_pending(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn commit_pending(&mut self, cx: &mut Context<'_, Self>) {
         let dirty: Vec<String> = self.prefs.dirty.drain().collect();
         for key in dirty {
             let Some(descriptor) = Registry::builtin().get(&key) else {

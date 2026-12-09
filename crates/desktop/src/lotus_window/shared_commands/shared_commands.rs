@@ -25,7 +25,11 @@ pub(in crate::lotus_window) struct SharedCommands {
 }
 
 impl SharedCommands {
-    pub fn new(window: &mut Window, cx: &mut Context<'_, LotusWindow>, shared_host: bool) -> Self {
+    pub(crate) fn new(
+        window: &mut Window,
+        cx: &mut Context<'_, LotusWindow>,
+        shared_host: bool,
+    ) -> Self {
         let registry = cx.new(|_| CommandRegistry::default());
         for command in GlobalCommand::ALL {
             let owner = cx.weak_entity();

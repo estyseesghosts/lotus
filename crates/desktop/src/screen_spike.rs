@@ -17,7 +17,7 @@ struct ScreenSpike {
 }
 
 impl ScreenSpike {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<'_, Self>) -> Self {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(33))
@@ -61,7 +61,7 @@ impl ScreenSpike {
 }
 
 impl Render for ScreenSpike {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
         // Exercise selection and two display scales without retaining historical textures.
         let selected = (self.started.elapsed().as_secs() / 5 % 4) as usize;
         let scale = if (self.started.elapsed().as_secs() / 20).is_multiple_of(2) {

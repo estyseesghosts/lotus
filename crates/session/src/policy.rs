@@ -469,8 +469,7 @@ impl Budgets {
                 waited: started.elapsed(),
             }),
             _ => {
-                self.refused
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.refused.fetch_add(1, Relaxed);
                 Err(io::Error::new(
                     io::ErrorKind::ResourceBusy,
                     format!(

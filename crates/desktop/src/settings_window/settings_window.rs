@@ -273,7 +273,7 @@ impl SettingsWindow {
         inputs: RootInputs,
         target: Target,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> Self {
         super::shared::spawn_host_watcher(host.clone(), window, cx);
         let (control_side_tx, control_side_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -356,7 +356,7 @@ impl SettingsWindow {
         }
     }
 
-    pub(super) fn drain_control_side(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn drain_control_side(&mut self, cx: &mut Context<'_, Self>) {
         while let Ok(side) = self.control_side.rx.try_recv() {
             self.apply_window_control_side(side, cx);
         }
@@ -365,13 +365,13 @@ impl SettingsWindow {
     pub(super) fn apply_window_control_side(
         &mut self,
         side: silvestris::core::presentation::WindowControlSide,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         self.preferences
             .update(cx, |prefs, cx| prefs.set_window_control_side(cx, side));
     }
 
-    pub(super) fn set_target(&mut self, target: Target, cx: &mut Context<Self>) {
+    pub(super) fn set_target(&mut self, target: Target, cx: &mut Context<'_, Self>) {
         if self.target != target {
             self.target = target;
             self.prefs.fields.clear();
@@ -398,7 +398,7 @@ impl SettingsWindow {
     }
 
     /// Reload the target's report and the card list.
-    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.report_state.generation += 1;
         let generation = self.report_state.generation;
         let Some(host) = self.host.clone() else {
@@ -442,7 +442,7 @@ impl SettingsWindow {
         cards: Result<Vec<String>, std::io::Error>,
         presets: Vec<String>,
         layout: Option<lotus_input::layout::Resolved>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if self.report_state.generation != generation {
             return;
@@ -470,7 +470,7 @@ impl SettingsWindow {
         &mut self,
         descriptor: &Descriptor,
         value: Option<Value>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         if matches!(descriptor.kind, Kind::Bindings { .. })
             && (self.binding_editor.pending.contains(&self.target)
@@ -527,7 +527,7 @@ impl SettingsWindow {
         self.track_write(ui_target, binding, saving, cx);
     }
 
-    pub(super) fn reset_card(&mut self, target: Target, cx: &mut Context<Self>) {
+    pub(super) fn reset_card(&mut self, target: Target, cx: &mut Context<'_, Self>) {
         if self.target != target || !matches!(target, Target::Card(_)) || !saved_editable(self) {
             return;
         }
@@ -549,7 +549,7 @@ impl SettingsWindow {
         ui_target: Target,
         binding: bool,
         saving: gpui::Task<std::io::Result<Vec<SettingChange>>>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let result = saving.await;
@@ -703,7 +703,7 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.drain_control_side(cx);
         self.render_preferences(window, cx)
     }
@@ -864,7 +864,11 @@ mod tests {
             descriptor: &'static Descriptor,
         }
         impl Render for Row {
-            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            fn render(
+                &mut self,
+                window: &mut Window,
+                cx: &mut Context<'_, Self>,
+            ) -> impl IntoElement {
                 let row = self.settings.update(cx, |settings, cx| {
                     settings.form_row(self.descriptor, window, cx)
                 });

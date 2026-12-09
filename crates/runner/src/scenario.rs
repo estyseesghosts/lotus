@@ -390,7 +390,7 @@ mod tests {
     use super::*;
 
     fn example_path() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../specs/scenario-example.yaml")
             .to_path_buf()
     }

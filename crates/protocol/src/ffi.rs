@@ -38,7 +38,7 @@ pub(crate) struct FrameHeader {
 
 impl FrameHeader {
     /// Byte size of the header as laid out in shared memory.
-    pub(crate) const STRUCT_SIZE: usize = std::mem::size_of::<FrameHeader>();
+    pub(crate) const STRUCT_SIZE: usize = size_of::<FrameHeader>();
 
     /// Bytes of pixel data described by this header.
     pub(crate) fn pixel_bytes(&self) -> usize {
@@ -101,7 +101,7 @@ impl WorkerHello {
         max_trace_bytes: u64,
     ) -> Self {
         Self {
-            struct_size: std::mem::size_of::<WorkerHello>() as u32,
+            struct_size: size_of::<WorkerHello>() as u32,
             abi_version: Self::ABI_VERSION,
             protocol_version_major: crate::PROTOCOL_VERSION_MAJOR,
             protocol_version_minor: crate::PROTOCOL_VERSION_MINOR,
@@ -141,7 +141,7 @@ pub(crate) struct EventHeader {
 impl Default for EventHeader {
     fn default() -> Self {
         Self {
-            struct_size: std::mem::size_of::<EventHeader>() as u32,
+            struct_size: size_of::<EventHeader>() as u32,
             category: 0,
             sequence: 0,
             frame: 0,
@@ -165,8 +165,8 @@ mod tests {
 
     #[test]
     fn other_abi_structs_have_fixed_layout() {
-        assert_eq!(std::mem::size_of::<WorkerHello>(), 64);
-        assert_eq!(std::mem::size_of::<EventHeader>(), 40);
+        assert_eq!(size_of::<WorkerHello>(), 64);
+        assert_eq!(size_of::<EventHeader>(), 40);
     }
 
     #[test]

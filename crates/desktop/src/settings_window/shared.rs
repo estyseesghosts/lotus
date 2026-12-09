@@ -411,7 +411,7 @@ impl SettingsWindow {
     pub(super) fn render_preferences(
         &mut self,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let search = self.search_field(window, cx);
         let query = search.read(cx).text().trim().to_lowercase();
@@ -471,7 +471,7 @@ impl SettingsWindow {
         &mut self,
         id: &SharedString,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let Some(group) = group_from(id) else {
             return div().child("Unknown settings pane").into_any_element();
@@ -484,7 +484,7 @@ impl SettingsWindow {
         &mut self,
         group: Group,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let subgroups = self.subgroups(group);
         let rows = pane_rows(self, group);
@@ -521,7 +521,11 @@ impl SettingsWindow {
         view.child(body).into_any_element()
     }
 
-    pub(super) fn reveal_binding(&mut self, setting: &'static Descriptor, cx: &mut Context<Self>) {
+    pub(super) fn reveal_binding(
+        &mut self,
+        setting: &'static Descriptor,
+        cx: &mut Context<'_, Self>,
+    ) {
         self.cancel_binding_capture(cx);
         self.prefs.reveal = Some(setting);
         cx.notify();
@@ -536,7 +540,7 @@ impl SettingsWindow {
     }
 
     #[cfg(all(test, debug_assertions))]
-    pub(super) fn show_bindings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_bindings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.show_group(Group::Controls, window, cx);
         self.prefs.tabs.insert(Group::Controls, "Bindings");
     }
@@ -725,7 +729,7 @@ mod tests {
 
     /// Containment is the contract. Fractional scaling rounds the two right
     /// edges independently, so allow half a logical pixel of slack.
-    fn assert_stays_inside(error: gpui::Bounds<gpui::Pixels>, row: gpui::Bounds<gpui::Pixels>) {
+    fn assert_stays_inside(error: Bounds<gpui::Pixels>, row: Bounds<gpui::Pixels>) {
         let slack = px(0.5);
         assert!(
             error.left() >= row.left() - slack,
@@ -741,7 +745,7 @@ mod tests {
     fn every_category_artwork_paints_in_every_theme() {
         struct Matrix;
         impl Render for Matrix {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
                 div().flex().children(
                     Group::ALL
                         .into_iter()

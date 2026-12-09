@@ -87,7 +87,7 @@ impl DesktopPreferences {
         self.last_error.is_some() && !self.dismissed
     }
 
-    pub(crate) fn dismiss_error(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_error(&mut self, cx: &mut Context<'_, Self>) {
         if self.error_visible() {
             self.dismissed = true;
             cx.notify();
@@ -99,7 +99,7 @@ impl DesktopPreferences {
     /// observer or a redundant control commit cannot queue a save.
     pub(crate) fn mutate(
         &mut self,
-        cx: &mut Context<Self>,
+        cx: &mut Context<'_, Self>,
         change: impl FnOnce(&mut Store),
     ) -> bool {
         let before = (self.store.values.clone(), self.store.ui.clone());
@@ -342,7 +342,7 @@ mod tests {
                 p.mutate(cx, |store| store.values.inspector_width = 412.0)
             });
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
-            let fresh = crate::preferences::Store::load(Some(path.clone()));
+            let fresh = Store::load(Some(path.clone()));
             assert!(!fresh.values.sessions_open);
             assert_eq!(fresh.values.inspector_width, 412.0);
         });
@@ -369,7 +369,7 @@ mod tests {
                 })
             });
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
-            let fresh = crate::preferences::Store::load(Some(path.clone()));
+            let fresh = Store::load(Some(path.clone()));
             assert_eq!(fresh.values.sessions_width, 411.0);
             assert_eq!(fresh.ui.theme_id(), silvestris::ThemeId::GEIST_DARK);
         });
@@ -395,7 +395,7 @@ mod tests {
                     seen.lock()
                         .unwrap()
                         .push(document["sessions_width"].as_f64().unwrap());
-                    crate::preferences::write_atomic(&snapshot)
+                    write_atomic(&snapshot)
                 },
                 cx,
             );
@@ -407,9 +407,8 @@ mod tests {
             });
             prefs
         });
-        app.executor().advance_clock(
-            silvestris::persist_queue::SETTLE + std::time::Duration::from_millis(20),
-        );
+        app.executor()
+            .advance_clock(persist_queue::SETTLE + std::time::Duration::from_millis(20));
         app.run_until_parked();
         app.update(|cx| prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap());
         let order = writes.lock().unwrap().clone();
@@ -421,12 +420,7 @@ mod tests {
                 .any(|value| *value == 100.0),
             "an older snapshot committed after the newer one: {order:?}"
         );
-        assert_eq!(
-            crate::preferences::Store::load(Some(path.clone()))
-                .values
-                .sessions_width,
-            220.0
-        );
+        assert_eq!(Store::load(Some(path.clone())).values.sessions_width, 220.0);
         crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
@@ -445,7 +439,7 @@ mod tests {
             });
             // Quit publishes the current document as the newest revision.
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
-            let fresh = crate::preferences::Store::load(Some(path.clone()));
+            let fresh = Store::load(Some(path.clone()));
             assert_eq!(fresh.values.sessions_width, 220.0);
         });
         crate::cleanup::remove_if_present(path).expect("remove the test file");
@@ -458,7 +452,7 @@ mod tests {
     fn a_failed_write_keeps_the_last_file_and_retry_recovers() {
         let app = gpui::TestAppContext::single();
         let path = temp_path("retry");
-        save_for_test(&crate::preferences::Store::load(Some(path.clone())));
+        save_for_test(&Store::load(Some(path.clone())));
         let before = std::fs::read(&path).unwrap();
         let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer_attempts = attempts.clone();
@@ -469,7 +463,7 @@ mod tests {
                     if writer_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                         Err(std::io::Error::other("disk full"))
                     } else {
-                        crate::preferences::write_atomic(&snapshot)
+                        write_atomic(&snapshot)
                     }
                 },
                 cx,
@@ -484,12 +478,7 @@ mod tests {
 
             prefs.update(cx, |p, cx| p.flush_now(cx)).unwrap();
             assert!(prefs.read(cx).last_error().is_none());
-            assert_eq!(
-                crate::preferences::Store::load(Some(path.clone()))
-                    .values
-                    .sessions_width,
-                500.0
-            );
+            assert_eq!(Store::load(Some(path.clone())).values.sessions_width, 500.0);
         });
         assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
         crate::cleanup::remove_if_present(path).expect("remove the test file");

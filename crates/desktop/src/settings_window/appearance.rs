@@ -7,7 +7,7 @@ use silvestris::preferences::{FormRow, FormRowLayout};
 use super::SettingsWindow;
 
 impl SettingsWindow {
-    pub(super) fn appearance_rows(&self, cx: &mut Context<Self>) -> Vec<FormRow> {
+    pub(super) fn appearance_rows(&self, cx: &mut Context<'_, Self>) -> Vec<FormRow> {
         use silvestris::{Appearance, ThemeFamily, ThemeId};
         let id = self.preferences.read(cx).theme_id();
         let family_owner = self.preferences.clone();
