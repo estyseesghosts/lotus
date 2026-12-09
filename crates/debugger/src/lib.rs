@@ -5,6 +5,7 @@
 //! be validated before it is sent.
 
 mod breakpoint;
+mod elf_image;
 mod memory_read_request;
 mod state_snapshot;
 

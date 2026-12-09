@@ -66,79 +66,86 @@ fn tokens(text: &str) -> Result<Vec<Token>, String> {
     Ok(out)
 }
 
+/// Recursive-descent parser over the restricted token stream.
+struct Parser {
+    tokens: Vec<Token>,
+    at: usize,
+    depth: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.at)
+    }
+
+    fn eat(&mut self, punct: &str) -> bool {
+        if matches!(self.peek(), Some(Token::Punct(p)) if *p == punct) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn name(&mut self) -> Result<String, String> {
+        match self.tokens.get(self.at) {
+            Some(Token::Name(name)) => {
+                self.at += 1;
+                Ok(name.clone())
+            }
+            _ => Err("expected a name".into()),
+        }
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        self.depth += 1;
+        if self.depth > 64 {
+            return Err("expression nests too deeply".into());
+        }
+        let expr = if self.eat("*") {
+            Expr::Deref(Box::new(self.unary()?))
+        } else if self.eat("&") {
+            Expr::AddressOf(Box::new(self.unary()?))
+        } else {
+            self.postfix()?
+        };
+        self.depth -= 1;
+        Ok(expr)
+    }
+
+    fn postfix(&mut self) -> Result<Expr, String> {
+        let mut expr = if self.eat("(") {
+            let inner = self.unary()?;
+            if !self.eat(")") {
+                return Err("expected )".into());
+            }
+            inner
+        } else {
+            Expr::Name(self.name()?)
+        };
+        loop {
+            if self.eat(".") {
+                expr = Expr::Member(Box::new(expr), self.name()?);
+            } else if self.eat("->") {
+                expr = Expr::Arrow(Box::new(expr), self.name()?);
+            } else if self.eat("[") {
+                let Some(Token::Number(index)) = self.tokens.get(self.at).cloned() else {
+                    return Err("an index must be a non-negative integer literal".into());
+                };
+                self.at += 1;
+                if !self.eat("]") {
+                    return Err("expected ]".into());
+                }
+                expr = Expr::Index(Box::new(expr), index);
+            } else {
+                return Ok(expr);
+            }
+        }
+    }
+}
+
 /// Parse a restricted expression (grammar on [`Expr`]).
 pub fn parse_expression(text: &str) -> Result<Expr, String> {
-    struct Parser {
-        tokens: Vec<Token>,
-        at: usize,
-        depth: usize,
-    }
-    impl Parser {
-        fn peek(&self) -> Option<&Token> {
-            self.tokens.get(self.at)
-        }
-        fn eat(&mut self, punct: &str) -> bool {
-            if matches!(self.peek(), Some(Token::Punct(p)) if *p == punct) {
-                self.at += 1;
-                true
-            } else {
-                false
-            }
-        }
-        fn name(&mut self) -> Result<String, String> {
-            match self.tokens.get(self.at) {
-                Some(Token::Name(name)) => {
-                    self.at += 1;
-                    Ok(name.clone())
-                }
-                _ => Err("expected a name".into()),
-            }
-        }
-        fn unary(&mut self) -> Result<Expr, String> {
-            self.depth += 1;
-            if self.depth > 64 {
-                return Err("expression nests too deeply".into());
-            }
-            let expr = if self.eat("*") {
-                Expr::Deref(Box::new(self.unary()?))
-            } else if self.eat("&") {
-                Expr::AddressOf(Box::new(self.unary()?))
-            } else {
-                self.postfix()?
-            };
-            self.depth -= 1;
-            Ok(expr)
-        }
-        fn postfix(&mut self) -> Result<Expr, String> {
-            let mut expr = if self.eat("(") {
-                let inner = self.unary()?;
-                if !self.eat(")") {
-                    return Err("expected )".into());
-                }
-                inner
-            } else {
-                Expr::Name(self.name()?)
-            };
-            loop {
-                if self.eat(".") {
-                    expr = Expr::Member(Box::new(expr), self.name()?);
-                } else if self.eat("->") {
-                    expr = Expr::Arrow(Box::new(expr), self.name()?);
-                } else if self.eat("[") {
-                    let Some(Token::Number(index)) = self.tokens.get(self.at).cloned() else {
-                        return Err("an index must be a non-negative integer literal".into());
-                    };
-                    self.at += 1;
-                    if !self.eat("]") {
-                        return Err("expected ]".into());
-                    }
-                    expr = Expr::Index(Box::new(expr), index);
-                } else {
-                    return Ok(expr);
-                }
-            }
-        }
-    }
     if text.len() > 256 {
         return Err("expression exceeds 256 bytes".into());
     }

@@ -5,7 +5,7 @@
 //! sections to compare; [`Symbols::locate`] refuses addresses outside allocated sections
 //! so a nearby label is never reported for heap, stack or another module.
 use crate::lines::{LineTable, SourceFile};
-use object::{Object, ObjectSection, ObjectSymbol, SectionFlags, SectionKind, SymbolKind};
+use object::{Object, ObjectSection};
 use serde::Serialize;
 use std::{collections::BTreeMap, io, sync::Arc};
 
@@ -13,8 +13,6 @@ pub(crate) type Reader = gimli::EndianArcSlice<gimli::RunTimeEndian>;
 
 /// Read-only bytes compared with guest memory; larger images are refused.
 pub const MAX_VERIFIED_BYTES: usize = 16 << 20;
-
-use object::elf::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 
 pub struct Symbols {
     /// `Context` caches parsed units in `OnceCell`s and is not `Sync`; the mutex lets
@@ -124,162 +122,19 @@ pub struct Location {
 
 impl Symbols {
     pub fn parse(bytes: &[u8]) -> io::Result<Self> {
-        if bytes.len() > 128 << 20 {
-            return Err(io::Error::other("ELF exceeds 128 MiB"));
-        }
-        let file = object::File::parse(bytes).map_err(io::Error::other)?;
-        if file.format() != object::BinaryFormat::Elf
-            || file.architecture() != object::Architecture::Arm
-            || !file.is_little_endian()
-        {
-            return Err(io::Error::other(
-                "expected a little-endian ARM ELF build artifact",
-            ));
-        }
-        let loaded = std::cell::RefCell::new(std::collections::HashMap::new());
-        let load = |section: gimli::SectionId| -> io::Result<Reader> {
-            if let Some(data) = loaded.borrow().get(&section) {
-                return Ok(Reader::new(Arc::clone(data), gimli::RunTimeEndian::Little));
-            }
-            let data = file
-                .section_by_name(section.name())
-                .map(|s| s.uncompressed_data())
-                .transpose()
-                .map_err(io::Error::other)?
-                .unwrap_or_default();
-            if data.len() > 64 << 20 {
-                return Err(io::Error::other("DWARF section exceeds budget"));
-            }
-            let data: Arc<[u8]> = Arc::from(data.as_ref());
-            loaded.borrow_mut().insert(section, Arc::clone(&data));
-            Ok(Reader::new(data, gimli::RunTimeEndian::Little))
-        };
-        let dwarf = gimli::Dwarf::load(load)?;
-        let debug = crate::variables::Debug::parse(gimli::Dwarf::load(load)?)?;
-        let lines = LineTable::parse(&dwarf)?;
-        let inline_entries = crate::lines::inline_entries(&dwarf)?;
-        let debug_frame = file
-            .section_by_name(".debug_frame")
-            .map(|section| section.uncompressed_data())
-            .transpose()
-            .map_err(io::Error::other)?
-            .filter(|data| !data.is_empty())
-            .map(|data| {
-                let mut frame = gimli::DebugFrame::from(Reader::new(
-                    Arc::from(data.as_ref()),
-                    gimli::RunTimeEndian::Little,
-                ));
-                frame.set_address_size(4);
-                frame
-            });
-        let context = addr2line::Context::from_dwarf(dwarf).map_err(io::Error::other)?;
-        let mut sections = Vec::new();
-        let mut verify = Vec::new();
-        let mut verified_bytes = 0usize;
-        for section in file.sections() {
-            let SectionFlags::Elf { sh_flags, .. } = section.flags() else {
-                continue;
-            };
-            // A TLS template is copied per thread. Its .tbss can share a link
-            // address with ordinary loaded sections (devkitARM's 3dsx linker script).
-            if !sh_flags.contains(SHF_ALLOC) || sh_flags.contains(SHF_TLS) || section.size() == 0 {
-                continue;
-            }
-            let (Ok(address), Ok(size)) = (
-                u32::try_from(section.address()),
-                u32::try_from(section.size()),
-            ) else {
-                return Err(io::Error::other(
-                    "allocated section outside the 32-bit space",
-                ));
-            };
-            if u64::from(address) + u64::from(size) > 1 << 32 {
-                return Err(io::Error::other(
-                    "allocated section outside the 32-bit space",
-                ));
-            }
-            let writable = sh_flags.contains(SHF_WRITE);
-            let loaded = section.kind() != SectionKind::UninitializedData;
-            let verified = !writable && loaded;
-            if verified {
-                let data = section.data().map_err(io::Error::other)?;
-                if data.len() != size as usize {
-                    return Err(io::Error::other("section data does not match its size"));
-                }
-                verified_bytes += data.len();
-                if verified_bytes > MAX_VERIFIED_BYTES {
-                    return Err(io::Error::other(
-                        "read-only sections exceed the 16 MiB verification budget",
-                    ));
-                }
-                verify.push((address, Arc::from(data)));
-            }
-            sections.push(ImageSection {
-                name: section.name().unwrap_or_default().to_string(),
-                address,
-                size,
-                writable,
-                executable: sh_flags.contains(SHF_EXECINSTR),
-                verified,
-            });
-        }
-        if verify.is_empty() {
-            return Err(io::Error::other(
-                "ELF has no read-only loaded section to verify against the guest",
-            ));
-        }
-        sections.sort_by_key(|s| s.address);
-        if sections
-            .windows(2)
-            .any(|w| u64::from(w[0].address) + u64::from(w[0].size) > u64::from(w[1].address))
-        {
-            return Err(io::Error::other("allocated ELF sections overlap"));
-        }
-        let mut symbols = BTreeMap::new();
-        let mut functions = BTreeMap::new();
-        let mut modes = BTreeMap::new();
-        for symbol in file
-            .symbols()
-            .filter(|s| s.address() <= u64::from(u32::MAX))
-        {
-            let Ok(name) = symbol.name() else {
-                continue;
-            };
-            // ARM ELF (AAELF32) 5.5.5: $a, $t and $d mark the instruction set that follows.
-            let mapping = name.split('.').next().unwrap_or_default();
-            if matches!(mapping, "$a" | "$t" | "$d") {
-                modes.insert(
-                    symbol.address(),
-                    (mapping != "$d").then_some(mapping == "$t"),
-                );
-                continue;
-            }
-            if !symbol.is_definition() || name.is_empty() {
-                continue;
-            }
-            let start = symbol.address() & !1;
-            symbols.insert(start, (name.to_string(), symbol.size()));
-            if symbol.kind() == SymbolKind::Text && symbol.size() > 0 {
-                functions.insert(start, (start + symbol.size(), name.to_string()));
-            }
-        }
-        let build_id = file
-            .build_id()
-            .ok()
-            .flatten()
-            .map(|id| id.iter().map(|b| format!("{b:02x}")).collect());
+        let image = crate::elf_image::ElfImage::parse(bytes)?;
         Ok(Self {
-            context: std::sync::Mutex::new(context),
-            symbols,
-            functions,
-            modes,
-            lines,
-            inline_entries,
-            debug_frame,
-            debug,
-            sections,
-            verify,
-            build_id,
+            context: std::sync::Mutex::new(image.context),
+            symbols: image.symbols,
+            functions: image.functions,
+            modes: image.modes,
+            lines: image.lines,
+            inline_entries: image.inline_entries,
+            debug_frame: image.debug_frame,
+            debug: image.debug,
+            sections: image.sections,
+            verify: image.verify,
+            build_id: image.build_id,
         })
     }
 

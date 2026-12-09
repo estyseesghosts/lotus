@@ -30,15 +30,6 @@
 "S01 crates/session/src/native_session/profile.rs NativeSession" = 1
 "S01 crates/session/src/supervisor/debug_dispatch.rs Supervisor" = 1
 "S03 crates/cli/src/run.rs run" = 217
-"S03 crates/debugger/src/symbols.rs Symbols::parse" = 157
-"S03 crates/debugger/src/variables/dwarf.rs Debug::chain" = 91
-"S03 crates/debugger/src/variables/dwarf.rs Debug::shape" = 112
-"S03 crates/debugger/src/variables/expression.rs parse_expression" = 84
-"S03 crates/debugger/src/variables/location.rs Cx::entry_value" = 100
-"S03 crates/debugger/src/variables/location.rs Cx::evaluate" = 90
-"S03 crates/debugger/src/variables/location.rs Cx::materialize" = 115
-"S03 crates/debugger/src/variables/materialize.rs Cx::expression" = 83
-"S03 crates/debugger/src/variables/materialize.rs Cx::unwind" = 95
 "S03 crates/desktop/src/debugger_coverage.rs render" = 161
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::drain_commands" = 104
 "S03 crates/desktop/src/desktop_controller/command_executor.rs CommandExecutor::execute" = 148
@@ -434,11 +425,6 @@
 "clippy::struct_excessive_bools crates/session/src/telemetry.rs" = 2
 "clippy::struct_excessive_bools crates/settings/src/descriptor.rs" = 2
 "clippy::too_many_lines crates/cli/src/run.rs" = 2
-"clippy::too_many_lines crates/debugger/src/symbols.rs" = 2
-"clippy::too_many_lines crates/debugger/src/variables/dwarf.rs" = 4
-"clippy::too_many_lines crates/debugger/src/variables/expression.rs" = 2
-"clippy::too_many_lines crates/debugger/src/variables/location.rs" = 6
-"clippy::too_many_lines crates/debugger/src/variables/materialize.rs" = 4
 "clippy::too_many_lines crates/desktop/src/debugger_coverage.rs" = 2
 "clippy::too_many_lines crates/desktop/src/desktop_controller/command_executor.rs" = 6
 "clippy::too_many_lines crates/desktop/src/desktop_controller/inspector_poller.rs" = 4

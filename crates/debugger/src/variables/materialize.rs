@@ -10,7 +10,61 @@ use super::dwarf::{other, Concrete, Debug, Missing, Place, Shape, Ty, Virtual, M
 use super::expression::{invalid, Expr};
 use super::location::{le, register_name, Boxed, Cx, Found, Lvalue};
 use super::variable_inspector::{Memory, Registers};
-use crate::symbols::RegisterRule;
+use crate::symbols::{RegisterRule, UnwindRow};
+
+/// The address of an lvalue that lives in memory.
+fn address_of(base: Lvalue) -> io::Result<Lvalue> {
+    if base.bits.is_some() {
+        return Err(invalid("a bit-field has no address"));
+    }
+    let address = match &base.place {
+        Ok(Place::Memory(address)) => *address,
+        Ok(Place::Bytes { .. }) => return Err(invalid(format!("{} is not in memory", base.name))),
+        Err(_) => return Err(invalid(format!("{} has no location here", base.name))),
+    };
+    Ok(Lvalue {
+        name: format!("&{}", base.name),
+        ty: Ty::Pointer(Box::new(base.ty)),
+        place: Ok(Place::known(address.to_le_bytes().to_vec())),
+        location: json!({"kind": "computed"}),
+        via_pointer: false,
+        bits: None,
+    })
+}
+
+fn register_rule(row: &UnwindRow, register: u16) -> Option<RegisterRule> {
+    row.rules
+        .iter()
+        .find(|(r, _)| *r == register)
+        .map(|(_, rule)| *rule)
+}
+
+/// The caller's return address from the row's column rule and recovered core.
+fn return_address(
+    row: &UnwindRow,
+    current: &Concrete,
+    core: &[Option<u32>],
+) -> Result<u32, String> {
+    let address = match register_rule(row, row.return_address) {
+        None | Some(RegisterRule::SameValue) => current
+            .registers
+            .core
+            .get(usize::from(row.return_address))
+            .copied()
+            .flatten(),
+        Some(RegisterRule::Undefined) => {
+            return Err("outermost frame: the return address is undefined".into())
+        }
+        Some(_) => core.get(usize::from(row.return_address)).copied().flatten(),
+    };
+    let Some(address) = address else {
+        return Err("the return address is unavailable".into());
+    };
+    if address & !1 == 0 {
+        return Err("the return address is 0".into());
+    }
+    Ok(address)
+}
 
 pub(super) fn float(value: f64) -> Value {
     if value.is_finite() {
@@ -129,7 +183,7 @@ impl<M: Memory> Cx<'_, '_, M> {
     /// recovered core registers. Never panics; unreadable words stay .
     async fn recover_core(
         &mut self,
-        row: &crate::symbols::UnwindRow,
+        row: &UnwindRow,
         current: &Concrete,
         cfa: u32,
     ) -> [Option<u32>; 16] {
@@ -177,87 +231,92 @@ impl<M: Memory> Cx<'_, '_, M> {
             if self.frames.len() >= MAX_FRAMES {
                 return format!("stopped after {MAX_FRAMES} frames");
             }
-            let current = self.frames.last().expect("unwind pushed a frame").clone();
-            let row = match self.symbols.unwind_row(current.lookup()) {
-                Ok(Some(row)) => row,
-                Ok(None) => {
-                    return format!("no call-frame information covers 0x{:08x}", current.pc)
-                }
-                Err(error) => return error.to_string(),
-            };
-            let Some(base) = current
-                .registers
-                .core
-                .get(usize::from(row.cfa_register))
-                .copied()
-                .flatten()
-            else {
-                return format!(
-                    "the CFA register {} is unavailable",
-                    register_name(row.cfa_register)
-                );
-            };
-            let cfa = (i64::from(base) + row.cfa_offset) as u32;
-            self.frames
-                .last_mut()
-                .expect("just read from this slot")
-                .cfa = Some(cfa);
-            let rule = |register: u16| {
-                row.rules
-                    .iter()
-                    .find(|(r, _)| *r == register)
-                    .map(|(_, rule)| *rule)
-            };
-            let mut core = self.recover_core(&row, &current, cfa).await;
-            let return_address = match rule(row.return_address) {
-                None | Some(RegisterRule::SameValue) => current
-                    .registers
-                    .core
-                    .get(usize::from(row.return_address))
-                    .copied()
-                    .flatten(),
-                Some(RegisterRule::Undefined) => {
-                    return "outermost frame: the return address is undefined".into()
-                }
-                Some(_) => core.get(usize::from(row.return_address)).copied().flatten(),
-            };
-            let Some(return_address) = return_address else {
-                return "the return address is unavailable".into();
-            };
-            if return_address & !1 == 0 {
-                return "the return address is 0".into();
+            if let Err(message) = self.unwind_step().await {
+                return message;
             }
-            if current.caller && current.registers.core[13].is_some_and(|sp| cfa < sp) {
-                return format!("the CFA 0x{cfa:08x} does not move up the stack");
-            }
-            core[13] = Some(cfa);
-            core[14] = None;
-            core[15] = Some(return_address & !1);
-            let mut vfp = vec![None; current.registers.vfp.len()];
-            for word in 16..32.min(vfp.len()) {
-                // d8-d15 (DWARF 264-271) are callee-saved.
-                let d = 256 + (word / 2) as u16;
-                vfp[word] = match rule(d) {
-                    Some(RegisterRule::Offset(offset)) => {
-                        let at = (i64::from(cfa) + offset) as u32 + (word as u32 % 2) * 4;
-                        self.reads.word(at).await.ok()
-                    }
-                    Some(
-                        RegisterRule::Undefined
-                        | RegisterRule::Unsupported
-                        | RegisterRule::ValOffset(_),
-                    ) => None,
-                    _ => current.registers.vfp[word],
-                };
-            }
-            self.frames.push(Concrete {
-                pc: return_address & !1,
-                thumb: return_address & 1 == 1,
-                registers: Registers { core, vfp },
-                cfa: None,
-                caller: true,
-            });
         }
+    }
+
+    /// Recover one caller frame; an error is the message that stops the walk.
+    async fn unwind_step(&mut self) -> Result<(), String> {
+        let current = self.frames.last().expect("unwind pushed a frame").clone();
+        let row = match self.symbols.unwind_row(current.lookup()) {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                return Err(format!(
+                    "no call-frame information covers 0x{:08x}",
+                    current.pc
+                ))
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let cfa = self.frame_cfa(&row, &current)?;
+        let mut core = self.recover_core(&row, &current, cfa).await;
+        let return_address = return_address(&row, &current, &core)?;
+        if current.caller && current.registers.core[13].is_some_and(|sp| cfa < sp) {
+            return Err(format!("the CFA 0x{cfa:08x} does not move up the stack"));
+        }
+        core[13] = Some(cfa);
+        core[14] = None;
+        core[15] = Some(return_address & !1);
+        let vfp = self.recover_vfp(&row, &current, cfa).await;
+        self.frames.push(Concrete {
+            pc: return_address & !1,
+            thumb: return_address & 1 == 1,
+            registers: Registers { core, vfp },
+            cfa: None,
+            caller: true,
+        });
+        Ok(())
+    }
+
+    /// This frame's CFA from the row's register rule, recorded on the frame.
+    fn frame_cfa(&mut self, row: &UnwindRow, current: &Concrete) -> Result<u32, String> {
+        let Some(base) = current
+            .registers
+            .core
+            .get(usize::from(row.cfa_register))
+            .copied()
+            .flatten()
+        else {
+            return Err(format!(
+                "the CFA register {} is unavailable",
+                register_name(row.cfa_register)
+            ));
+        };
+        let cfa = (i64::from(base) + row.cfa_offset) as u32;
+        self.frames
+            .last_mut()
+            .expect("just read from this slot")
+            .cfa = Some(cfa);
+        Ok(cfa)
+    }
+
+    /// Callee-saved d8-d15 (DWARF 264-271) for the caller.
+    async fn recover_vfp(
+        &mut self,
+        row: &UnwindRow,
+        current: &Concrete,
+        cfa: u32,
+    ) -> Vec<Option<u32>> {
+        let mut vfp = vec![None; current.registers.vfp.len()];
+        for word in 16..32.min(vfp.len()) {
+            // d8-d15 (DWARF 264-271) are callee-saved.
+            let d = 256 + (word / 2) as u16;
+            vfp[word] = match register_rule(row, d) {
+                Some(RegisterRule::Offset(offset)) => {
+                    let at = (i64::from(cfa) + offset) as u32 + (word as u32 % 2) * 4;
+                    self.reads.word(at).await.ok()
+                }
+                Some(
+                    RegisterRule::Undefined
+                    | RegisterRule::Unsupported
+                    | RegisterRule::ValOffset(_),
+                ) => None,
+                _ => current.registers.vfp[word],
+            };
+        }
+        vfp
     }
 
     pub(super) async fn variable(&mut self, frame: &Virtual, found: &Found, depth: u32) -> Value {
@@ -363,71 +422,52 @@ impl<M: Memory> Cx<'_, '_, M> {
                 }
                 Expr::Index(base, index) => {
                     let base = self.expression(frame, base).await?;
-                    let name = format!("{}[{index}]", base.name);
-                    match self.debug.shape(&base.ty)? {
-                        Shape::Array { element, count } => {
-                            if count.is_some_and(|count| *index >= count) {
-                                return Err(invalid(format!(
-                                    "index {index} is outside {}",
-                                    self.debug.type_name(&base.ty)
-                                )));
-                            }
-                            let size = self
-                                .debug
-                                .size_of(&element)?
-                                .ok_or_else(|| invalid("element without a size"))?;
-                            Lvalue {
-                                name,
-                                ty: element,
-                                place: base.place.map(|p| p.offset(index * size)),
-                                location: Value::Null,
-                                via_pointer: base.via_pointer,
-                                bits: None,
-                            }
-                        }
-                        Shape::Pointer { target, .. } => {
-                            let size = self
-                                .debug
-                                .size_of(&target)?
-                                .ok_or_else(|| invalid("pointee without a size"))?;
-                            let mut target = self.deref(base, "[]").await?;
-                            target.name = name;
-                            target.place = target.place.map(|p| p.offset(index * size));
-                            target
-                        }
-                        _ => {
-                            return Err(invalid(format!(
-                                "{} is not an array or pointer",
-                                base.name
-                            )))
-                        }
-                    }
+                    self.index(base, *index).await?
                 }
                 Expr::AddressOf(base) => {
                     let base = self.expression(frame, base).await?;
-                    if base.bits.is_some() {
-                        return Err(invalid("a bit-field has no address"));
-                    }
-                    let address = match &base.place {
-                        Ok(Place::Memory(address)) => *address,
-                        Ok(Place::Bytes { .. }) => {
-                            return Err(invalid(format!("{} is not in memory", base.name)))
-                        }
-                        Err(_) => {
-                            return Err(invalid(format!("{} has no location here", base.name)))
-                        }
-                    };
-                    Lvalue {
-                        name: format!("&{}", base.name),
-                        ty: Ty::Pointer(Box::new(base.ty)),
-                        place: Ok(Place::known(address.to_le_bytes().to_vec())),
-                        location: json!({"kind": "computed"}),
-                        via_pointer: false,
-                        bits: None,
-                    }
+                    address_of(base)?
                 }
             })
         })
+    }
+
+    /// Index a base through an array (offset in place) or a pointer (deref first).
+    async fn index(&mut self, base: Lvalue, index: u64) -> io::Result<Lvalue> {
+        let name = format!("{}[{index}]", base.name);
+        match self.debug.shape(&base.ty)? {
+            Shape::Array { element, count } => {
+                if count.is_some_and(|count| index >= count) {
+                    return Err(invalid(format!(
+                        "index {index} is outside {}",
+                        self.debug.type_name(&base.ty)
+                    )));
+                }
+                let size = self
+                    .debug
+                    .size_of(&element)?
+                    .ok_or_else(|| invalid("element without a size"))?;
+                Ok(Lvalue {
+                    name,
+                    ty: element,
+                    place: base.place.map(|p| p.offset(index * size)),
+                    location: Value::Null,
+                    via_pointer: base.via_pointer,
+                    bits: None,
+                })
+            }
+            Shape::Pointer { target, .. } => {
+                let size = self
+                    .debug
+                    .size_of(&target)?
+                    .ok_or_else(|| invalid("pointee without a size"))?;
+                let mut target = self.deref(base, "[]").await?;
+                target.name = name;
+                target.place = target.place.map(|p| p.offset(index * size));
+                Ok(target)
+            }
+            _ => Err(invalid(format!("{} is not an array or pointer", base.name))),
+        }
     }
 
     fn member(&self, base: Lvalue, member: &str) -> io::Result<Lvalue> {

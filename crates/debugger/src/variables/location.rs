@@ -3,19 +3,41 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
+use std::io;
 use std::pin::Pin;
 
 use gimli::{AttributeValue, UnitOffset};
 use serde_json::{json, Value};
 
 use super::dwarf::{
-    Concrete, Debug, Missing, Place, Shape, Ty, MAX_ENTRY_DEPTH, MAX_READ_BYTES, MAX_STRING, PAGE,
+    other, Chain, Concrete, Debug, Missing, Place, Shape, Ty, MAX_ENTRY_DEPTH, MAX_READ_BYTES,
+    MAX_STRING, PAGE,
 };
 use super::variable_inspector::Memory;
 use crate::symbols::{Reader, Symbols};
 
 /// A boxed future returned by the recursive `Cx` traversals.
 pub(super) type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The register and offset of an entry-value expression, which must be one register.
+fn entry_register(
+    inner: gimli::Expression<Reader>,
+    encoding: gimli::Encoding,
+) -> Result<(u16, i64), Missing> {
+    let mut ops = inner.operations(encoding);
+    match (ops.next()?, ops.next()?) {
+        (Some(gimli::Operation::Register { register }), None) => Ok((register.0, 0)),
+        (
+            Some(gimli::Operation::RegisterOffset {
+                register, offset, ..
+            }),
+            None,
+        ) => Ok((register.0, offset)),
+        _ => Err(Missing::Unsupported(
+            "DW_OP_entry_value of a non-register expression".into(),
+        )),
+    }
+}
 
 pub(super) fn register_name(register: u16) -> String {
     match register {
@@ -99,6 +121,141 @@ impl<M: Memory> Reads<'_, M> {
     }
 }
 
+/// The value of a memory read requested by the DWARF evaluator.
+async fn memory_value<M: Memory>(
+    cx: &mut Cx<'_, '_, M>,
+    unit: usize,
+    address: u64,
+    size: u8,
+    base_type: UnitOffset,
+) -> Result<gimli::Value, Missing> {
+    let address = u32::try_from(address)
+        .map_err(|_| Missing::InvalidPointer(format!("address {address:#x}")))?;
+    let bytes = match cx.reads.bytes(address, u32::from(size)).await {
+        Ok(bytes) => bytes,
+        Err(Failure::Unreadable(error)) => return Err(Missing::Unavailable(error)),
+        Err(Failure::Budget) => return Err(Missing::Truncated("read budget".into())),
+    };
+    let raw = le(&bytes);
+    if base_type.0 == 0 {
+        Ok(gimli::Value::Generic(raw))
+    } else {
+        Ok(gimli::Value::from_u64(
+            cx.debug.value_type(unit, base_type)?,
+            raw,
+        )?)
+    }
+}
+
+/// The value of a register requested by the DWARF evaluator.
+fn register_value<M: Memory>(
+    cx: &Cx<'_, '_, M>,
+    frame: usize,
+    unit: usize,
+    register: u16,
+    base_type: UnitOffset,
+) -> Result<gimli::Value, Missing> {
+    let raw = cx.register(frame, register)?;
+    if base_type.0 == 0 {
+        Ok(gimli::Value::Generic(raw))
+    } else {
+        Ok(gimli::Value::from_u64(
+            cx.debug.value_type(unit, base_type)?,
+            raw,
+        )?)
+    }
+}
+
+/// The CFA of a frame, which call-frame information must have recorded.
+fn call_frame_cfa(frames: &[Concrete], frame: usize) -> Result<u64, Missing> {
+    let cfa = frames[frame].cfa.ok_or_else(|| {
+        Missing::Unavailable("no call-frame information gives this frame's CFA".into())
+    })?;
+    Ok(u64::from(cfa))
+}
+
+/// The base type of a DWARF operation; offset 0 names the generic type
+/// (DWARF 5, 2.5.1.6, DW_OP_convert).
+fn base_type(debug: &Debug, unit: usize, offset: UnitOffset) -> Result<gimli::ValueType, Missing> {
+    if offset.0 == 0 {
+        Ok(gimli::ValueType::Generic)
+    } else {
+        debug.value_type(unit, offset)
+    }
+}
+
+/// The value of the call-site expression in the caller frame.
+fn entry_piece<M: Memory>(
+    cx: &Cx<'_, '_, M>,
+    pieces: &[gimli::Piece<Reader>],
+    caller: usize,
+) -> Result<u64, Missing> {
+    let [piece] = pieces else {
+        return Err(Missing::Unsupported("call-site value form".into()));
+    };
+    match &piece.location {
+        gimli::Location::Address { address } => Ok(*address),
+        gimli::Location::Value { value } => value_bits(*value),
+        gimli::Location::Register { register } => cx.register(caller, register.0),
+        _ => Err(Missing::Unsupported("call-site value form".into())),
+    }
+}
+
+/// `DW_AT_call_value` of the call site that returns to `return_pc` and passes
+/// `register`, searching the caller's scopes.
+fn call_site_value<M: Memory>(
+    cx: &Cx<'_, '_, M>,
+    chain: &Chain,
+    register: u16,
+    return_pc: u32,
+) -> io::Result<Option<gimli::Expression<Reader>>> {
+    for scope in &chain.scopes {
+        for site in &scope.call_sites {
+            let entry = cx.debug.entry(chain.unit, *site)?;
+            let returns = entry
+                .attr_value(gimli::DW_AT_call_return_pc)
+                .or_else(|| {
+                    (entry.tag() == gimli::DW_TAG_GNU_call_site)
+                        .then(|| entry.attr_value(gimli::DW_AT_low_pc))
+                        .flatten()
+                })
+                .map(|value| cx.debug.unit_ref(chain.unit).attr_address(value))
+                .transpose()
+                .map_err(other)?
+                .flatten();
+            if returns != Some(u64::from(return_pc)) {
+                continue;
+            }
+            for parameter in cx.debug.children(chain.unit, *site)? {
+                let entry = cx.debug.entry(chain.unit, parameter)?;
+                let Some(AttributeValue::Exprloc(location)) =
+                    entry.attr_value(gimli::DW_AT_location)
+                else {
+                    continue;
+                };
+                let mut ops = location.operations(cx.debug.units[chain.unit].encoding());
+                let names_register = matches!(
+                    (ops.next(), ops.next()),
+                    (Ok(Some(gimli::Operation::Register { register: r })), Ok(None)) if r.0 == register
+                );
+                if !names_register {
+                    continue;
+                }
+                let value = entry
+                    .attr_value(gimli::DW_AT_call_value)
+                    .or_else(|| entry.attr_value(gimli::DW_AT_GNU_call_site_value));
+                return Ok(match value {
+                    Some(AttributeValue::Exprloc(expression)) => Some(expression),
+                    _ => None,
+                });
+            }
+            return Ok(None);
+        }
+    }
+    Ok(None)
+}
+
+/// Where a variable's bytes are in `frame`, with the location's provenance.
 pub(super) fn le(bytes: &[u8]) -> u64 {
     let mut raw = [0u8; 8];
     let n = bytes.len().min(8);
@@ -207,36 +364,14 @@ impl<M: Memory> Cx<'_, '_, M> {
                         base_type,
                         ..
                     } => {
-                        let address = u32::try_from(address).map_err(|_| {
-                            Missing::InvalidPointer(format!("address {address:#x}"))
-                        })?;
-                        let bytes = match self.reads.bytes(address, u32::from(size)).await {
-                            Ok(bytes) => bytes,
-                            Err(Failure::Unreadable(error)) => {
-                                return Err(Missing::Unavailable(error))
-                            }
-                            Err(Failure::Budget) => {
-                                return Err(Missing::Truncated("read budget".into()))
-                            }
-                        };
-                        let raw = le(&bytes);
-                        let value = if base_type.0 == 0 {
-                            gimli::Value::Generic(raw)
-                        } else {
-                            gimli::Value::from_u64(self.debug.value_type(unit, base_type)?, raw)?
-                        };
+                        let value = memory_value(self, unit, address, size, base_type).await?;
                         evaluation.resume_with_memory(value)?
                     }
                     gimli::EvaluationResult::RequiresRegister {
                         register,
                         base_type,
                     } => {
-                        let raw = self.register(frame, register.0)?;
-                        let value = if base_type.0 == 0 {
-                            gimli::Value::Generic(raw)
-                        } else {
-                            gimli::Value::from_u64(self.debug.value_type(unit, base_type)?, raw)?
-                        };
+                        let value = register_value(self, frame, unit, register.0, base_type)?;
                         evaluation.resume_with_register(value)?
                     }
                     gimli::EvaluationResult::RequiresFrameBase => {
@@ -244,12 +379,8 @@ impl<M: Memory> Cx<'_, '_, M> {
                         evaluation.resume_with_frame_base(base)?
                     }
                     gimli::EvaluationResult::RequiresCallFrameCfa => {
-                        let cfa = self.frames[frame].cfa.ok_or_else(|| {
-                            Missing::Unavailable(
-                                "no call-frame information gives this frame's CFA".into(),
-                            )
-                        })?;
-                        evaluation.resume_with_call_frame_cfa(u64::from(cfa))?
+                        let cfa = call_frame_cfa(&self.frames, frame)?;
+                        evaluation.resume_with_call_frame_cfa(cfa)?
                     }
                     // 3DSX code is loaded at its link address (lotus#76): no relocation.
                     gimli::EvaluationResult::RequiresRelocatedAddress(address) => {
@@ -259,12 +390,9 @@ impl<M: Memory> Cx<'_, '_, M> {
                         let address = self.debug.dwarf.address(&self.debug.units[unit], index)?;
                         evaluation.resume_with_indexed_address(address)?
                     }
-                    // Offset 0 names the generic type (DWARF 5, 2.5.1.6, DW_OP_convert).
-                    gimli::EvaluationResult::RequiresBaseType(offset) if offset.0 == 0 => {
-                        evaluation.resume_with_base_type(gimli::ValueType::Generic)?
-                    }
                     gimli::EvaluationResult::RequiresBaseType(offset) => {
-                        evaluation.resume_with_base_type(self.debug.value_type(unit, offset)?)?
+                        let base_type = base_type(self.debug, unit, offset)?;
+                        evaluation.resume_with_base_type(base_type)?
                     }
                     gimli::EvaluationResult::RequiresEntryValue(inner) => {
                         let value = self.entry_value(frame, unit, inner).await?;
@@ -355,22 +483,8 @@ impl<M: Memory> Cx<'_, '_, M> {
                 ));
             }
             let encoding = self.debug.units[unit].encoding();
-            let mut ops = inner.operations(encoding);
-            let (register, offset) = match (ops.next()?, ops.next()?) {
-                (Some(gimli::Operation::Register { register }), None) => (register, 0),
-                (
-                    Some(gimli::Operation::RegisterOffset {
-                        register, offset, ..
-                    }),
-                    None,
-                ) => (register, offset),
-                _ => {
-                    return Err(Missing::Unsupported(
-                        "DW_OP_entry_value of a non-register expression".into(),
-                    ))
-                }
-            };
-            let name = register_name(register.0);
+            let (register, offset) = entry_register(inner, encoding)?;
+            let name = register_name(register);
             let caller = frame + 1;
             let Some(concrete) = self.frames.get(caller) else {
                 return Err(Missing::Unavailable(format!(
@@ -378,55 +492,13 @@ impl<M: Memory> Cx<'_, '_, M> {
                 )));
             };
             let return_pc = concrete.pc;
-            let Some(chain) = self.debug.chain(u64::from(concrete.lookup()))? else {
+            let lookup = concrete.lookup();
+            let Some(chain) = self.debug.chain(u64::from(lookup))? else {
                 return Err(Missing::Unavailable(format!(
                     "{name} at function entry: the caller has no debug information"
                 )));
             };
-            let mut value_expression = None;
-            'sites: for scope in &chain.scopes {
-                for site in &scope.call_sites {
-                    let entry = self.debug.entry(chain.unit, *site)?;
-                    let returns = entry
-                        .attr_value(gimli::DW_AT_call_return_pc)
-                        .or_else(|| {
-                            (entry.tag() == gimli::DW_TAG_GNU_call_site)
-                                .then(|| entry.attr_value(gimli::DW_AT_low_pc))
-                                .flatten()
-                        })
-                        .map(|value| self.debug.unit_ref(chain.unit).attr_address(value))
-                        .transpose()?
-                        .flatten();
-                    if returns != Some(u64::from(return_pc)) {
-                        continue;
-                    }
-                    for parameter in self.debug.children(chain.unit, *site)? {
-                        let entry = self.debug.entry(chain.unit, parameter)?;
-                        let Some(AttributeValue::Exprloc(location)) =
-                            entry.attr_value(gimli::DW_AT_location)
-                        else {
-                            continue;
-                        };
-                        let mut ops = location.operations(self.debug.units[chain.unit].encoding());
-                        let names_register = matches!(
-                            (ops.next(), ops.next()),
-                            (Ok(Some(gimli::Operation::Register { register: r })), Ok(None)) if r == register
-                        );
-                        if !names_register {
-                            continue;
-                        }
-                        if let Some(AttributeValue::Exprloc(value)) = entry
-                            .attr_value(gimli::DW_AT_call_value)
-                            .or_else(|| entry.attr_value(gimli::DW_AT_GNU_call_site_value))
-                        {
-                            value_expression = Some(value);
-                        }
-                        break 'sites;
-                    }
-                    break 'sites;
-                }
-            }
-            let Some(expression) = value_expression else {
+            let Some(expression) = call_site_value(self, &chain, register, return_pc)? else {
                 return Err(Missing::Unavailable(format!(
                     "{name} at function entry: the call site returning to 0x{return_pc:08x} records no value for it"
                 )));
@@ -437,20 +509,11 @@ impl<M: Memory> Cx<'_, '_, M> {
                 .evaluate(caller, chain.unit, Some(subprogram), expression)
                 .await;
             self.entry_depth -= 1;
-            let value = match pieces?.as_slice() {
-                [piece] => match &piece.location {
-                    gimli::Location::Address { address } => *address,
-                    gimli::Location::Value { value } => value_bits(*value)?,
-                    gimli::Location::Register { register } => self.register(caller, register.0)?,
-                    _ => return Err(Missing::Unsupported("call-site value form".into())),
-                },
-                _ => return Err(Missing::Unsupported("call-site value form".into())),
-            };
+            let value = entry_piece(self, &pieces?, caller)?;
             Ok(value.wrapping_add(offset as u64))
         })
     }
 
-    /// Where a variable's bytes are in `frame`, with the location's provenance.
     pub(super) async fn locate(
         &mut self,
         frame: usize,
@@ -526,52 +589,71 @@ impl<M: Memory> Cx<'_, '_, M> {
     ) -> (Result<Place, Missing>, Value) {
         if let [piece] = pieces.as_slice() {
             if piece.size_in_bits.is_none() {
-                return match &piece.location {
-                    gimli::Location::Empty => (
-                        Err(Missing::OptimizedOut("the location is empty".into())),
-                        json!({"kind": "none"}),
-                    ),
-                    gimli::Location::Address { address } => match u32::try_from(*address) {
-                        Ok(address) => (
-                            Ok(Place::Memory(address)),
-                            json!({"kind": "memory", "address": address}),
-                        ),
-                        Err(_) => (
-                            Err(Missing::InvalidPointer(format!("{address:#x}"))),
-                            json!({"kind": "memory"}),
-                        ),
-                    },
-                    gimli::Location::Register { register } => (
-                        self.register_bytes(frame, register.0, size)
-                            .map(Place::known),
-                        json!({"kind": "register", "register": register_name(register.0)}),
-                    ),
-                    gimli::Location::Value { value } => (
-                        value_bits(*value).map(|raw| {
-                            let mut bytes = raw.to_le_bytes().to_vec();
-                            bytes.truncate(size.clamp(1, 8) as usize);
-                            Place::known(bytes)
-                        }),
-                        json!({"kind": "computed"}),
-                    ),
-                    gimli::Location::Bytes { value } => {
-                        use gimli::Reader as _;
-                        (
-                            Ok(Place::known(
-                                value.to_slice().map(|b| b.to_vec()).unwrap_or_default(),
-                            )),
-                            json!({"kind": "implicit_value"}),
-                        )
-                    }
-                    gimli::Location::ImplicitPointer { .. } => (
-                        Err(Missing::Unsupported("DW_OP_implicit_pointer".into())),
-                        json!({"kind": "implicit_pointer"}),
-                    ),
-                };
+                return self.materialize_one(frame, piece, size);
             }
         }
-        // Composite location (DWARF 5, 2.6.1.2): assemble the pieces, keeping which bytes
-        // are known.
+        self.materialize_pieces(frame, pieces, size).await
+    }
+
+    /// One simple location: its place and the provenance shown to the user.
+    fn materialize_one(
+        &self,
+        frame: usize,
+        piece: &gimli::Piece<Reader>,
+        size: u64,
+    ) -> (Result<Place, Missing>, Value) {
+        match &piece.location {
+            gimli::Location::Empty => (
+                Err(Missing::OptimizedOut("the location is empty".into())),
+                json!({"kind": "none"}),
+            ),
+            gimli::Location::Address { address } => match u32::try_from(*address) {
+                Ok(address) => (
+                    Ok(Place::Memory(address)),
+                    json!({"kind": "memory", "address": address}),
+                ),
+                Err(_) => (
+                    Err(Missing::InvalidPointer(format!("{address:#x}"))),
+                    json!({"kind": "memory"}),
+                ),
+            },
+            gimli::Location::Register { register } => (
+                self.register_bytes(frame, register.0, size)
+                    .map(Place::known),
+                json!({"kind": "register", "register": register_name(register.0)}),
+            ),
+            gimli::Location::Value { value } => (
+                value_bits(*value).map(|raw| {
+                    let mut bytes = raw.to_le_bytes().to_vec();
+                    bytes.truncate(size.clamp(1, 8) as usize);
+                    Place::known(bytes)
+                }),
+                json!({"kind": "computed"}),
+            ),
+            gimli::Location::Bytes { value } => {
+                use gimli::Reader as _;
+                (
+                    Ok(Place::known(
+                        value.to_slice().map(|b| b.to_vec()).unwrap_or_default(),
+                    )),
+                    json!({"kind": "implicit_value"}),
+                )
+            }
+            gimli::Location::ImplicitPointer { .. } => (
+                Err(Missing::Unsupported("DW_OP_implicit_pointer".into())),
+                json!({"kind": "implicit_pointer"}),
+            ),
+        }
+    }
+
+    /// Composite location (DWARF 5, 2.6.1.2): assemble the pieces, keeping which bytes
+    /// are known.
+    async fn materialize_pieces(
+        &mut self,
+        frame: usize,
+        pieces: Vec<gimli::Piece<Reader>>,
+        size: u64,
+    ) -> (Result<Place, Missing>, Value) {
         let size = size.min(4096) as usize;
         let mut data = vec![0u8; size];
         let mut known = vec![false; size];
