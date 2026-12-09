@@ -15,7 +15,7 @@ use lotus_protocol::envelope::SessionUuid;
 
 use crate::artifacts::ArtifactStore;
 use crate::card_store::CardStore;
-use crate::native_session::NativeSession;
+use crate::native_session::{self as native_api, NativeSession};
 use crate::telemetry::Telemetry;
 
 use super::check_debug_target;
@@ -154,18 +154,18 @@ async fn start_native(
         stop_failed(&mut native).await;
         return Err(io::Error::new(io::ErrorKind::OutOfMemory, refusal.clone()));
     }
-    if let Err(error) = native.apply_profile(profile).await {
+    if let Err(error) = native_api::apply_profile(&mut native, profile).await {
         stop_failed(&mut native).await;
         return Err(error);
     }
     if seed.is_none()
         && host.config.prefer_vulkan
-        && native.has_settings()
+        && native_api::has_settings(&native)
         && !profile.contains_key("graphics_api")
     {
         let chosen = match &gpu_refusal {
-            Some(refusal) => native.start_on_software(refusal.clone()).await,
-            None => native.prefer_vulkan().await,
+            Some(refusal) => native_api::start_on_software(&mut native, refusal.clone()).await,
+            None => native_api::prefer_vulkan(&mut native).await,
         };
         if let Err(error) = chosen {
             stop_failed(&mut native).await;
@@ -555,9 +555,9 @@ impl Supervisor {
         native: &mut NativeSession,
         content: &Path,
     ) -> io::Result<serde_json::Value> {
-        if native.needs_vulkan_admission_for_load() {
+        if native_api::needs_vulkan_admission_for_load(native) {
             if let Some(refusal) = self.gpu_memory().refusal() {
-                native.apply_vulkan_refusal(refusal).await?;
+                native_api::apply_vulkan_refusal(&mut *native, refusal).await?;
             }
         }
         native.load(content).await
@@ -779,7 +779,7 @@ impl Supervisor {
         } else {
             ScratchEnd::Abnormal
         };
-        let worker_sha = native.metadata()["identity"]["worker_sha256"]
+        let worker_sha = native_api::metadata(&native)["identity"]["worker_sha256"]
             .as_str()
             .unwrap_or("")
             .to_string();
@@ -1144,7 +1144,7 @@ impl Supervisor {
         let seeds = self.config.storage_root.join("shader-seed");
         let (executable, root) = (executable.to_path_buf(), root.to_path_buf());
         tokio::task::spawn_blocking(move || {
-            let sha = crate::native_session::worker_hash(&executable)?;
+            let sha = native_api::worker_hash(&executable)?;
             match crate::shader_seed::seed(&seeds, &sha, &root) {
                 Ok(state) => Ok(state),
                 Err(error) => {

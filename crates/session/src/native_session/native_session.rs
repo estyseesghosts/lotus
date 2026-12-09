@@ -196,7 +196,7 @@ async fn prepare_scan(
         DebugCommand::Scan { .. }
         | DebugCommand::ScanNarrow { .. }
         | DebugCommand::ScanResults { .. }
-            if native.backend_name() != "AZAHAR" =>
+            if crate::native_session::backend_name(native) != "AZAHAR" =>
         {
             let map = native
                 .operation(
@@ -253,7 +253,7 @@ async fn finish_debug(
             | DebugCommand::AssetMount { .. }
             | DebugCommand::SystemRegenerate { .. }
     ) {
-        native.refresh_profile().await?;
+        crate::native_session::refresh_profile(native).await?;
     }
     result["profile_hash"] = native.profile_hash.clone().into();
     native
@@ -334,7 +334,7 @@ impl NativeSession {
             .expect("NativeSession.kill mutex poisoned: a thread panicked while holding it") =
             session.worker.kill_switch();
         if reply.data["debug_api"] == true {
-            session.refresh_profile().await?;
+            crate::native_session::refresh_profile(&mut session).await?;
             session.startup_defaults = session.settings_values.clone();
         }
         Ok(session)
@@ -371,7 +371,7 @@ impl NativeSession {
             command,
             lotus_protocol::debug::DebugCommand::SaveState { .. }
         ) {
-            self.refresh_profile().await?;
+            crate::native_session::refresh_profile(self).await?;
         }
         let scan = prepare_scan(self, command).await?;
         let mut result = self
@@ -406,7 +406,7 @@ impl NativeSession {
         self.prepared_movie = None;
         self.content_path = Some(path.to_path_buf());
         self.content = content_identity(path.to_path_buf()).await;
-        self.observe_boot_settings().await;
+        crate::native_session::observe_boot_settings(self).await;
         Ok(loaded)
     }
 
@@ -440,7 +440,7 @@ impl NativeSession {
         self.stop().await?;
         let mut replacement = Self::spawn(&self.executable, &self.root).await?;
         replacement.renderer_fallback = Some(reason);
-        if let Err(error) = replacement.apply_profile(&profile).await {
+        if let Err(error) = crate::native_session::apply_profile(&mut replacement, &profile).await {
             if let Err(stop) = replacement.stop().await {
                 tracing::debug!(%stop, "could not stop a rejected replacement worker");
             }
@@ -495,7 +495,7 @@ impl NativeSession {
         if let Some(path) = self.content_path.clone() {
             self.content = content_identity(path).await;
         }
-        self.observe_boot_settings().await;
+        crate::native_session::observe_boot_settings(self).await;
         Ok(reset)
     }
 
@@ -672,7 +672,7 @@ impl NativeSession {
             data["profile_hash"] = self.profile_hash.clone().into();
             data["identity"] = self.identity.clone();
             data["epoch"] = self.epoch().into();
-            self.decorate(&mut data);
+            crate::native_session::decorate(self, &mut data);
         }
         Ok(data)
     }

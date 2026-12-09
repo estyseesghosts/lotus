@@ -170,7 +170,7 @@ impl Telemetry {
         }
         telemetry.state = native.state();
         telemetry.epoch = native.epoch();
-        telemetry.backend_name = native.backend_name().to_owned();
+        telemetry.backend_name = crate::native_session::backend_name(native).to_owned();
         telemetry.pid = native.pid();
         telemetry.worker_features = Arc::new(native.features().clone());
         telemetry.startup_ms = launch.elapsed().as_secs_f64() * 1e3;

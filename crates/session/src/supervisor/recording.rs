@@ -509,8 +509,8 @@ fn recording_snapshot(
     owner: &str,
     actor: Actor,
 ) -> TestRecording {
-    let values = native.settings_values();
-    let defaults = native.startup_defaults();
+    let values = crate::native_session::settings_values(native);
+    let defaults = crate::native_session::startup_defaults(native);
     let other_settings = values
         .iter()
         .filter(|(name, value)| {
@@ -523,7 +523,7 @@ fn recording_snapshot(
             )
         })
         .collect();
-    let metadata = native.metadata();
+    let metadata = crate::native_session::metadata(native);
     let (card_storage, card_storage_more) = guest_storage(root);
     let recording = TestRecording {
         id: lotus_protocol::envelope::SessionUuid::generate().to_string(),

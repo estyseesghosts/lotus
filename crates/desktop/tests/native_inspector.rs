@@ -1148,14 +1148,15 @@ async fn prepared_movie_survives_renderer_fallback() {
         std::env::temp_dir().join(format!("lotus-movie-fallback-{}", SessionUuid::generate()));
     std::fs::create_dir(&root).unwrap();
     let mut session = NativeSession::spawn(&worker, &root).await.unwrap();
-    session
-        .apply_profile(&BTreeMap::from([(
-            "physical_device".into(),
-            SettingValue::Integer(99),
-        )]))
+    lotus_session::native_session::apply_profile(
+        &mut session,
+        &BTreeMap::from([("physical_device".into(), SettingValue::Integer(99))]),
+    )
+    .await
+    .unwrap();
+    lotus_session::native_session::prefer_vulkan(&mut session)
         .await
         .unwrap();
-    session.prefer_vulkan().await.unwrap();
     let original_pid = session.pid().unwrap();
     session
         .debug(&DebugCommand::MovieRecord {

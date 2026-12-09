@@ -50,8 +50,7 @@ async fn open_parity_fixture() -> ParityFixture {
             "deterministic_async_operations".into(),
             lotus_protocol::debug::SettingValue::Boolean(true),
         );
-        reference
-            .apply_profile(&config.profile)
+        lotus_session::native_session::apply_profile(&mut reference, &config.profile)
             .await
             .expect("matching worker profile");
     }

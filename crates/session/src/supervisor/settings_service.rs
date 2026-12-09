@@ -5,6 +5,8 @@
 
 use std::io;
 
+use crate::native_session::{apply_profile, branch, settings_values, startup_defaults};
+
 use super::actor_client;
 use super::debug_router::execution::check_lease;
 use super::lock;
@@ -258,7 +260,7 @@ impl SettingsService {
                 return true;
             }
             let observed = available
-                .then(|| native.settings_values().get(key))
+                .then(|| settings_values(native).get(key))
                 .flatten();
             if let Some(next) = desired.settings.get(key).filter(|_| primary) {
                 let class = Registry::builtin().get(key).map(|d| d.apply);
@@ -313,7 +315,7 @@ impl SettingsService {
         if entry.source == crate::settings_store::Layer::Default
             && !(key == "graphics_api" && self.prefer_vulkan)
         {
-            return native.startup_defaults().get(key).unwrap_or(&entry.value);
+            return startup_defaults(native).get(key).unwrap_or(&entry.value);
         }
         &entry.value
     }
@@ -457,11 +459,11 @@ impl SettingsService {
                     } else {
                         Scope::Global
                     },
-                    native.branch(),
+                    branch(&native),
                 )?;
                 if native.state().is_active()
-                    && native.branch().is_some()
-                    && !native.settings_values().contains_key(*key)
+                    && branch(&native).is_some()
+                    && !settings_values(&native).contains_key(*key)
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
@@ -578,8 +580,7 @@ impl SettingsService {
         }
         let requested = self.next_setting_value(&native, key, next).clone();
         let matches_worker = |native: &NativeSession| {
-            native
-                .settings_values()
+            settings_values(native)
                 .get(key)
                 .is_some_and(|value| same_setting(key, value, &requested))
         };
@@ -593,9 +594,7 @@ impl SettingsService {
         if !matches_worker(&native) {
             check_lease(handle, actor_client(actor))?;
             let value = serde_json::from_value(requested.clone()).map_err(io::Error::other)?;
-            native
-                .apply_profile(&BTreeMap::from([(key.to_string(), value)]))
-                .await?;
+            apply_profile(&mut native, &BTreeMap::from([(key.to_string(), value)])).await?;
             if !matches_worker(&native) {
                 return Err(io::Error::other(
                     "Worker reported a different effective value.",
@@ -735,7 +734,7 @@ impl SettingsService {
                         &key,
                         value,
                         lotus_settings::Scope::SecondaryRuntime,
-                        native.branch(),
+                        branch(&native),
                     )?;
                 }
                 let mut settings = lock(&handle.settings, "SessionHandle.settings");
@@ -751,7 +750,7 @@ impl SettingsService {
                         &key,
                         value,
                         lotus_settings::Scope::SecondaryRuntime,
-                        native.branch(),
+                        branch(&native),
                     )?;
                     value.clone()
                 }
@@ -769,9 +768,7 @@ impl SettingsService {
             let setting: lotus_protocol::debug::SettingValue =
                 serde_json::from_value(applied).map_err(io::Error::other)?;
             // The worker refuses a non-live class while powered on, naming the class.
-            native
-                .apply_profile(&BTreeMap::from([(key.clone(), setting)]))
-                .await?;
+            apply_profile(&mut native, &BTreeMap::from([(key.clone(), setting)])).await?;
             let mut settings = lock(&handle.settings, "SessionHandle.settings");
             match value {
                 Some(value) => settings.runtime.insert(key, value),

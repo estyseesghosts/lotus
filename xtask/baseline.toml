@@ -11,12 +11,11 @@
 "S01 crates/desktop/src/settings_window/editors.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/scope.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/shared.rs SettingsWindow" = 1
-"S01 crates/session/src/native_session/profile.rs NativeSession" = 1
 "S01 crates/session/src/supervisor/debug_dispatch.rs Supervisor" = 1
 "S04 crates/desktop/src/desktop_controller/update.rs Update.fields" = 22
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 55
 "S04 crates/session/src/native_session/native_session.rs NativeSession.fields" = 23
-"S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 48
+"S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 32
 "S05 crates/session/src/source_debug.rs production-lines" = 900
 "S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1149
 "S17 crates/desktop/src/lotus_app.rs LotusWindow" = 1

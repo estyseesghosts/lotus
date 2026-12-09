@@ -36,7 +36,7 @@ pub(crate) async fn run_stop(
             if !handle.close() {
                 return Err(io::Error::other("session is already stopping"));
             }
-            native.metadata()
+            crate::native_session::metadata(&native)
         };
         host.stop_claimed(id, Actor::Host, handle.clone()).await?;
         return Ok(serde_json::json!({"state":"stopped","metadata":metadata}));

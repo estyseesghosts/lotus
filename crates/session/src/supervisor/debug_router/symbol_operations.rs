@@ -36,7 +36,7 @@ pub(crate) async fn run(
         }
         let bytes: Vec<u8> =
             serde_json::from_value(result["bytes"].clone()).map_err(io::Error::other)?;
-        let profile = native.profile_hash().to_owned();
+        let profile = crate::native_session::profile_hash(native).to_owned();
         crate::debug_image::validate(&handle.symbols, native).await?;
         let (source, dropped) = {
             let slot = lock(&handle.symbols, "SessionHandle.symbols");

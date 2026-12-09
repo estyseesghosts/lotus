@@ -45,7 +45,7 @@ async fn decorate(
             | DebugCommand::BuildCancel { .. }
             | DebugCommand::CompareBuilds { .. }
     ) {
-        handle.native.lock().await.decorate(result);
+        crate::native_session::decorate(&*handle.native.lock().await, result);
     }
 }
 

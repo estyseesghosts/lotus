@@ -135,7 +135,7 @@ where
     ) -> io::Result<serde_json::Value> {
         let handle = self.deps.sessions.handle(&info.id)?;
         let mut native = handle.native.lock().await;
-        native.apply_profile(&profile.settings).await?;
+        crate::native_session::apply_profile(&mut native, &profile.settings).await?;
         native.load(&self.deps.assets.resolve_asset(asset)?).await?;
         let mut at = 0;
         let mut snapshots = Vec::new();
@@ -170,7 +170,7 @@ where
         }
         let status = native.status().await?;
         Ok(
-            serde_json::json!({"repeat":repeat,"profile_hash":native.profile_hash(),
+            serde_json::json!({"repeat":repeat,"profile_hash":crate::native_session::profile_hash(&native),
             "identity":status["identity"],"renderer":status["identity"]["renderer"],
             "checkpoints":snapshots,"final_status":status}),
         )
@@ -370,6 +370,6 @@ pub(super) fn browse_route(
     let mut result =
         host.profile_comparison()
             .browse_storage(&handle.root, area, path, offset, limit)?;
-    native.decorate(&mut result);
+    crate::native_session::decorate(native, &mut result);
     Ok(result)
 }

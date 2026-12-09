@@ -61,7 +61,7 @@ pub(crate) async fn run(
                 }
             }
             Ok::<_,io::Error>(serde_json::json!({"forks":created,"source_session":id,"checkpoint":checkpoint,
-                "profile_hash":native.profile_hash(),"paused":true,"safe_point":true,"rasterizer_cache_flush":true}))
+                "profile_hash":crate::native_session::profile_hash(native),"paused":true,"safe_point":true,"rasterizer_cache_flush":true}))
         }.await;
         if result.is_err() {
             for sibling in created {

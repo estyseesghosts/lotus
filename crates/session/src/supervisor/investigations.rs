@@ -124,15 +124,15 @@ pub fn investigation_target_identity(
     if handle.info().created_unix_ms != target.created_unix_ms || native.epoch() != target.epoch {
         return None;
     }
-    let metadata = native.metadata();
-    let settings = native.settings_values();
+    let metadata = crate::native_session::metadata(&native);
+    let settings = crate::native_session::settings_values(&native);
     let source = metadata["identity"]["source"]
         .as_str()
         .filter(|source| source.len() == 40 && source.bytes().all(|byte| byte.is_ascii_hexdigit()));
     Some(serde_json::json!({
         "worker_sha256": metadata["identity"]["worker_sha256"],
         "worker_source": source,
-        "profile_sha256": (!native.profile_hash().is_empty()).then(|| native.profile_hash()),
+        "profile_sha256": (!crate::native_session::profile_hash(&native).is_empty()).then(|| crate::native_session::profile_hash(&native)),
         "content_sha256": native.content_identity()["sha256"],
         "options": {
             "is_new_3ds": settings.get("is_new_3ds").and_then(serde_json::Value::as_bool),
