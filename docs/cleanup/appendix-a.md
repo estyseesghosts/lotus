@@ -48,13 +48,13 @@ this host (rustc 1.100.0, no rustup — see `docs/cleanup/testing.md`);
 | 33 | H5–H10 | Pending Phase H (S02 baseline empty is the H10 measure). |
 | 34 | H1–H11 | Pending Phase H (production S03 baseline empty or exceptions.toml entries with GSG reasons). |
 | 35 | H1, H10 | Pending Phase H (inspector helpers move with H1; module renamed in H10). |
-| 36 | I1 | Pending Phase I (S12 empty + poison test in lotus-session). |
-| 37 | I2 | Pending Phase I (S06/S07/S08 empty; import reports at zero or listed exceptions). |
-| 38 | I3 | Pending Phase I (S11 empty; `docs/cleanup/let-underscore.md` table). |
-| 39 | I4 | Pending Phase I (clippy `unwrap_used` production baseline empty). |
-| 40 | I5 | Pending Phase I (`docs/cleanup/shared-state.md` + exceptions entries). |
-| 41 | I6 | Pending Phase I (S19 empty + bool-param decisions record). |
-| 42 | I7 | Pending Phase I (SAFETY comments, platform leaves, missing_docs per crate). |
+| 36 | I1 | S12 empty (`cargo xtask structure --rule S12`); the poison helper panics with the owner and field name (`crates/session/src/poison.rs`), and `crates/session/src/supervisor.rs` poisons a mutex on a spawned thread and asserts the panic message. |
+| 37 | I2 | S06/S07/S08 empty; no `DebugCommand as D`. The advisory reports are `--report qualified-types` and `--report imported-functions`; counts and the kept exceptions are in `docs/cleanup/imports.md`. |
+| 38 | I3 | S11 empty, including the `.ok()` half (only weak-handle `update`/`read_with` discards are accepted); the replacement table and every repaired site are in `docs/cleanup/let-underscore.md`. |
+| 39 | I4 | clippy `unwrap_used` production baseline empty; the byte slices use `first_chunk::<8>()` with invariant `expect` messages. |
+| 40 | I5 | `docs/cleanup/shared-state.md`: one row per Rc/Arc/RefCell/Cell/Mutex field (from `cargo xtask structure --report --report shared-state`), each with sharer, threads and reason; framework-forced shares have `exceptions.toml` entries. |
+| 41 | I6 | S19 empty; named structs replace the flagged tuples and `AssignMode` replaces the assign bool; decisions in `docs/cleanup/bool-params.md`. |
+| 42 | I7 | Every unsafe block has `// SAFETY:` (including the Windows file-version block `win-check` alone can see); OS FFI sits in `platform/` leaves; `#![warn(missing_docs)]` is on every library crate; the `#[must_use]` types and the `#[non_exhaustive]` decision are recorded (`docs/cleanup/non-exhaustive.md`). |
 | 43 | C4, C5 | Deletion/cleanup commits C4/C5; S10/S11/S15/S16 entries for the touched files removed from the ratchet baseline (verify in `xtask/baseline.toml` history). |
 | 44 | B1 | Deletion of the root transcript; H01/H02 clean under `cargo xtask check`. |
 | 45 | B3 | One-line encoding fix in `supervisor.rs`; H04 clean under `cargo xtask check`. |
