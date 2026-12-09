@@ -74,7 +74,8 @@ pub(super) fn target_xml() -> String {
             17 + i
         );
     }
-    s + "<reg name=\"fpscr\" bitsize=\"32\" regnum=\"49\"/></feature><feature name=\"org.lotus.arm.system\"><reg name=\"fpexc\" bitsize=\"32\" regnum=\"50\"/></feature></target>"
+    s.push_str("<reg name=\"fpscr\" bitsize=\"32\" regnum=\"49\"/></feature><feature name=\"org.lotus.arm.system\"><reg name=\"fpexc\" bitsize=\"32\" regnum=\"50\"/></feature></target>");
+    s
 }
 pub(super) fn register_bytes(r: &Value) -> io::Result<Vec<u8>> {
     let mut values = Vec::new();

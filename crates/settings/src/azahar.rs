@@ -415,7 +415,7 @@ fn label(name: &str) -> String {
         .collect();
     let mut text = words.join(" ");
     if let Some(first) = text.get(0..1) {
-        text = first.to_uppercase() + &text[1..];
+        text = format!("{}{}", first.to_uppercase(), &text[1..]);
     }
     text
 }

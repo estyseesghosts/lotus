@@ -2,6 +2,10 @@
 //! `lotus-pads [seconds]` runs for the given time (default 10) and then prints diagnostics.
 //! Under the default `wgi` backend events need a focused window of this process; a console
 //! window may not count (gilrs README), so qualify with the `xinput` build as well.
+#![expect(
+    clippy::print_stdout,
+    reason = "listing pads prints their events and diagnostics"
+)]
 
 use std::time::{Duration, Instant};
 

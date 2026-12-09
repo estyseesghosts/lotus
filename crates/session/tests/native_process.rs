@@ -1,4 +1,8 @@
 //! Opt-in native acceptance. Assets remain outside Git; no network or ROM download.
+#![expect(
+    clippy::print_stdout,
+    reason = "the acceptance test prints the worker output it inspects"
+)]
 use std::path::PathBuf;
 
 use lotus_protocol::envelope::SessionUuid;

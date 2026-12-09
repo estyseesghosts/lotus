@@ -58,8 +58,6 @@
 "S18 crates/mcp/src/evidence.rs hex" = 3
 
 [clippy]
-"clippy::allow_attributes_without_reason crates/runner/src/suite.rs" = 2
-"clippy::allow_attributes_without_reason crates/session/src/host_resolve.rs" = 1
 "clippy::needless_pass_by_value crates/debugger/src/variables/dwarf.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/inspection/decode.rs" = 2
 "clippy::needless_pass_by_value crates/desktop/src/lotus_window/shared_commands/dispatch.rs" = 2
@@ -72,18 +70,6 @@
 "clippy::needless_pass_by_value crates/runner/src/recording.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/host_resolve.rs" = 2
 "clippy::needless_pass_by_value crates/session/src/investigation.rs" = 2
-"clippy::print_stdout crates/cli/src/run.rs" = 30
-"clippy::print_stdout crates/cli/src/suite.rs" = 10
-"clippy::print_stdout crates/desktop/tests/discord_live.rs" = 1
-"clippy::print_stdout crates/input/src/bin/lotus-pads.rs" = 4
-"clippy::print_stdout crates/session/tests/native_process.rs" = 1
-"clippy::rc_buffer crates/desktop/src/inspection/gpu.rs" = 2
-"clippy::string_add crates/desktop/src/settings_window/shared.rs" = 2
-"clippy::string_add crates/desktop/tests/responsive_controller.rs" = 1
-"clippy::string_add crates/gdb/src/connection.rs" = 4
-"clippy::string_add crates/gdb/src/target.rs" = 2
-"clippy::string_add crates/protocol/examples/export-debug.rs" = 1
-"clippy::string_add crates/settings/src/azahar.rs" = 2
 "clippy::struct_excessive_bools crates/debugger/src/lines.rs" = 2
 "clippy::struct_excessive_bools crates/debugger/src/symbols.rs" = 2
 "clippy::struct_excessive_bools crates/desktop/src/preferences.rs" = 2

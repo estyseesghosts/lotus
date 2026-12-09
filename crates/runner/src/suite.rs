@@ -45,7 +45,13 @@ pub(crate) struct PreparedSuite {
     pub(crate) repeats: u8,
     pub(crate) cases: Vec<SuiteCase>,
     /// Wall-clock budget; only the Windows-only bisect search reads it.
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "only the Windows-only bisect search reads the budget"
+        )
+    )]
     pub(crate) seconds: u64,
 }
 

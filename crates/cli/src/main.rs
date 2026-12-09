@@ -2,6 +2,7 @@
 //!
 //! The CLI shares the same typed operations as the desktop application and
 //! the MCP server. It never opens a window and never requires a GUI session.
+#![expect(clippy::print_stdout, reason = "the CLI's output is its interface")]
 
 #[cfg(windows)]
 mod investigation;

@@ -5,6 +5,10 @@
 //! `LOTUS_PRESENCE_HOLD_SECONDS` (default 10) keeps each state up for a person
 //! to check the profile. Passing means Discord accepted every SET_ACTIVITY
 //! (the presence thread reads each reply and reports ERROR events).
+#![expect(
+    clippy::print_stdout,
+    reason = "the ignored test guides a person through the live Discord check"
+)]
 use std::time::{Duration, Instant};
 
 use lotus_desktop::preferences::Preferences;

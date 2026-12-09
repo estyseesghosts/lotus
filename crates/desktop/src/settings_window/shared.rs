@@ -609,7 +609,7 @@ pub(super) fn subgroup_label(subgroup: &str) -> String {
         .map(|(i, w)| {
             let mut chars = w.chars();
             match chars.next() {
-                Some(f) if i == 0 => f.to_uppercase().collect::<String>() + chars.as_str(),
+                Some(f) if i == 0 => format!("{}{}", f.to_uppercase(), chars.as_str()),
                 _ => w.to_string(),
             }
         })

@@ -432,7 +432,7 @@ fn cancelling_a_debug_request_drains_issued_work_and_skips_queued_writes() {
             .iter()
             .find(|row| row.key.ends_with(".name") && row.value == "\"use_hw_shader\"")
             .expect("issued write survived");
-        let value_key = setting.key.strip_suffix(".name").unwrap().to_owned() + ".value";
+        let value_key = format!("{}.value", setting.key.strip_suffix(".name").unwrap());
         assert!(
             view.rows
                 .iter()

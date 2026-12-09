@@ -688,7 +688,8 @@ impl Connection {
                         escape_xml(t["name"].as_str().unwrap_or(""))
                     );
                 }
-                xml + "</threads>"
+                xml.push_str("</threads>");
+                xml
             }
             "osdata" => {
                 if fields[3].is_empty() {
@@ -699,7 +700,8 @@ impl Connection {
                     for t in r["processes"].as_array().ok_or_else(bad)? {
                         xml += &format!("<item><column name=\"pid\">{}</column><column name=\"command\">{}</column></item>", t["id"], escape_xml(t["name"].as_str().unwrap_or("")));
                     }
-                    xml + "</osdata>"
+                    xml.push_str("</osdata>");
+                    xml
                 } else {
                     return Ok(Vec::new());
                 }

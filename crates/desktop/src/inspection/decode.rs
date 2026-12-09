@@ -532,7 +532,7 @@ impl Inspection {
         } else if panel == Panel::Gpu {
             if let Some((headers, lost)) = gpu::draw_headers(value) {
                 omitted = lost;
-                *draw_headers = Some(Arc::from(headers.as_slice()));
+                *draw_headers = Some(headers);
             }
         } else {
             gpu::capture_rows(value, rows);

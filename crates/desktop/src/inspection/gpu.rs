@@ -207,7 +207,7 @@ pub(crate) fn draw_textures(value: &Value) -> Vec<DrawTexture> {
 }
 
 /// Decoded draw headers and how many were dropped by the row cap.
-pub(crate) fn draw_headers(value: &Value) -> Option<(Arc<Vec<DrawHeader>>, u64)> {
+pub(crate) fn draw_headers(value: &Value) -> Option<(Arc<[DrawHeader]>, u64)> {
     let draws = value["draws"].as_array()?;
     let headers: Vec<_> = draws
         .iter()
@@ -215,5 +215,5 @@ pub(crate) fn draw_headers(value: &Value) -> Option<(Arc<Vec<DrawHeader>>, u64)>
         .filter_map(|draw| DrawHeader::deserialize(draw).ok())
         .collect();
     let lost = draws.len().saturating_sub(headers.len()) as u64;
-    Some((Arc::new(headers), lost))
+    Some((Arc::from(headers), lost))
 }
