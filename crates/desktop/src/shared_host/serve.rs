@@ -221,7 +221,7 @@ pub(crate) async fn serve_connections<L: LocalListener>(
             tracing::warn!("refusing local peer: {refusal:?}");
             continue;
         }
-        match host_handshake(&mut stream, policy, root, activation).await {
+        match host_handshake(&mut stream, policy, activation).await {
             Ok(HostOutcome::Bridge) => {
                 let server = server.for_connection();
                 clients.spawn(async move {

@@ -4,9 +4,13 @@
 //!
 //! Wire shape (one line, at most 4 KiB, 5-second reads):
 //! - host → client: `{"lotus":2,"instance":"…","pid":N,"state":"ready","policy":"<hex>"}`
-//! - client → host: `{"intent":"bridge","policy":"<hex>","request":{…}}`,
+//! - client → host: `{"intent":"bridge","policy":"<hex>"}`,
 //!   `{"intent":"activate"}` or `{"intent":"probe"}`
 //! - replies: `{"ok":true}` or `{"error":"incompatible","detail":"…"}`
+//!
+//! The bridge intent carries only the digest. A refused bridge names the
+//! first differing setting from the host policy it read from the state
+//! file, in `check_compatible`'s words.
 
 use std::fmt;
 use std::io;
@@ -96,15 +100,11 @@ impl Hello {
     }
 }
 
-/// What a client asks for. `Bridge` carries the request policy itself
-/// (beside its digest) so the host can name the first differing setting
-/// on refusal, reusing `check_compatible`'s messages.
+/// What a client asks for. `Bridge` carries the digest of the request
+/// policy; the host compares it with its own policy's digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Intent {
-    Bridge {
-        digest: PolicyDigest,
-        request: Option<RequestPolicy>,
-    },
+    Bridge { digest: PolicyDigest },
     Activate,
     Probe,
 }
@@ -129,8 +129,6 @@ struct IntentWire {
     intent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<PolicyDigest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    request: Option<RequestPolicy>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -232,20 +230,17 @@ pub(crate) async fn write_intent<W: AsyncWrite + Unpin>(
     intent: &Intent,
 ) -> Result<(), HandshakeError> {
     let wire = match intent {
-        Intent::Bridge { digest, request } => IntentWire {
+        Intent::Bridge { digest } => IntentWire {
             intent: "bridge".to_string(),
             policy: Some(*digest),
-            request: request.clone(),
         },
         Intent::Activate => IntentWire {
             intent: "activate".to_string(),
             policy: None,
-            request: None,
         },
         Intent::Probe => IntentWire {
             intent: "probe".to_string(),
             policy: None,
-            request: None,
         },
     };
     let line = serde_json::to_string(&wire).expect("BridgeIntent is a plain serde struct");
@@ -262,10 +257,7 @@ pub(crate) async fn read_intent<R: AsyncBufRead + Unpin>(
             let digest = wire.policy.ok_or_else(|| {
                 HandshakeError::Malformed("bridge intent without a policy digest".into())
             })?;
-            Ok(Intent::Bridge {
-                digest,
-                request: wire.request,
-            })
+            Ok(Intent::Bridge { digest })
         }
         "activate" => Ok(Intent::Activate),
         "probe" => Ok(Intent::Probe),
@@ -313,9 +305,14 @@ pub(crate) async fn read_reply<R: AsyncBufRead + Unpin>(
 }
 
 /// The first differing setting between the host policy and a bridge's
-/// request, in `check_compatible`'s words. Falls back to a digest
-/// comparison when the bridge sent no request policy.
-fn first_difference(host: &RequestPolicy, requested: &RequestPolicy, root: &Path) -> String {
+/// request, in `check_compatible`'s words. The wire carries only the
+/// digest, so the bridge enriches a refusal with this using the host
+/// policy it read from the state file.
+fn first_difference(
+    host: &RequestPolicy,
+    requested: &RequestPolicy,
+    root: &Path,
+) -> Option<String> {
     let document = StateDocument {
         version: STATE_VERSION,
         instance: current_instance(),
@@ -327,12 +324,8 @@ fn first_difference(host: &RequestPolicy, requested: &RequestPolicy, root: &Path
         policy: host.clone(),
     };
     match check_compatible(&document, requested, root) {
-        Err(Blocked::Incompatible(message)) => message,
-        _ => format!(
-            "host policy {} differs from bridge policy {}",
-            host.digest(),
-            requested.digest()
-        ),
+        Err(Blocked::Incompatible(message)) => Some(message),
+        _ => None,
     }
 }
 
@@ -344,7 +337,6 @@ fn first_difference(host: &RequestPolicy, requested: &RequestPolicy, root: &Path
 pub(crate) async fn host_handshake<S>(
     stream: &mut S,
     policy: &RequestPolicy,
-    root: &Path,
     activation: &AtomicU64,
 ) -> Result<HostOutcome, HandshakeError>
 where
@@ -363,15 +355,12 @@ where
             write_ok(&mut write_half).await?;
             Ok(HostOutcome::Done)
         }
-        Intent::Bridge { digest, request } => {
+        Intent::Bridge { digest } => {
             if digest != policy.digest() {
-                let detail = match &request {
-                    Some(requested) => first_difference(policy, requested, root),
-                    None => format!(
-                        "host policy {} differs from bridge policy {digest}",
-                        policy.digest()
-                    ),
-                };
+                let detail = format!(
+                    "host policy {} differs from bridge policy {digest}",
+                    policy.digest()
+                );
                 write_incompatible(&mut write_half, &detail).await?;
                 Err(HandshakeError::Incompatible(detail))
             } else {
@@ -403,15 +392,14 @@ where
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     let hello = read_hello(&mut reader).await?;
-    match super::state_document::live_state(root) {
-        Some(document) if document.instance == hello.instance => {}
+    let document = match super::state_document::live_state(root) {
+        Some(document) if document.instance == hello.instance => document,
         _ => return Err(HandshakeError::Restarted),
-    }
+    };
     write_intent(
         &mut write_half,
         &Intent::Bridge {
             digest: policy.digest(),
-            request: Some(policy.clone()),
         },
     )
     .await?;
@@ -422,7 +410,12 @@ where
     // between hello and reply, so the buffer holds at most the reply.
     match read_reply(&mut reader).await? {
         Reply::Ok => {}
-        Reply::Incompatible(detail) => return Err(HandshakeError::Incompatible(detail)),
+        Reply::Incompatible(detail) => {
+            // The wire carries only the digest, so name the first
+            // differing setting here from the host policy we just read.
+            let detail = first_difference(&document.policy, policy, root).unwrap_or(detail);
+            return Err(HandshakeError::Incompatible(detail));
+        }
     }
     Ok((reader.into_inner(), write_half))
 }
@@ -457,6 +450,7 @@ mod tests {
         write_hello, write_intent, write_ok, HandshakeError, Hello, HostOutcome, Intent, Reply,
     };
     use crate::shared_host::request_policy::{BackendKind, PolicyDigest, RequestPolicy};
+    use crate::shared_host::state_document::write_state;
     use lotus_session::supervisor::HostConfig;
 
     fn policy(control: bool) -> RequestPolicy {
@@ -484,7 +478,6 @@ mod tests {
                 intent,
                 Intent::Bridge {
                     digest: policy(true).digest(),
-                    request: Some(policy(true)),
                 },
                 "bridge intent round-trips"
             );
@@ -496,7 +489,6 @@ mod tests {
             &mut client,
             &Intent::Bridge {
                 digest: policy(true).digest(),
-                request: Some(policy(true)),
             },
         )
         .await
@@ -542,17 +534,14 @@ mod tests {
         let activation = AtomicU64::new(0);
         let host_policy = policy(false);
         let host_digest = host_policy.digest();
-        let root = std::path::Path::new("/tmp/lotus-hs-test");
-        let server = tokio::spawn(async move {
-            host_handshake(&mut host, &host_policy, root, &activation).await
-        });
+        let server =
+            tokio::spawn(async move { host_handshake(&mut host, &host_policy, &activation).await });
         let hello = read_hello(&mut client_read).await.expect("hello");
         assert_eq!(hello.policy, host_digest, "hello carries digest");
         write_intent(
             &mut client,
             &Intent::Bridge {
                 digest: policy(true).digest(),
-                request: Some(policy(true)),
             },
         )
         .await
@@ -560,8 +549,8 @@ mod tests {
         match read_reply(&mut client_read).await.expect("reply") {
             Reply::Incompatible(detail) => {
                 assert!(
-                    detail.contains("allow_control"),
-                    "detail names the differing setting: {detail}"
+                    detail.contains("differs from bridge policy"),
+                    "the host names both digests: {detail}"
                 );
             }
             other => panic!("expected incompatible, got {other:?}"),
@@ -574,6 +563,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_bridge_names_the_first_differing_setting() {
+        // The host sends only a digest refusal; the bridge names the
+        // setting from the host policy in the state file.
+        let root = std::env::temp_dir().join(format!("lotus-hs-named-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("root");
+        let mut host_policy = RequestPolicy::of(
+            &HostConfig::new("/packages/runtimes/citnlo/ctr-worker", &root),
+            BackendKind::Citnlo,
+        );
+        host_policy.allow_control = false;
+        let mut bridge_policy = host_policy.clone();
+        bridge_policy.allow_control = true;
+        write_state(
+            &root,
+            &host_policy,
+            crate::shared_host::HostState::Ready,
+            None,
+        )
+        .expect("write state");
+        let (mut client, mut host) = duplex(8192);
+        let activation = AtomicU64::new(0);
+        let server_policy = host_policy.clone();
+        let server =
+            tokio::spawn(
+                async move { host_handshake(&mut host, &server_policy, &activation).await },
+            );
+        let error = client_bridge(&mut client, &bridge_policy, &root)
+            .await
+            .expect_err("a differing policy is refused");
+        match error {
+            HandshakeError::Incompatible(detail) => assert!(
+                detail.contains("allow_control"),
+                "the bridge names the differing setting: {detail}"
+            ),
+            other => panic!("expected incompatible, got {other:?}"),
+        }
+        drop(server.await.expect("host task"));
+        crate::cleanup::remove_dir_if_present(root).expect("remove the test directory");
+    }
+
+    #[tokio::test]
     async fn activate_and_probe_are_answered_and_counted() {
         let activation = std::sync::Arc::new(AtomicU64::new(0));
         for intent in [Intent::Activate, Intent::Activate, Intent::Probe] {
@@ -581,15 +611,10 @@ mod tests {
             let (client_read, mut client) = tokio::io::split(client);
             let mut client_read = tokio::io::BufReader::new(client_read);
             let counter = activation.clone();
-            let server = tokio::spawn(async move {
-                host_handshake(
-                    &mut host,
-                    &policy(true),
-                    std::path::Path::new("/tmp/lotus-hs-test"),
-                    &counter,
-                )
-                .await
-            });
+            let server =
+                tokio::spawn(
+                    async move { host_handshake(&mut host, &policy(true), &counter).await },
+                );
             read_hello(&mut client_read).await.expect("hello");
             let expected = intent.clone();
             write_intent(&mut client, &intent)
@@ -616,15 +641,8 @@ mod tests {
     async fn client_exchange_probe_round_trips() {
         let (mut client, mut host) = duplex(4096);
         let counter = AtomicU64::new(0);
-        let server = tokio::spawn(async move {
-            host_handshake(
-                &mut host,
-                &policy(true),
-                std::path::Path::new("/tmp/lotus-hs-test"),
-                &counter,
-            )
-            .await
-        });
+        let server =
+            tokio::spawn(async move { host_handshake(&mut host, &policy(true), &counter).await });
         client_exchange(&mut client, &Intent::Probe)
             .await
             .expect("probe exchange");
