@@ -7,9 +7,12 @@ use silvestris::core::command::{CommandId, MenuEntry, MenuModel};
 use silvestris::icons::{GeistCommandIcon, PictorialImage};
 use silvestris::toolbar::{Toolbar, ToolbarItem};
 
+use crate::inspection::SessionTarget;
 use crate::toolbar_artwork as art;
+use lotus_session::supervisor::SessionSummary;
 
 use super::shared_commands::{GlobalCommand, SessionCommand};
+#[cfg(test)]
 use super::LotusWindow;
 
 /// The four toolbar groups, in the exact order Lotus requires in both themes.
@@ -134,22 +137,25 @@ impl ToolbarSlot {
 
 /// Run and Pause share one command id; the descriptor's label is the source of
 /// truth, and the toolbar label must agree with it on the same frame.
-fn run_label(view: &LotusWindow, cx: &gpui::App) -> &'static str {
-    if super::shared_commands::focused_summary(view, cx)
-        .is_some_and(|summary| summary.telemetry.playing)
-    {
+fn run_label(playing: bool) -> &'static str {
+    if playing {
         "Pause"
     } else {
         "Run"
     }
 }
 
-/// Build the standard toolbar for one main window.
-pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
-    let registry: Entity<CommandRegistry> = view.shared_commands.registry.clone();
+/// Build the standard toolbar for one main window from narrow inputs: the
+/// command model, the focused target and its summary.
+pub(super) fn toolbar(
+    commands: &super::shared_commands::SharedCommands,
+    target: Option<&SessionTarget>,
+    focused: Option<&SessionSummary>,
+) -> Toolbar {
+    let registry: Entity<CommandRegistry> = commands.registry.clone();
     let actions = MenuModel {
         label: "Actions".into(),
-        entries: super::shared_commands::command_menus(view, cx)
+        entries: super::shared_commands::command_menus(target)
             .into_iter()
             .map(|menu| MenuEntry::Submenu {
                 label: menu.label,
@@ -157,11 +163,10 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
             })
             .collect(),
     };
-    let playing = super::shared_commands::focused_summary(view, cx)
-        .is_some_and(|summary| summary.telemetry.playing);
+    let playing = focused.is_some_and(|summary| summary.telemetry.playing);
     let mut groups: Vec<Vec<ToolbarItem>> = ToolbarGroup::ALL.iter().map(|_| Vec::new()).collect();
     for slot in ToolbarSlot::ALL {
-        let item = toolbar_item(view, cx, slot, playing, &actions);
+        let item = toolbar_item(target, slot, playing, &actions);
         let index = ToolbarGroup::ALL
             .iter()
             .position(|group| *group == slot.group())
@@ -189,8 +194,7 @@ pub(super) fn toolbar(view: &LotusWindow, cx: &gpui::App) -> Toolbar {
 
 /// One toolbar slot's item, with the shortcut the registry bound to it.
 fn toolbar_item(
-    view: &LotusWindow,
-    cx: &gpui::App,
+    target: Option<&SessionTarget>,
     slot: ToolbarSlot,
     playing: bool,
     actions: &MenuModel,
@@ -205,8 +209,8 @@ fn toolbar_item(
         ),
         ToolbarSlot::Run => ToolbarItem::pictorial_command(
             slot.id(),
-            run_label(view, cx),
-            super::shared_commands::session_command_id(view, SessionCommand::Run, cx),
+            run_label(playing),
+            SessionCommand::Run.id(target),
             if playing {
                 art::dual(PictorialImage::Pause, GeistCommandIcon::Pause)
             } else {
@@ -216,13 +220,13 @@ fn toolbar_item(
         ToolbarSlot::Stop => ToolbarItem::pictorial_command(
             slot.id(),
             slot.label(),
-            super::shared_commands::session_command_id(view, SessionCommand::Stop, cx),
+            SessionCommand::Stop.id(target),
             art::dual(PictorialImage::Stop, GeistCommandIcon::Stop),
         ),
         ToolbarSlot::Step => ToolbarItem::pictorial_command(
             slot.id(),
             slot.label(),
-            super::shared_commands::session_command_id(view, SessionCommand::Step, cx),
+            SessionCommand::Step.id(target),
             art::dual(PictorialImage::FastForward, GeistCommandIcon::StepForward),
         ),
         ToolbarSlot::Open => ToolbarItem::pictorial_command(

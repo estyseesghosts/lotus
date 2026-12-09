@@ -552,12 +552,17 @@ pub(super) fn render_shared_window(
     let title = presented_summary(view, cx)
         .map(|s| format!("{} — LOTUS", session_tree::session_label(&s.info)))
         .unwrap_or_else(|| "LOTUS".into());
-    let toolbar = shared_toolbar::toolbar(view, cx);
-    let focused = focused_summary(view, cx).filter(|summary| summary.info.asset.is_some());
+    let focused = focused_summary(view, cx);
+    let toolbar = shared_toolbar::toolbar(
+        &view.shared_commands,
+        view.workspace.read(cx).focused_target().as_ref(),
+        focused.as_ref(),
+    );
+    let presented = focused.filter(|summary| summary.info.asset.is_some());
     let toggle_details = details_toggle(cx);
     let status = view
         .status
-        .render(&view.host, focused.as_ref(), toggle_details, cx);
+        .render(&view.host, presented.as_ref(), toggle_details, cx);
     let content = div()
         .flex()
         .flex_col()

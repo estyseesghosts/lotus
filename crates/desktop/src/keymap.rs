@@ -700,7 +700,7 @@ mod tests {
         let (view, cx) = app.add_window_view(move |window, cx| {
             let mut view = test_preview(window, cx);
             set_controller(&mut view, handle.clone());
-            crate::lotus_window::preview::spawn_wake_loop(&handle, cx);
+            crate::lotus_window::spawn_wake_loop(&handle, cx);
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));

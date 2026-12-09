@@ -1,7 +1,6 @@
 //! Command descriptor assembly: what each command is called, which shortcut
 //! runs it and why it is disabled. No handler lives here.
 
-use gpui::App;
 use silvestris::core::command::CommandDescriptor;
 use silvestris::core::command::CommandId;
 use silvestris::core::command::MenuEntry;
@@ -10,7 +9,6 @@ use silvestris::core::command::MenuModel;
 use super::command_inputs::{CommandFacts, CommandInputs};
 use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
-use crate::lotus_window::LotusWindow;
 use crate::lotus_window::ScreenLayout;
 use crate::workspace_pane::Zoom;
 
@@ -353,8 +351,8 @@ impl SessionCommand {
     }
 }
 
-pub(crate) fn command_menus(view: &LotusWindow, cx: &App) -> Vec<MenuModel> {
-    let session = |command| MenuEntry::Command(session_command_id(view, command, cx));
+pub(crate) fn command_menus(target: Option<&SessionTarget>) -> Vec<MenuModel> {
+    let session = |command: SessionCommand| MenuEntry::Command(command.id(target));
     let global = |command: GlobalCommand| MenuEntry::Command(command.id().into());
     let mut view_entries = vec![
         global(GlobalCommand::Sidebar),
@@ -465,13 +463,4 @@ impl SessionCommand {
             None => format!("session.{}.none", self.key()),
         })
     }
-}
-
-/// The focused session command's ID against the view's current target.
-pub(crate) fn session_command_id(
-    view: &LotusWindow,
-    command: SessionCommand,
-    cx: &App,
-) -> CommandId {
-    command.id(view.workspace.read(cx).focused_target().as_ref())
 }

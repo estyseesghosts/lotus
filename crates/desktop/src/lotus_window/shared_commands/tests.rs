@@ -11,7 +11,11 @@ use super::super::{
     set_host_assets, set_host_control, set_host_sessions, test_preview, test_preview_ends,
     LotusWindow,
 };
-use super::{session_command_id, GlobalCommand, SessionCommand};
+use super::{GlobalCommand, SessionCommand};
+#[cfg(test)]
+fn session_command_id(view: &LotusWindow, command: SessionCommand, cx: &gpui::App) -> CommandId {
+    command.id(view.workspace.read(cx).focused_target().as_ref())
+}
 use crate::inspection::Panel;
 
 fn session(id: &str, epoch: u64) -> SessionSummary {
@@ -368,7 +372,9 @@ fn scale_enabled(
 #[test]
 fn view_menu_lists_every_scale_command() {
     let ViewScale { view, cx, registry } = open_view_scale();
-    let menus = cx.update(|_, cx| super::command_menus(view.read(cx), cx));
+    let menus = cx.update(|_, cx| {
+        super::command_menus(view.read(cx).workspace.read(cx).focused_target().as_ref())
+    });
     let view_menu = menus
         .iter()
         .find(|menu| menu.label == "View")

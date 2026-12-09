@@ -14,7 +14,7 @@ mod shared_commands;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use descriptors::{command_menus, session_command_id, GlobalCommand, SessionCommand};
+pub(crate) use descriptors::{command_menus, GlobalCommand, SessionCommand};
 #[cfg(test)]
 pub(crate) use dispatch::command_inputs;
 pub(crate) use dispatch::{

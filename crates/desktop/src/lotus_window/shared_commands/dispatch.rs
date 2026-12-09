@@ -810,19 +810,6 @@ pub(crate) fn sync_shared_commands(
                 .expect("registered focused session UI command")
         });
     }
-    if cfg!(target_os = "macos") {
-        let descriptors = registry.read(cx).descriptors();
-        let state: Vec<_> = descriptors
-            .iter()
-            .filter(|descriptor| !view.shared_commands.popup_ids.contains(&descriptor.id))
-            .cloned()
-            .collect();
-        if view.shared_commands.native_menu_state != state {
-            view.shared_commands.native_menu_state = state;
-            let mut menus =
-                silvestris::menu::native_menus(&super::command_menus(view, cx), descriptors);
-            menus.insert(2, silvestris::menu::native_edit_menu());
-            cx.set_menus(menus);
-        }
-    }
+    let target = view.workspace.read(cx).focused_target();
+    view.shared_commands.sync_native_menus(target.as_ref(), cx);
 }

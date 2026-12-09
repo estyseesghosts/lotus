@@ -116,13 +116,6 @@ exceptions = [
     },
     {
         rule = "S17",
-        file = "crates/desktop/src/lotus_window/shared_commands/descriptors.rs",
-        item = "LotusWindow",
-        reason = "Command descriptors are registered against the window's shared command registry, a field of LotusWindow.",
-        gsg = "apply-api-design-rules-in-context",
-    },
-    {
-        rule = "S17",
         file = "crates/desktop/src/lotus_window/shared_commands/dispatch.rs",
         item = "LotusWindow",
         reason = "Dispatch matches the window's root actions and mutates its shared command state.",
@@ -147,13 +140,6 @@ exceptions = [
         file = "crates/desktop/src/lotus_window/shared_shell.rs",
         item = "LotusWindow",
         reason = "The shell composes the window's chrome and panes in its render path.",
-        gsg = "apply-api-design-rules-in-context",
-    },
-    {
-        rule = "S17",
-        file = "crates/desktop/src/lotus_window/shared_toolbar.rs",
-        item = "LotusWindow",
-        reason = "The toolbar reads the window's session and command state to render controls.",
         gsg = "apply-api-design-rules-in-context",
     },
 ]

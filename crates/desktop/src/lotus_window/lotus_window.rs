@@ -1599,7 +1599,7 @@ mod tests {
         cx.update(|_, cx| {
             let view = view.read(cx);
             // Global Run reads the paused focused console although A is playing.
-            let run = shared_commands::session_command_id(view, SessionCommand::Run, cx);
+            let run = SessionCommand::Run.id(view.workspace.read(cx).focused_target().as_ref());
             let descriptor = view
                 .shared_commands
                 .registry
@@ -1847,7 +1847,7 @@ mod tests {
         let (fx, cx) = open_mcp_single();
         cx.update(|_, cx| {
             let view = fx.view.read(cx);
-            let run = shared_commands::session_command_id(view, SessionCommand::Run, cx);
+            let run = SessionCommand::Run.id(view.workspace.read(cx).focused_target().as_ref());
             let descriptors = view.shared_commands.registry.read(cx);
             let run = descriptors.descriptors().get(&run).expect("run descriptor");
             assert!(run.enabled, "Run enabled for presented paused B");
