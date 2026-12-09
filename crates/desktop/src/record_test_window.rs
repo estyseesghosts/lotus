@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::{io, sync::Arc, time::Duration};
 
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Entity, Window, WindowHandle};
+use gpui::{div, prelude::*, px, size, App, Bounds, Context, Div, Entity, Window, WindowHandle};
 use lotus_mcp::server::record_test_operation;
 use lotus_mcp::tool_arguments::{RecordTestOperation, RecordTestRead, RecordTestRegion};
 use lotus_session::{supervisor::Supervisor, telemetry::Actor};
@@ -391,7 +391,9 @@ impl Render for RecordTestWindow {
                     .child(self.status.clone()),
             )
     }
+}
 
+impl RecordTestWindow {
     /// Session identity, recording state and what would not be replayed.
     fn header(&self, theme: crate::theme::Palette) -> Div {
         let summary = &self.summary;

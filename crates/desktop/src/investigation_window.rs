@@ -1,4 +1,6 @@
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Entity, Window, WindowHandle};
+use gpui::{
+    div, prelude::*, px, size, App, Bounds, Context, Div, Entity, Stateful, Window, WindowHandle,
+};
 use lotus_mcp::tool_arguments::EvidenceTraceSlice;
 use lotus_session::{
     investigation::{
@@ -124,7 +126,7 @@ impl InvestigationWindow {
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.run(
             cx,
-            |host| lotus_session::supervisor::investigations(host),
+            |host| lotus_session::supervisor::investigations(&host),
             |view, records, _| view.records = records,
         );
     }
@@ -132,7 +134,7 @@ impl InvestigationWindow {
     fn load(&mut self, id: String, cx: &mut Context<'_, Self>) {
         self.run(
             cx,
-            move |host| lotus_session::supervisor::investigation(host, &id),
+            move |host| lotus_session::supervisor::investigation(&host, &id),
             |view, record, cx| view.edit(Some(record), cx),
         );
     }
@@ -167,13 +169,13 @@ impl InvestigationWindow {
             move |host| {
                 let record = match revision {
                     Some((id, revision)) => lotus_session::supervisor::update_investigation(
-                        host, &id, revision, details,
+                        &host, &id, revision, details,
                     )?,
-                    None => lotus_session::supervisor::create_investigation(host, details)?,
+                    None => lotus_session::supervisor::create_investigation(&host, details)?,
                 };
                 Ok((
-                    lotus_session::supervisor::investigations(host)?,
-                    lotus_session::supervisor::investigation(host, &record.id)?,
+                    lotus_session::supervisor::investigations(&host)?,
+                    lotus_session::supervisor::investigation(&host, &record.id)?,
                 ))
             },
             |view, (records, record), _| {
@@ -241,14 +243,16 @@ impl Render for InvestigationWindow {
             .child(self.status.clone());
         self.body(theme, list, details, cx)
     }
+}
 
+impl InvestigationWindow {
     /// One button per saved record, selected when it is the shown one.
     fn record_list(
         &self,
         ready: bool,
         selected: Option<&InvestigationView>,
         cx: &mut Context<'_, Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let mut list = div()
             .id("investigation-list")
             .flex()
@@ -270,11 +274,11 @@ impl Render for InvestigationWindow {
     /// Append one archive button per saved trace with its live state.
     fn trace_details(
         &self,
-        mut details: Div,
+        mut details: Stateful<Div>,
         view: &InvestigationView,
         editable: bool,
         cx: &mut Context<'_, Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         for (trace, state) in view.record.details.traces.iter().zip(&view.trace_states) {
             let uri = trace.uri.clone();
             let available = matches!(state, ArtifactState::Available | ArtifactState::Pinned);
@@ -299,7 +303,11 @@ impl Render for InvestigationWindow {
     }
 
     /// Append one line per pending session reference with its live state.
-    fn session_details(&self, mut details: Div, selected: Option<&InvestigationView>) -> Div {
+    fn session_details(
+        &self,
+        mut details: Stateful<Div>,
+        selected: Option<&InvestigationView>,
+    ) -> Stateful<Div> {
         for (index, target) in self.draft.sessions.iter().enumerate() {
             let state = selected.and_then(|view| view.session_states.get(index));
             let label = match state {
@@ -351,8 +359,8 @@ impl Render for InvestigationWindow {
     fn body(
         &self,
         theme: crate::theme::Palette,
-        list: Div,
-        details: Div,
+        list: Stateful<Div>,
+        details: Stateful<Div>,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let editable = !self.busy && self.host.allows_control();

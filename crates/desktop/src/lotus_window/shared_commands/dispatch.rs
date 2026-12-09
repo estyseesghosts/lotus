@@ -604,7 +604,8 @@ fn invoke_windows(
 ) {
     match command {
         GlobalCommand::Investigations => {
-            view.release_input();
+            view.workspace
+                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             if let Some(controller) = &view.controller {
                 let host = controller.host().clone();
                 let target = super::inspection_target(view, cx).map(|target| {
@@ -618,7 +619,8 @@ fn invoke_windows(
             }
         }
         GlobalCommand::RegressionHistory => {
-            view.release_input();
+            view.workspace
+                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             if let Some(controller) = &view.controller {
                 let root = controller
                     .host()
@@ -629,7 +631,8 @@ fn invoke_windows(
             }
         }
         GlobalCommand::RecordTest => {
-            view.release_input();
+            view.workspace
+                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
             // The window keeps this session; later selection changes do not move it.
             if let (Some(controller), Some(target)) =
                 (&view.controller, super::inspection_target(view, cx))

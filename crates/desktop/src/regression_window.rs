@@ -1,4 +1,4 @@
-use gpui::{div, prelude::*, px, size, App, Bounds, Context, Window, WindowHandle};
+use gpui::{div, prelude::*, px, size, App, Bounds, Context, Div, Stateful, Window, WindowHandle};
 use lotus_runner::{
     assertions::AssertionResult,
     assessment::Status,
@@ -194,9 +194,11 @@ impl Render for RegressionWindow {
         }
         self.body(theme, list, details, cx)
     }
+}
 
+impl RegressionWindow {
     /// One button per retained suite, selected when it is shown.
-    fn record_list(&self, selected: Option<&String>, cx: &mut Context<'_, Self>) -> Div {
+    fn record_list(&self, selected: Option<&String>, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let mut list = div()
             .id("regression-list")
             .flex()
@@ -255,8 +257,8 @@ impl Render for RegressionWindow {
     fn body(
         &self,
         theme: crate::theme::Palette,
-        list: Div,
-        details: Div,
+        list: Stateful<Div>,
+        details: Stateful<Div>,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         silvestris::chrome::WindowFrame::new("Regression History")
@@ -290,7 +292,7 @@ impl Render for RegressionWindow {
 }
 
 /// One line per compared case with its checkpoint and assertion changes.
-fn comparison_details(mut details: Div, comparison: &Comparison) -> Div {
+fn comparison_details(mut details: Stateful<Div>, comparison: &Comparison) -> Stateful<Div> {
     for case in &comparison.cases {
         let old = case.baseline.map(status).unwrap_or("Absent");
         let new = case.candidate.map(status).unwrap_or("Absent");
@@ -339,7 +341,7 @@ fn comparison_details(mut details: Div, comparison: &Comparison) -> Div {
 }
 
 /// Every case of one suite with its failure and error.
-fn selected_details(mut details: Div, detail: &Detail) -> Div {
+fn selected_details(mut details: Stateful<Div>, detail: &Detail) -> Stateful<Div> {
     for case in &detail.cases {
         details = details.child(format!(
             "{} · {}",
