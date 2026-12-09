@@ -87,6 +87,16 @@ pub(crate) fn project(
     ids: &mut ViewIds,
     measured_axis: Axis,
 ) -> Result<WorkspaceController, ProjectionError> {
+    project_with(snapshot, ids, measured_axis, apply_focus)
+}
+
+/// `project` with the focus step supplied, so a test can make it fail.
+fn project_with(
+    snapshot: &Snapshot,
+    ids: &mut ViewIds,
+    measured_axis: Axis,
+    focus: impl FnOnce(&mut WorkspaceController, GroupId) -> Result<(), ProjectionError>,
+) -> Result<WorkspaceController, ProjectionError> {
     let spec = match &snapshot.layout {
         Layout::Empty => None,
         Layout::Single { session, .. } => Some(NodeSpec::group([ids.view(session)])),
@@ -135,7 +145,7 @@ pub(crate) fn project(
             .group_of(view)
             .map(|group| group.id())
             .ok_or(ProjectionError::MissingView)?;
-        apply_focus(&mut controller, group)?;
+        focus(&mut controller, group)?;
     }
     Ok(controller)
 }
@@ -299,7 +309,14 @@ impl WorkspaceBridge {
 
     /// Builds the projection for the current acknowledgement.
     pub(crate) fn controller(&mut self) -> Result<WorkspaceController, ProjectionError> {
-        project(&self.acknowledged, &mut self.ids, self.measured_axis)
+        self.controller_with(apply_focus)
+    }
+
+    fn controller_with(
+        &mut self,
+        focus: impl FnOnce(&mut WorkspaceController, GroupId) -> Result<(), ProjectionError>,
+    ) -> Result<WorkspaceController, ProjectionError> {
+        project_with(&self.acknowledged, &mut self.ids, self.measured_axis, focus)
     }
 
     /// Installs a newer authoritative projection. The model ack and public revision
@@ -393,9 +410,16 @@ impl WorkspaceBridge {
     /// A proposal the supervisor refused. Returns the acknowledged projection to
     /// install; the next acknowledgement remains authoritative.
     pub(crate) fn reject(&mut self) -> Result<WorkspaceController, ProjectionError> {
+        self.reject_with(apply_focus)
+    }
+
+    fn reject_with(
+        &mut self,
+        focus: impl FnOnce(&mut WorkspaceController, GroupId) -> Result<(), ProjectionError>,
+    ) -> Result<WorkspaceController, ProjectionError> {
         self.pending = None;
         self.interactions.cancel();
-        self.controller()
+        self.controller_with(focus)
     }
 
     /// Whether an acknowledgement for `public_revision` completes the pending proposal.
@@ -853,6 +877,51 @@ mod tests {
             "rejection restored the acknowledged Second focus"
         );
         assert_eq!(ratio_of(&restored), 0.4);
+    }
+
+    /// F2 trap: when projecting the acknowledged snapshot during a
+    /// rejection fails to focus, no stale proposal projection is
+    /// installed and the acknowledged snapshot stays authoritative.
+    #[test]
+    fn a_focus_failure_during_rejection_keeps_the_acknowledged_projection() {
+        let mut bridge = WorkspaceBridge::default();
+        let mut snapshot = split_snapshot("a", "b", 0.4, 2);
+        snapshot.focused_viewport = Viewport::Second;
+        acknowledge(&mut bridge, snapshot);
+        let mut local = bridge.controller().expect("the snapshot projects");
+        let revision = local.workspace().revision();
+        local
+            .apply(
+                silvestris::tiling::model::Operation::SetRatio {
+                    split: split_id(&local),
+                    ratio: Ratio::new(0.7).unwrap(),
+                },
+                revision,
+            )
+            .expect("the ratio fits");
+        propose(&mut bridge, &local, None);
+        let error = bridge
+            .reject_with(|_, _| Err(ProjectionError::Focus("injected refusal".into())))
+            .expect_err("the injected focus failure surfaces");
+        assert!(
+            matches!(error, ProjectionError::Focus(_)),
+            "the failure keeps its Focus variant: {error:?}"
+        );
+        assert!(
+            bridge.pending().is_none(),
+            "the dropped proposal is not left pending"
+        );
+        assert_eq!(
+            bridge.acknowledged().revision,
+            2,
+            "the acknowledged snapshot is unchanged"
+        );
+        let restored = bridge.reject().expect("a later projection succeeds");
+        assert_eq!(
+            ratio_of(&restored),
+            0.4,
+            "the widget is restored from the acknowledged snapshot, not the proposal"
+        );
     }
 
     #[test]

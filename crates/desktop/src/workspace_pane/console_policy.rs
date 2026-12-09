@@ -8,7 +8,7 @@
 
 use silvestris_tiling_model::{
     solve, Extent, GeometryContext, LayoutMetrics, NodeSpec, Rect, SplitAxis, TilingPolicy,
-    ViewInstanceId, ViewMinimums, Workspace, WorkspaceId,
+    ViewInstanceId, ViewMinimums, Workspace,
 };
 
 use lotus_session::workspace::{self, Axis};
@@ -69,7 +69,7 @@ fn pane_bounds(
         NodeSpec::group([ViewInstanceId(1)]),
         NodeSpec::group([ViewInstanceId(2)]),
     );
-    let workspace = Workspace::from_spec(WorkspaceId(1), spec).ok()?;
+    let workspace = Workspace::from_spec(workspace::WORKSPACE_ID, spec).ok()?;
     let context = GeometryContext {
         viewport: Extent::new(width, height),
         metrics: LayoutMetrics {
