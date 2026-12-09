@@ -712,7 +712,9 @@ fn file_version(file: &File) -> Option<FileVersion> {
     };
     let mut basic = FILE_BASIC_INFO::default();
     let mut id = FILE_ID_INFO::default();
-    // The File owns the handle, and each query receives the matching output structure.
+    // SAFETY: `file` owns a valid open handle for the duration of both calls,
+    // and each query writes into a stack `FILE_*_INFO` that matches the
+    // requested info class and is passed with its exact size.
     let available = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
