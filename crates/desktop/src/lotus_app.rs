@@ -18,6 +18,7 @@ pub struct LotusApp {
 }
 
 impl LotusApp {
+    /// Delegate around the shared shutdown sequence.
     pub fn new(shutdown: Rc<RefCell<Shutdown>>) -> Self {
         Self {
             shutdown,
@@ -25,6 +26,7 @@ impl LotusApp {
         }
     }
 
+    /// Remember the main window for reopen.
     pub fn set_window(&mut self, window: WindowHandle<LotusWindow>) {
         self.window = Some(window);
     }

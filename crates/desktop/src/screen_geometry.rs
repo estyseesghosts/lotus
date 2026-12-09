@@ -3,9 +3,13 @@
 /// Displayed bottom-screen rectangle in logical host pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct TouchTransform {
+    /// Left edge in logical host pixels.
     pub left: f32,
+    /// Top edge in logical host pixels.
     pub top: f32,
+    /// Width in logical host pixels.
     pub width: f32,
+    /// Height in logical host pixels.
     pub height: f32,
 }
 

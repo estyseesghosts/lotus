@@ -11,10 +11,15 @@ use super::state_flatten::flatten;
 use super::{MemoryInspection, Panel};
 
 #[derive(Debug, Clone)]
+/// One decoded inspection row.
 pub struct Row {
+    /// Section it belongs to.
     pub lane: &'static str,
+    /// Row key.
     pub key: String,
+    /// Row text.
     pub value: String,
+    /// Command the row can run, if any.
     pub action: Option<DebugCommand>,
 }
 
@@ -26,20 +31,32 @@ pub(crate) fn instruction_address(text: &str) -> Option<u32> {
 /// Failure of one inspection request, with its I/O kind for the UI.
 #[derive(Debug, Clone)]
 pub struct InspectionError {
+    /// I/O error kind.
     pub kind: io::ErrorKind,
+    /// Error text.
     pub message: String,
 }
 
 #[derive(Debug, Clone)]
+/// One decoded inspection reply.
 pub struct Inspection {
+    /// Raw reply, when kept.
     pub data: Option<Arc<Value>>,
+    /// Decoded rows.
     pub rows: Arc<Vec<Row>>,
+    /// Where the reply came from.
     pub source: String,
+    /// Page offset for the next request.
     pub next: Option<u64>,
+    /// Events dropped by the worker.
     pub lost: u64,
+    /// Decode or request error.
     pub error: Option<InspectionError>,
+    /// GPU activity summary.
     pub gpu: Option<GpuActivity>,
+    /// Captured draw headers.
     pub draws: Option<Arc<[DrawHeader]>>,
+    /// Artifact holding the captured draw.
     pub draw_artifact: Option<DrawArtifact>,
     pub(crate) draw_textures: Vec<DrawTexture>,
     pub(crate) breakpoints: Option<Arc<BreakpointList>>,
@@ -285,6 +302,7 @@ pub(crate) fn lane(event: &Value) -> &'static str {
 }
 
 impl Inspection {
+    /// Decode a worker reply for a panel.
     pub fn from_value(value: &Value, panel: Panel) -> Self {
         let mut rows = Vec::new();
         let mut draw_headers = None;
@@ -716,6 +734,7 @@ impl Inspection {
         }
     }
 
+    /// Human-readable differences between two draw replies.
     pub fn draw_diff(before: &Value, after: &Value) -> Vec<String> {
         let mut changes = Vec::new();
         for key in [

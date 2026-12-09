@@ -68,6 +68,7 @@ pub use pending_operation::PendingOperation;
 pub use preview::Preview;
 pub use update::{RegisterSnapshot, Update};
 pub(crate) use visible_set::VisibleSet;
+/// A refused workspace change, kept for the window to show.
 pub use workspace_rejection::WorkspaceRejection;
 
 use controllers::Controllers;

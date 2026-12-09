@@ -12,10 +12,15 @@ pub struct LoopMetrics {
     pub session_publications: u64,
     /// Interval between the last two loop iterations; the target is 33 ms.
     pub tick_interval_ms: f64,
+    /// Worst tick interval seen.
     pub tick_interval_max_ms: f64,
+    /// Preview latency.
     pub preview: OperationStats,
+    /// Register read latency.
     pub registers: OperationStats,
+    /// Inspection latency.
     pub inspection: OperationStats,
+    /// Audio focus hand-off latency.
     pub audio_focus: OperationStats,
     /// Results discarded because the selection, panel or epoch changed meanwhile.
     pub stale_dropped: u64,

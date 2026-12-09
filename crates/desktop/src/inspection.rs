@@ -30,6 +30,7 @@ pub(crate) use state::{
 };
 pub(crate) use target::{CpuAddress, CpuQuery};
 
+/// Whether a snapshot still names a live session and epoch.
 pub fn snapshot_current(
     snapshot: &InspectionSnapshot,
     inspected: &str,

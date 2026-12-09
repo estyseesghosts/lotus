@@ -21,10 +21,15 @@ use lotus_session::workspace::{Axis, RATIO_DEFAULT};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+/// Desktop window preferences saved in `desktop.json`.
 pub struct Preferences {
+    /// Whether the sessions sidebar is shown.
     pub sessions_open: bool,
+    /// Sidebar width in logical pixels.
     pub sessions_width: f32,
+    /// Whether the inspector is shown.
     pub inspector_open: bool,
+    /// Inspector width in logical pixels.
     pub inspector_width: f32,
     /// Discord Rich Presence; off unless the user enables it.
     pub discord_presence: bool,
@@ -37,6 +42,7 @@ pub struct Preferences {
     /// tiled sessions themselves are not saved: session IDs do not outlive the host, and
     /// restoring tiles must never start a worker.
     pub split_axis: Axis,
+    /// First tile's share of a split.
     pub split_ratio: f32,
     /// Settings window position and size `[x, y, width, height]` in logical pixels, saved
     /// when it closes (lotus#53); `None` centres it.
@@ -75,11 +81,14 @@ impl Default for Preferences {
 /// location or the existing file is unreadable, which disables saving.
 #[derive(Debug, Clone)]
 pub struct Store {
+    /// Where preferences persist; `None` disables saving.
     pub path: Option<PathBuf>,
+    /// The typed preferences.
     pub values: Preferences,
     // Keep outside Preferences: these are not editable registry descriptors.
     // Known fields always come from the current typed values when saving.
     original: serde_json::Map<String, serde_json::Value>,
+    /// Shell metadata kept outside the registry.
     pub ui: SharedUiPreferences,
 }
 
@@ -88,10 +97,15 @@ pub struct Store {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharedUiPreferences {
+    /// Format version of the shell metadata.
     pub schema_version: u32,
+    /// Whether the inspector is pinned open.
     pub inspector_pinned: bool,
+    /// Stable ID of the shown panel.
     pub inspector_panel: String,
+    /// Selected theme family.
     pub theme_family: silvestris::ThemeFamily,
+    /// Light or dark appearance.
     pub appearance: silvestris::Appearance,
     /// Geist window-control placement. Defaults to `Right` and is ignored by
     /// Aqua, so it survives an Aqua interval without changing Aqua chrome.
@@ -101,6 +115,7 @@ pub struct SharedUiPreferences {
     /// invalid known field and disables saving like any other bad value.
     pub scale: silvestris::core::scale_preferences::ScalePreferences,
     #[serde(flatten)]
+    /// Unknown keys kept for a newer Lotus.
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
@@ -120,6 +135,7 @@ impl Default for SharedUiPreferences {
 }
 
 impl SharedUiPreferences {
+    /// The theme these preferences select.
     pub fn theme_id(&self) -> silvestris::ThemeId {
         silvestris::ThemeId::new(self.theme_family, self.appearance)
     }
@@ -154,6 +170,7 @@ pub fn platform_default_path() -> Option<PathBuf> {
 
 impl Store {
     #[must_use]
+    /// Load `desktop.json`, or defaults when it is missing or unreadable.
     pub fn load(path: Option<PathBuf>) -> Self {
         let Some(path) = path else {
             return Self {
@@ -250,7 +267,9 @@ impl Store {
 /// One prepared `desktop.json` document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    /// File it replaces.
     pub path: PathBuf,
+    /// Complete new contents.
     pub bytes: Vec<u8>,
 }
 

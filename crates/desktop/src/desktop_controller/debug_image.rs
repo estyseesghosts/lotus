@@ -4,8 +4,11 @@ use super::Arc;
 use super::SessionTarget;
 
 #[derive(Debug)]
+/// A rendered debug image with the target it belongs to.
 pub struct DebugImage {
+    /// Session and epoch it shows.
     pub target: SessionTarget,
+    /// The GPUI image.
     pub pixels: Arc<gpui::RenderImage>,
 }
 

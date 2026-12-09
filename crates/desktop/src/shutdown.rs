@@ -17,31 +17,42 @@ use crate::desktop_controller::ControllerHandle;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ShutdownPhase {
     #[default]
+    /// The sequence is running.
     Running,
+    /// Flushing workers.
     Flushing,
+    /// Stopping the host.
     StoppingHost,
+    /// Clearing published state.
     ClearingState,
+    /// The root lock is released.
     Released,
+    /// The sequence finished.
     Done,
 }
 
 /// One failed step, named for the report and the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepFailure {
+    /// Step that failed.
     pub step: &'static str,
+    /// Its error text.
     pub error: String,
 }
 
 /// Outcome of the whole sequence. A report with no failures is a clean quit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShutdownReport {
+    /// Steps that failed; empty is a clean quit.
     pub failures: Vec<StepFailure>,
 }
 
 /// Outcome of the controller-thread part, sent when the sequence there ends.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ControllerShutdown {
+    /// Steps that failed on the controller thread.
     pub failures: Vec<StepFailure>,
+    /// Last phase reached.
     pub phase: ShutdownPhase,
 }
 

@@ -37,9 +37,13 @@ use super::UiMetrics;
 use super::Update;
 use super::VisibleSet;
 
+/// The controller thread's handle: commands in, latest state out.
 pub struct DesktopController {
+    /// Command queue to the controller thread.
     pub commands: SyncSender<Command>,
+    /// Latest published state.
     pub latest: Arc<Mutex<Update>>,
+    /// Wakes the window when `latest` changes.
     pub window_updates: tokio::sync::watch::Receiver<()>,
     /// Fetch registers while paused only when the inspector is open.
     pub inspector: Arc<AtomicBool>,
@@ -68,6 +72,7 @@ pub struct DesktopController {
 }
 
 impl DesktopController {
+    /// Start the controller thread for a host configuration.
     pub fn start(config: HostConfig, mcp: McpMode) -> io::Result<Self> {
         Self::start_owned(config, mcp, None)
     }

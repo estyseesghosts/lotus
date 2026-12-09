@@ -22,12 +22,14 @@ use crate::shared_host::handshake::{HandshakeError, Intent};
 use crate::shared_host::{self, RequestPolicy};
 
 #[derive(Debug, Clone)]
+/// One per-user endpoint: its root directory and socket path.
 pub struct Endpoint {
     root: PathBuf,
     name: String,
 }
 
 impl Endpoint {
+    /// The endpoint for a host configuration.
     pub fn for_config(config: &HostConfig) -> io::Result<Self> {
         fs::create_dir_all(&config.storage_root)?;
         let root = fs::canonicalize(&config.storage_root)?;
@@ -49,10 +51,12 @@ impl Endpoint {
     }
 
     #[must_use]
+    /// Directory that holds the socket.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    /// Path of the Unix socket.
     pub fn socket_path(&self) -> io::Result<PathBuf> {
         Ok(runtime_directory()?.join(format!(
             "{}-{}.sock",

@@ -4,22 +4,38 @@ use lotus_protocol::debug::DebugCommand;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(usize)]
+/// Inspector panel catalog.
 pub enum Panel {
     #[default]
+    /// CPU registers and disassembly.
     Cpu,
+    /// Guest threads and processes.
     Threads,
+    /// Breakpoints and their conditions.
     Breakpoints,
+    /// Memory map and search.
     Memory,
+    /// Worker and host settings.
     Settings,
+    /// IPC events.
     Ipc,
+    /// Worker log.
     Logs,
+    /// GPU draws and captures.
     Gpu,
+    /// Audio state.
     Audio,
+    /// Saved snapshots.
     States,
+    /// Event timeline.
     Timeline,
+    /// Last command result.
     Result,
+    /// Command palette.
     Commands,
+    /// GDB server.
     Gdb,
+    /// Build jobs and their logs.
     Builds,
 }
 impl Panel {
@@ -44,9 +60,11 @@ impl Panel {
         }
     }
 
+    /// Panel with this stable preference ID.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.id() == id)
     }
+    /// Every panel, in index order.
     pub const ALL: [Self; 15] = [
         Self::Cpu,
         Self::Threads,
@@ -84,9 +102,11 @@ impl Panel {
         Self::Gdb,
         Self::Builds,
     ];
+    /// Panel at an index; CPU when out of range.
     pub fn at(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(Self::Cpu)
     }
+    /// Name shown in the window.
     pub fn label(self) -> &'static str {
         match self {
             Self::Cpu => "CPU",
@@ -128,6 +148,7 @@ impl Panel {
         Self::Builds,
         Self::Result,
     ];
+    /// Group heading in the view menu.
     pub fn group(self) -> &'static str {
         match self {
             Self::Cpu | Self::Threads | Self::Breakpoints => "EXECUTION",
@@ -138,6 +159,7 @@ impl Panel {
             Self::Commands | Self::Gdb => "SESSION",
         }
     }
+    /// Icon for the rail and menu.
     pub fn icon(self) -> crate::icons::Icon {
         use crate::icons::Icon;
         match self {
@@ -177,6 +199,7 @@ impl Panel {
         }
         !matches!(self, Self::Settings | Self::Memory | Self::Result)
     }
+    /// The refresh command for this panel, if it has one.
     pub fn command(self, offset: u64) -> Option<DebugCommand> {
         Some(match self {
             Self::Cpu => DebugCommand::Registers { core: 0 },

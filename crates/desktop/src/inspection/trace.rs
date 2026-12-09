@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::decode::{Inspection, ROW_CAP, TEXT_BUDGET};
 
 impl Inspection {
+    /// Load a trace file into a panel view.
     pub fn load_trace(path: &Path) -> io::Result<Self> {
         let file = std::fs::File::open(path)?;
         if file.metadata()?.len() > 64 << 20 {

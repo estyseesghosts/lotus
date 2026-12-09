@@ -98,6 +98,7 @@ use super::shared_shell;
 use super::shell_layout;
 use super::status_model;
 
+/// The main GPUI window over one host.
 pub struct LotusWindow {
     pub(super) shared_commands: shared_commands::SharedCommands,
     /// Every child subscription, held for the window's lifetime.
@@ -356,6 +357,7 @@ fn observe_preferences(
 }
 
 impl LotusWindow {
+    /// Open the window for a host, or detached for tests.
     pub fn new(
         config: Option<HostConfig>,
         mcp: McpMode,

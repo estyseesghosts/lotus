@@ -23,10 +23,15 @@ use super::WorkspaceRejection;
 /// Latest published state. The window takes `previews` when they change.
 #[derive(Default)]
 pub struct Update {
+    /// Live sessions, as the supervisor lists them.
     pub sessions: Arc<Vec<SessionSummary>>,
+    /// Card IDs.
     pub cards: Arc<Vec<String>>,
+    /// Approved content handles.
     pub assets: Arc<Vec<String>>,
+    /// Configured session limit.
     pub max_sessions: usize,
+    /// Whether clients may control sessions.
     pub control: bool,
     /// Inspector target: preview of a single view, inspector panels, audio focus. Distinct
     /// from `workspace`, which says what the window shows (lotus#67).
@@ -38,6 +43,7 @@ pub struct Update {
     /// The tile session the inspector overlay was opened for; cleared by the controller
     /// once that session leaves the split, stops or the split ends (lotus#71).
     pub inspect_tile: Option<String>,
+    /// What the window shows.
     pub workspace: lotus_session::workspace::Snapshot,
     /// The most recent refused workspace transaction, if the window has not
     /// restored its projection yet.
@@ -47,10 +53,15 @@ pub struct Update {
     pub previews: BTreeMap<String, Preview>,
     /// Registers of the inspected session at its last paused frame, with provenance.
     pub registers: Option<RegisterSnapshot>,
+    /// Latest inspector reply.
     pub inspection: Option<InspectionSnapshot>,
+    /// Debug requests and their status.
     pub debug_requests: Arc<VecDeque<DebugRequest>>,
+    /// GDB listener state per session.
     pub gdb_status: BTreeMap<SessionTarget, lotus_gdb::Status>,
+    /// Last GDB action outcome per session.
     pub gdb_feedback: BTreeMap<SessionTarget, GdbFeedback>,
+    /// Last error shown in the status bar.
     pub error: String,
     /// Activation requests received over the transport (E3); the window
     /// reopens when this advances past what it last consumed.
@@ -59,6 +70,7 @@ pub struct Update {
     pub waiting: Vec<String>,
     /// Artifact catalogue usage against the host quota; refreshed with the catalog.
     pub artifacts: Option<lotus_session::artifacts::Usage>,
+    /// MCP link state.
     pub mcp: McpLink,
     /// Commands still in flight.
     pub pending: usize,
@@ -67,7 +79,9 @@ pub struct Update {
 /// Registers of one session at a paused frame, with the target that produced them.
 #[derive(Clone)]
 pub struct RegisterSnapshot {
+    /// Session the registers came from.
     pub target: SessionTarget,
+    /// The register values.
     pub registers: Arc<Value>,
 }
 
@@ -103,10 +117,12 @@ impl Update {
         }
     }
 
+    /// Requests in submission order.
     pub fn debug_requests(&self) -> impl DoubleEndedIterator<Item = &DebugRequest> {
         self.debug_requests.iter()
     }
 
+    /// The request that produced a panel's shown result.
     pub fn debug_result(&self, panel: Panel) -> Option<&DebugRequest> {
         if panel == Panel::Result
             && self

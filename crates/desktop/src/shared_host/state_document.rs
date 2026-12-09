@@ -71,30 +71,43 @@ pub fn current_instance() -> InstanceId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+/// Lifecycle state a host publishes.
 pub enum HostState {
+    /// Claiming the root and starting the window.
     Starting,
+    /// Serving clients.
     Ready,
+    /// Stopped with an error.
     Failed,
+    /// Shutting down.
     Quitting,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// The `host-state.json` document one host publishes.
 pub struct StateDocument {
+    /// Document format version.
     pub version: u32,
     /// Which host instance published this document (E3). The PID below is
     /// only a liveness hint; PIDs are reused, instance ids are not.
     pub instance: InstanceId,
+    /// Process ID; a liveness hint only.
     pub pid: u32,
+    /// Lifecycle state.
     pub state: HostState,
     #[serde(default)]
+    /// Failure text when `state` is failed.
     pub error: Option<String>,
+    /// Root this host serves.
     pub storage_root: PathBuf,
+    /// Request policy clients must match.
     pub policy: RequestPolicy,
     /// Digest of `policy`, repeated for handshake comparison (E3).
     pub policy_digest: PolicyDigest,
 }
 
+/// Path of the state document under a root.
 pub fn state_path(root: &Path) -> PathBuf {
     root.join("host-state.json")
 }
@@ -123,6 +136,7 @@ pub fn write_state(
     fs::rename(&temporary, &path)
 }
 
+/// Read the document, or `None` when it is missing, unreadable or another version.
 pub fn read_state(root: &Path) -> Option<StateDocument> {
     let text = fs::read_to_string(state_path(root)).ok()?;
     let document: StateDocument = serde_json::from_str(&text).ok()?;

@@ -75,6 +75,7 @@ fn apply_saved(
     silvestris::scaling::set_preferences(scale, cx);
 }
 
+/// Parse a theme name into a theme ID.
 pub fn parse_theme(value: &str) -> Option<silvestris::ThemeId> {
     match value {
         "aqua-light" => Some(silvestris::ThemeId::AQUA_LIGHT),

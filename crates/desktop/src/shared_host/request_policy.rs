@@ -21,8 +21,11 @@ use super::state_document::{HostState, StateDocument};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendKind {
+    /// The bundled CITnLO worker.
     Citnlo,
+    /// The bundled AZAHAR worker.
     Azahar,
+    /// An explicit non-bundled worker path.
     Custom,
 }
 
@@ -60,6 +63,7 @@ pub struct PolicyDigest(pub [u8; 32]);
 
 impl PolicyDigest {
     #[must_use]
+    /// Digest of the policy's canonical JSON.
     pub fn of(policy: &RequestPolicy) -> Self {
         let bytes = serde_json::to_vec(policy).expect("RequestPolicy is a plain serde struct");
         Self(Sha256::digest(bytes).into())
@@ -109,11 +113,17 @@ impl<'de> Deserialize<'de> for PolicyDigest {
 /// compared; the host may approve more content at runtime without invalidating a bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestPolicy {
+    /// Backend the host must run.
     pub backend: BackendKind,
+    /// Worker executable.
     pub worker: PathBuf,
+    /// Whether clients may control sessions.
     pub allow_control: bool,
+    /// Approved content by handle.
     pub assets: BTreeMap<String, PathBuf>,
+    /// Approved directories by handle.
     pub asset_directories: BTreeMap<String, PathBuf>,
+    /// Approved scenarios by handle.
     pub scenarios: BTreeMap<String, PathBuf>,
 }
 
@@ -160,6 +170,7 @@ pub enum Blocked {
     Failed(String),
     /// The request differs from what the host serves; report it immediately.
     Incompatible(String),
+    /// The host is shutting down; retry after it exits.
     Quitting,
 }
 

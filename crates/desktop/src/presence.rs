@@ -34,14 +34,18 @@ use crate::preferences::Preferences;
 /// What a live loaded session contributes: canonical identity and display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Content {
+    /// Canonical content identity.
     pub identity: String,
+    /// Display name.
     pub title: String,
 }
 
 /// The activity to show; `None` clears it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity {
+    /// First line.
     pub details: String,
+    /// Second line, if any.
     pub state: Option<String>,
 }
 
@@ -92,6 +96,7 @@ fn sanitize(name: &str) -> String {
 }
 
 #[must_use]
+/// Activity for the loaded sessions, or `None` when nothing is loaded.
 pub fn derive(content: &[Content], hide_titles: bool) -> Option<Activity> {
     let first = content.first()?;
     if content.len() == 1 {
@@ -148,6 +153,7 @@ struct Desired {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Status {
     #[default]
+    /// Presence is disabled.
     Off,
     /// Discord is not reachable; retrying.
     Waiting(String),
@@ -226,6 +232,7 @@ impl Link for DiscordIpcClient {
 
 impl Presence {
     #[must_use]
+    /// Start with the default Discord application.
     pub fn start() -> Self {
         Self::start_with(Box::new(Discord), RETRY_MIN)
     }
@@ -276,6 +283,7 @@ impl Presence {
     }
 
     #[must_use]
+    /// Current connection status.
     pub fn status(&self) -> Status {
         self.shared
             .status

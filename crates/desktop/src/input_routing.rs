@@ -27,6 +27,7 @@ const OWNER: &str = "live";
 const RECONCILE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Default, Clone, Copy, Serialize)]
+/// Input routing counters for the window.
 pub struct RoutingMetrics {
     /// Submissions refused by the supervisor (session gone or stopping, control disabled).
     pub refused: u64,
@@ -61,9 +62,11 @@ struct DeviceCounters {
 /// the session's mailbox; mailbox-to-worker delivery is the session's own `input` telemetry.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DeviceMetrics {
+    /// Connection ID.
     pub device: DeviceId,
     /// Assigned session when the last event arrived.
     pub session: Option<String>,
+    /// Whether the controller is connected.
     pub connected: bool,
     /// Events from the device service.
     pub received: u64,
@@ -76,9 +79,13 @@ pub struct DeviceMetrics {
     pub unrouted: u64,
     /// Submissions for this controller's session that the supervisor refused.
     pub refused: u64,
+    /// Host milliseconds since the last event.
     pub last_event_age_ms: Option<f64>,
+    /// Median mailbox hand-off latency.
     pub latency_p50_ms: f64,
+    /// 95th percentile hand-off latency.
     pub latency_p95_ms: f64,
+    /// Worst hand-off latency.
     pub latency_max_ms: f64,
     /// Router-thread time spent handling this device's events: routing, composition and
     /// the mailbox handoff. Wall time inside `event`, so it includes waits on the router
@@ -121,10 +128,15 @@ impl DeviceCounters {
 /// What the window's controller list shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Controllers {
+    /// Connected controllers.
     pub pads: Vec<PadStatus>,
+    /// Disconnected controllers' assignments.
     pub remembered: Vec<Remembered>,
+    /// Whether identification is armed.
     pub identifying: bool,
+    /// Last controller identified.
     pub identified: Option<DeviceId>,
+    /// How many identifications completed.
     pub identifications: u64,
 }
 
@@ -148,11 +160,13 @@ struct Layouts {
 /// One session's layout in `frontend_metrics.controllers.routing.layouts`.
 #[derive(Debug, Clone, Serialize)]
 pub struct LayoutStatus {
+    /// Selected preset name.
     pub preset: String,
     /// Selected presets that are missing and bindings this build cannot read.
     pub problems: Vec<String>,
     /// Bindings on more than one action, as `binding -> actions`.
     pub conflicts: Vec<String>,
+    /// Actions with no binding.
     pub unbound: Vec<lotus_input::layout::Action>,
 }
 
@@ -188,6 +202,7 @@ fn input_state(state: GuestState) -> InputState {
 
 impl InputRouting {
     #[must_use]
+    /// Router for a host; returns the shared handle.
     pub fn new(host: Arc<Supervisor>) -> Arc<Self> {
         Arc::new(Self {
             router: Mutex::new(Router::default()),
@@ -392,6 +407,7 @@ impl InputRouting {
         lock(&self.router, ROUTER_POISONED).compose(session)
     }
 
+    /// Feed one device event through the router and submit what changed.
     pub fn event(&self, event: &Event) {
         let started = Instant::now();
         let mut router = lock(&self.router, ROUTER_POISONED);

@@ -24,11 +24,15 @@ pub(crate) struct DrawTexture {
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
+/// Header of one captured GPU draw.
 pub struct DrawHeader {
+    /// Draw ID.
     pub draw: u64,
+    /// Command-list position.
     pub command: Option<u64>,
     /// Number of retained vertex inputs reported by GpuDraws.
     pub vertices: Option<u32>,
+    /// Whether a snapshot was kept.
     pub snapshot: Option<bool>,
 }
 
@@ -43,21 +47,34 @@ impl DrawHeader {
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
+/// Capture activity reported by the worker.
 pub struct GpuActivity {
+    /// Command path captured.
     pub command_path: String,
+    /// Capture level.
     pub capture: lotus_protocol::debug::GpuCapture,
+    /// Fast-path counters.
     pub counters: Option<GpuCounters>,
+    /// Draws the worker dropped.
     pub lost_draws: Option<u64>,
+    /// Vertices dropped.
     pub lost_vertices: Option<u64>,
+    /// Resource versions dropped.
     pub lost_resource_versions: Option<u64>,
+    /// Draw snapshots kept.
     pub snapshots_taken: Option<u64>,
+    /// Draw snapshots skipped by the budget.
     pub snapshots_skipped_budget: Option<u64>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
+/// PicaCore fast-path counters.
 pub struct GpuCounters {
+    /// Commands on the fast path.
     pub fast_path_commands: u64,
+    /// Command lists submitted.
     pub command_lists: u64,
+    /// Draw calls submitted.
     pub draw_calls: u64,
 }
 

@@ -26,13 +26,21 @@ pub enum LaunchMode {
 /// be valid UTF-8); `main` converts it for the launch resolver.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchArgs {
+    /// Which process role.
     pub mode: LaunchMode,
+    /// `--config` as given; `main` converts it.
     pub config_path: Option<OsString>,
+    /// `--data-dir`.
     pub data_dir: Option<PathBuf>,
+    /// `--backend`.
     pub backend: Option<Backend>,
+    /// Positional `.3dsx`.
     pub fixture: Option<PathBuf>,
+    /// `--configure-only`.
     pub configure_only: bool,
+    /// `--asset-dir` entries.
     pub asset_dirs: Vec<AssetDir>,
+    /// `--theme` override.
     pub theme: Option<silvestris::ThemeId>,
 }
 
@@ -40,18 +48,28 @@ pub struct LaunchArgs {
 /// E1; `main` appends the usage line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UsageError {
+    /// A flag was given without its value.
     MissingValue {
+        /// Flag that needs a value.
         flag: &'static str,
     },
+    /// A flag's value did not parse.
     InvalidValue {
+        /// Flag that was given a bad value.
         flag: &'static str,
+        /// The value as given.
         value: String,
     },
+    /// Two mode flags were given.
     ConflictingModes {
+        /// The first mode flag.
         first: LaunchMode,
+        /// The second mode flag.
         second: LaunchMode,
     },
+    /// An argument that names no mode or flag.
     UnexpectedArgument,
+    /// `--help` was requested.
     Help,
 }
 

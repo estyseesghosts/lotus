@@ -6,9 +6,13 @@ use serde_json::Value;
 use super::Panel;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// A session creation and content epoch.
 pub struct SessionTarget {
+    /// Session ID.
     pub id: String,
+    /// Creation time.
     pub created_unix_ms: u64,
+    /// Content epoch.
     pub epoch: u64,
 }
 impl SessionTarget {
@@ -29,6 +33,7 @@ impl SessionTarget {
         })
     }
 
+    /// Whether the target matches the inspected session summary.
     pub fn is_current(&self, inspected: &str, sessions: &[SessionSummary]) -> bool {
         self.id == inspected && self.resolve(sessions).is_some()
     }
@@ -61,13 +66,16 @@ pub(crate) struct CpuQuery {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// Which panel and page the inspector shows.
 pub struct InspectionSelection {
+    /// Selected panel.
     pub panel: Panel,
     page: Option<(SessionTarget, u64)>,
     cpu: Option<(SessionTarget, CpuQuery)>,
 }
 
 impl InspectionSelection {
+    /// Selection on a panel's first page.
     pub fn first_page(panel: Panel) -> Self {
         Self {
             panel,
@@ -76,6 +84,7 @@ impl InspectionSelection {
         }
     }
 
+    /// Selection of one page offset.
     pub fn with_offset(panel: Panel, target: &SessionTarget, offset: u64) -> Self {
         Self {
             panel,

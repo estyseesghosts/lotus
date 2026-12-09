@@ -1,6 +1,7 @@
 /// Whether the window also serves MCP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpMode {
+    /// MCP server disabled.
     Off,
     /// Explicitly isolated: one stdio client, its own supervisor.
     Stdio,
