@@ -46,8 +46,10 @@ const TOMBSTONES: usize = 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactQuota {
+    /// Global artifact count limit.
     #[serde(default = "default_max_count")]
     pub max_count: usize,
+    /// Global byte limit.
     #[serde(default = "default_max_bytes")]
     pub max_bytes: u64,
     /// Protection of a new artifact from eviction by other sessions' work.
@@ -75,28 +77,42 @@ impl Default for ArtifactQuota {
     }
 }
 
+/// One catalogued artifact and its metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Artifact {
+    /// Catalog URI, `lotus://artifact/<id>`.
     pub uri: String,
+    /// Which screen it came from.
     pub screen: String,
+    /// Pixel width.
     pub width: u32,
+    /// Pixel height.
     pub height: u32,
+    /// File size.
     pub bytes: usize,
+    /// Hash of the content.
     pub sha256: String,
+    /// Media type.
     pub mime_type: String,
     /// Session that produced it.
     #[serde(default)]
     pub session: String,
+    /// Whether it is protected from eviction.
     #[serde(default)]
     pub pinned: bool,
 }
 
 /// Content and description of one artifact to publish.
 pub struct NewArtifact {
+    /// File content.
     pub bytes: Vec<u8>,
+    /// Which screen it came from.
     pub screen: String,
+    /// Pixel width.
     pub width: u32,
+    /// Pixel height.
     pub height: u32,
+    /// Media type.
     pub mime_type: String,
     /// File-name extension inside the store, e.g. `bgra`; none when empty.
     pub extension: &'static str,
@@ -113,23 +129,38 @@ struct Entry {
 /// Usage per session, as reported by [`ArtifactStore::usage`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SessionUsage {
+    /// Artifacts held.
     pub count: usize,
+    /// Bytes held.
     pub bytes: u64,
+    /// Pinned artifacts.
     pub pinned: usize,
+    /// Whether the session is still running.
     pub live: bool,
 }
 
+/// Catalog counters and per-session usage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Usage {
+    /// Artifacts catalogued.
     pub count: usize,
+    /// Bytes catalogued.
     pub bytes: u64,
+    /// Global artifact limit.
     pub max_count: usize,
+    /// Global byte limit.
     pub max_bytes: u64,
+    /// Per-session guaranteed artifact count.
     pub floor_count: usize,
+    /// Per-session guaranteed bytes.
     pub floor_bytes: u64,
+    /// How long a new artifact is protected from eviction.
     pub lease_seconds: u64,
+    /// Artifacts evicted since the host opened.
     pub evicted: u64,
+    /// Artifacts released since the host opened.
     pub released: u64,
+    /// Usage per session.
     pub sessions: BTreeMap<String, SessionUsage>,
 }
 
@@ -154,9 +185,13 @@ pub struct ArtifactStore {
 /// Room made by [`ArtifactStore::reserve`]; files of evicted artifacts are deleted by the
 /// caller outside the lock.
 pub struct Reservation {
+    /// Session the room is for.
     pub session: String,
+    /// Artifacts reserved.
     pub count: usize,
+    /// Bytes reserved.
     pub bytes: u64,
+    /// Files to delete outside the lock.
     pub evicted: Vec<PathBuf>,
 }
 
@@ -371,6 +406,7 @@ impl ArtifactStore {
         self.tombstones.push_back((uri, reason));
     }
 
+    /// Root directory of the artifact files.
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -484,10 +520,12 @@ impl ArtifactStore {
         Ok(entry.artifact.clone())
     }
 
+    /// Every catalogued artifact.
     pub fn list(&self) -> Vec<Artifact> {
         self.entries.values().map(|e| e.artifact.clone()).collect()
     }
 
+    /// Counters and per-session use; `live` names the sessions currently running.
     pub fn usage(&self, live: &[String]) -> Usage {
         let (count, bytes) = self.total();
         let floor = self.floor();

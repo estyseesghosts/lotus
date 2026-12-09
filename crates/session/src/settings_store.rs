@@ -48,9 +48,13 @@ pub const CARD_FILE: &str = "lotus-settings.json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
+    /// The compiled registry default.
     Default,
+    /// The saved global file.
     Global,
+    /// A primary card's saved file.
     Card,
+    /// A secondary's in-memory overrides.
     Runtime,
     /// The worker reported a value different from the saved or runtime profile.
     Worker,
@@ -61,7 +65,9 @@ pub enum Layer {
 /// A saved settings file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Store {
+    /// The global settings file.
     Global,
+    /// A primary card's settings file, by card ID.
     Card(String),
 }
 
@@ -83,7 +89,9 @@ impl Store {
 /// One setting's effective value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Entry {
+    /// Effective value.
     pub value: Value,
+    /// Layer it came from.
     pub source: Layer,
     /// Lower layers that set the key and are hidden by `source`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -93,16 +101,21 @@ pub struct Entry {
 /// An entry or file that resolution could not use.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Problem {
+    /// Where it was found.
     pub layer: Layer,
+    /// Setting key, when the problem is one entry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Why it was unusable.
     pub reason: String,
 }
 
 /// Every available worker setting with its effective value and source.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Resolution {
+    /// Effective entries by key.
     pub settings: BTreeMap<String, Entry>,
+    /// Entries or files that could not be used.
     pub problems: Vec<Problem>,
     /// Saved files that are not written because they do not parse or have another version.
     pub read_only: Vec<PathBuf>,
@@ -233,9 +246,13 @@ impl Resolution {
 /// Saved debugger defaults (lotus#56) for fields a debugger request may omit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct DebugDefaults {
+    /// Default rewind interval in frames.
     pub rewind_interval_frames: Option<u32>,
+    /// Default rewind compression level.
     pub rewind_compression_level: Option<i8>,
+    /// Default rewind compression queue depth.
     pub rewind_compression_queue: Option<u8>,
+    /// Default GPU capture level.
     pub gpu_capture: Option<lotus_protocol::debug::GpuCapture>,
 }
 
@@ -303,9 +320,13 @@ impl DebugDefaults {
 /// A session's input-layout settings, ready for `lotus_input::layout::resolve`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputSettings {
+    /// Selected preset name; the builtin when unset.
     pub preset: Option<String>,
+    /// Per-action overrides with their layers.
     pub overrides: lotus_input::layout::Overrides,
+    /// Stick and threshold profile.
     pub profile: lotus_input::layout::Profile,
+    /// Overrides that did not parse.
     pub problems: Vec<lotus_input::layout::Problem>,
 }
 
@@ -433,6 +454,7 @@ impl SettingsStore {
         &self.managed
     }
 
+    /// File backing `store`.
     #[must_use]
     pub fn path(&self, store: &Store) -> PathBuf {
         match store {
@@ -763,22 +785,33 @@ fn preset_name(name: &str) -> io::Result<()> {
 pub enum PresetChange {
     /// Create, or with `replace` overwrite, a saved preset.
     Save {
+        /// Preset to save.
         preset: Preset,
+        /// Overwrite a preset with the same name.
         replace: bool,
     },
     /// An exported preset; a taken name gets a `-N` suffix.
     Import {
+        /// Exported preset JSON.
         json: String,
     },
+    /// Copy an existing preset under a new name.
     Duplicate {
+        /// Source preset name.
         from: String,
+        /// New name.
         to: String,
     },
+    /// Rename a preset.
     Rename {
+        /// Current name.
         from: String,
+        /// New name.
         to: String,
     },
+    /// Remove a preset.
     Delete {
+        /// Preset name.
         name: String,
     },
 }

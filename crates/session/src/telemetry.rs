@@ -25,9 +25,12 @@ const WINDOW: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
+    /// The supervisor or a host-side service.
     #[default]
     Host,
+    /// The desktop window.
     Desktop,
+    /// An MCP client.
     Mcp,
 }
 
@@ -35,36 +38,52 @@ pub enum Actor {
 /// Current activity is reported separately by `gpu_draws`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AcceptedGpuCapture {
+    /// Worker epoch the settings were acknowledged in.
     pub epoch: u64,
+    /// Whether capture is on.
     pub enabled: bool,
+    /// What to capture.
     pub capture: GpuCapture,
+    /// Event IDs that stop the capture.
     pub stop_events: Vec<u32>,
+    /// First and last draw to keep, when limited.
     pub draw_range: Option<[u64; 2]>,
+    /// Cap on captured draws.
     pub max_draws: u32,
+    /// Whether draw resources are copied, not only headers.
     pub resources: bool,
 }
 
 /// Latest gauges for one session; cheap to clone for UI and MCP readers.
 #[derive(Debug, Clone, Serialize)]
 pub struct Telemetry {
+    /// Current lifecycle state.
     pub state: SessionState,
     /// Whether the supervisor keeps re-issuing bounded runs.
     pub playing: bool,
     /// Another command held the session at the last poll.
     pub busy: bool,
+    /// Guest frames completed.
     pub frames: u64,
+    /// Content epoch; changes on load or reset.
     pub epoch: u64,
     /// Guest frames per host second.
     pub fps: f64,
     /// `fps / GUEST_REFRESH_HZ`, 1.0 is full speed.
     pub speed: f64,
+    /// Recent frames-per-second samples for a sparkline.
     pub fps_history: VecDeque<f32>,
     /// Stereo samples per host second submitted by the guest DSP.
     pub audio_rate: f64,
+    /// Stereo samples the guest DSP could not submit.
     pub audio_dropped: u64,
+    /// Who owns live input: a client name, or empty.
     pub input_owner: String,
+    /// Guest button bits held at the last poll.
     pub buttons: u32,
+    /// Whether the pointer is touching the bottom screen.
     pub touch_down: bool,
+    /// Last error shown to the person; empty while healthy.
     pub last_error: String,
     /// Why the worker connection failed: `cause` (crate::failure::Cause), path-free
     /// `summary`, `renderer` (known renderer failure). Null while healthy.
@@ -72,10 +91,12 @@ pub struct Telemetry {
     /// Last decoded stop from a worker status reply.
     #[serde(skip)]
     pub stop_reason: Option<&'static str>,
+    /// Worker backend, for example `CITnLO`.
     pub backend_name: String,
     /// Negotiated worker features, shared cheaply with in-process frontends.
     #[serde(skip)]
     pub worker_features: Arc<BTreeSet<String>>,
+    /// Acknowledged capture settings, shared with the UI.
     #[serde(skip)]
     pub gpu_capture: Option<Arc<AcceptedGpuCapture>>,
     /// A connection other than the desktop owns the debugger mutation lease.
@@ -85,15 +106,19 @@ pub struct Telemetry {
     pub renderer: String,
     /// Why a session that preferred Vulkan runs on software; empty otherwise.
     pub renderer_fallback: String,
+    /// Worker process ID while it runs.
     pub pid: Option<u32>,
     /// Worker private working set, when the host reports it.
     pub memory_bytes: Option<u64>,
+    /// Host milliseconds since the worker started.
     pub uptime_ms: u64,
     /// Host time from creation start to a running worker with content loaded.
     pub startup_ms: f64,
     /// `seeded`, `cold` (no seed yet), `kept` (root already had caches) or `off`.
     pub shader_seed: String,
+    /// Who issued the last mutating command.
     pub last_actor: Actor,
+    /// What that command was.
     pub last_operation: String,
     /// This session's own supervision task ([`crate::supervisor`]).
     pub supervision: SupervisionMetrics,
@@ -150,6 +175,7 @@ impl Telemetry {
         telemetry
     }
 
+    /// Empty telemetry in the idle state.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -364,10 +390,13 @@ pub struct SupervisionMetrics {
     pub late_polls: u64,
     /// How long after its due time the latest poll started.
     pub lateness_ms: f64,
+    /// Worst poll lateness seen.
     pub lateness_max_ms: f64,
     /// Duration of the latest status exchange.
     pub status_ms: f64,
+    /// Longest status exchange seen.
     pub status_max_ms: f64,
+    /// Status exchanges that failed.
     pub status_failures: u64,
     /// Bounded runs re-issued after a `frame` stop or host deadline.
     pub continuations: u64,
@@ -391,6 +420,7 @@ impl SupervisionMetrics {
 /// Live preview of one session (lotus#25): host-side counts plus the worker's own counters.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PreviewMetrics {
+    /// Preview requests made.
     pub requests: u64,
     /// Requests that returned pixels not shown before.
     pub new_frames: u64,
@@ -398,6 +428,7 @@ pub struct PreviewMetrics {
     pub reused: u64,
     /// Guest frames between the current frame and the one shown, at the last request.
     pub age_frames: u64,
+    /// Worst frame age seen.
     pub age_max_frames: u64,
     /// Explicit captures (always synchronous and exact).
     pub captures: u64,
@@ -408,6 +439,7 @@ pub struct PreviewMetrics {
 }
 
 impl PreviewMetrics {
+    /// Fold one preview reply into the counters.
     pub fn observe(&mut self, reply: &crate::preview_ring::PreviewReply) {
         self.requests += 1;
         self.fresh = reply.new_frame && !reply.frames.is_empty();
@@ -430,7 +462,9 @@ impl PreviewMetrics {
 /// submission to the worker's reply, including the wait for the session.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct InputMetrics {
+    /// States submitted to the mailbox.
     pub submitted: u64,
+    /// States delivered to the worker.
     pub delivered: u64,
     /// States replaced by a newer one before delivery.
     pub coalesced: u64,
@@ -443,14 +477,18 @@ pub struct InputMetrics {
     /// Submitted states whose owner differs from the previous queued, in-flight or
     /// delivered state's owner.
     pub owner_handoffs: u64,
+    /// Deliveries that failed.
     pub failed: u64,
     /// Failed deliveries refused for ownership (a `scenario` owner on the worker or another
     /// client's debug lease); included in `failed` (lotus#66).
     pub denied: u64,
+    /// States queued now.
     pub pending: usize,
     /// Queue age of the latest delivered state when its exchange started.
     pub queue_age_ms: f64,
+    /// 95th percentile exchange latency over the recent window.
     pub latency_p95_ms: f64,
+    /// Worst exchange latency seen.
     pub latency_max_ms: f64,
     #[serde(skip)]
     latencies: VecDeque<f32>,
@@ -460,6 +498,7 @@ pub struct InputMetrics {
 const LATENCY_WINDOW: usize = 64;
 
 impl InputMetrics {
+    /// Fold one delivered exchange and its latency.
     pub fn delivered(&mut self, queue_age: Duration, latency: Duration) {
         self.delivered += 1;
         self.queue_age_ms = queue_age.as_secs_f64() * 1e3;

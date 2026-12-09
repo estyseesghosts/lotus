@@ -7,24 +7,36 @@ use std::io;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrameLease {
+    /// `top` or `bottom`.
     pub screen: String,
     /// Ring file under the session root; empty for shared-memory previews.
     pub path: String,
+    /// Worker epoch the capture belongs to.
     pub epoch: u64,
+    /// Worker frame sequence number.
     pub sequence: u64,
+    /// Ring slot the pixels came from.
     pub slot: u64,
+    /// Pixel width.
     pub width: u32,
+    /// Pixel height.
     pub height: u32,
+    /// Bytes per row.
     pub stride: u32,
+    /// Pixel format, `bgra8`.
     pub format: String,
+    /// Row order as the worker presents it.
     pub orientation: String,
+    /// Size of the slot.
     pub bytes: usize,
 }
 
 /// Native pixels copied out of a ring slot; independent of subsequent captures.
 #[derive(Debug)]
 pub struct Frame {
+    /// Where the pixels came from.
     pub lease: FrameLease,
+    /// BGRA8 pixels, top to bottom.
     pub bgra: Vec<u8>,
 }
 
@@ -33,9 +45,13 @@ pub struct Frame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScreenRegion {
+    /// Left edge in presented pixels.
     pub x: u32,
+    /// Top edge in presented pixels.
     pub y: u32,
+    /// Region width.
     pub width: u32,
+    /// Region height.
     pub height: u32,
 }
 
@@ -101,12 +117,18 @@ impl Frame {
 /// the fast state: the worker keeps what `input_state` set (lotus#60).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct InputState {
+    /// Pressed buttons in `NativeButton` bit order.
     pub buttons: u32,
+    /// Touch x in bottom-screen pixels.
     pub x: u16,
+    /// Touch y in bottom-screen pixels.
     pub y: u16,
+    /// Whether the touchscreen is pressed.
     pub touch: bool,
+    /// Circle pad `[x, y]`, each -1..=1, x right and y up.
     #[serde(default)]
     pub circle_pad: [f32; 2],
+    /// C stick `[x, y]`, same convention.
     #[serde(default)]
     pub c_stick: [f32; 2],
 }

@@ -109,6 +109,7 @@ impl Supervisor {
         }
     }
 
+    /// Worker notifications for debug replies.
     pub async fn subscribe(
         &self,
         id: &str,

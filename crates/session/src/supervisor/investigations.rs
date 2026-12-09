@@ -15,15 +15,18 @@ use super::debug_router::execution::check_lease;
 use super::SessionState;
 use super::Supervisor;
 
+/// Every stored investigation.
 pub fn investigations(host: &Supervisor) -> io::Result<Vec<Investigation>> {
     host.investigations.list()
 }
 
+/// One investigation with the live states of its references.
 pub fn investigation(host: &Supervisor, id: &str) -> io::Result<InvestigationView> {
     let record = host.investigations.get(id)?;
     Ok(InvestigationView::new(host, record))
 }
 
+/// Create an investigation from client metadata.
 pub fn create_investigation(
     host: &Supervisor,
     details: InvestigationDetails,
@@ -32,6 +35,7 @@ pub fn create_investigation(
     host.investigations.create(details)
 }
 
+/// Replace an investigation's metadata at an expected revision.
 pub fn update_investigation(
     host: &Supervisor,
     id: &str,

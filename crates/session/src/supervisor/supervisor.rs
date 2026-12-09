@@ -23,6 +23,7 @@ use super::debug_router::execution::check_lease;
 use super::host_config::HostConfig;
 use super::session_handle::SessionHandle;
 use super::session_handle::SessionHandleInput;
+use super::settings_change::seeded_resolution;
 #[cfg(windows)]
 use super::BuildTool;
 use super::OptionTarget;
@@ -113,35 +114,6 @@ struct Started {
 async fn stop_failed(native: &mut NativeSession) {
     if let Err(error) = native.stop().await {
         tracing::debug!(%error, "could not stop a worker after a failed start");
-    }
-}
-
-/// The saved settings a new session starts from, or `None` when a seed supplies them.
-fn seeded_resolution(
-    host: &Supervisor,
-    kind: &SessionKind,
-    has_seed: bool,
-    root: &Path,
-) -> io::Result<Option<crate::settings_store::Resolution>> {
-    // Global, then the card's overrides (a primary's own card, a secondary's parent),
-    // then the host profile. A secondary keeps this snapshot for its lifetime (lotus#51).
-    if has_seed {
-        return Ok(None);
-    }
-    let card = match kind {
-        SessionKind::Primary { card } => Some(card.as_str()),
-        SessionKind::Secondary { parent } => parent.as_deref(),
-    };
-    match host.settings_service.settings.resolve(card) {
-        Ok(resolution) => Ok(Some(resolution)),
-        Err(error) => {
-            if matches!(kind, SessionKind::Secondary { .. }) {
-                if let Err(error) = host.cards.discard_scratch(root, ScratchEnd::Abnormal) {
-                    tracing::debug!(%error, "could not discard the scratch root of a failed session");
-                }
-            }
-            Err(error)
-        }
     }
 }
 
@@ -290,16 +262,19 @@ impl Supervisor {
         })
     }
 
+    /// Configured session limit.
     #[must_use]
     pub fn max_sessions(&self) -> usize {
         self.config.max_sessions
     }
 
+    /// Whether clients may control sessions.
     #[must_use]
     pub fn allows_control(&self) -> bool {
         self.config.allow_control
     }
 
+    /// Refuse with `PermissionDenied` unless control is allowed.
     pub fn require_control(&self) -> io::Result<()> {
         if self.config.allow_control {
             Ok(())
@@ -413,6 +388,7 @@ impl Supervisor {
         })
     }
 
+    /// Card IDs found under the storage root.
     pub fn cards(&self) -> io::Result<Vec<String>> {
         self.cards.list()
     }
@@ -587,6 +563,7 @@ impl Supervisor {
         native.load(content).await
     }
 
+    /// Start or resume a session.
     pub async fn run(&self, id: &str, actor: Actor) -> io::Result<()> {
         self.run_inner(id, None, actor).await
     }
@@ -626,6 +603,7 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Pause a session and return its status.
     pub async fn pause(&self, id: &str, actor: Actor) -> io::Result<serde_json::Value> {
         self.require_control()?;
         let handle = self.session_registry.handle(id)?;
@@ -653,6 +631,7 @@ impl Supervisor {
         native.advance(frames).await
     }
 
+    /// Reset a session and return its status.
     pub async fn reset(&self, id: &str, actor: Actor) -> io::Result<serde_json::Value> {
         self.require_control()?;
         let handle = self.session_registry.handle(id)?;
@@ -669,6 +648,7 @@ impl Supervisor {
         Ok(result)
     }
 
+    /// Deliver one input state to a session under `owner`.
     pub async fn input(
         &self,
         id: &str,
@@ -1024,6 +1004,7 @@ impl Supervisor {
         *lock(&self.frontend_metrics, "Supervisor.frontend_metrics") = metrics;
     }
 
+    /// Frontend counters collected since start, as JSON.
     #[must_use]
     pub fn frontend_metrics(&self) -> serde_json::Value {
         lock(&self.frontend_metrics, "Supervisor.frontend_metrics").clone()

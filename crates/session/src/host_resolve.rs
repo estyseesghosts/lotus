@@ -23,11 +23,14 @@ use crate::supervisor::{AssetDir, HostConfig};
 /// Worker backend selected by `--backend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
+    /// The CITnLO worker (experimental Azahar branch).
     CitnLo,
+    /// The AZAHAR worker (integration branch).
     Azahar,
 }
 
 impl Backend {
+    /// Parse a backend name case-insensitively.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
@@ -62,6 +65,7 @@ pub struct Locations {
 }
 
 impl Locations {
+    /// Read paths from the current process environment.
     #[must_use]
     pub fn from_process() -> Self {
         Self {
@@ -80,6 +84,7 @@ pub struct Launch {
     pub config: Option<PathBuf>,
     /// `--data-dir`.
     pub data_dir: Option<PathBuf>,
+    /// `--backend`; the resolver default when unset.
     pub backend: Option<Backend>,
     /// First `.3dsx` positional argument; applied to this launch only.
     pub fixture: Option<PathBuf>,
@@ -90,11 +95,15 @@ pub struct Launch {
 /// A resolved host: the configuration to build a supervisor from, and what it came from.
 #[derive(Debug)]
 pub struct Resolved {
+    /// Host configuration to build a supervisor from.
     pub config: HostConfig,
     /// `host.json` that was read or created; `None` in unconfigured headless mode.
     pub config_path: Option<PathBuf>,
+    /// Backend the launch selected.
     pub backend: Backend,
+    /// Worker executable to run.
     pub worker: PathBuf,
+    /// Data root holding cards, settings and artifacts.
     pub storage_root: PathBuf,
     /// Default desktop preferences file for this data root.
     pub desktop_preferences: PathBuf,

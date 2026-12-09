@@ -43,7 +43,9 @@ pub enum WorkerLaunchError {
 /// One environment variable for a worker process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvVar {
+    /// Variable name.
     pub name: String,
+    /// Variable value.
     pub value: String,
 }
 

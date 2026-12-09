@@ -9,9 +9,20 @@ use serde_json::{json, Value};
 
 use crate::debug_image::SymbolSlot;
 use crate::native_session::NativeSession;
-use crate::source_debug::{bound, SourceRoot};
+use crate::source_debug::bound;
 
 const EXCERPT_FILE_LIMIT: u64 = 4 << 20;
+
+/// A local source root and an optional build-time prefix it replaces.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRoot {
+    /// Approved root directory.
+    pub path: PathBuf,
+    /// DWARF path prefix recorded at build time; replaced by `path`.
+    #[serde(default)]
+    pub from: Option<String>,
+}
 
 fn local_source(roots: &BTreeMap<String, SourceRoot>, dwarf_path: &str) -> io::Result<PathBuf> {
     let normalized = dwarf_path.replace('\\', "/");

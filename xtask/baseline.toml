@@ -33,8 +33,8 @@
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 55
 "S04 crates/session/src/native_session/native_session.rs NativeSession.fields" = 23
 "S04 crates/session/src/native_session/native_session.rs NativeSession.methods" = 54
-"S05 crates/session/src/source_debug.rs production-lines" = 910
-"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1167
+"S05 crates/session/src/source_debug.rs production-lines" = 900
+"S05 crates/session/src/supervisor/supervisor.rs production-lines" = 1149
 "S14 crates/desktop/src/lib.rs lotus_desktop::shutdown" = 1
 "S16 crates/mcp/src/server/lotus_server.rs default" = 1
 "S16 crates/session/src/telemetry.rs default" = 1

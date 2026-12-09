@@ -21,7 +21,6 @@ use lotus_protocol::debug::{BreakpointKind, DebugCommand, SourceStepMode};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -946,16 +945,6 @@ async fn return_to(
             return Ok(Ok(stop));
         }
     }
-}
-
-/// A local source root and an optional build-time prefix it replaces.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct SourceRoot {
-    pub path: PathBuf,
-    /// DWARF path prefix recorded at build time; replaced by `path`.
-    #[serde(default)]
-    pub from: Option<String>,
 }
 
 pub(crate) use crate::source_excerpt::excerpt;

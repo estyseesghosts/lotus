@@ -4,6 +4,7 @@
 //! The session manager owns those processes, their private storage roots and
 //! their state. It never links against `Core::System` and it never lets a
 //! worker failure take down the application or a sibling instance.
+#![warn(missing_docs)]
 
 pub mod artifacts;
 pub(crate) mod asset_catalog;

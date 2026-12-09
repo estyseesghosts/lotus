@@ -126,6 +126,7 @@ impl AssetService {
         lock(&self.artifacts, "ArtifactStore.artifacts").usage(&live)
     }
 
+    /// Approved content handles.
     pub fn assets(&self) -> Vec<String> {
         lock(&self.asset_index.snapshot, "AssetIndex.snapshot")
             .handles
@@ -196,6 +197,7 @@ impl AssetService {
         Ok(revoked)
     }
 
+    /// Resolved path of an approved handle.
     pub fn asset_path(&self, handle: &str) -> Option<PathBuf> {
         let path = self.resolve_asset(handle).ok()?;
         Some(path.canonicalize().unwrap_or(path))
@@ -246,6 +248,7 @@ impl AssetService {
         ))
     }
 
+    /// Every catalogued artifact.
     #[must_use]
     pub fn artifacts(&self) -> Vec<Artifact> {
         lock(&self.artifacts, "ArtifactStore.artifacts").list()

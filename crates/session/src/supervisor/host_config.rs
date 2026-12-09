@@ -18,7 +18,9 @@ pub const MAX_SESSIONS_LIMIT: usize = 16;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostConfig {
+    /// Worker executable.
     pub worker: PathBuf,
+    /// Data root for cards, settings and artifacts.
     pub storage_root: PathBuf,
     /// Approved content, by handle.
     #[serde(default)]
@@ -35,13 +37,16 @@ pub struct HostConfig {
     /// Trusted local builds, by name (lotus#79). Never settable by a client.
     #[serde(default)]
     pub build_profiles: BTreeMap<String, BuildProfile>,
+    /// Whether clients may control sessions.
     #[serde(default)]
     pub allow_control: bool,
+    /// Most concurrent sessions.
     #[serde(default = "default_max_sessions")]
     pub max_sessions: usize,
     /// Validated worker settings applied before loading content.
     #[serde(default)]
     pub profile: BTreeMap<String, lotus_protocol::debug::SettingValue>,
+    /// Approved worker executables by name.
     #[serde(default)]
     pub workers: BTreeMap<String, PathBuf>,
     /// New sessions whose `profile` names no `graphics_api` use Vulkan, falling back to
@@ -119,7 +124,9 @@ pub fn parse_asset_dir(argument: &str) -> Result<AssetDir, String> {
 /// One `--asset-dir handle=path` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetDir {
+    /// Approved handle.
     pub handle: String,
+    /// Directory it names.
     pub path: PathBuf,
 }
 

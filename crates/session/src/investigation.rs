@@ -15,40 +15,57 @@ const MAX_ITEMS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// One session creation: stable identity, creation time and content epoch.
 pub struct SessionReference {
+    /// Stable session ID.
     pub session: String,
+    /// Creation time in Unix milliseconds; a reused ID gets a new one.
     pub created_unix_ms: u64,
+    /// Content epoch at creation.
     pub epoch: u64,
 }
 
+/// A source position in one approved file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceLocation {
     /// Path relative to an approved source root, with forward slashes.
     pub file: String,
+    /// One-based line in `file`.
     pub line: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// A breakpoint saved against the content and ELF it was set in.
 pub struct SavedBreakpoint {
+    /// Where it was set.
     pub location: SourceLocation,
+    /// Hash of the loaded content.
     pub content_sha256: String,
+    /// Hash of the loaded ELF.
     pub elf_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// A named frame in one session.
 pub struct Bookmark {
+    /// What the person called it.
     pub label: String,
+    /// Session creation it points into.
     pub target: SessionReference,
+    /// Guest frame number.
     pub frame: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+/// A stored artifact by catalog URI and expected hash.
 pub struct ArtifactReference {
+    /// Catalog URI.
     pub uri: String,
+    /// Hash the reference expects.
     pub sha256: String,
 }
 
@@ -57,25 +74,41 @@ pub struct ArtifactReference {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InvestigationDetails {
+    /// Short name of the investigation.
     pub title: String,
+    /// What it is trying to answer.
     pub purpose: String,
+    /// Hypotheses under test.
     pub hypotheses: Vec<String>,
+    /// Content hashes it examined.
     pub content_hashes: Vec<String>,
+    /// Build hashes it examined.
     pub build_hashes: Vec<String>,
+    /// Sessions it referenced.
     pub sessions: Vec<SessionReference>,
+    /// Source locations it opened.
     pub sources: Vec<SourceLocation>,
+    /// Saved frames.
     pub bookmarks: Vec<Bookmark>,
+    /// Saved breakpoints.
     pub breakpoints: Vec<SavedBreakpoint>,
+    /// Trace artifacts.
     pub traces: Vec<ArtifactReference>,
+    /// Other artifacts.
     pub artifacts: Vec<ArtifactReference>,
+    /// What to try next.
     pub next_steps: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+/// One stored investigation at a revision.
 pub struct Investigation {
+    /// Generated identifier.
     pub id: String,
+    /// Increments on each write.
     pub revision: u64,
+    /// Client-supplied metadata.
     pub details: InvestigationDetails,
 }
 
@@ -96,30 +129,43 @@ impl Investigation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+/// How a saved session reference matches the live host.
 pub enum ReferenceState {
+    /// Same session, creation and epoch, still active.
     Live,
+    /// Same session and creation, but the content epoch moved.
     EpochChanged,
+    /// The session is gone, inactive, or was recreated.
     Expired,
 }
 
 #[derive(Debug, Serialize)]
+/// A stored investigation with the live states of its references.
 pub struct InvestigationView {
+    /// The stored record.
     #[serde(flatten)]
     pub record: Investigation,
+    /// Whether the host allows control.
     pub writable: bool,
     /// Latest published session state for each saved reference, in record order.
     pub session_states: Vec<ReferenceState>,
     /// Availability and hash comparison against the live artifact catalog, in record order.
     pub artifact_states: Vec<ArtifactState>,
+    /// Availability of each saved trace, in record order.
     pub trace_states: Vec<ArtifactState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+/// How a saved artifact reference matches the live catalog.
 pub enum ArtifactState {
+    /// Present, matching, and pinned.
     Pinned,
+    /// Present and matching, not pinned.
     Available,
+    /// No catalog entry for the URI.
     Missing,
+    /// The catalog entry has a different hash.
     HashMismatch,
 }
 
@@ -204,16 +250,19 @@ pub struct InvestigationStore {
 }
 
 impl InvestigationStore {
+    /// A store under `storage_root/investigations`.
     pub fn new(storage_root: &Path) -> Self {
         Self {
             directory: storage_root.join("investigations"),
         }
     }
 
+    /// Every stored investigation, in catalog order.
     pub fn list(&self) -> io::Result<Vec<Investigation>> {
         self.with_catalog(|catalog| Ok(catalog.records.into_values().collect()))
     }
 
+    /// One investigation by ID.
     pub fn get(&self, id: &str) -> io::Result<Investigation> {
         self.with_catalog(|mut catalog| catalog.records.remove(id).ok_or_else(not_found))
     }

@@ -42,6 +42,7 @@ impl DebugCancellation {
         dispatched
     }
 
+    /// Refuse the command when the scope's precondition is not met.
     pub fn check(&self) -> io::Result<()> {
         match *self.0.borrow() {
             DebugPhase::Cancelled | DebugPhase::Discarded => Err(debug_cancelled()),
@@ -69,15 +70,23 @@ pub(super) fn debug_cancelled() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "debugger request cancelled")
 }
 
+/// What a debug command needs from the session before it runs.
 #[derive(Clone, Copy, Default)]
 pub enum DebugPrecondition<'a> {
+    /// No precondition.
     #[default]
     None,
+    /// The session must be paused.
     Paused,
+    /// Guest memory at the command's address must equal these bytes.
     MemoryBytes(&'a [u8]),
+    /// The session's scan generation must match.
     ScanGeneration(u64),
+    /// A process and thread must be current.
     Thread {
+        /// Process ID the command targets.
         process: u32,
+        /// Thread ID it targets.
         thread: u32,
     },
 }

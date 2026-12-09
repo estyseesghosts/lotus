@@ -16,6 +16,7 @@ pub(super) fn invalid(message: impl Into<String>) -> io::Error {
 pub struct BuildProfile {
     /// Project root; the tool runs here and every other path is relative to it.
     pub root: PathBuf,
+    /// How the project is built.
     pub tool: BuildTool,
     /// Built content: a `.3dsx` (loaded by `relaunch_build`) or a `.cia` (installed).
     pub output: PathBuf,
@@ -31,6 +32,7 @@ pub struct BuildProfile {
     /// The tool's whole environment, apart from `SystemRoot`, `TEMP` and `TMP`.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Build deadline in seconds.
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
 }
@@ -45,14 +47,22 @@ fn default_timeout() -> u64 {
 pub enum BuildTool {
     /// `<program> [-j <jobs>] [targets…]`, e.g. devkitPro's msys2 `make`.
     Make {
+        /// Build program.
         program: PathBuf,
+        /// Targets to build; the default target when empty.
         #[serde(default)]
         targets: Vec<String>,
+        /// Parallel job count.
         #[serde(default)]
         jobs: Option<u32>,
     },
     /// `<program> --build --preset <preset>`.
-    CmakePreset { program: PathBuf, preset: String },
+    CmakePreset {
+        /// CMake executable.
+        program: PathBuf,
+        /// Configure preset name.
+        preset: String,
+    },
 }
 
 impl BuildTool {

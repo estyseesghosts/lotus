@@ -13,13 +13,16 @@ use super::SessionState;
 use super::Value;
 
 impl NativeSession {
+    /// Counters of this session's live previews.
     pub fn preview_metrics(&self) -> &crate::telemetry::PreviewMetrics {
         &self.preview_metrics
     }
 
+    /// Capture both screens at scale 1.
     pub async fn capture(&mut self) -> io::Result<Vec<Frame>> {
         self.capture_scaled(1).await
     }
+    /// Capture both screens at `scale` (1-4).
     pub async fn capture_scaled(&mut self, scale: u32) -> io::Result<Vec<Frame>> {
         if !(1..=4).contains(&scale) {
             return Err(io::Error::other("capture scale 1..4"));
@@ -132,6 +135,7 @@ impl NativeSession {
         Ok((frames, Some(reply.frame)))
     }
 
+    /// Read the pixels a lease names, checking its identity.
     pub fn read_lease(&self, lease: &FrameLease) -> io::Result<Vec<u8>> {
         if !matches!(
             self.worker.state(),

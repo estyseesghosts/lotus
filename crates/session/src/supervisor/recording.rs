@@ -181,11 +181,14 @@ pub struct RecordingDeps<'a> {
 
 /// Session lookup plus control permission for recording reads and marks.
 pub struct RecordingAccess<'a> {
+    /// Registry to resolve session IDs.
     pub sessions: &'a SessionRegistry,
+    /// Whether the caller may control sessions.
     pub allow_control: bool,
 }
 
 impl<'a> RecordingDeps<'a> {
+    /// Dependencies for a recording operation on `host`.
     pub fn new(host: &'a super::Supervisor) -> Self {
         Self {
             host,

@@ -30,17 +30,22 @@ pub const MAX_MARK_REGIONS: usize = 8;
 /// Most interventions kept with their details; later ones are only counted.
 pub const MAX_INTERVENTIONS: usize = 64;
 
+/// What one live session did between an explicit start and stop.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TestRecording {
     /// Recording identity, unique per start.
     pub id: String,
+    /// Session ID that was recorded.
     pub session: String,
+    /// Creation time of that session.
     pub session_created_unix_ms: u64,
     /// Guest epoch of the reloaded start; a different epoch invalidates the recording.
     pub epoch: u64,
+    /// When recording started, in Unix milliseconds.
     pub started_unix_ms: u64,
     /// Approved content handle and file name. The path itself is never recorded.
     pub asset: String,
+    /// Display name of the loaded content.
     pub content_name: String,
     /// `{bytes, sha256}` from the reload.
     pub content: serde_json::Value,
@@ -61,9 +66,13 @@ pub struct TestRecording {
     /// Further such files beyond those named in `card_storage`.
     #[serde(default)]
     pub card_storage_more: u64,
+    /// Accepted input states, in order.
     pub inputs: Vec<RecordedInput>,
+    /// Checkpoints taken while paused.
     pub marks: Vec<RecordedMark>,
+    /// Debugger changes kept as diagnostics, in order.
     pub interventions: Vec<Intervention>,
+    /// Interventions beyond the kept limit.
     pub interventions_dropped: u64,
     /// Inputs refused because [`MAX_INPUTS`] was reached.
     pub inputs_dropped: u64,
@@ -73,11 +82,15 @@ pub struct TestRecording {
     pub stopped_at_frame: Option<u64>,
 }
 
+/// Who produced a recorded input or intervention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputSource {
+    /// The supervisor or a host-side service.
     Host,
+    /// The desktop window.
     Desktop,
+    /// An MCP client.
     Mcp,
 }
 
@@ -94,15 +107,20 @@ impl From<crate::telemetry::Actor> for InputSource {
 /// One accepted input state, effective from the end of `frame`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordedInput {
+    /// Frame after which the state applies.
     pub frame: u64,
+    /// Buttons, touch and sticks delivered.
     pub state: InputState,
     /// `live` or `scenario`.
     pub owner: String,
+    /// Who sent it.
     pub source: InputSource,
 }
 
+/// One memory read requested by a mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkRead {
+    /// Guest address.
     pub address: u32,
     /// 1, 2 or 4 bytes, little-endian.
     pub width: u8,
@@ -114,37 +132,51 @@ pub struct MarkRead {
 pub struct MarkRegion {
     /// `top` or `bottom`.
     pub screen: String,
+    /// The rectangle hashed.
     #[serde(flatten)]
     pub region: ScreenRegion,
 }
 
+/// A region hash taken at a mark.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegionHash {
+    /// `top` or `bottom`.
     pub screen: String,
+    /// The rectangle hashed.
     #[serde(flatten)]
     pub region: ScreenRegion,
     /// [`crate::native_session::Frame::region_sha256`] of the mark's capture.
     pub sha256: String,
 }
 
+/// One memory value read at a mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkValue {
+    /// Guest address.
     pub address: u32,
+    /// 1, 2 or 4 bytes, little-endian.
     pub width: u8,
+    /// The read value.
     pub value: u32,
 }
 
 /// A checkpoint taken while paused at `frame`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordedMark {
+    /// Frame the mark paused at.
     pub frame: u64,
+    /// Client-supplied label.
     pub label: String,
     /// SHA-256 of the native BGRA top and bottom captures at scale 1, as the runner hashes.
     pub top_sha256: String,
+    /// SHA-256 of the native bottom capture at scale 1.
     pub bottom_sha256: String,
+    /// Per-region hashes.
     #[serde(default)]
     pub regions: Vec<RegionHash>,
+    /// Memory values read.
     pub memory: Vec<MarkValue>,
+    /// Who asked for the mark.
     pub source: InputSource,
 }
 
@@ -153,7 +185,9 @@ pub struct RecordedMark {
 pub struct Intervention {
     /// Latest frame count the host had observed; it can trail the worker while running.
     pub observed_frame: u64,
+    /// What the command was.
     pub operation: String,
+    /// Who sent it.
     pub source: InputSource,
 }
 
@@ -183,6 +217,7 @@ impl TestRecording {
     }
 
     #[must_use]
+    /// Whether the recording can still take inputs: not stopped and not invalid.
     pub fn is_active(&self) -> bool {
         self.stopped_at_frame.is_none() && self.invalid.is_none()
     }
@@ -202,6 +237,7 @@ impl TestRecording {
         self.inputs.push(input);
     }
 
+    /// Keep a debugger intervention, or count it once the limit is reached.
     pub fn note_intervention(&mut self, epoch: u64, intervention: Intervention) {
         if !self.is_active() || !self.same_guest(epoch) {
             return;

@@ -23,16 +23,20 @@ use silvestris_tiling_model::{
 /// Bounds of the first tile's share of the split axis. Policy, not hardware: below a fifth a
 /// 400×240 top screen in a 1280-wide window is under 256 px wide.
 pub const RATIO_MIN: f32 = 0.2;
+/// Largest first-tile share; above it the second tile is under a fifth.
 pub const RATIO_MAX: f32 = 0.8;
+/// Even split, used when no ratio was chosen.
 pub const RATIO_DEFAULT: f32 = 0.5;
 
 /// The one workspace every host serves (F2): LOTUS has exactly one
 /// workspace per host, so there is no second id to allocate.
 pub const WORKSPACE_ID: WorkspaceId = WorkspaceId(1);
 
+/// Split direction, or `Auto` to let the window choose from its aspect ratio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
+    /// Pick the direction from the window's aspect ratio.
     #[default]
     Auto,
     /// First left, second right.
@@ -45,36 +49,51 @@ pub enum Axis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenLayout {
+    /// Pick the arrangement from the tile's shape.
     #[default]
     Auto,
+    /// Top screen above the bottom screen.
     Stacked,
+    /// Top screen left of the bottom screen.
     SideBySide,
 }
 
+/// Which tile of a split receives input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Viewport {
+    /// The first tile.
     #[default]
     First,
+    /// The second tile; only meaningful in a split.
     Second,
 }
 
+/// What the window shows: nothing, one session, or a split.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum Layout {
     /// Nothing shown.
     #[default]
     Empty,
+    /// One session filling the window.
     Single {
+        /// Session ID shown.
         session: String,
+        /// How this tile arranges the console's two screens.
         screens: ScreenLayout,
     },
+    /// Two sessions side by side or stacked.
     Split {
+        /// Session ID in the first tile.
         first: String,
+        /// Session ID in the second tile.
         second: String,
+        /// Split direction; `Auto` follows the window aspect ratio.
         axis: Axis,
         /// The first tile's share of the split axis, in `RATIO_MIN..=RATIO_MAX`.
         ratio: f32,
+        /// Screen arrangement of each tile, in tile order.
         screens: [ScreenLayout; 2],
     },
 }
@@ -130,7 +149,9 @@ impl Layout {
 /// Split settings used when a `tile` leaves them out; the desktop persists them.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SplitDefaults {
+    /// Direction a new split starts with.
     pub axis: Axis,
+    /// First tile's share of the split axis.
     pub ratio: f32,
 }
 
@@ -143,9 +164,12 @@ impl Default for SplitDefaults {
     }
 }
 
+/// One committed workspace state.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Increments with every committed change.
     pub revision: u64,
+    /// What is shown.
     pub layout: Layout,
     /// Tile receiving keyboard and touch input; always `First` outside a split.
     pub focused_viewport: Viewport,
@@ -164,8 +188,10 @@ impl Snapshot {
 pub struct Status {
     /// False on a headless host: there is no window and every change is refused.
     pub available: bool,
+    /// The committed state this status describes.
     #[serde(flatten)]
     pub snapshot: Snapshot,
+    /// Split settings a new split starts from.
     pub defaults: SplitDefaults,
     /// What the window actually drew for this revision (lotus#69); `None` until it lays
     /// the split out, outside a split, or when the report is for an older revision.
@@ -186,60 +212,91 @@ pub struct Resolved {
     pub scale: [f32; 2],
 }
 
+/// One workspace change, applied atomically.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Operation {
     /// Show two distinct sessions side by side; unset fields keep the current split's value,
     /// or the defaults when not split.
     Tile {
+        /// Session ID in the first tile.
         first: String,
+        /// Session ID in the second tile; must differ from `first`.
         second: String,
+        /// Split direction; the current one when unset.
         #[serde(default)]
         axis: Option<Axis>,
+        /// First tile's share; the current one when unset.
         #[serde(default)]
         ratio: Option<f32>,
+        /// Screen arrangement per tile; the current one when unset.
         #[serde(default)]
         screens: Option<[ScreenLayout; 2]>,
     },
     /// Show one session alone. From a split, the other tile's session returns to the sidebar.
     Single {
+        /// Session ID shown alone.
         session: String,
     },
     /// Leave a split showing `keep`, or the first tile when unset.
     Untile {
+        /// Session kept in the single view; the first tile when unset.
         #[serde(default)]
         keep: Option<String>,
     },
+    /// Exchange the sessions of the two tiles.
     Swap,
+    /// Change the split direction.
     SetAxis {
+        /// New split direction.
         axis: Axis,
     },
+    /// Change the first tile's share of the split axis.
     SetRatio {
+        /// New first-tile share.
         ratio: f32,
     },
+    /// Change one tile's screen arrangement.
     SetScreenLayout {
+        /// Tile whose screens change.
         viewport: Viewport,
+        /// New screen arrangement.
         screens: ScreenLayout,
     },
+    /// Move input focus to a tile.
     FocusViewport {
+        /// Tile that receives input.
         viewport: Viewport,
     },
 }
 
+/// Why a workspace operation was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum WorkspaceError {
+    /// The caller's expected revision is no longer current.
     #[error("workspace changed: expected revision {expected}, current {current}; read it again")]
-    Stale { expected: u64, current: u64 },
+    Stale {
+        /// Revision the caller saw.
+        expected: u64,
+        /// Revision now committed.
+        current: u64,
+    },
+    /// The session ID is not live.
     #[error("no session {0}")]
     UnknownSession(String),
+    /// A split named the same session twice.
     #[error("a split needs two different sessions, both were {0}")]
     Duplicate(String),
+    /// The ratio is outside `RATIO_MIN..=RATIO_MAX`.
     #[error("split ratio {0} outside {RATIO_MIN}..={RATIO_MAX}")]
     Ratio(f32),
+    /// The operation needs a split and the window shows one session.
     #[error("the workspace is not split")]
     NotSplit,
+    /// The session is not one of the split's tiles.
     #[error("{0} is not shown in the split")]
     NotVisible(String),
+    /// The tiling model rejected the placement.
     #[error("the tiling model refused the placement: {0}")]
     Model(String),
 }
@@ -403,6 +460,7 @@ impl Pending {
     }
 }
 
+/// Authoritative presentation state of one host, backed by the tiling model.
 #[derive(Debug, Clone)]
 pub struct Workspace {
     revision: u64,
@@ -648,6 +706,7 @@ fn project(
 }
 
 impl Workspace {
+    /// The committed state, projected from the tiling model.
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         let (layout, focused_viewport) = project(&self.controller, &self.sessions, self.axis);
@@ -658,6 +717,7 @@ impl Workspace {
         }
     }
 
+    /// Split defaults used when an operation leaves them out.
     #[must_use]
     pub fn defaults(&self) -> SplitDefaults {
         self.defaults

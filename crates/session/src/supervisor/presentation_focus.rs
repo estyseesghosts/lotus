@@ -128,6 +128,7 @@ impl PresentationFocus {
         Ok(())
     }
 
+    /// Take the pending focus request, if any.
     #[must_use]
     pub fn take_focus_request(&self) -> Option<String> {
         lock(&self.focus_request, "PresentationFocus.focus_request").take()

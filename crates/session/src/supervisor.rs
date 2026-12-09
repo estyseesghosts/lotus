@@ -80,7 +80,7 @@ pub use workspace_authority::WorkspaceAuthority;
 
 use crate::card_store::ScratchEnd;
 use crate::native_session::{InputState, NativeSession};
-pub use crate::source_debug::SourceRoot;
+pub use crate::source_excerpt::SourceRoot;
 use crate::telemetry::Actor;
 use crate::SessionState;
 mod asset_index;

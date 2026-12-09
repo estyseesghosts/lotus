@@ -231,6 +231,7 @@ impl ControlledWorker {
         self.state
     }
 
+    /// Worker epoch (content generation).
     #[must_use]
     pub fn epoch(&self) -> u64 {
         self.epoch
@@ -248,6 +249,7 @@ impl ControlledWorker {
         crate::process_memory::working_set(&self.child)
     }
 
+    /// Handle that can kill this worker without its lock.
     #[must_use]
     pub fn kill_switch(&self) -> KillSwitch {
         KillSwitch {
@@ -266,6 +268,7 @@ impl ControlledWorker {
         }
     }
 
+    /// Worker notifications as JSON.
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
         self.events.subscribe()
     }
@@ -382,6 +385,7 @@ impl ControlledWorker {
         }
     }
 
+    /// Send one protocol method and wait for its reply.
     pub async fn command(
         &mut self,
         method: Method,

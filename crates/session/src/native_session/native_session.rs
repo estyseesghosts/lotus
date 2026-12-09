@@ -270,6 +270,7 @@ async fn finish_debug(
 }
 
 impl NativeSession {
+    /// Start the native worker in `root` and record its manifest.
     pub async fn spawn(executable: &Path, root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
         let root = native_path(root)?;
@@ -356,6 +357,7 @@ impl NativeSession {
         ))
     }
 
+    /// Run one debug command and return its reply data.
     pub async fn debug(
         &mut self,
         command: &lotus_protocol::debug::DebugCommand,
@@ -389,10 +391,12 @@ impl NativeSession {
         Ok(())
     }
 
+    /// Worker status notifications as JSON.
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Value> {
         self.worker.subscribe()
     }
 
+    /// Load content and remember its identity.
     pub async fn load(&mut self, path: &Path) -> io::Result<Value> {
         let loaded = self.load_content(path).await?;
         self.prepared_movie = None;
@@ -461,6 +465,7 @@ impl NativeSession {
             .await
     }
 
+    /// Run the bounded batch and record where it should pause.
     pub async fn run(&mut self) -> io::Result<Value> {
         let reply = self
             .operation(Method::Run, serde_json::json!({"frames": RUN_BUDGET}))
@@ -469,17 +474,18 @@ impl NativeSession {
         Ok(reply)
     }
 
-    /// Counters of this session's live previews.
-    #[must_use]
     /// Frame count at which the last `run` pauses itself, if its reply reported frames.
+    #[must_use]
     pub fn run_target(&self) -> Option<u64> {
         self.run_target
     }
 
+    /// Pause the worker.
     pub async fn pause(&mut self) -> io::Result<Value> {
         self.operation(Method::Pause, Value::Null).await
     }
 
+    /// Reset the guest and refresh the content identity.
     pub async fn reset(&mut self) -> io::Result<Value> {
         let reset = self.operation(Method::Reset, Value::Null).await?;
         if let Some(path) = self.content_path.clone() {
@@ -514,6 +520,7 @@ impl NativeSession {
         }
     }
 
+    /// Deliver one complete input state under `owner`.
     pub async fn input(&mut self, state: InputState, owner: &str) -> io::Result<Value> {
         state.validate()?;
         let mut params = serde_json::to_value(state).map_err(io::Error::other)?;
@@ -534,6 +541,7 @@ impl NativeSession {
         self.operation(Method::Input, params).await
     }
 
+    /// Ask the worker for its status reply.
     pub async fn status(&mut self) -> io::Result<Value> {
         self.operation(Method::Status, Value::Null).await
     }
@@ -547,11 +555,13 @@ impl NativeSession {
         Ok(result["gpu_memory"].clone())
     }
 
+    /// Read the core's registers.
     pub async fn registers(&mut self, core: u32) -> io::Result<Value> {
         self.operation(Method::Registers, serde_json::json!({"core": core}))
             .await
     }
 
+    /// Read `length` bytes at `address`.
     pub async fn memory(&mut self, address: u32, length: u16) -> io::Result<Value> {
         self.operation(
             Method::ReadMemory,
@@ -560,6 +570,7 @@ impl NativeSession {
         .await
     }
 
+    /// Stop the worker and record whether it closed cleanly.
     pub async fn stop(&mut self) -> io::Result<()> {
         let result = self.worker.stop().await;
         if result.is_err() {
@@ -598,31 +609,37 @@ impl NativeSession {
     }
 
     #[must_use]
+    /// Storage root of this session.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
     #[must_use]
+    /// The worker's failure report, if it failed.
     pub fn failure(&self) -> Option<&crate::failure::FailureReport> {
         self.worker.failure()
     }
 
     #[must_use]
+    /// Current lifecycle state.
     pub fn state(&self) -> SessionState {
         self.worker.state()
     }
 
     #[must_use]
+    /// Current content epoch.
     pub fn epoch(&self) -> u64 {
         self.worker.epoch()
     }
 
     #[must_use]
+    /// Worker process ID while it runs.
     pub fn pid(&self) -> Option<u32> {
         self.worker.pid()
     }
 
     #[must_use]
+    /// Worker private working set, when the host reports it.
     pub fn working_set(&self) -> Option<u64> {
         self.worker.working_set()
     }

@@ -11,15 +11,18 @@ use super::SessionState;
 use super::Value;
 
 impl NativeSession {
+    /// Hash of the worker profile last read.
     pub fn profile_hash(&self) -> &str {
         &self.profile_hash
     }
+    /// JSON identity and profile metadata for replies.
     pub fn metadata(&self) -> Value {
         serde_json::json!({"identity":self.identity,"profile_hash":self.profile_hash,"epoch":self.epoch(),
             "renderer":self.identity["renderer"],"renderer_fallback":self.renderer_fallback,
             "paused":self.state()!=SessionState::Running,
             "safe_point":true,"rasterizer_cache_flush":false})
     }
+    /// Add this session's metadata to a reply.
     pub fn decorate(&self, result: &mut Value) {
         if let (Some(result), Some(metadata)) =
             (result.as_object_mut(), self.metadata().as_object())
@@ -66,6 +69,7 @@ impl NativeSession {
     }
 
     #[must_use]
+    /// Whether the worker exposes the settings API.
     pub fn has_settings(&self) -> bool {
         self.settings_api
     }

@@ -5,7 +5,13 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionKind {
     /// Mounts `cards/<card>/`: real, persistent SDMC/NAND reads and writes.
-    Primary { card: String },
+    Primary {
+        /// Card directory mounted under `cards/`.
+        card: String,
+    },
     /// Private scratch root, empty or copied from `parent`; discarded on end.
-    Secondary { parent: Option<String> },
+    Secondary {
+        /// Scratch source; empty when none.
+        parent: Option<String>,
+    },
 }

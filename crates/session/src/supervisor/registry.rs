@@ -61,6 +61,7 @@ pub struct SessionRegistry {
 }
 
 impl SessionRegistry {
+    /// IDs of every registered session.
     pub fn sessions(&self) -> Vec<String> {
         lock(&self.registry, "SessionRegistry.sessions")
             .sessions
@@ -81,6 +82,7 @@ impl SessionRegistry {
             .collect()
     }
 
+    /// Summary of one session by ID.
     pub fn summary(&self, id: &str) -> io::Result<SessionSummary> {
         let handle = self.handle(id)?;
         let telemetry = handle.telemetry().clone();
@@ -90,6 +92,7 @@ impl SessionRegistry {
         })
     }
 
+    /// Card directory per mounted primary session ID.
     pub fn mounted_cards(&self) -> BTreeMap<String, String> {
         lock(&self.registry, "SessionRegistry.sessions")
             .mounted
@@ -180,12 +183,14 @@ impl SessionRegistry {
         Ok(status)
     }
 
+    /// Read the core's registers from a session.
     pub async fn registers(&self, id: &str, core: u32) -> io::Result<serde_json::Value> {
         let handle = self.handle(id)?;
         let mut native = handle.native.lock().await;
         native.registers(core).await
     }
 
+    /// Read `length` bytes at `address` from a session.
     pub async fn memory(
         &self,
         id: &str,
@@ -236,6 +241,7 @@ impl SessionRegistry {
         deliver.then_some(captured)
     }
 
+    /// Capture both screens of a session at scale 1.
     pub async fn capture(
         &self,
         assets: &super::asset_service::AssetService,
@@ -244,6 +250,7 @@ impl SessionRegistry {
         self.capture_scaled(assets, id, 1).await
     }
 
+    /// Capture both screens of a session at `scale`.
     pub async fn capture_scaled(
         &self,
         assets: &super::asset_service::AssetService,
@@ -272,6 +279,7 @@ impl SessionRegistry {
         Ok(frames)
     }
 
+    /// Subscribe to a session's worker notifications.
     pub async fn subscribe(
         &self,
         id: &str,
