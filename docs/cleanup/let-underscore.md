@@ -86,3 +86,20 @@ expect for test-only cleanup.
 - `cargo clippy --locked --workspace --all-targets` reports no
   `let_underscore_*` lint.
 - `xtask/baseline.toml` no longer contains S11 or `let_underscore_*` entries.
+
+## `.ok()` sites (S11 second half)
+
+Appendix B also restricts `.ok()` to GPUI weak-handle `update`/`read_with`
+calls. S11 now flags every other `.ok();` statement; these ten were repaired
+by the E-I repair pass:
+
+| File | What was discarded | Replacement |
+|---|---|---|
+| `crates/debugger/src/variables/materialize.rs` (2) | A DWARF register word read | Unreadable word leaves the register unknown; budget exhaustion stops further reads |
+| `crates/desktop/src/inspection/decode.rs` | The address parse | The function returns `Option`; a failed parse is its `None` |
+| `crates/desktop/src/inspection/gpu.rs` | A GPU activity deserialization | Logged at debug; the draw table stays usable |
+| `crates/desktop/src/inspection/state.rs` | The offset-to-address conversion | The function returns `Option`; overflow is its `None` |
+| `crates/desktop/src/inspector/inspector_pane/push.rs` | Resolving the session's debug defaults | Logged at debug with the session id |
+| `crates/desktop/src/local_mcp.rs`, `local_socket.rs` | The probe handshake | Logged at debug; the endpoint is reported absent |
+| `crates/desktop/src/settings_window/bindings.rs` | Parsing a binding action | The function returns `Option`; an unknown action is its `None` |
+| `crates/input/src/synthetic.rs` | The scripted event receive | A timeout and a disconnect both mean no event |
