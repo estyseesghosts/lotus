@@ -76,15 +76,17 @@ detached-host tests, which locate `lotus-mock-native` under the
 checkout's `target/debug`. The gate counts only `Missed` summaries;
 a `Timeout` mutant hangs under test and counts as killed.
 
-First-run counts per target file (tested / caught / unviable /
-missed / timeout), and how each miss was closed:
+Counts per target file (tested / caught / unviable / missed /
+timeout), from the latest run of each, and how each miss was closed.
+The four session files were re-run after the allowlist became
+per-mutant:
 
 | File | Counts | Closure |
 |---|---|---|
 | `session/src/root_lock.rs` | 12 / 5 / 3 / 3 / 1 | All 3 misses allowlisted (below). |
-| `session/src/workspace.rs` | 81 / 68 / 5 / 8 / 0 | 6 killed by new tests (`screens_of` guards, `defaults()`, deleted Split-ratio arm); 2 allowlisted. |
-| `session/src/host_resolve.rs` | 55 / 25 / 5 / 25 / 0 | 19 killed by new direct tests; 6 in `cfg(windows)` bodies allowlisted. |
-| `session/src/asset_catalog.rs` | 48 / 35 / 10 / 2 / 1 | Both misses killed by new tests; the timeout (`unique` suffix `*=`) never terminates, killed by hang. |
+| `session/src/workspace.rs` | 93 / 86 / 5 / 2 / 0 | Both misses allowlisted (`Workspace::apply` Auto check, `Pending::set_axis` Auto guard); `Workspace::remove`'s guard also survives and is allowlisted. |
+| `session/src/host_resolve.rs` | 55 / 44 / 5 / 6 / 0 | 6 in `cfg(windows)` bodies allowlisted. |
+| `session/src/asset_catalog.rs` | 44 / 37 / 6 / 0 / 1 | No misses; the timeout (`unique` suffix `*=`) never terminates, killed by hang. |
 | `desktop/src/workspace_bridge.rs` | 86 / 71 / 12 / 3 / 0 | All 3 `translate` misses killed by new tests. |
 | `desktop/src/workspace_pane/console_policy.rs` | 50 / 44 / 3 / 3 / 0 | Misses are the three line-57 guard mutants, allowlisted under `pane_bounds`; the line-171 boundary mutant is allowlisted under `split_plan`. |
 | `desktop/src/lotus_window/targeting.rs` | 8 / 6 / 2 / 0 / 0 | Absent-focused-session test added before the run. |

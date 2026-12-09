@@ -18,5 +18,12 @@
 ]
 "crates/session/src/workspace.rs" = [
     { mutant = "replace != with == in Workspace::apply", reason = "The Auto check's orientation never reaches the Snapshot (the public axis is the requested state, stored separately), and the next Tile re-derives the model axis from the requested one. The other apply mutants are killed by tests." },
+    { mutant = "replace != with == in Pending::set_axis", reason = "When Auto is requested the mutant reorients only the local model; the Snapshot is projected from the requested axis (workspace.rs:712), so no published state differs and the suite cannot distinguish it." },
     { mutant = "replace == with != in Workspace::remove", reason = "The no-change guard's focus comparison never decides the outcome when removing a shown session: the layout always changes (a split collapses, a single empties)." },
+]
+"crates/session/src/host_resolve.rs" = [
+    { mutant = "replace data_root_impl -> io::Result<PathBuf> with Ok(Default::default())", reason = "The surviving one is the cfg(windows) body, which Linux never compiles; the cfg(unix) body of the same mutant is killed by the precedence tests. Windows is Phase K." },
+    { mutant = "replace expand_env -> PathBuf with Default::default()", reason = "The surviving one is the cfg(windows) %VAR% body, which Linux never compiles; the non-Windows body is killed by expand_env_resolves_relative_to_the_naming_file. Windows is Phase K." },
+    { mutant = "+ with - in expand_env", reason = "Both surviving ones are in the cfg(windows) %VAR% expansion; the non-Windows body's equivalent mutants are killed by the expand_env tests. Windows is Phase K." },
+    { mutant = "+ with * in expand_env", reason = "Both surviving ones are in the cfg(windows) %VAR% expansion; the non-Windows body's equivalent mutants are killed by the expand_env tests. Windows is Phase K." },
 ]
