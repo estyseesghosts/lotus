@@ -77,9 +77,13 @@ impl Endpoint {
         runtime
             .block_on(async {
                 let mut stream = UnixStream::connect(self.socket_path().ok()?).await.ok()?;
-                shared_host::handshake::client_exchange(&mut stream, &Intent::Probe)
-                    .await
-                    .ok()
+                match shared_host::handshake::client_exchange(&mut stream, &Intent::Probe).await {
+                    Ok(()) => Some(()),
+                    Err(error) => {
+                        tracing::debug!(%error, "the endpoint did not answer the probe");
+                        None
+                    }
+                }
             })
             .is_some()
     }

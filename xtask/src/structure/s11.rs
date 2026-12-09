@@ -1,10 +1,11 @@
-//! S11: no `let _ = expr;` in production code.
+//! S11: no `let _ = expr;` in production code, and `.ok()` only on the
+//! GPUI weak-handle `update`/`read_with` calls (Appendix B).
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 use syn::visit::Visit;
-use syn::{Item, Pat, Stmt};
+use syn::{Expr, Item, Pat, Stmt};
 
 use super::context::{unique, Context};
 use super::source;
@@ -54,31 +55,51 @@ fn check_body(
     name: &str,
     block: &syn::Block,
 ) {
-    let mut visitor = LetUnderscore { hits: Vec::new() };
+    let mut visitor = Discards::default();
     visitor.visit_block(block);
-    for line in visitor.hits {
-        let item = unique(counts, &format!("{name}@let-underscore"));
-        out.push(Finding::new(
-            "S11",
-            file,
-            line,
-            item,
-            1,
-            "let _ discards a value",
-        ));
+    for hit in visitor.hits {
+        let item = unique(counts, &format!("{name}@{}", hit.item));
+        out.push(Finding::new("S11", file, hit.line, item, 1, hit.message));
     }
 }
 
-struct LetUnderscore {
-    hits: Vec<usize>,
+struct Hit {
+    line: usize,
+    item: &'static str,
+    message: &'static str,
 }
 
-impl<'ast> Visit<'ast> for LetUnderscore {
+#[derive(Default)]
+struct Discards {
+    hits: Vec<Hit>,
+}
+
+/// A statement `<expr>.ok();` is allowed only when the receiver is a GPUI
+/// weak-handle `update` or `read_with` call, where the only error is "the
+/// entity is gone".
+fn allowed_ok(receiver: &Expr) -> bool {
+    matches!(receiver, Expr::MethodCall(call) if call.method == "update" || call.method == "read_with")
+}
+
+impl<'ast> Visit<'ast> for Discards {
     fn visit_stmt(&mut self, statement: &Stmt) {
+        use syn::spanned::Spanned;
         if let Stmt::Local(local) = statement {
             if matches!(local.pat, Pat::Wild(_)) {
-                use syn::spanned::Spanned;
-                self.hits.push(local.pat.span().start().line);
+                self.hits.push(Hit {
+                    line: local.pat.span().start().line,
+                    item: "let-underscore",
+                    message: "let _ discards a value",
+                });
+            }
+        }
+        if let Stmt::Expr(Expr::MethodCall(call), _) = statement {
+            if call.method == "ok" && !allowed_ok(&call.receiver) {
+                self.hits.push(Hit {
+                    line: call.method.span().start().line,
+                    item: "ok-discard",
+                    message: ".ok() discards a Result that is not a weak-handle call",
+                });
             }
         }
         syn::visit::visit_stmt(self, statement);
@@ -109,5 +130,24 @@ mod tests {
             check(&good.context()).unwrap().is_empty(),
             "a named binding and a test-only discard pass"
         );
+    }
+
+    #[test]
+    fn allows_ok_only_on_weak_handle_calls() {
+        let good = TestContext::new(&[(
+            "crates/x/src/a.rs",
+            "fn go(handle: gpui::WeakEntity<T>) { handle.update(|_, _| {}).ok(); handle.read_with(|_, _| 1).ok(); }\n",
+        )]);
+        assert!(
+            check(&good.context()).unwrap().is_empty(),
+            "weak-handle update and read_with may discard the gone-entity error"
+        );
+        let bad = TestContext::new(&[(
+            "crates/x/src/a.rs",
+            "fn go(mut sidecar: Sidecar) { sidecar.begin().ok(); }\n",
+        )]);
+        let findings = check(&bad.context()).unwrap();
+        assert_eq!(findings.len(), 1, "any other .ok() discard is flagged");
+        assert_eq!(findings[0].rule, "S11", "the finding names S11");
     }
 }

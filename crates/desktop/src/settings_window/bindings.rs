@@ -557,7 +557,10 @@ fn action_line(
 
 fn action(descriptor: &Descriptor) -> Option<Action> {
     let id = descriptor.key.strip_prefix("lotus.input.bind.")?;
-    serde_json::from_value(Value::String(id.to_owned())).ok()
+    let Ok(action) = serde_json::from_value(Value::String(id.to_owned())) else {
+        return None;
+    };
+    Some(action)
 }
 
 fn binding_label(binding: &Binding) -> String {

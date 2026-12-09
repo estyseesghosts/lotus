@@ -106,9 +106,13 @@ impl Endpoint {
         runtime
             .block_on(async {
                 let mut pipe = self.connect().ok()??;
-                shared_host::handshake::client_exchange(&mut pipe, &Intent::Probe)
-                    .await
-                    .ok()
+                match shared_host::handshake::client_exchange(&mut pipe, &Intent::Probe).await {
+                    Ok(()) => Some(()),
+                    Err(error) => {
+                        tracing::debug!(%error, "the endpoint did not answer the probe");
+                        None
+                    }
+                }
             })
             .is_some()
     }

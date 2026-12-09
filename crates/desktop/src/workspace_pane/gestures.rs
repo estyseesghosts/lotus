@@ -182,7 +182,9 @@ pub(crate) fn begin_console_gesture(
     cx: &mut Context<'_, WorkspacePane>,
 ) {
     let revision = pane.bridge.acknowledged().revision;
-    pane.bridge.interactions_mut().begin(kind, revision).ok();
+    if let Err(refusal) = pane.bridge.interactions_mut().begin(kind, revision) {
+        tracing::debug!(?refusal, ?kind, "console gesture not started");
+    }
     cx.notify();
 }
 

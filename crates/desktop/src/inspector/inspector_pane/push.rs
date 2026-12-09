@@ -54,11 +54,17 @@ fn push_builds_gdb_snapshots(pane: &mut InspectorPane, cx: &mut Context<'_, Insp
         .as_ref()
         .and_then(|controller| {
             pane.input.target.as_ref().and_then(|target| {
-                controller
+                match controller
                     .host()
                     .settings_service()
                     .debug_defaults(&target.id, controller.host().session_registry())
-                    .ok()
+                {
+                    Ok(defaults) => Some(defaults),
+                    Err(error) => {
+                        tracing::debug!(%error, session = %target.id, "no debug defaults");
+                        None
+                    }
+                }
             })
         })
         .unwrap_or_default();

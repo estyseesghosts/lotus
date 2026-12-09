@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::decode::DRAW_ROW_CAP;
-use super::{Row, SessionTarget};
+use super::{Panel, Row, SessionTarget};
 
 /// An immutable artifact from a completed GpuDraw request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,4 +216,19 @@ pub(crate) fn draw_headers(value: &Value) -> Option<(Arc<[DrawHeader]>, u64)> {
         .collect();
     let lost = draws.len().saturating_sub(headers.len()) as u64;
     Some((Arc::from(headers), lost))
+}
+
+/// Decode the GPU activity for the GPU panel. The draw table stays
+/// usable without it, so a malformed payload is logged, not raised.
+pub(crate) fn activity(value: &Value, panel: Panel) -> Option<GpuActivity> {
+    if panel != Panel::Gpu {
+        return None;
+    }
+    match GpuActivity::deserialize(value) {
+        Ok(activity) => Some(activity),
+        Err(error) => {
+            tracing::debug!(%error, "cannot decode GPU activity");
+            None
+        }
+    }
 }

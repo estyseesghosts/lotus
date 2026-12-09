@@ -26,7 +26,10 @@ pub struct Row {
 /// Parse the address prefix emitted by the host's LLVM decoder.
 pub(crate) fn instruction_address(text: &str) -> Option<u32> {
     let (address, _) = text.trim_start().split_once(':')?;
-    u32::from_str_radix(address, 16).ok()
+    let Ok(address) = u32::from_str_radix(address, 16) else {
+        return None;
+    };
+    Some(address)
 }
 /// Failure of one inspection request, with its I/O kind for the UI.
 #[derive(Debug, Clone)]
@@ -314,6 +317,7 @@ impl Inspection {
         let breakpoints = Self::breakpoint_list(panel, value);
         let omitted = Self::panel_rows(value, panel, &mut rows, &mut draw_headers);
         let draw_textures = gpu::draw_textures(value);
+        let gpu = gpu::activity(value, panel);
 
         Self {
             rows: Arc::new(rows),
@@ -343,11 +347,7 @@ impl Inspection {
                 .unwrap_or(0)
                 .saturating_add(omitted),
             error: None,
-            gpu: if panel == Panel::Gpu {
-                GpuActivity::deserialize(value).ok()
-            } else {
-                None
-            },
+            gpu,
             draws: draw_headers,
             draw_artifact: None,
             draw_textures,

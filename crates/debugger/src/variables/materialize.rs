@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::dwarf::{other, Concrete, Debug, Missing, Place, Shape, Ty, Virtual, MAX_FRAMES};
 use super::expression::{invalid, Expr};
-use super::location::{le, register_name, Boxed, Cx, Found, Lvalue};
+use super::location::{le, register_name, Boxed, Cx, Failure, Found, Lvalue};
 use super::variable_inspector::{Memory, Registers};
 use crate::symbols::{RegisterRule, UnwindRow};
 
@@ -193,7 +193,13 @@ async fn recover_core<M: Memory>(
         let register = index as u16;
         *slot = match rule(register) {
             Some(RegisterRule::Offset(offset)) => {
-                cx.reads.word((i64::from(cfa) + offset) as u32).await.ok()
+                match cx.reads.word((i64::from(cfa) + offset) as u32).await {
+                    Ok(word) => Some(word),
+                    // An unreadable word leaves the register unknown.
+                    Err(Failure::Unreadable(_)) => None,
+                    // The read budget is gone: no later read can succeed.
+                    Err(Failure::Budget) => return core,
+                }
             }
             Some(RegisterRule::ValOffset(offset)) => Some((i64::from(cfa) + offset) as u32),
             Some(RegisterRule::Register(other)) => current
@@ -306,7 +312,13 @@ async fn recover_vfp<M: Memory>(
         vfp[word] = match register_rule(row, d) {
             Some(RegisterRule::Offset(offset)) => {
                 let at = (i64::from(cfa) + offset) as u32 + (word as u32 % 2) * 4;
-                cx.reads.word(at).await.ok()
+                match cx.reads.word(at).await {
+                    Ok(word) => Some(word),
+                    // An unreadable word leaves the register unknown.
+                    Err(Failure::Unreadable(_)) => None,
+                    // The read budget is gone: no later read can succeed.
+                    Err(Failure::Budget) => break,
+                }
             }
             Some(
                 RegisterRule::Undefined | RegisterRule::Unsupported | RegisterRule::ValOffset(_),

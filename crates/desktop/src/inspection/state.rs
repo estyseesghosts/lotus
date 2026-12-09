@@ -13,7 +13,10 @@ use lotus_session::supervisor::SessionSummary;
 pub(crate) const MEMORY_PAGE_BYTES: u32 = 256;
 
 pub(crate) fn memory_address(offset: u64) -> Option<u32> {
-    u32::try_from(offset.checked_sub(1)?).ok()
+    let Ok(address) = u32::try_from(offset.checked_sub(1)?) else {
+        return None;
+    };
+    Some(address)
 }
 
 pub(crate) fn memory_length(address: u32) -> u32 {

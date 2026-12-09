@@ -76,6 +76,11 @@ impl ControllerBackend for Synthetic {
     }
 
     fn next(&mut self, timeout: Duration) -> Option<RawEvent> {
-        self.events.recv_timeout(timeout).ok()
+        match self.events.recv_timeout(timeout) {
+            Ok(event) => Some(event),
+            // A timeout is "no scripted event yet"; a disconnect ends the script.
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+        }
     }
 }
