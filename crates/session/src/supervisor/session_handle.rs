@@ -53,7 +53,48 @@ pub(super) struct SessionSettings {
     pub(super) runtime: BTreeMap<String, serde_json::Value>,
 }
 
+/// Everything needed to register a freshly spawned session.
+pub(super) struct SessionHandleInput {
+    pub(super) info: SessionInfo,
+    pub(super) budgets: Arc<crate::policy::Budgets>,
+    pub(super) root: PathBuf,
+    pub(super) native: NativeSession,
+    pub(super) telemetry: Telemetry,
+    pub(super) kill: Arc<Mutex<crate::controlled_worker::KillSwitch>>,
+    pub(super) analog_input: bool,
+    pub(super) resolved: Option<crate::settings_store::Resolution>,
+}
+
 impl SessionHandle {
+    /// Build the handle for a spawned session; nothing starts until `start`.
+    pub(super) fn new(input: SessionHandleInput) -> Self {
+        Self {
+            info: Mutex::new(input.info),
+            budgets: input.budgets,
+            root: input.root,
+            native: tokio::sync::Mutex::new(input.native),
+            telemetry: Mutex::new(input.telemetry),
+            playing: AtomicBool::new(false),
+            lease: Mutex::new(None),
+            symbols: Mutex::default(),
+            symbol_generation: AtomicU64::new(0),
+            source_breakpoints: Mutex::default(),
+            previewed: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
+            input_wake: tokio::sync::Notify::new(),
+            mailbox: Mutex::default(),
+            tasks: Mutex::default(),
+            kill: input.kill,
+            analog_input: input.analog_input,
+            settings: Mutex::new(SessionSettings {
+                snapshot: input.resolved,
+                runtime: BTreeMap::new(),
+            }),
+            recording: Mutex::default(),
+        }
+    }
+
     pub(super) fn info(&self) -> SessionInfo {
         lock(&self.info).clone()
     }

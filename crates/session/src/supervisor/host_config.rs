@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
+use std::fs;
+use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::supervisor::{canonical, labeled};
 use super::ArtifactQuota;
 use super::BuildProfile;
 use super::SourceRoot;
@@ -101,4 +104,68 @@ pub fn parse_asset_dir(argument: &str) -> Result<(String, PathBuf), String> {
         }
         _ => Err(format!("--asset-dir expects handle=path, got {argument:?}")),
     }
+}
+
+impl HostConfig {
+    /// Validate limits and canonicalize every configured path.
+    pub(super) fn prepare(&mut self) -> io::Result<()> {
+        if !(1..=MAX_SESSIONS_LIMIT).contains(&self.max_sessions) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("max_sessions must be in 1..={MAX_SESSIONS_LIMIT}"),
+            ));
+        }
+        validate_profile(&self.profile)?;
+        self.worker = canonical("worker", &self.worker)?;
+        for (name, worker) in &mut self.workers {
+            *worker = canonical(&format!("workers[\"{name}\"]"), worker)?;
+        }
+        for (handle, path) in &mut self.assets {
+            *path = canonical(&format!("assets[\"{handle}\"]"), path)?;
+        }
+        for (handle, path) in &mut self.asset_directories {
+            if handle.is_empty() || handle.contains(['/', '\\']) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "asset directory handles cannot be empty or contain separators",
+                ));
+            }
+            // A directory may be configured before it exists (a build output folder). It
+            // lists nothing until created and is canonicalized again on every use.
+            *path = std::path::absolute(&*path).map_err(|error| {
+                labeled(&format!("asset_directories[\"{handle}\"]"), path, &error)
+            })?;
+        }
+        fs::create_dir_all(&self.storage_root)
+            .map_err(|error| labeled("storage_root", &self.storage_root, &error))?;
+        self.storage_root = canonical("storage_root", &self.storage_root)?;
+        Ok(())
+    }
+}
+
+/// Check `HostConfig.profile` against the settings registry (lotus#50): every key must be an
+/// Azahar worker setting that is not excluded, settable globally, with a valid value. The
+/// configured workers' branch is not known before they start, so a CITnLO-only key passes
+/// here and the AZAHAR worker refuses it at `settings_set`.
+pub fn validate_profile(
+    profile: &BTreeMap<String, lotus_protocol::debug::SettingValue>,
+) -> io::Result<()> {
+    use lotus_settings::{Branch, Owner, Registry, Scope};
+    let invalid = |message: String| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("profile: {message}"))
+    };
+    for (key, value) in profile {
+        let value = serde_json::to_value(value).map_err(io::Error::other)?;
+        let registry = Registry::builtin();
+        let checked = registry
+            .validate(key, &value, Scope::Global, Some(Branch::Integration))
+            .or_else(|_| registry.validate(key, &value, Scope::Global, Some(Branch::Experimental)))
+            .map_err(|error| invalid(error.to_string()))?;
+        if checked.owner != Owner::Azahar {
+            return Err(invalid(format!(
+                "{key} is a Lotus setting, not a worker setting"
+            )));
+        }
+    }
+    Ok(())
 }

@@ -9,9 +9,8 @@
 //! loaded while later builds of any profile run.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,8 +24,6 @@ const LOG_BYTES: usize = 512 << 10;
 const LINE_BYTES: usize = 1024;
 const PAGE_LINES: usize = 500;
 const MAX_OUTPUT: u64 = 256 << 20;
-const MAX_ELF: u64 = 128 << 20;
-const MAX_MAP: u64 = 16 << 20;
 /// Inherited only so Windows tools can run at all; everything else comes from `env`.
 const INHERITED: [&str; 3] = ["SystemRoot", "TEMP", "TMP"];
 
@@ -82,7 +79,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn invalid(message: impl Into<String>) -> io::Error {
+pub(super) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
@@ -132,13 +129,13 @@ pub enum BuildTool {
 }
 
 impl BuildTool {
-    fn program(&self) -> &Path {
+    pub(super) fn program(&self) -> &Path {
         match self {
             Self::Make { program, .. } | Self::CmakePreset { program, .. } => program,
         }
     }
 
-    fn args(&self) -> Vec<String> {
+    pub(super) fn args(&self) -> Vec<String> {
         match self {
             Self::Make { targets, jobs, .. } => jobs
                 .iter()
@@ -180,6 +177,19 @@ fn word(key: &str, text: &str) -> io::Result<()> {
 
 /// Check a configured profile and canonicalize its root and program.
 pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildProfile> {
+    validate_name(name)?;
+    let mut profile = profile.clone();
+    validate_root(name, &mut profile)?;
+    validate_paths(&profile)?;
+    validate_tool(name, &mut profile)?;
+    validate_env(&profile)?;
+    if !(1..=3600).contains(&profile.timeout_secs) {
+        return Err(invalid("build timeout_secs 1..3600"));
+    }
+    Ok(profile)
+}
+
+fn validate_name(name: &str) -> io::Result<()> {
     if name.is_empty()
         || name.len() > 64
         || !name
@@ -188,7 +198,10 @@ pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildPr
     {
         return Err(invalid(format!("build profile name {name:?}")));
     }
-    let mut profile = profile.clone();
+    Ok(())
+}
+
+fn validate_root(name: &str, profile: &mut BuildProfile) -> io::Result<()> {
     profile.root = profile
         .root
         .canonicalize()
@@ -198,6 +211,11 @@ pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildPr
             "build_profiles[{name}].root is not a directory"
         )));
     }
+    Ok(())
+}
+
+/// Every configured input and output stays inside the project root.
+fn validate_paths(profile: &BuildProfile) -> io::Result<()> {
     contained("output", &profile.output)?;
     let kind = profile
         .output
@@ -216,6 +234,10 @@ pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildPr
     if let Some(sources) = &profile.sources {
         contained("sources", sources)?;
     }
+    Ok(())
+}
+
+fn validate_tool(name: &str, profile: &mut BuildProfile) -> io::Result<()> {
     let program = match &mut profile.tool {
         BuildTool::Make {
             program,
@@ -254,6 +276,10 @@ pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildPr
     {
         return Err(invalid("build program must be an .exe on Windows"));
     }
+    Ok(())
+}
+
+fn validate_env(profile: &BuildProfile) -> io::Result<()> {
     if profile.env.len() > 64
         || profile.env.iter().any(|(key, value)| {
             key.is_empty()
@@ -264,10 +290,7 @@ pub(crate) fn validate(name: &str, profile: &BuildProfile) -> io::Result<BuildPr
     {
         return Err(invalid("build env: at most 64 NAME=value entries"));
     }
-    if !(1..=3600).contains(&profile.timeout_secs) {
-        return Err(invalid("build timeout_secs 1..3600"));
-    }
-    Ok(profile)
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -394,6 +417,162 @@ pub(crate) struct Builds {
     jobs: Mutex<BTreeMap<u64, Arc<Job>>>,
 }
 
+/// OS containment of the build child, so it and its descendants die with the job.
+struct Containment {
+    #[cfg(windows)]
+    job: crate::process_job::ProcessJob,
+    #[cfg(unix)]
+    group: crate::process_group::ProcessGroup,
+}
+
+impl Containment {
+    fn end(&self) {
+        #[cfg(windows)]
+        self.job.terminate();
+        #[cfg(unix)]
+        self.group.retire();
+    }
+}
+
+/// Spawn the build tool inside a job object (Windows) or process group (Unix).
+fn spawn_tool(
+    profile: &BuildProfile,
+    #[cfg(windows)] budget: Option<RegressionBuildBudget>,
+) -> Result<(tokio::process::Child, Containment), State> {
+    let mut command = tokio::process::Command::new(profile.tool.program());
+    command
+        .args(profile.tool.args())
+        .current_dir(&profile.root)
+        .env_clear()
+        .envs(
+            INHERITED
+                .iter()
+                .filter_map(|key| Some((key, std::env::var_os(key)?))),
+        )
+        .envs(&profile.env)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // CREATE_NO_WINDOW | CREATE_SUSPENDED: resumed once inside its job object.
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0004);
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return Err(State::Failed {
+                reason: format!(
+                    "could not start {}: {error}",
+                    profile.tool.program().display()
+                ),
+                exit_code: None,
+            })
+        }
+    };
+    let pid = child.id().expect("new child has not been reaped");
+    #[cfg(windows)]
+    let containment =
+        match crate::process_job::ProcessJob::attach(pid, budget.map(|limit| limit.cpu_seconds)) {
+            Ok(job) => Containment { job },
+            Err(error) => {
+                if let Err(error) = child.kill().await {
+                    tracing::debug!(%error, "could not kill a build child that failed to start");
+                }
+                return Err(State::Failed {
+                    reason: format!("could not contain the build process: {error}"),
+                    exit_code: None,
+                });
+            }
+        };
+    #[cfg(unix)]
+    let containment = Containment {
+        group: crate::process_group::ProcessGroup::new(pid),
+    };
+    Ok((child, containment))
+}
+
+/// Fails the build when its worktree grows past the regression budget (Windows only).
+#[cfg(windows)]
+async fn watch_disk(profile: &BuildProfile, budget: Option<RegressionBuildBudget>) -> String {
+    let Some(limit) = budget else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let root = profile.root.clone();
+        let check =
+            tokio::task::spawn_blocking(move || check_build_tree(&root, limit.worktree_bytes))
+                .await;
+        match check {
+            Ok(Ok(_)) => (),
+            Ok(Err(error)) => return error.to_string(),
+            Err(error) => return error.to_string(),
+        }
+    }
+}
+
+/// Without a disk budget the build only ends on exit, cancel or timeout.
+#[cfg(not(windows))]
+async fn watch_disk(_profile: &BuildProfile) -> String {
+    std::future::pending().await
+}
+
+/// Abort readers that do not finish within a second of the child exiting.
+async fn drain_readers(readers: [Option<tokio::task::JoinHandle<()>>; 2]) {
+    for mut reader in readers.into_iter().flatten() {
+        if tokio::time::timeout(Duration::from_secs(1), &mut reader)
+            .await
+            .is_err()
+        {
+            reader.abort();
+            if let Err(error) = reader.await {
+                tracing::debug!(%error, "a build log reader did not finish");
+            }
+        }
+    }
+}
+
+/// Copy the outputs into the store on the blocking pool and turn them into a state.
+async fn finish_collect(
+    builds: &Builds,
+    job: &Arc<Job>,
+    profile: &BuildProfile,
+    started: Instant,
+    status: std::process::ExitStatus,
+    #[cfg(windows)] budget: Option<RegressionBuildBudget>,
+) -> State {
+    let store = builds.store.join(&job.profile).join(job.id.to_string());
+    let profile = profile.clone();
+    let (id, name) = (job.id, job.profile.clone());
+    let duration = started.elapsed().as_millis() as u64;
+    match tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        let max_output = if let Some(limit) = budget {
+            check_build_tree(&profile.root, limit.worktree_bytes)?;
+            limit.output_bytes
+        } else {
+            MAX_OUTPUT
+        };
+        #[cfg(not(windows))]
+        let max_output = MAX_OUTPUT;
+        crate::build_store::collect(&profile, &store, id, &name, duration, max_output)
+    })
+    .await
+    {
+        Ok(Ok(record)) => State::Succeeded(Box::new(record)),
+        Ok(Err(error)) => State::Failed {
+            reason: error.to_string(),
+            exit_code: status.code(),
+        },
+        Err(error) => State::Failed {
+            reason: error.to_string(),
+            exit_code: status.code(),
+        },
+    }
+}
+
 impl Builds {
     pub(crate) fn new(profiles: BTreeMap<String, BuildProfile>, store: PathBuf) -> Self {
         Self {
@@ -515,68 +694,95 @@ impl Builds {
         name: &str,
         #[cfg(windows)] budget: Option<RegressionBuildBudget>,
     ) -> io::Result<Arc<Job>> {
-        let profile = self.profiles.get(name).cloned().ok_or_else(|| {
+        let profile = self.profile(name)?;
+        let job = self.reserve_job(name, &profile)?;
+        self.spawn_build(
+            &job,
+            profile,
+            #[cfg(windows)]
+            budget,
+        )?;
+        Ok(job)
+    }
+
+    /// The configured profile, or a not-found error naming it.
+    fn profile(&self, name: &str) -> io::Result<BuildProfile> {
+        self.profiles.get(name).cloned().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("no build profile {name:?}"),
             )
-        })?;
-        let job = {
-            let mut jobs = lock(&self.jobs);
-            if self.closing.load(Ordering::Acquire) {
-                return Err(io::Error::other("the build host is closing"));
-            }
-            let running: Vec<&Arc<Job>> = jobs
-                .values()
-                .filter(|job| matches!(*lock(&job.state), State::Running))
-                .collect();
-            if let Some(job) = running
-                .iter()
-                .find(|job| self.profiles[&job.profile].root == profile.root)
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::ResourceBusy,
-                    format!(
-                        "project for profile {name} is already building as job {}",
-                        job.id
-                    ),
-                ));
-            }
-            if running.len() >= MAX_RUNNING {
-                return Err(io::Error::new(
-                    io::ErrorKind::ResourceBusy,
-                    format!("{MAX_RUNNING} builds are already running"),
-                ));
-            }
-            while jobs.len() >= MAX_JOBS {
-                let evict = jobs.iter().find(|(_, job)| {
-                    !matches!(*lock(&job.state), State::Running | State::Succeeded(_))
-                });
-                let Some((&id, job)) = evict else {
-                    return Err(io::Error::new(
-                        io::ErrorKind::ResourceBusy,
-                        format!("host build capacity reached ({MAX_JOBS} jobs)"),
-                    ));
-                };
-                let _ = std::fs::remove_dir_all(self.store.join(&job.profile).join(id.to_string()));
-                jobs.remove(&id);
-            }
-            let mut next = lock(&self.next);
-            *next += 1;
-            let (cancel, _) = tokio::sync::watch::channel(false);
-            let job = Arc::new(Job {
-                id: *next,
-                profile: name.to_string(),
-                started_ms: now_ms(),
-                finished_ms: Mutex::new(None),
-                state: Mutex::new(State::Running),
-                log: Mutex::default(),
-                cancel,
-                finished: tokio::sync::Notify::new(),
+        })
+    }
+
+    /// Take a job slot, evicting finished jobs when the host is at capacity.
+    fn reserve_job(self: &Arc<Self>, name: &str, profile: &BuildProfile) -> io::Result<Arc<Job>> {
+        let mut jobs = lock(&self.jobs);
+        if self.closing.load(Ordering::Acquire) {
+            return Err(io::Error::other("the build host is closing"));
+        }
+        let running: Vec<&Arc<Job>> = jobs
+            .values()
+            .filter(|job| matches!(*lock(&job.state), State::Running))
+            .collect();
+        if let Some(job) = running
+            .iter()
+            .find(|job| self.profiles[&job.profile].root == profile.root)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!(
+                    "project for profile {name} is already building as job {}",
+                    job.id
+                ),
+            ));
+        }
+        if running.len() >= MAX_RUNNING {
+            return Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!("{MAX_RUNNING} builds are already running"),
+            ));
+        }
+        while jobs.len() >= MAX_JOBS {
+            let evict = jobs.iter().find(|(_, job)| {
+                !matches!(*lock(&job.state), State::Running | State::Succeeded(_))
             });
-            jobs.insert(job.id, job.clone());
-            job
-        };
+            let Some((&id, job)) = evict else {
+                return Err(io::Error::new(
+                    io::ErrorKind::ResourceBusy,
+                    format!("host build capacity reached ({MAX_JOBS} jobs)"),
+                ));
+            };
+            let directory = self.store.join(&job.profile).join(id.to_string());
+            if let Err(error) = std::fs::remove_dir_all(&directory) {
+                tracing::debug!(%error, path = %directory.display(), "could not remove an evicted build directory");
+            }
+            jobs.remove(&id);
+        }
+        let mut next = lock(&self.next);
+        *next += 1;
+        let (cancel, _) = tokio::sync::watch::channel(false);
+        let job = Arc::new(Job {
+            id: *next,
+            profile: name.to_string(),
+            started_ms: now_ms(),
+            finished_ms: Mutex::new(None),
+            state: Mutex::new(State::Running),
+            log: Mutex::default(),
+            cancel,
+            finished: tokio::sync::Notify::new(),
+        });
+        jobs.insert(job.id, job.clone());
+        Ok(job)
+    }
+
+    /// Run the build on its own thread and publish the final state.
+    fn spawn_build(
+        self: &Arc<Self>,
+        job: &Arc<Job>,
+        profile: BuildProfile,
+        #[cfg(windows)] budget: Option<RegressionBuildBudget>,
+    ) -> io::Result<()> {
         let builds = self.clone();
         let task_job = job.clone();
         let task = std::thread::Builder::new()
@@ -616,7 +822,7 @@ impl Builds {
             job.finished.notify_waiters();
             return Err(error);
         }
-        Ok(job)
+        Ok(())
     }
 
     async fn run(
@@ -630,103 +836,35 @@ impl Builds {
         if *cancelled.borrow() {
             return State::Cancelled;
         }
-        let mut command = tokio::process::Command::new(profile.tool.program());
-        command
-            .args(profile.tool.args())
-            .current_dir(&profile.root)
-            .env_clear()
-            .envs(
-                INHERITED
-                    .iter()
-                    .filter_map(|key| Some((key, std::env::var_os(key)?))),
-            )
-            .envs(&profile.env)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        // CREATE_NO_WINDOW | CREATE_SUSPENDED: resumed once inside its job object.
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0004);
-        #[cfg(unix)]
-        command.process_group(0);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                return State::Failed {
-                    reason: format!(
-                        "could not start {}: {error}",
-                        profile.tool.program().display()
-                    ),
-                    exit_code: None,
-                }
-            }
-        };
-        let pid = child.id().expect("new child has not been reaped");
-        #[cfg(windows)]
-        let containment = match crate::process_job::ProcessJob::attach(
-            pid,
-            budget.map(|limit| limit.cpu_seconds),
+        let (mut child, containment) = match spawn_tool(
+            profile,
+            #[cfg(windows)]
+            budget,
         ) {
-            Ok(containment) => containment,
-            Err(error) => {
-                let _ = child.kill().await;
-                return State::Failed {
-                    reason: format!("could not contain the build process: {error}"),
-                    exit_code: None,
-                };
-            }
+            Ok(pair) => pair,
+            Err(state) => return state,
         };
-        #[cfg(unix)]
-        let containment = crate::process_group::ProcessGroup::new(pid);
         let readers = [
             child.stdout.take().map(|out| pump(job, "stdout", out)),
             child.stderr.take().map(|err| pump(job, "stderr", err)),
         ];
         let timeout = tokio::time::sleep(Duration::from_secs(profile.timeout_secs));
-        #[cfg(windows)]
-        let disk = async {
-            let Some(limit) = budget else {
-                return std::future::pending().await;
-            };
-            loop {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                let root = profile.root.clone();
-                let check = tokio::task::spawn_blocking(move || {
-                    check_build_tree(&root, limit.worktree_bytes)
-                })
-                .await;
-                match check {
-                    Ok(Ok(_)) => (),
-                    Ok(Err(error)) => return error.to_string(),
-                    Err(error) => return error.to_string(),
-                }
-            }
-        };
-        #[cfg(not(windows))]
-        let disk = std::future::pending::<String>();
+        let disk = watch_disk(
+            profile,
+            #[cfg(windows)]
+            budget,
+        );
         let outcome = tokio::select! {
             status = child.wait() => Ok(status),
             _ = cancelled.wait_for(|cancel| *cancel) => Err(State::Cancelled),
             () = timeout => Err(State::TimedOut),
             reason = disk => Err(State::Failed { reason, exit_code: None }),
         };
-        #[cfg(windows)]
-        containment.terminate();
-        #[cfg(unix)]
-        containment.retire();
+        containment.end();
         if outcome.is_err() {
             let _ = child.wait().await;
         }
-        for mut reader in readers.into_iter().flatten() {
-            if tokio::time::timeout(Duration::from_secs(1), &mut reader)
-                .await
-                .is_err()
-            {
-                reader.abort();
-                let _ = reader.await;
-            }
-        }
+        drain_readers(readers).await;
         let status = match outcome {
             Ok(status) => status,
             Err(state) => return state,
@@ -746,34 +884,16 @@ impl Builds {
                 exit_code: status.code(),
             };
         }
-        let store = self.store.join(&job.profile).join(job.id.to_string());
-        let profile = profile.clone();
-        let (id, name) = (job.id, job.profile.clone());
-        let duration = started.elapsed().as_millis() as u64;
-        match tokio::task::spawn_blocking(move || {
+        finish_collect(
+            self,
+            job,
+            profile,
+            started,
+            status,
             #[cfg(windows)]
-            let max_output = if let Some(limit) = budget {
-                check_build_tree(&profile.root, limit.worktree_bytes)?;
-                limit.output_bytes
-            } else {
-                MAX_OUTPUT
-            };
-            #[cfg(not(windows))]
-            let max_output = MAX_OUTPUT;
-            collect(&profile, &store, id, &name, duration, max_output)
-        })
+            budget,
+        )
         .await
-        {
-            Ok(Ok(record)) => State::Succeeded(Box::new(record)),
-            Ok(Err(error)) => State::Failed {
-                reason: error.to_string(),
-                exit_code: status.code(),
-            },
-            Err(error) => State::Failed {
-                reason: error.to_string(),
-                exit_code: status.code(),
-            },
-        }
     }
 
     pub(crate) fn cancel(&self, id: u64) -> io::Result<Value> {
@@ -925,141 +1045,6 @@ fn pump(
             }
             source.consume(len + usize::from(end.is_some()));
         }
-    })
-}
-
-fn copy_hashed(
-    source: &Path,
-    destination: &Path,
-    limit: u64,
-) -> io::Result<(String, u64, Vec<u8>)> {
-    let mut data = Vec::new();
-    std::fs::File::open(source)?
-        .take(limit + 1)
-        .read_to_end(&mut data)?;
-    if data.len() as u64 > limit {
-        return Err(io::Error::other(format!(
-            "{} exceeds {} MiB",
-            source.display(),
-            limit >> 20
-        )));
-    }
-    std::fs::write(destination, &data)?;
-    Ok((
-        format!("{:x}", Sha256::digest(&data)),
-        data.len() as u64,
-        data,
-    ))
-}
-
-/// Copy a finished build's outputs into the store, refusing paths that leave the root.
-fn collect(
-    profile: &BuildProfile,
-    store: &Path,
-    job: u64,
-    name: &str,
-    duration_ms: u64,
-    max_output: u64,
-) -> io::Result<BuildRecord> {
-    let inside = |relative: &Path| -> io::Result<PathBuf> {
-        let path = profile
-            .root
-            .join(relative)
-            .canonicalize()
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("build output {}: {error}", relative.display()),
-                )
-            })?;
-        if !path.starts_with(&profile.root) || !path.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "build output {} resolves outside the project root",
-                    relative.display()
-                ),
-            ));
-        }
-        Ok(path)
-    };
-    std::fs::create_dir_all(store)?;
-    let output = inside(&profile.output)?;
-    let file = profile
-        .output
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .ok_or_else(|| io::Error::other("output has no file name"))?;
-    let kind = Path::new(&file)
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    let (sha256, bytes, data) = copy_hashed(&output, &store.join(&file), max_output)?;
-    if kind == "3dsx" && (data.len() < 32 || !data.starts_with(b"3DSX")) {
-        return Err(invalid("build output is missing its 3DSX header"));
-    }
-    drop(data);
-    let mut build_id = None;
-    let mut producers = Vec::new();
-    let elf = match &profile.elf {
-        Some(relative) => {
-            let source = inside(relative)?;
-            let elf_file = format!(
-                "{}.elf",
-                Path::new(&file)
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-            );
-            let elf_file = if elf_file == file {
-                format!("{file}.elf")
-            } else {
-                elf_file
-            };
-            let (sha256, bytes, data) = copy_hashed(&source, &store.join(&elf_file), MAX_ELF)?;
-            producers = lotus_debugger::symbols::producers(&data).unwrap_or_default();
-            build_id = lotus_debugger::symbols::Symbols::parse(&data)
-                .ok()
-                .and_then(|symbols| symbols.build_id().map(str::to_owned));
-            Some(BuiltFile {
-                asset: format!("build:{name}:{job}:elf"),
-                file: elf_file,
-                sha256,
-                bytes,
-            })
-        }
-        None => None,
-    };
-    let map = if let Some(relative) = &profile.map {
-        let source = inside(relative)?;
-        let file = "linker.map".to_string();
-        let (sha256, bytes, _) = copy_hashed(&source, &store.join(&file), MAX_MAP)?;
-        Some(BuiltFile {
-            asset: format!("build:{name}:{job}:map"),
-            file,
-            sha256,
-            bytes,
-        })
-    } else {
-        None
-    };
-    Ok(BuildRecord {
-        job,
-        profile: name.to_string(),
-        kind,
-        output: BuiltFile {
-            asset: format!("build:{name}:{job}"),
-            file,
-            sha256,
-            bytes,
-        },
-        elf,
-        map,
-        build_id,
-        producers,
-        program: profile.tool.program().display().to_string(),
-        args: profile.tool.args(),
-        duration_ms,
     })
 }
 

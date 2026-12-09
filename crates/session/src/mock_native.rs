@@ -134,182 +134,213 @@ impl Machine {
         }
         self.advance();
         match request.method {
-            Method::Hello => {
-                self.session = Some(request.session.clone());
-                (Status::Ok, self.snapshot())
-            }
+            Method::Hello => self.handle_hello(request),
             Method::Status => (Status::Ok, self.snapshot()),
-            Method::Load | Method::Reset => {
-                if self.state == "running" {
-                    return (Status::NotReady, serde_json::Value::Null);
-                }
-                self.epoch += 1;
-                self.frames = 0;
-                self.state = "paused";
-                self.owner = "live".into();
-                self.buttons = 0;
-                self.touch = false;
-                (Status::Ok, self.snapshot())
-            }
-            Method::Run => {
-                if self.state != "paused" {
-                    return (Status::NotReady, serde_json::Value::Null);
-                }
-                self.target = match request.params["frames"].as_u64() {
-                    Some(frames) => self.frames.saturating_add(frames),
-                    None if self.root.join("mock-continuous-run").exists() => u64::MAX,
-                    None => self.frames + 600,
-                };
-                self.run_started = Some((Instant::now(), self.frames));
-                self.stop_reason = None;
-                self.state = "running";
-                if self.root.join("mock-guest").exists() {
-                    self.guest = Some(start_guest(&self.root));
-                }
-                (Status::Ok, self.snapshot())
-            }
-            Method::RunUntil => {
-                if self.state != "paused" {
-                    return (Status::NotReady, serde_json::Value::Null);
-                }
-                self.frames += request.params["frames"].as_u64().unwrap_or(1);
-                self.stop_reason = Some("frame");
-                (Status::Ok, self.snapshot())
-            }
-            Method::Pause => {
-                self.run_started = None;
-                self.state = "paused";
-                self.stop_reason = Some("manual");
-                stop_guest(&mut self.guest);
-                (Status::Ok, self.snapshot())
-            }
-            Method::FlushStorage => {
-                if self.state == "running" {
-                    return (Status::NotReady, serde_json::json!({"reason": "running"}));
-                }
-                if self.root.join("mock-no-flush").exists() {
-                    return (Status::Unsupported, serde_json::Value::Null);
-                }
-                let pending = self.root.join("mock-async-pending");
-                if let Ok(text) = std::fs::read_to_string(&pending) {
-                    let left: u32 = text.trim().parse().unwrap_or(0);
-                    if left > 0 {
-                        let _ = std::fs::write(&pending, (left - 1).to_string());
-                        return (
-                            Status::NotReady,
-                            serde_json::json!({"reason": "async_fs_pending"}),
-                        );
-                    }
-                }
-                (Status::Ok, serde_json::json!({"flushed": true}))
-            }
-            Method::Input => {
-                let owner = request.params["owner"].as_str().unwrap_or("");
-                if self.owner == "scenario" && owner != "scenario" {
-                    return (Status::PermissionDenied, serde_json::Value::Null);
-                }
-                self.owner = owner.to_string();
-                self.buttons = request.params["buttons"].as_u64().unwrap_or(0);
-                self.touch = request.params["touch"].as_bool().unwrap_or(false);
-                let line = serde_json::json!({"buttons": self.buttons, "x": request.params["x"],
-                    "y": request.params["y"], "touch": self.touch, "owner": owner,
-                    "circle_pad": request.params["circle_pad"], "c_stick": request.params["c_stick"]});
-                if let Ok(mut log) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.root.join("inputs.jsonl"))
-                {
-                    // One write per line: `writeln!` issues several writes, and tests poll this
-                    // file concurrently, so they could read a partial object.
-                    let _ = log.write_all(
-                        format!(
-                            "{line}
-"
-                        )
-                        .as_bytes(),
-                    );
-                }
-                let mut reply = self.snapshot();
-                reply["input_frame"] = serde_json::json!(self.frames);
-                (Status::Ok, reply)
-            }
-            Method::Debug => {
-                let command = request.params["operation"].as_str().unwrap_or("");
-                if self.root.join("mock-reject-debug").exists() {
-                    return (Status::Unsupported, serde_json::Value::Null);
-                }
-                match command {
-                    "rewind_configure" | "gpu_configure" => {
-                        if let Ok(mut log) = std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(self.root.join("debug.jsonl"))
-                        {
-                            let _ = log.write_all(
-                                format!(
-                                    "{}
-",
-                                    request.params
-                                )
-                                .as_bytes(),
-                            );
-                        }
-                    }
-                    "settings_set" => {
-                        let name = request.params["name"].as_str().unwrap_or("").to_string();
-                        self.settings.insert(name, request.params["value"].clone());
-                    }
-                    "settings_list" => {
-                        let settings: Vec<_> = self
-                            .settings
-                            .iter()
-                            .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
-                            .collect();
-                        return (Status::Ok, serde_json::json!({"settings": settings}));
-                    }
-                    _ => return (Status::Unsupported, serde_json::Value::Null),
-                }
-                (Status::Ok, serde_json::json!({"operation": command}))
-            }
-            Method::Capture => {
-                self.advance();
-                self.captures += 1;
-                let sequence = self.captures;
-                let mut frames = Vec::new();
-                for (screen, width) in [("top", 400u32), ("bottom", 320u32)] {
-                    let height = 240u32;
-                    let bytes = (width * height * 4) as usize;
-                    let path = format!("frames/{screen}-{}.bgra", sequence % 3);
-                    let mut data = Vec::with_capacity(bytes + 32);
-                    data.extend_from_slice(b"LTRF");
-                    data.extend_from_slice(&1u32.to_le_bytes());
-                    data.extend_from_slice(&self.epoch.to_le_bytes());
-                    data.extend_from_slice(&sequence.to_le_bytes());
-                    data.extend_from_slice(&width.to_le_bytes());
-                    data.extend_from_slice(&height.to_le_bytes());
-                    data.resize(bytes + 32, (self.frames % 256) as u8);
-                    let _ = std::fs::create_dir_all(self.root.join("frames"));
-                    if std::fs::write(self.root.join(&path), &data).is_err() {
-                        return (Status::Unsupported, serde_json::Value::Null);
-                    }
-                    frames.push(serde_json::json!({"screen": screen, "path": path,
-                        "epoch": self.epoch, "sequence": sequence, "slot": sequence % 3,
-                        "width": width, "height": height, "stride": width * 4,
-                        "format": "bgra8", "orientation": "top_left_row_major", "bytes": bytes}));
-                }
-                (Status::Ok, serde_json::json!({"frames": frames}))
-            }
+            Method::Load | Method::Reset => self.handle_load_reset(),
+            Method::Run => self.handle_run(request),
+            Method::RunUntil => self.handle_run_until(request),
+            Method::Pause => self.handle_pause(),
+            Method::FlushStorage => self.handle_flush_storage(),
+            Method::Input => self.handle_input(request),
+            Method::Debug => self.handle_debug(request),
+            Method::Capture => self.handle_capture(),
             Method::Registers => (
                 Status::Ok,
                 serde_json::json!({"core": request.params["core"], "guest_ticks": self.frames * 4_481_136}),
             ),
-            Method::Stop => {
-                stop_guest(&mut self.guest);
-                self.state = "stopped";
-                (Status::Ok, serde_json::Value::Null)
-            }
+            Method::Stop => self.handle_stop(),
             _ => (Status::Unsupported, serde_json::Value::Null),
         }
+    }
+
+    fn handle_hello(&mut self, request: &Request) -> (Status, serde_json::Value) {
+        self.session = Some(request.session.clone());
+        (Status::Ok, self.snapshot())
+    }
+
+    fn handle_load_reset(&mut self) -> (Status, serde_json::Value) {
+        if self.state == "running" {
+            return (Status::NotReady, serde_json::Value::Null);
+        }
+        self.epoch += 1;
+        self.frames = 0;
+        self.state = "paused";
+        self.owner = "live".into();
+        self.buttons = 0;
+        self.touch = false;
+        (Status::Ok, self.snapshot())
+    }
+
+    fn handle_run(&mut self, request: &Request) -> (Status, serde_json::Value) {
+        if self.state != "paused" {
+            return (Status::NotReady, serde_json::Value::Null);
+        }
+        self.target = match request.params["frames"].as_u64() {
+            Some(frames) => self.frames.saturating_add(frames),
+            None if self.root.join("mock-continuous-run").exists() => u64::MAX,
+            None => self.frames + 600,
+        };
+        self.run_started = Some((Instant::now(), self.frames));
+        self.stop_reason = None;
+        self.state = "running";
+        if self.root.join("mock-guest").exists() {
+            self.guest = Some(start_guest(&self.root));
+        }
+        (Status::Ok, self.snapshot())
+    }
+
+    fn handle_run_until(&mut self, request: &Request) -> (Status, serde_json::Value) {
+        if self.state != "paused" {
+            return (Status::NotReady, serde_json::Value::Null);
+        }
+        self.frames += request.params["frames"].as_u64().unwrap_or(1);
+        self.stop_reason = Some("frame");
+        (Status::Ok, self.snapshot())
+    }
+
+    fn handle_pause(&mut self) -> (Status, serde_json::Value) {
+        self.run_started = None;
+        self.state = "paused";
+        self.stop_reason = Some("manual");
+        stop_guest(&mut self.guest);
+        (Status::Ok, self.snapshot())
+    }
+
+    fn handle_flush_storage(&mut self) -> (Status, serde_json::Value) {
+        if self.state == "running" {
+            return (Status::NotReady, serde_json::json!({"reason": "running"}));
+        }
+        if self.root.join("mock-no-flush").exists() {
+            return (Status::Unsupported, serde_json::Value::Null);
+        }
+        let pending = self.root.join("mock-async-pending");
+        if let Ok(text) = std::fs::read_to_string(&pending) {
+            let left: u32 = text.trim().parse().unwrap_or(0);
+            if left > 0 {
+                if let Err(error) = std::fs::write(&pending, (left - 1).to_string()) {
+                    eprintln!("mock: cannot update async pending: {error}");
+                }
+                return (
+                    Status::NotReady,
+                    serde_json::json!({"reason": "async_fs_pending"}),
+                );
+            }
+        }
+        (Status::Ok, serde_json::json!({"flushed": true}))
+    }
+
+    fn handle_input(&mut self, request: &Request) -> (Status, serde_json::Value) {
+        let owner = request.params["owner"].as_str().unwrap_or("");
+        if self.owner == "scenario" && owner != "scenario" {
+            return (Status::PermissionDenied, serde_json::Value::Null);
+        }
+        self.owner = owner.to_string();
+        self.buttons = request.params["buttons"].as_u64().unwrap_or(0);
+        self.touch = request.params["touch"].as_bool().unwrap_or(false);
+        let line = serde_json::json!({"buttons": self.buttons, "x": request.params["x"],
+                "y": request.params["y"], "touch": self.touch, "owner": owner,
+                "circle_pad": request.params["circle_pad"], "c_stick": request.params["c_stick"]});
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root.join("inputs.jsonl"))
+        {
+            // One write per line: `writeln!` issues several writes, and tests poll this
+            // file concurrently, so they could read a partial object.
+            if let Err(error) = log.write_all(
+                format!(
+                    "{line}
+"
+                )
+                .as_bytes(),
+            ) {
+                eprintln!("mock: cannot append the input log: {error}");
+            }
+        }
+        let mut reply = self.snapshot();
+        reply["input_frame"] = serde_json::json!(self.frames);
+        (Status::Ok, reply)
+    }
+
+    fn handle_debug(&mut self, request: &Request) -> (Status, serde_json::Value) {
+        let command = request.params["operation"].as_str().unwrap_or("");
+        if self.root.join("mock-reject-debug").exists() {
+            return (Status::Unsupported, serde_json::Value::Null);
+        }
+        match command {
+            "rewind_configure" | "gpu_configure" => {
+                if let Ok(mut log) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(self.root.join("debug.jsonl"))
+                {
+                    if let Err(error) = log.write_all(
+                        format!(
+                            "{}
+",
+                            request.params
+                        )
+                        .as_bytes(),
+                    ) {
+                        eprintln!("mock: cannot append the debug log: {error}");
+                    }
+                }
+            }
+            "settings_set" => {
+                let name = request.params["name"].as_str().unwrap_or("").to_string();
+                self.settings.insert(name, request.params["value"].clone());
+            }
+            "settings_list" => {
+                let settings: Vec<_> = self
+                    .settings
+                    .iter()
+                    .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
+                    .collect();
+                return (Status::Ok, serde_json::json!({"settings": settings}));
+            }
+            _ => return (Status::Unsupported, serde_json::Value::Null),
+        }
+        (Status::Ok, serde_json::json!({"operation": command}))
+    }
+
+    fn handle_capture(&mut self) -> (Status, serde_json::Value) {
+        self.advance();
+        self.captures += 1;
+        let sequence = self.captures;
+        let mut frames = Vec::new();
+        for (screen, width) in [("top", 400u32), ("bottom", 320u32)] {
+            let height = 240u32;
+            let bytes = (width * height * 4) as usize;
+            let path = format!("frames/{screen}-{}.bgra", sequence % 3);
+            let mut data = Vec::with_capacity(bytes + 32);
+            data.extend_from_slice(b"LTRF");
+            data.extend_from_slice(&1u32.to_le_bytes());
+            data.extend_from_slice(&self.epoch.to_le_bytes());
+            data.extend_from_slice(&sequence.to_le_bytes());
+            data.extend_from_slice(&width.to_le_bytes());
+            data.extend_from_slice(&height.to_le_bytes());
+            data.resize(bytes + 32, (self.frames % 256) as u8);
+            if let Err(error) = std::fs::create_dir_all(self.root.join("frames")) {
+                return (
+                    Status::Unsupported,
+                    serde_json::json!({"reason": format!("cannot create frames: {error}")}),
+                );
+            }
+            if std::fs::write(self.root.join(&path), &data).is_err() {
+                return (Status::Unsupported, serde_json::Value::Null);
+            }
+            frames.push(serde_json::json!({"screen": screen, "path": path,
+                    "epoch": self.epoch, "sequence": sequence, "slot": sequence % 3,
+                    "width": width, "height": height, "stride": width * 4,
+                    "format": "bgra8", "orientation": "top_left_row_major", "bytes": bytes}));
+        }
+        (Status::Ok, serde_json::json!({"frames": frames}))
+    }
+
+    fn handle_stop(&mut self) -> (Status, serde_json::Value) {
+        stop_guest(&mut self.guest);
+        self.state = "stopped";
+        (Status::Ok, serde_json::Value::Null)
     }
 }
 

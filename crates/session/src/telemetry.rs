@@ -119,6 +119,29 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    /// Fresh telemetry for a just-spawned worker.
+    pub(crate) fn for_session(
+        native: &crate::native_session::NativeSession,
+        loaded: Option<&Value>,
+        launch: Instant,
+        actor: Actor,
+        shader_state: &'static str,
+    ) -> Self {
+        let mut telemetry = Self::new();
+        if let Some(status) = loaded {
+            telemetry.observe(status, native.state(), native.epoch(), Instant::now());
+        }
+        telemetry.state = native.state();
+        telemetry.epoch = native.epoch();
+        telemetry.backend_name = native.backend_name().to_owned();
+        telemetry.pid = native.pid();
+        telemetry.worker_features = Arc::new(native.features().clone());
+        telemetry.startup_ms = launch.elapsed().as_secs_f64() * 1e3;
+        telemetry.shader_seed = shader_state.to_string();
+        telemetry.record(actor, "create");
+        telemetry
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -183,17 +206,26 @@ impl Telemetry {
         self.state = state;
         self.busy = false;
         self.epoch = epoch;
-        self.stop_reason = match status["stop"]["reason"].as_str() {
-            Some("frame") => Some("frame"),
-            Some("manual") => Some("manual"),
-            Some("breakpoint") => Some("breakpoint"),
-            Some("watchpoint") => Some("watchpoint"),
-            Some("exception") => Some("exception"),
-            _ => None,
-        };
+        self.stop_reason = stop_reason(status);
         self.audio_dropped = status["audio_dropped"].as_u64().unwrap_or(0);
         self.transport = status.get("transport").cloned();
         self.events = status.get("events").cloned();
+        self.observe_gpu_memory(status, now);
+        self.observe_input(status);
+        self.observe_renderer(status);
+        self.uptime_ms = u64::try_from(now.duration_since(self.started).as_millis()).unwrap_or(0);
+        self.frames = frames;
+        self.observe_window(frames, samples, now);
+        if state != SessionState::Running && !self.playing {
+            self.fps = 0.0;
+            self.speed = 0.0;
+            self.audio_rate = 0.0;
+        }
+    }
+
+    /// GPU memory stays usable until the worker sample's TTL runs out; repeated
+    /// replies for one sample cannot extend it.
+    fn observe_gpu_memory(&mut self, status: &Value, now: Instant) {
         let gpu_memory = status.get("gpu_memory").filter(|v| v.is_object());
         let mut expires_at = gpu_memory.and_then(|gpu| {
             const HOST_TTL_MS: u64 = 1_000;
@@ -219,6 +251,9 @@ impl Telemetry {
         }
         self.gpu_memory_expires_at = expires_at;
         self.gpu_memory = gpu_memory.cloned();
+    }
+
+    fn observe_input(&mut self, status: &Value) {
         self.input_owner = status["input_owner"].as_str().unwrap_or("").to_string();
         self.buttons = status["buttons"]
             .as_u64()
@@ -226,6 +261,9 @@ impl Telemetry {
             .unwrap_or(0);
         self.touch_down = status["touch_down"].as_bool().unwrap_or(false);
         self.last_error = status["last_error"].as_str().unwrap_or("").to_string();
+    }
+
+    fn observe_renderer(&mut self, status: &Value) {
         if let Some(name) = status["backend_name"].as_str() {
             self.backend_name = name.to_string();
         }
@@ -241,10 +279,12 @@ impl Telemetry {
             .as_str()
             .unwrap_or("")
             .to_string();
-        self.uptime_ms = u64::try_from(now.duration_since(self.started).as_millis()).unwrap_or(0);
-        self.frames = frames;
+    }
+
+    /// Recompute FPS, speed and audio rate once per window; a frame counter that
+    /// went backwards means the worker loaded or reset and the window restarts.
+    fn observe_window(&mut self, frames: u64, samples: u64, now: Instant) {
         match self.window {
-            // Load/reset restart the frame counter: restart the window.
             Some((_, start_frames, start_samples))
                 if frames < start_frames || samples < start_samples =>
             {
@@ -264,17 +304,24 @@ impl Telemetry {
             Some(_) => {}
             None => self.window = Some((now, frames, samples)),
         }
-        if state != SessionState::Running && !self.playing {
-            self.fps = 0.0;
-            self.speed = 0.0;
-            self.audio_rate = 0.0;
-        }
     }
 
     /// Record a mutating command for "who is driving this session" displays.
     pub fn record(&mut self, actor: Actor, operation: &str) {
         self.last_actor = actor;
         self.last_operation = operation.to_string();
+    }
+}
+
+/// The worker's stop reason, limited to the ones the UI names.
+fn stop_reason(status: &Value) -> Option<&'static str> {
+    match status["stop"]["reason"].as_str() {
+        Some("frame") => Some("frame"),
+        Some("manual") => Some("manual"),
+        Some("breakpoint") => Some("breakpoint"),
+        Some("watchpoint") => Some("watchpoint"),
+        Some("exception") => Some("exception"),
+        _ => None,
     }
 }
 

@@ -26,7 +26,26 @@ use super::NativeSession;
 use super::Ordering;
 use super::SessionHandle;
 use super::Supervisor;
+use crate::policy::SnapshotSlot;
 use sha2::Sha256;
+
+/// Ask the worker to decorate the reply, except for build commands.
+async fn decorate(
+    handle: &SessionHandle,
+    command: &lotus_protocol::debug::DebugCommand,
+    result: &mut serde_json::Value,
+) {
+    use lotus_protocol::debug::DebugCommand;
+    if !matches!(
+        command,
+        DebugCommand::Build { .. }
+            | DebugCommand::BuildStatus { .. }
+            | DebugCommand::BuildCancel { .. }
+            | DebugCommand::CompareBuilds { .. }
+    ) {
+        handle.native.lock().await.decorate(result);
+    }
+}
 
 impl Supervisor {
     /// Typed debugger entry point shared by CLI, MCP, desktop and GDB.
@@ -204,6 +223,20 @@ impl Supervisor {
             },
             None => None,
         };
+        let slot = self.snapshot_slot(&handle, command).await?;
+        let mut result = self.debug_inner(id, command, client, scope, permit).await?;
+        drop(slot);
+        decorate(&handle, command, &mut result).await;
+        Ok(result)
+    }
+
+    /// Wait for a host-wide snapshot slot when the command needs one, recording the wait.
+    async fn snapshot_slot(
+        &self,
+        handle: &SessionHandle,
+        command: &lotus_protocol::debug::DebugCommand,
+    ) -> io::Result<Option<SnapshotSlot<'_>>> {
+        use lotus_protocol::debug::DebugCommand;
         let slot = match command {
             DebugCommand::SaveState { .. }
             | DebugCommand::LoadState { .. }
@@ -225,18 +258,7 @@ impl Supervisor {
             }
             _ => None,
         };
-        let mut result = self.debug_inner(id, command, client, scope, permit).await?;
-        drop(slot);
-        if !matches!(
-            command,
-            DebugCommand::Build { .. }
-                | DebugCommand::BuildStatus { .. }
-                | DebugCommand::BuildCancel { .. }
-                | DebugCommand::CompareBuilds { .. }
-        ) {
-            handle.native.lock().await.decorate(&mut result);
-        }
-        Ok(result)
+        Ok(slot)
     }
 
     pub(super) async fn debug_inner(

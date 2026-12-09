@@ -17,6 +17,60 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::{SessionState, WorkerSpec};
 
+/// The spawn timeout must be short enough to bound startup.
+fn check_timeout(timeout: Duration) -> io::Result<()> {
+    if timeout.is_zero() || timeout > Duration::from_secs(30) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "timeout must be in (0, 30s]",
+        ));
+    }
+    Ok(())
+}
+
+/// Read worker frames, routing notifications to `events` and replies to `replies`.
+fn spawn_reader(
+    mut output: ChildStdout,
+    replies: tokio::sync::mpsc::Sender<io::Result<Reply>>,
+    events: tokio::sync::broadcast::Sender<serde_json::Value>,
+    expected_session: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let frame = read_frame(&mut output).await;
+            match frame {
+                Ok(value) if value.get("notification") == Some(&serde_json::Value::Bool(true)) => {
+                    if value["session"].as_str() != Some(expected_session.as_str())
+                        || value["version_major"] != 1
+                        || value["version_minor"] != 0
+                        || !value["epoch"].is_u64()
+                    {
+                        if replies
+                            .send(Err(io::Error::other("invalid event identity")))
+                            .await
+                            .is_err()
+                        {
+                            tracing::debug!("worker reply receiver is gone");
+                        }
+                        break;
+                    }
+                    if events.send(value).is_err() {
+                        tracing::debug!("worker event receiver is gone");
+                    }
+                }
+                value => {
+                    let reply = value
+                        .and_then(|v| serde_json::from_value::<Reply>(v).map_err(io::Error::other));
+                    let failed = reply.is_err();
+                    if replies.send(reply).await.is_err() || failed {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// Owns the child and its unshared pipe ends. Drop kills the direct child.
 #[derive(Debug)]
 pub struct ControlledWorker {
@@ -75,12 +129,7 @@ impl KillSwitch {
 impl ControlledWorker {
     /// Launch, retain stderr locally, and complete a bounded handshake.
     pub async fn spawn(spec: &WorkerSpec, timeout: Duration) -> io::Result<Self> {
-        if timeout.is_zero() || timeout > Duration::from_secs(30) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "timeout must be in (0, 30s]",
-            ));
-        }
+        check_timeout(timeout)?;
         fs::create_dir_all(&spec.storage_root)?;
         let root_lock = File::options()
             .create(true)
@@ -127,40 +176,7 @@ impl ControlledWorker {
         let session = SessionUuid::generate().to_string();
         let (replies, output_receiver) = tokio::sync::mpsc::channel(16);
         let (events, _) = tokio::sync::broadcast::channel(256);
-        let event_sender = events.clone();
-        let expected_session = session.clone();
-        let reader = tokio::spawn(async move {
-            let mut output = output;
-            loop {
-                let frame = read_frame(&mut output).await;
-                match frame {
-                    Ok(value)
-                        if value.get("notification") == Some(&serde_json::Value::Bool(true)) =>
-                    {
-                        if value["session"].as_str() != Some(expected_session.as_str())
-                            || value["version_major"] != 1
-                            || value["version_minor"] != 0
-                            || !value["epoch"].is_u64()
-                        {
-                            let _ = replies
-                                .send(Err(io::Error::other("invalid event identity")))
-                                .await;
-                            break;
-                        }
-                        let _ = event_sender.send(value);
-                    }
-                    value => {
-                        let reply = value.and_then(|v| {
-                            serde_json::from_value::<Reply>(v).map_err(io::Error::other)
-                        });
-                        let failed = reply.is_err();
-                        if replies.send(reply).await.is_err() || failed {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
+        let reader = spawn_reader(output, replies, events.clone(), session.clone());
         let mut worker = Self {
             child,
             input,
@@ -181,7 +197,13 @@ impl ControlledWorker {
             last_method: None,
             failure: None,
         };
-        let hello = worker
+        worker.handshake().await?;
+        Ok(worker)
+    }
+
+    /// Send the hello and refuse a rejected handshake.
+    async fn handshake(&mut self) -> io::Result<()> {
+        let hello = self
             // Only stops are pushed: the GDB server is the one consumer (crates/gdb
             // wait_for_stop). Other categories stay readable through `events`/`logs`
             // (lotus#26). Workers before that change ignore `subscriptions` and push all.
@@ -193,8 +215,8 @@ impl ControlledWorker {
         if hello.status != Status::Ok {
             return Err(io::Error::other("worker rejected handshake"));
         }
-        worker.state = SessionState::Idle;
-        Ok(worker)
+        self.state = SessionState::Idle;
+        Ok(())
     }
 
     /// Current supervisor state; poll status to detect a newly exited process.

@@ -379,6 +379,7 @@ fn call_return(pc: u32, thumb: bool, bytes: &[u8]) -> Option<u32> {
     }
 }
 
+#[derive(Clone)]
 struct Pc {
     pc: u32,
     sp: u32,
@@ -559,7 +560,7 @@ pub(crate) async fn step(
         .as_ref()
         .filter(|p| p.epoch == epoch && p.pc == start.pc && p.sequence == before)
         .map(|p| p.hidden);
-    let result = walk(
+    let result = Walk::new(
         &image,
         native,
         core,
@@ -568,7 +569,8 @@ pub(crate) async fn step(
         check,
         start,
         shown,
-    )
+    )?
+    .run()
     .await?;
     let after = native.status().await?["stop"]["sequence"].clone();
     let location = &result["location"];
@@ -581,66 +583,103 @@ pub(crate) async fn step(
     Ok(result)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "walk threads the image, session and budgets through one recursion"
-)]
-async fn walk(
-    image: &DebugImage,
-    native: &mut NativeSession,
+/// One source-level step, with the context and counters it shares.
+struct Walk<'a> {
+    image: &'a DebugImage,
+    index: &'a lotus_debugger::symbols::Symbols,
+    native: &'a mut NativeSession,
     core: u32,
     mode: SourceStepMode,
     max_instructions: u32,
-    check: &(dyn Fn() -> io::Result<()> + Sync),
+    check: &'a (dyn Fn() -> io::Result<()> + Sync),
+    from: View,
     start: Pc,
-    shown: Option<u32>,
-) -> io::Result<Value> {
-    let index = &image.index;
-    let Some(from) = view(index, start.pc, shown)? else {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!(
-                "no DWARF line information at {:#010x}; use instruction stepping",
-                start.pc
-            ),
-        ));
-    };
-    let start_function = index.function_at(start.pc).map(|(s, e, _)| (s, e));
-    let start_pc = start.pc;
-    let epoch = native.epoch();
-    let mut instructions = 0u32;
-    let mut calls = 0u32;
-    let finish =
-        |reason: &str, at: &Pc, hidden: Option<u32>, instructions: u32, calls: u32, stop: Value| {
-            let mut result = json!({
-                "reason": reason, "mode": mode, "core": core, "thread": at.thread,
-                "epoch": epoch,
-                "start": {"file": from.file, "line": from.line, "pc": start_pc,
-                          "inline_depth": from.depth},
-                "instructions": instructions, "calls_stepped_over": calls,
-                "stop": stop, "image": image.describe(),
-            });
-            result["location"] = location(index, at.pc, hidden)?;
-            Ok::<_, io::Error>(result)
+    start_pc: u32,
+    start_function: Option<(u32, u32)>,
+    epoch: u64,
+    instructions: u32,
+    calls: u32,
+}
+
+/// What one instruction did: a stop to classify, or an already finished walk.
+enum Executed {
+    Stepped { call: Option<u32>, stop: Value },
+    Finished(Value),
+}
+
+impl<'a> Walk<'a> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "walk threads the image, session and budgets through one recursion"
+    )]
+    fn new(
+        image: &'a DebugImage,
+        native: &'a mut NativeSession,
+        core: u32,
+        mode: SourceStepMode,
+        max_instructions: u32,
+        check: &'a (dyn Fn() -> io::Result<()> + Sync),
+        start: Pc,
+        shown: Option<u32>,
+    ) -> io::Result<Self> {
+        let index = &image.index;
+        let Some(from) = view(index, start.pc, shown)? else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "no DWARF line information at {:#010x}; use instruction stepping",
+                    start.pc
+                ),
+            ));
         };
-    // Into from an inlined call site enters the inlined frame without executing, as
-    // gdb's `step_into_inline_frame` does.
-    if mode == SourceStepMode::Into && from.hidden > 0 {
-        return finish(
-            "entered_inline",
-            &start,
-            Some(from.hidden - 1),
-            0,
-            0,
-            Value::Null,
-        );
+        let start_function = index.function_at(start.pc).map(|(s, e, _)| (s, e));
+        let start_pc = start.pc;
+        let epoch = native.epoch();
+        Ok(Self {
+            image,
+            index,
+            native,
+            core,
+            mode,
+            max_instructions,
+            check,
+            from,
+            start,
+            start_pc,
+            start_function,
+            epoch,
+            instructions: 0,
+            calls: 0,
+        })
     }
-    // Out of a concrete function runs to the return address that `.debug_frame` gives,
-    // checking SP against the CFA; without call-frame information it uses the worker's
-    // backtrace-based `step_out`. Out of an inlined frame steps until the depth drops.
-    if mode == SourceStepMode::Out && from.depth == 0 {
-        if let Some(rule) = index.frame_rule(start.pc)? {
-            let registers = native.debug(&D::Registers { core }).await?;
+
+    async fn run(mut self) -> io::Result<Value> {
+        // Into from an inlined call site enters the inlined frame without executing, as
+        // gdb's `step_into_inline_frame` does.
+        if self.mode == SourceStepMode::Into && self.from.hidden > 0 {
+            let hidden = Some(self.from.hidden - 1);
+            return self.finish("entered_inline", &self.start, hidden, &Value::Null);
+        }
+        // Out of a concrete function runs to the return address that `.debug_frame` gives,
+        // checking SP against the CFA; without call-frame information it uses the worker's
+        // backtrace-based `step_out`. Out of an inlined frame steps until the depth drops.
+        if self.mode == SourceStepMode::Out && self.from.depth == 0 {
+            return self.step_out().await;
+        }
+        let mut current = self.start.clone();
+        // Into stopped at a function entry: (post-prologue target, function start, end).
+        let mut prologue: Option<(u32, u32, u32)> = None;
+        loop {
+            if let Some(result) = self.one(&mut current, &mut prologue).await? {
+                return Ok(result);
+            }
+        }
+    }
+
+    /// Run out of the current concrete frame to its caller.
+    async fn step_out(&mut self) -> io::Result<Value> {
+        if let Some(rule) = self.index.frame_rule(self.start.pc)? {
+            let registers = self.native.debug(&D::Registers { core: self.core }).await?;
             let register = |number: u16| {
                 registers["registers"][usize::from(number)]
                     .as_u64()
@@ -657,7 +696,8 @@ async fn walk(
             let target = match rule.return_address {
                 ReturnAddress::Register(number) => register(number)?,
                 ReturnAddress::Saved(offset) => {
-                    let reply = native
+                    let reply = self
+                        .native
                         .debug(&D::ReadMemory {
                             address: (i64::from(cfa) + offset) as u32,
                             length: 4,
@@ -670,20 +710,20 @@ async fn walk(
                     )?)
                 }
             };
-            let mut result = match return_to(native, core, target & !1, cfa).await? {
+            let mut result = match return_to(self.native, self.core, target & !1, cfa).await? {
                 Ok(stop) => {
-                    let now = pc(native, core).await?;
-                    finish("returned", &now, None, 0, 0, stop)?
+                    let now = pc(self.native, self.core).await?;
+                    self.finish("returned", &now, None, &stop)?
                 }
-                Err((at, stop)) => finish("stopped", &at, None, 0, 0, stop)?,
+                Err((at, stop)) => self.finish("stopped", &at, None, &stop)?,
             };
             result["unwind"] = "debug_frame".into();
             return Ok(result);
         }
-        let mut events = native.subscribe();
-        let reply = native.debug(&D::StepOut { core }).await?;
-        let stop = stopped(&mut events, native).await?;
-        let now = pc(native, core).await?;
+        let mut events = self.native.subscribe();
+        let reply = self.native.debug(&D::StepOut { core: self.core }).await?;
+        let stop = stopped(&mut events, self.native).await?;
+        let now = pc(self.native, self.core).await?;
         let reason = if stop["reason"] == "breakpoint"
             && stop["breakpoint"] == reply["temporary_breakpoint"]
         {
@@ -691,19 +731,60 @@ async fn walk(
         } else {
             "stopped"
         };
-        let mut result = finish(reason, &now, None, 0, 0, stop)?;
+        let mut result = self.finish(reason, &now, None, &stop)?;
         result["unwind"] = "worker_backtrace".into();
-        return Ok(result);
+        Ok(result)
     }
-    let mut current = start;
-    // Into stopped at a function entry: (post-prologue target, function start, end).
-    let mut prologue: Option<(u32, u32, u32)> = None;
-    loop {
-        check()?;
-        if instructions >= max_instructions {
-            return finish("budget", &current, None, instructions, calls, Value::Null);
+
+    /// One instruction step; `Some` ends the walk.
+    async fn one(
+        &mut self,
+        current: &mut Pc,
+        prologue: &mut Option<(u32, u32, u32)>,
+    ) -> io::Result<Option<Value>> {
+        (self.check)()?;
+        if self.instructions >= self.max_instructions {
+            return Ok(Some(self.finish("budget", current, None, &Value::Null)?));
         }
-        let bytes = native
+        let (call, mut stop) = match self.execute(current).await? {
+            Executed::Stepped { call, stop } => (call, stop),
+            Executed::Finished(value) => return Ok(Some(value)),
+        };
+        let mut next = pc(self.native, self.core).await?;
+        // gdb's `step` only enters functions that have line information.
+        if let (SourceStepMode::Into, Some(address)) = (self.mode, call) {
+            if next.thread == current.thread && self.index.line_at(next.pc).is_none() {
+                next = follow_veneer(
+                    self.native,
+                    self.core,
+                    self.index,
+                    next,
+                    current,
+                    address,
+                    &mut self.instructions,
+                )
+                .await?;
+            }
+            if next.thread == current.thread && self.index.line_at(next.pc).is_none() {
+                self.calls += 1;
+                stop = match return_to(self.native, self.core, address, current.sp).await? {
+                    Ok(stop) => stop,
+                    Err((at, stop)) => return Ok(Some(self.finish("stopped", &at, None, &stop)?)),
+                };
+                next = pc(self.native, self.core).await?;
+            }
+        }
+        if next.thread != current.thread {
+            return Ok(Some(self.finish("thread_switch", &next, None, &stop)?));
+        }
+        *current = next;
+        self.classify(current, &stop, prologue)
+    }
+
+    /// Execute one instruction, stepping over calls in `Over` and `Out`.
+    async fn execute(&mut self, current: &Pc) -> io::Result<Executed> {
+        let bytes = self
+            .native
             .debug(&D::ReadMemory {
                 address: current.pc,
                 length: 4,
@@ -713,107 +794,116 @@ async fn walk(
             .and_then(|r| serde_json::from_value::<Vec<u8>>(r["bytes"].clone()).ok())
             .unwrap_or_default();
         let call = call_return(current.pc, current.thumb, &bytes);
-        instructions += 1;
-        let mut stop = match (mode, call) {
+        self.instructions += 1;
+        match (self.mode, call) {
             (SourceStepMode::Over | SourceStepMode::Out, Some(address)) => {
-                calls += 1;
-                match return_to(native, core, address, current.sp).await? {
-                    Ok(stop) => stop,
-                    Err((at, stop)) => {
-                        return finish("stopped", &at, None, instructions, calls, stop)
-                    }
+                self.calls += 1;
+                match return_to(self.native, self.core, address, current.sp).await? {
+                    Ok(stop) => Ok(Executed::Stepped { call, stop }),
+                    Err((at, stop)) => Ok(Executed::Finished(
+                        self.finish("stopped", &at, None, &stop)?,
+                    )),
                 }
             }
             _ => {
-                let reply = native.debug(&D::Step { core, count: 1 }).await?;
+                let reply = self
+                    .native
+                    .debug(&D::Step {
+                        core: self.core,
+                        count: 1,
+                    })
+                    .await?;
                 let stop = reply["stop"].clone();
                 if stop["reason"] != "step" || reply["instructions"] != 1 {
-                    let now = pc(native, core).await?;
-                    return finish("stopped", &now, None, instructions, calls, stop);
+                    let now = pc(self.native, self.core).await?;
+                    return Ok(Executed::Finished(
+                        self.finish("stopped", &now, None, &stop)?,
+                    ));
                 }
-                stop
-            }
-        };
-        let mut next = pc(native, core).await?;
-        // gdb's `step` only enters functions that have line information.
-        if let (SourceStepMode::Into, Some(address)) = (mode, call) {
-            if next.thread == current.thread && index.line_at(next.pc).is_none() {
-                next = follow_veneer(
-                    native,
-                    core,
-                    index,
-                    next,
-                    &current,
-                    address,
-                    &mut instructions,
-                )
-                .await?;
-            }
-            if next.thread == current.thread && index.line_at(next.pc).is_none() {
-                calls += 1;
-                stop = match return_to(native, core, address, current.sp).await? {
-                    Ok(stop) => stop,
-                    Err((at, stop)) => {
-                        return finish("stopped", &at, None, instructions, calls, stop)
-                    }
-                };
-                next = pc(native, core).await?;
+                Ok(Executed::Stepped { call, stop })
             }
         }
-        if next.thread != current.thread {
-            return finish("thread_switch", &next, None, instructions, calls, stop);
-        }
-        current = next;
+    }
+
+    /// Decide whether the new position ends the walk, enters a prologue or continues.
+    fn classify(
+        &self,
+        current: &Pc,
+        stop: &Value,
+        prologue: &mut Option<(u32, u32, u32)>,
+    ) -> io::Result<Option<Value>> {
         let address = current.pc & !1;
-        if let Some((target, low, high)) = prologue {
+        if let Some((target, low, high)) = *prologue {
             if address == target {
-                return finish("statement", &current, None, instructions, calls, stop);
+                return Ok(Some(self.finish("statement", current, None, stop)?));
             }
             if (low..high).contains(&address) {
-                continue;
+                return Ok(None);
             }
-            prologue = None;
+            *prologue = None;
         }
-        let Some(here) = view(index, current.pc, None)? else {
-            continue;
+        let Some(here) = view(self.index, current.pc, None)? else {
+            return Ok(None);
         };
-        if mode == SourceStepMode::Out {
-            if here.depth < from.depth {
-                return finish("returned", &current, None, instructions, calls, stop);
+        if self.mode == SourceStepMode::Out {
+            if here.depth < self.from.depth {
+                return Ok(Some(self.finish("returned", current, None, stop)?));
             }
-            continue;
+            return Ok(None);
         }
         if !here.statement {
-            continue;
+            return Ok(None);
         }
-        let same_line = here.file == from.file && here.line == from.line;
-        let in_start = start_function.is_some_and(|(s, e)| address >= s && address < e);
-        match mode {
+        let same_line = here.file == self.from.file && here.line == self.from.line;
+        let in_start = self
+            .start_function
+            .is_some_and(|(start, end)| address >= start && address < end);
+        match self.mode {
             SourceStepMode::Into => {
                 // Stepping from a call site into its inlined body shows the inlined frame.
                 if here.hidden > 0 && same_line && in_start {
                     let hidden = Some(here.hidden - 1);
-                    return finish("statement", &current, hidden, instructions, calls, stop);
+                    return Ok(Some(self.finish("statement", current, hidden, stop)?));
                 }
                 if same_line && in_start {
-                    continue;
+                    return Ok(None);
                 }
                 if let (Some(target), Some((low, high, _))) = (
-                    index.after_prologue(current.pc),
-                    index.function_at(current.pc),
+                    self.index.after_prologue(current.pc),
+                    self.index.function_at(current.pc),
                 ) {
-                    prologue = Some((target, low, high));
-                    continue;
+                    *prologue = Some((target, low, high));
+                    return Ok(None);
                 }
             }
             SourceStepMode::Over => {
-                if in_start && (same_line || here.depth > from.depth) {
-                    continue;
+                if in_start && (same_line || here.depth > self.from.depth) {
+                    return Ok(None);
                 }
             }
             SourceStepMode::Out => unreachable!("handled above"),
         }
-        return finish("statement", &current, None, instructions, calls, stop);
+        Ok(Some(self.finish("statement", current, None, stop)?))
+    }
+
+    /// The step result at `at`.
+    fn finish(
+        &self,
+        reason: &str,
+        at: &Pc,
+        hidden: Option<u32>,
+        stop: &Value,
+    ) -> io::Result<Value> {
+        let mut result = json!({
+            "reason": reason, "mode": self.mode, "core": self.core, "thread": at.thread,
+            "epoch": self.epoch,
+            "start": {"file": self.from.file, "line": self.from.line, "pc": self.start_pc,
+                      "inline_depth": self.from.depth},
+            "instructions": self.instructions, "calls_stepped_over": self.calls,
+            "stop": stop, "image": self.image.describe(),
+        });
+        result["location"] = location(self.index, at.pc, hidden)?;
+        Ok(result)
     }
 }
 
@@ -890,98 +980,4 @@ pub struct SourceRoot {
     pub from: Option<String>,
 }
 
-const EXCERPT_FILE_LIMIT: u64 = 4 << 20;
-
-fn local_source(roots: &BTreeMap<String, SourceRoot>, dwarf_path: &str) -> io::Result<PathBuf> {
-    let normalized = dwarf_path.replace('\\', "/");
-    for root in roots.values() {
-        let Ok(base) = root.path.canonicalize() else {
-            continue;
-        };
-        let candidate = match &root.from {
-            Some(from) => {
-                let from = from.replace('\\', "/");
-                let Some(rest) = normalized
-                    .strip_prefix(from.trim_end_matches('/'))
-                    .filter(|rest| rest.starts_with('/'))
-                else {
-                    continue;
-                };
-                base.join(rest.trim_start_matches('/'))
-            }
-            None => PathBuf::from(dwarf_path),
-        };
-        if let Ok(path) = candidate.canonicalize() {
-            if path.starts_with(&base) && path.is_file() {
-                return Ok(path);
-            }
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!("{dwarf_path} is not below a configured source root"),
-    ))
-}
-
-pub(crate) async fn excerpt(
-    slot: &Mutex<SymbolSlot>,
-    native: &mut NativeSession,
-    roots: &BTreeMap<String, SourceRoot>,
-    file: &str,
-    line: u32,
-    context: u32,
-) -> io::Result<Value> {
-    let image = bound(slot, native).await?;
-    let (dwarf_path, md5, describe) = {
-        let source = image.index.source_file(file).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("{file} does not name exactly one file of the bound ELF"),
-            )
-        })?;
-        (source.path.clone(), source.md5, image.describe())
-    };
-    let path = local_source(roots, &dwarf_path)?;
-    let bytes = tokio::task::spawn_blocking(move || -> io::Result<Vec<u8>> {
-        if std::fs::metadata(&path)?.len() > EXCERPT_FILE_LIMIT {
-            return Err(io::Error::other("source file exceeds 4 MiB"));
-        }
-        std::fs::read(&path)
-    })
-    .await
-    .map_err(io::Error::other)??;
-    let checksum = match md5 {
-        Some(expected) => {
-            use md5::{Digest, Md5};
-            if Md5::digest(&bytes).as_slice() != expected {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{dwarf_path} changed since the build: its MD5 differs from the ELF's line table"),
-                ));
-            }
-            "md5_verified"
-        }
-        None => "not_recorded",
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    let first = line.saturating_sub(context).max(1);
-    let lines: Vec<Value> = text
-        .lines()
-        .enumerate()
-        .skip(first as usize - 1)
-        .take((line - first + context + 1) as usize)
-        .map(|(index, content)| {
-            let content: String = content.chars().take(512).collect();
-            json!({"line": index + 1, "text": content})
-        })
-        .collect();
-    if !lines.iter().any(|l| l["line"] == line) {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("{dwarf_path} has fewer than {line} lines"),
-        ));
-    }
-    Ok(
-        json!({"file": dwarf_path, "line": line, "lines": lines, "checksum": checksum, "image": describe}),
-    )
-}
+pub(crate) use crate::source_excerpt::excerpt;

@@ -244,6 +244,165 @@ pub enum WorkspaceError {
     Model(String),
 }
 
+/// One operation against the candidate workspace, before it is committed.
+struct Pending {
+    before: Snapshot,
+    candidate: Candidate,
+    requested_axis: Axis,
+    current_axis: Axis,
+    current_ratio: f32,
+}
+
+impl Pending {
+    fn apply(&mut self, operation: &Operation) -> Result<(), WorkspaceError> {
+        match operation {
+            Operation::Tile {
+                first,
+                second,
+                axis,
+                ratio,
+                screens,
+            } => self.tile(first, second, *axis, *ratio, screens.as_ref())?,
+            Operation::Single { session } => self.candidate.place_single(session)?,
+            Operation::Untile { keep } => self.untile(keep.as_deref())?,
+            Operation::Swap => self.swap()?,
+            Operation::SetAxis { axis } => self.set_axis(*axis)?,
+            Operation::SetRatio { ratio } => self.set_ratio(*ratio)?,
+            Operation::SetScreenLayout { viewport, screens } => {
+                self.set_screen_layout(*viewport, *screens)?
+            }
+            Operation::FocusViewport { viewport } => self.focus_viewport(*viewport)?,
+        }
+        Ok(())
+    }
+
+    fn tile(
+        &mut self,
+        first: &str,
+        second: &str,
+        axis: Option<Axis>,
+        ratio: Option<f32>,
+        screens: Option<&[ScreenLayout; 2]>,
+    ) -> Result<(), WorkspaceError> {
+        if first == second {
+            return Err(WorkspaceError::Duplicate(first.to_string()));
+        }
+        // Screen metadata is a candidate edit; a later refusal discards it.
+        if let Some([first_screens, second_screens]) = screens {
+            self.candidate.set_screens(first, *first_screens);
+            self.candidate.set_screens(second, *second_screens);
+        }
+        let ratio = ratio.map(check_ratio).transpose()?;
+        let requested = axis.unwrap_or(self.current_axis);
+        let ratio = ratio.unwrap_or(self.current_ratio);
+        let focused_session = self.before.focused_session().map(str::to_string);
+        let focus = if focused_session.as_deref() == Some(first) {
+            Viewport::First
+        } else if focused_session.as_deref() == Some(second) {
+            Viewport::Second
+        } else {
+            self.before.focused_viewport
+        };
+        self.candidate.place_pair(
+            first,
+            second,
+            model_axis(requested, &self.candidate.controller),
+            ratio,
+            focus,
+        )?;
+        self.requested_axis = requested;
+        Ok(())
+    }
+
+    fn untile(&mut self, keep: Option<&str>) -> Result<(), WorkspaceError> {
+        let Layout::Split { first, second, .. } = &self.before.layout else {
+            return Err(WorkspaceError::NotSplit);
+        };
+        let keep = keep.unwrap_or(first);
+        if keep != first && keep != second {
+            return Err(WorkspaceError::NotVisible(keep.to_string()));
+        }
+        self.candidate.place_single(keep)
+    }
+
+    fn swap(&mut self) -> Result<(), WorkspaceError> {
+        if !matches!(self.before.layout, Layout::Split { .. }) {
+            return Err(WorkspaceError::NotSplit);
+        }
+        let groups = self.candidate.groups();
+        let [first, second] = groups.as_slice() else {
+            return Err(WorkspaceError::NotSplit);
+        };
+        self.candidate.apply(TilingOperation::SwapGroups {
+            first: *first,
+            second: *second,
+        })?;
+        let split = self
+            .candidate
+            .split()
+            .ok_or_else(|| WorkspaceError::Model("swap left no split".to_string()))?;
+        let ratio = self
+            .candidate
+            .controller
+            .workspace()
+            .split(split)
+            .map(|split| split.ratio().get())
+            .ok_or_else(|| WorkspaceError::Model("swap left no ratio".to_string()))?;
+        let ratio = Ratio::new(1.0 - ratio)
+            .ok_or_else(|| WorkspaceError::Model("inverted ratio is invalid".to_string()))?;
+        self.candidate
+            .apply(TilingOperation::SetRatio { split, ratio })
+    }
+
+    fn set_axis(&mut self, requested: Axis) -> Result<(), WorkspaceError> {
+        if !matches!(self.before.layout, Layout::Split { .. }) {
+            return Err(WorkspaceError::NotSplit);
+        }
+        self.requested_axis = requested;
+        if requested != Axis::Auto {
+            let split = self.candidate.split().ok_or(WorkspaceError::NotSplit)?;
+            self.candidate.apply(TilingOperation::Reorient {
+                split,
+                axis: model_axis(requested, &self.candidate.controller),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn set_ratio(&mut self, ratio: f32) -> Result<(), WorkspaceError> {
+        let ratio = check_ratio(ratio)?;
+        if !matches!(self.before.layout, Layout::Split { .. }) {
+            return Err(WorkspaceError::NotSplit);
+        }
+        let split = self.candidate.split().ok_or(WorkspaceError::NotSplit)?;
+        self.candidate.apply(TilingOperation::SetRatio {
+            split,
+            ratio: Ratio::new(ratio).ok_or(WorkspaceError::Ratio(ratio))?,
+        })
+    }
+
+    fn set_screen_layout(
+        &mut self,
+        viewport: Viewport,
+        layout: ScreenLayout,
+    ) -> Result<(), WorkspaceError> {
+        let session = self
+            .before
+            .layout
+            .session_at(viewport)
+            .ok_or(WorkspaceError::NotSplit)?;
+        self.candidate.set_screens(session, layout);
+        Ok(())
+    }
+
+    fn focus_viewport(&mut self, viewport: Viewport) -> Result<(), WorkspaceError> {
+        if viewport == Viewport::Second && !matches!(self.before.layout, Layout::Split { .. }) {
+            return Err(WorkspaceError::NotSplit);
+        }
+        self.candidate.focus(viewport)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Workspace {
     revision: u64,
@@ -533,150 +692,48 @@ impl Workspace {
                 Err(WorkspaceError::UnknownSession(id.to_string()))
             }
         };
-        let before = self.snapshot();
-        let current_axis = match &before.layout {
-            Layout::Split { axis, .. } => *axis,
-            _ => self.defaults.axis,
-        };
-        let current_ratio = match &before.layout {
-            Layout::Split { ratio, .. } => *ratio,
-            _ => self.defaults.ratio,
-        };
-        let mut candidate = Candidate {
-            controller: self.controller.clone(),
-            sessions: self.sessions.clone(),
-            next_view: self.next_view,
-        };
-        let mut requested_axis = self.axis;
         match operation {
-            Operation::Tile {
-                first,
-                second,
-                axis,
-                ratio,
-                screens,
-            } => {
+            Operation::Tile { first, second, .. } => {
                 known(first)?;
                 known(second)?;
-                if first == second {
-                    return Err(WorkspaceError::Duplicate(first.clone()));
-                }
-                // Screen metadata is a candidate edit; a later refusal discards it.
-                if let Some([first_screens, second_screens]) = screens {
-                    candidate.set_screens(first, *first_screens);
-                    candidate.set_screens(second, *second_screens);
-                }
-                let ratio = ratio.map(check_ratio).transpose()?;
-                let requested = axis.unwrap_or(current_axis);
-                let ratio = ratio.unwrap_or(current_ratio);
-                let focused_session = before.focused_session().map(str::to_string);
-                let focus = if focused_session.as_deref() == Some(first.as_str()) {
-                    Viewport::First
-                } else if focused_session.as_deref() == Some(second.as_str()) {
-                    Viewport::Second
-                } else {
-                    before.focused_viewport
-                };
-                candidate.place_pair(
-                    first,
-                    second,
-                    model_axis(requested, &self.controller),
-                    ratio,
-                    focus,
-                )?;
-                requested_axis = requested;
             }
-            Operation::Single { session } => {
-                known(session)?;
-                candidate.place_single(session)?;
-            }
-            Operation::Untile { keep } => {
-                let Layout::Split { first, second, .. } = &before.layout else {
-                    return Err(WorkspaceError::NotSplit);
-                };
-                let keep = keep.as_deref().unwrap_or(first);
-                if keep != first && keep != second {
-                    return Err(WorkspaceError::NotVisible(keep.to_string()));
-                }
-                candidate.place_single(keep)?;
-            }
-            Operation::Swap => {
-                let Layout::Split { .. } = &before.layout else {
-                    return Err(WorkspaceError::NotSplit);
-                };
-                let groups = candidate.groups();
-                let [first, second] = groups.as_slice() else {
-                    return Err(WorkspaceError::NotSplit);
-                };
-                candidate.apply(TilingOperation::SwapGroups {
-                    first: *first,
-                    second: *second,
-                })?;
-                let split = candidate
-                    .split()
-                    .ok_or_else(|| WorkspaceError::Model("swap left no split".to_string()))?;
-                let ratio = candidate
-                    .controller
-                    .workspace()
-                    .split(split)
-                    .map(|split| split.ratio().get())
-                    .ok_or_else(|| WorkspaceError::Model("swap left no ratio".to_string()))?;
-                let ratio = Ratio::new(1.0 - ratio).ok_or_else(|| {
-                    WorkspaceError::Model("inverted ratio is invalid".to_string())
-                })?;
-                candidate.apply(TilingOperation::SetRatio { split, ratio })?;
-            }
-            Operation::SetAxis { axis: requested } => {
-                if !matches!(before.layout, Layout::Split { .. }) {
-                    return Err(WorkspaceError::NotSplit);
-                }
-                requested_axis = *requested;
-                if *requested != Axis::Auto {
-                    let split = candidate.split().ok_or(WorkspaceError::NotSplit)?;
-                    candidate.apply(TilingOperation::Reorient {
-                        split,
-                        axis: model_axis(*requested, &self.controller),
-                    })?;
-                }
-            }
-            Operation::SetRatio { ratio } => {
-                let ratio = check_ratio(*ratio)?;
-                if !matches!(before.layout, Layout::Split { .. }) {
-                    return Err(WorkspaceError::NotSplit);
-                }
-                let split = candidate.split().ok_or(WorkspaceError::NotSplit)?;
-                candidate.apply(TilingOperation::SetRatio {
-                    split,
-                    ratio: Ratio::new(ratio).ok_or(WorkspaceError::Ratio(ratio))?,
-                })?;
-            }
-            Operation::SetScreenLayout {
-                viewport,
-                screens: layout,
-            } => {
-                let session = before
-                    .layout
-                    .session_at(*viewport)
-                    .ok_or(WorkspaceError::NotSplit)?;
-                candidate.set_screens(session, *layout);
-            }
-            Operation::FocusViewport { viewport } => {
-                if *viewport == Viewport::Second && !matches!(before.layout, Layout::Split { .. }) {
-                    return Err(WorkspaceError::NotSplit);
-                }
-                candidate.focus(*viewport)?;
-            }
+            Operation::Single { session } => known(session)?,
+            _ => {}
         }
-        let (layout, focused_viewport) = candidate.projection(requested_axis);
+        let before = self.snapshot();
+        let mut pending = Pending {
+            before: before.clone(),
+            candidate: Candidate {
+                controller: self.controller.clone(),
+                sessions: self.sessions.clone(),
+                next_view: self.next_view,
+            },
+            requested_axis: self.axis,
+            current_axis: match &before.layout {
+                Layout::Split { axis, .. } => *axis,
+                _ => self.defaults.axis,
+            },
+            current_ratio: match &before.layout {
+                Layout::Split { ratio, .. } => *ratio,
+                _ => self.defaults.ratio,
+            },
+        };
+        pending.apply(operation)?;
+        Ok(self.commit(before, pending))
+    }
+
+    /// Install the candidate projection if it changed anything.
+    fn commit(&mut self, before: Snapshot, pending: Pending) -> Snapshot {
+        let (layout, focused_viewport) = pending.candidate.projection(pending.requested_axis);
         if layout == before.layout && focused_viewport == before.focused_viewport {
-            return Ok(before);
+            return before;
         }
-        self.controller = candidate.controller;
-        self.sessions = candidate.sessions;
-        self.next_view = candidate.next_view;
-        self.axis = requested_axis;
+        self.controller = pending.candidate.controller;
+        self.sessions = pending.candidate.sessions;
+        self.next_view = pending.candidate.next_view;
+        self.axis = pending.requested_axis;
         self.revision += 1;
-        Ok(self.snapshot())
+        self.snapshot()
     }
 
     /// Fallback when a session is gone (stopped or removed; a crashed session stays

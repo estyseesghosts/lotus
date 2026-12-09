@@ -256,6 +256,22 @@ impl ArtifactStore {
         let (own_count, own_bytes) = self.held(session);
         let below_floor = own_count + count <= floor.0 && own_bytes + bytes <= floor.1;
         // Phase 1: choose victims against a hypothetical catalog without them.
+        let order = self.plan_victims(session, count, bytes, live, now, below_floor)?;
+        // Phase 2: the plan is feasible; commit it and the reservation together.
+        Ok(self.commit_reservation(session, count, bytes, order))
+    }
+
+    /// Eviction candidates, least recently used first, until the reservation fits.
+    fn plan_victims(
+        &self,
+        session: &str,
+        count: usize,
+        bytes: u64,
+        live: &[String],
+        now: Instant,
+        below_floor: bool,
+    ) -> io::Result<Vec<String>> {
+        let floor = self.floor();
         let mut planned = BTreeSet::new();
         let mut order = Vec::new();
         loop {
@@ -309,7 +325,17 @@ impl ArtifactStore {
             planned.insert(uri.clone());
             order.push(uri);
         }
-        // Phase 2: the plan is feasible; commit it and the reservation together.
+        Ok(order)
+    }
+
+    /// Remove the planned victims and record the reservation.
+    fn commit_reservation(
+        &mut self,
+        session: &str,
+        count: usize,
+        bytes: u64,
+        order: Vec<String>,
+    ) -> Reservation {
         let mut evicted = Vec::with_capacity(order.len());
         for uri in order {
             let entry = self.entries.remove(&uri).expect("victim is catalogued");
@@ -320,12 +346,12 @@ impl ArtifactStore {
         let held = self.reserved.entry(session.to_string()).or_default();
         held.0 += count;
         held.1 += bytes;
-        Ok(Reservation {
+        Reservation {
             session: session.to_string(),
             count,
             bytes,
             evicted,
-        })
+        }
     }
 
     fn unreserve(&mut self, reservation: &Reservation) {

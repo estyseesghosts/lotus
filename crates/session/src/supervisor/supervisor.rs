@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,8 +21,7 @@ use super::check_debug_target;
 use super::debug_router::execution::check_lease;
 use super::host_config::HostConfig;
 use super::session_handle::SessionHandle;
-use super::session_handle::SessionSettings;
-use super::settings_service::validate_profile;
+use super::session_handle::SessionHandleInput;
 #[cfg(windows)]
 use super::BuildTool;
 use super::OptionTarget;
@@ -38,7 +37,6 @@ use super::SettingsService;
 use super::SourceRoot;
 use super::WorkspaceAuthority;
 use super::CLOSE_DEADLINE;
-use super::MAX_SESSIONS_LIMIT;
 use super::MOUNT_WAIT;
 use super::QUIESCE_FRAMES;
 use super::RELEASE_DEADLINE;
@@ -119,6 +117,121 @@ pub(crate) fn actor_client(actor: Actor) -> &'static str {
     }
 }
 
+/// A spawned worker before it is registered.
+struct Started {
+    native: NativeSession,
+    loaded: Option<serde_json::Value>,
+    shader_state: &'static str,
+}
+
+/// Stop a worker that failed to start, logging a stop failure.
+async fn stop_failed(native: &mut NativeSession) {
+    if let Err(error) = native.stop().await {
+        tracing::debug!(%error, "could not stop a worker after a failed start");
+    }
+}
+
+/// The saved settings a new session starts from, or `None` when a seed supplies them.
+fn seeded_resolution(
+    host: &Supervisor,
+    kind: &SessionKind,
+    has_seed: bool,
+    root: &Path,
+) -> io::Result<Option<crate::settings_store::Resolution>> {
+    // Global, then the card's overrides (a primary's own card, a secondary's parent),
+    // then the host profile. A secondary keeps this snapshot for its lifetime (lotus#51).
+    if has_seed {
+        return Ok(None);
+    }
+    let card = match kind {
+        SessionKind::Primary { card } => Some(card.as_str()),
+        SessionKind::Secondary { parent } => parent.as_deref(),
+    };
+    match host.settings_service.settings.resolve(card) {
+        Ok(resolution) => Ok(Some(resolution)),
+        Err(error) => {
+            if matches!(kind, SessionKind::Secondary { .. }) {
+                if let Err(error) = host.cards.discard_scratch(root, ScratchEnd::Abnormal) {
+                    tracing::debug!(%error, "could not discard the scratch root of a failed session");
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Copy the seed, spawn the worker and load content, stopping it on any failure.
+async fn start_native(
+    host: &Supervisor,
+    executable: &Path,
+    root: &Path,
+    seed: Option<(
+        &Path,
+        &BTreeMap<String, lotus_protocol::debug::SettingValue>,
+    )>,
+    resolved_profile: Option<&BTreeMap<String, lotus_protocol::debug::SettingValue>>,
+    content: Option<&Path>,
+) -> io::Result<Started> {
+    let mut shader_state = "off";
+    if let Some((source, _)) = seed {
+        crate::card_store::copy_checkpoint_root(source, root)?;
+    }
+    if host.config.shader_seed {
+        shader_state = host.seed_shaders(executable, root).await?;
+    }
+    let mut native = NativeSession::spawn(executable, root).await?;
+    let profile = match (seed, resolved_profile) {
+        (Some((_, profile)), _) => profile,
+        (None, Some(profile)) => profile,
+        (None, None) => &host.config.profile,
+    };
+    let gpu_refusal = host.gpu_memory().refusal();
+    // An explicit Vulkan profile is refused under GPU pressure; Vulkan only preferred
+    // starts on software before load, the restartable boundary prefer_vulkan already
+    // falls back at (lotus#46).
+    let explicit_vulkan = matches!(
+        profile.get("graphics_api"),
+        Some(lotus_protocol::debug::SettingValue::Integer(2))
+    );
+    if let (true, Some(refusal)) = (explicit_vulkan, &gpu_refusal) {
+        stop_failed(&mut native).await;
+        return Err(io::Error::new(io::ErrorKind::OutOfMemory, refusal.clone()));
+    }
+    if let Err(error) = native.apply_profile(profile).await {
+        stop_failed(&mut native).await;
+        return Err(error);
+    }
+    if seed.is_none()
+        && host.config.prefer_vulkan
+        && native.has_settings()
+        && !profile.contains_key("graphics_api")
+    {
+        let chosen = match &gpu_refusal {
+            Some(refusal) => native.start_on_software(refusal.clone()).await,
+            None => native.prefer_vulkan().await,
+        };
+        if let Err(error) = chosen {
+            stop_failed(&mut native).await;
+            return Err(error);
+        }
+    }
+    let loaded = match content {
+        Some(content) => match host.load_with_gpu_admission(&mut native, content).await {
+            Ok(status) => Some(status),
+            Err(error) => {
+                stop_failed(&mut native).await;
+                return Err(error);
+            }
+        },
+        None => None,
+    };
+    Ok(Started {
+        native,
+        loaded,
+        shader_state,
+    })
+}
+
 impl Supervisor {
     /// Open the host and claim its storage root.
     pub fn new(config: HostConfig) -> io::Result<Self> {
@@ -138,36 +251,7 @@ impl Supervisor {
         mut config: HostConfig,
         ownership: Option<crate::root_lock::HostLock>,
     ) -> io::Result<Self> {
-        if !(1..=MAX_SESSIONS_LIMIT).contains(&config.max_sessions) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("max_sessions must be in 1..={MAX_SESSIONS_LIMIT}"),
-            ));
-        }
-        validate_profile(&config.profile)?;
-        config.worker = canonical("worker", &config.worker)?;
-        for (name, worker) in &mut config.workers {
-            *worker = canonical(&format!("workers[\"{name}\"]"), worker)?;
-        }
-        for (handle, path) in &mut config.assets {
-            *path = canonical(&format!("assets[\"{handle}\"]"), path)?;
-        }
-        for (handle, path) in &mut config.asset_directories {
-            if handle.is_empty() || handle.contains(['/', '\\']) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "asset directory handles cannot be empty or contain separators",
-                ));
-            }
-            // A directory may be configured before it exists (a build output folder). It
-            // lists nothing until created and is canonicalized again on every use.
-            *path = std::path::absolute(&*path).map_err(|error| {
-                labeled(&format!("asset_directories[\"{handle}\"]"), path, &error)
-            })?;
-        }
-        fs::create_dir_all(&config.storage_root)
-            .map_err(|error| labeled("storage_root", &config.storage_root, &error))?;
-        config.storage_root = canonical("storage_root", &config.storage_root)?;
+        config.prepare()?;
         // Ownership precedes every store: ArtifactStore::open removes files on the assumption
         // that no other catalog can name them, which is only true once the root is ours.
         let ownership = match ownership {
@@ -400,91 +484,23 @@ impl Supervisor {
                 self.clone_card(&id, card).await?
             }
         };
-        // Global, then the card's overrides (a primary's own card, a secondary's parent),
-        // then the host profile. A secondary keeps this snapshot for its lifetime (lotus#51).
-        let resolved = match seed {
-            Some(_) => None,
-            None => {
-                let card = match &kind {
-                    SessionKind::Primary { card } => Some(card.as_str()),
-                    SessionKind::Secondary { parent } => parent.as_deref(),
-                };
-                match self.settings_service.settings.resolve(card) {
-                    Ok(resolution) => Some(resolution),
-                    Err(error) => {
-                        if matches!(kind, SessionKind::Secondary { .. }) {
-                            let _ = self.cards.discard_scratch(&root, ScratchEnd::Abnormal);
-                        }
-                        return Err(error);
-                    }
-                }
-            }
-        };
+        let resolved = seeded_resolution(self, &kind, seed.is_some(), &root)?;
         let resolved_profile = resolved
             .as_ref()
             .map(crate::settings_store::Resolution::profile);
         let launch = Instant::now();
         let executable = worker.unwrap_or(&self.config.worker);
-        let mut shader_state = "off";
-        let started = async {
-            if let Some((source, _)) = seed {
-                crate::card_store::copy_checkpoint_root(source, &root)?;
-            }
-            if self.config.shader_seed {
-                shader_state = self.seed_shaders(executable, &root).await?;
-            }
-            let mut native = NativeSession::spawn(executable, &root).await?;
-            let profile = match (seed, &resolved_profile) {
-                (Some((_, profile)), _) => profile,
-                (None, Some(profile)) => profile,
-                (None, None) => &self.config.profile,
-            };
-            let gpu_refusal = self.gpu_memory().refusal();
-            // An explicit Vulkan profile is refused under GPU pressure; Vulkan only preferred
-            // starts on software before load, the restartable boundary prefer_vulkan already
-            // falls back at (lotus#46).
-            let explicit_vulkan = matches!(
-                profile.get("graphics_api"),
-                Some(lotus_protocol::debug::SettingValue::Integer(2))
-            );
-            if let (true, Some(refusal)) = (explicit_vulkan, &gpu_refusal) {
-                let _ = native.stop().await;
-                return Err(io::Error::new(io::ErrorKind::OutOfMemory, refusal.clone()));
-            }
-            if let Err(error) = native.apply_profile(profile).await {
-                let _ = native.stop().await;
-                return Err(error);
-            }
-            if seed.is_none()
-                && self.config.prefer_vulkan
-                && native.has_settings()
-                && !profile.contains_key("graphics_api")
-            {
-                let chosen = match &gpu_refusal {
-                    Some(refusal) => native.start_on_software(refusal.clone()).await,
-                    None => native.prefer_vulkan().await,
-                };
-                if let Err(error) = chosen {
-                    let _ = native.stop().await;
-                    return Err(error);
-                }
-            }
-            let loaded = if let Some(content) = &content {
-                match self.load_with_gpu_admission(&mut native, content).await {
-                    Ok(status) => Some(status),
-                    Err(error) => {
-                        let _ = native.stop().await;
-                        return Err(error);
-                    }
-                }
-            } else {
-                None
-            };
-            Ok((native, loaded))
-        }
-        .await;
-        let (native, loaded) = match started {
-            Ok(result) => result,
+        let started = match start_native(
+            self,
+            executable,
+            &root,
+            seed,
+            resolved_profile.as_ref(),
+            content.as_deref(),
+        )
+        .await
+        {
+            Ok(started) => started,
             Err(error) => {
                 if matches!(kind, SessionKind::Secondary { .. }) {
                     let _ = self.cards.discard_scratch(&root, ScratchEnd::Abnormal);
@@ -492,53 +508,33 @@ impl Supervisor {
                 return Err(error);
             }
         };
+        let Started {
+            native,
+            loaded,
+            shader_state,
+        } = started;
         let info = SessionInfo {
             id: id.clone(),
             kind,
             asset: asset.map(str::to_string),
             created_unix_ms: unix_ms(),
         };
-        let mut telemetry = Telemetry::new();
-        if let Some(status) = &loaded {
-            telemetry.observe(status, native.state(), native.epoch(), Instant::now());
-        }
-        telemetry.state = native.state();
-        telemetry.epoch = native.epoch();
-        telemetry.backend_name = native.backend_name().to_owned();
-        telemetry.pid = native.pid();
-        telemetry.worker_features = Arc::new(native.features().clone());
-        telemetry.startup_ms = launch.elapsed().as_secs_f64() * 1e3;
-        telemetry.shader_seed = shader_state.to_string();
-        telemetry.record(actor, "create");
+        let telemetry =
+            Telemetry::for_session(&native, loaded.as_ref(), launch, actor, shader_state);
         let kill = native.kill_switch();
         let analog_input = native
             .features()
             .contains(lotus_protocol::capabilities::feature::ANALOG_INPUT);
-        let handle = Arc::new(SessionHandle {
-            info: Mutex::new(info.clone()),
+        let handle = Arc::new(SessionHandle::new(SessionHandleInput {
+            info: info.clone(),
             budgets: self.budgets.clone(),
             root,
-            native: tokio::sync::Mutex::new(native),
-            telemetry: Mutex::new(telemetry),
-            playing: AtomicBool::new(false),
-            lease: Mutex::new(None),
-            symbols: Mutex::default(),
-            symbol_generation: AtomicU64::new(0),
-            source_breakpoints: Mutex::default(),
-            previewed: Mutex::new(None),
-            closed: AtomicBool::new(false),
-            wake: tokio::sync::Notify::new(),
-            input_wake: tokio::sync::Notify::new(),
-            mailbox: Mutex::default(),
-            tasks: Mutex::default(),
+            native,
+            telemetry,
             kill,
             analog_input,
-            settings: Mutex::new(SessionSettings {
-                snapshot: resolved,
-                runtime: BTreeMap::new(),
-            }),
-            recording: Mutex::default(),
-        });
+            resolved,
+        }));
         handle.start();
         reservation.commit(handle);
         self.settings_service.bump_revision();

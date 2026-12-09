@@ -150,6 +150,116 @@ impl BreakpointConfiguration {
 /// worker running; the supervision task continues them.
 pub const RUN_BUDGET: u64 = 600;
 
+/// What a scan command needs kept after it succeeds.
+struct ScanUpdate {
+    map: (u64, Value),
+    replaces: bool,
+    transactional: bool,
+}
+
+fn check_command(
+    native: &NativeSession,
+    command: &lotus_protocol::debug::DebugCommand,
+) -> io::Result<()> {
+    use lotus_protocol::debug::DebugCommand as D;
+    command.validate().map_err(io::Error::other)?;
+    if matches!(command, D::AudioFocus { enabled: true }) && native.state() == SessionState::Idle {
+        // An idle worker latches focus and opens the host audio device during boot.
+        // Request playback after boot so device availability cannot block loading.
+        return Err(io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            "Load content before requesting audio focus",
+        ));
+    }
+    if let Some(feature) = command.required_feature() {
+        native.require(feature)?;
+    }
+    Ok(())
+}
+
+/// The worker memory map a scan command reads, when the worker needs one.
+async fn prepare_scan(
+    native: &mut NativeSession,
+    command: &lotus_protocol::debug::DebugCommand,
+) -> io::Result<Option<ScanUpdate>> {
+    use lotus_protocol::debug::DebugCommand as D;
+    let transactional = native
+        .features
+        .contains(lotus_protocol::capabilities::feature::TRANSACTIONAL_MEMORY_SCAN);
+    let replaces = matches!(command, D::Scan { .. } | D::ScanNarrow { .. });
+    let map = match command {
+        D::Scan { .. } | D::ScanNarrow { .. } | D::ScanResults { .. }
+            if native.backend_name() != "AZAHAR" =>
+        {
+            let map = native
+                .operation(
+                    Method::Debug,
+                    serde_json::json!({
+                        "operation": "memory_map"
+                    }),
+                )
+                .await?;
+            let map = (native.epoch(), map["regions"].clone());
+            if !matches!(command, D::Scan { .. }) && native.scan_map.as_ref() != Some(&map) {
+                native.scan_map = None;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Start a new scan after the guest or its memory map changes",
+                ));
+            }
+            if replaces && !transactional {
+                native.scan_generation += 1;
+                native.scan_map = None;
+            }
+            Some(map)
+        }
+        _ => None,
+    };
+    Ok(map.map(|map| ScanUpdate {
+        map,
+        replaces,
+        transactional,
+    }))
+}
+
+/// Bookkeeping after the worker answered: movie state, profile and scan generation.
+async fn finish_debug(
+    native: &mut NativeSession,
+    command: &lotus_protocol::debug::DebugCommand,
+    result: &mut Value,
+    scan: Option<ScanUpdate>,
+) -> io::Result<()> {
+    use lotus_protocol::debug::DebugCommand as D;
+    match command {
+        D::MovieRecord { .. } | D::MoviePlay { .. } => {
+            native.prepared_movie = Some(command.clone());
+        }
+        D::MovieStop => native.prepared_movie = None,
+        _ => {}
+    }
+    if matches!(
+        command,
+        D::SettingsSet { .. }
+            | D::InputState { .. }
+            | D::AssetMount { .. }
+            | D::SystemRegenerate { .. }
+    ) {
+        native.refresh_profile().await?;
+    }
+    result["profile_hash"] = native.profile_hash.clone().into();
+    native
+        .breakpoint_configuration
+        .observe(native.worker.epoch(), command, result);
+    if let Some(scan) = scan {
+        if scan.replaces && scan.transactional {
+            native.scan_generation += 1;
+        }
+        native.scan_map = Some(scan.map);
+        result["scan_generation"] = native.scan_generation.into();
+    }
+    Ok(())
+}
+
 impl NativeSession {
     pub async fn spawn(executable: &Path, root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
@@ -240,93 +350,25 @@ impl NativeSession {
         &mut self,
         command: &lotus_protocol::debug::DebugCommand,
     ) -> io::Result<Value> {
-        use lotus_protocol::debug::DebugCommand as D;
-        command.validate().map_err(io::Error::other)?;
-        if matches!(command, D::AudioFocus { enabled: true }) && self.state() == SessionState::Idle
-        {
-            // An idle worker latches focus and opens the host audio device during boot.
-            // Request playback after boot so device availability cannot block loading.
-            return Err(io::Error::new(
-                io::ErrorKind::ResourceBusy,
-                "Load content before requesting audio focus",
-            ));
-        }
-        if let Some(feature) = command.required_feature() {
-            self.require(feature)?;
-        }
+        check_command(self, command)?;
         if matches!(
             command,
             lotus_protocol::debug::DebugCommand::SaveState { .. }
         ) {
             self.refresh_profile().await?;
         }
-        let transactional_scan = self
-            .features
-            .contains(lotus_protocol::capabilities::feature::TRANSACTIONAL_MEMORY_SCAN);
-        let replaces_scan = matches!(command, D::Scan { .. } | D::ScanNarrow { .. });
-        let scan_map = match command {
-            D::Scan { .. } | D::ScanNarrow { .. } | D::ScanResults { .. }
-                if self.backend_name() != "AZAHAR" =>
-            {
-                let map = self
-                    .operation(
-                        Method::Debug,
-                        serde_json::json!({
-                            "operation": "memory_map"
-                        }),
-                    )
-                    .await?;
-                let map = (self.epoch(), map["regions"].clone());
-                if !matches!(command, D::Scan { .. }) && self.scan_map.as_ref() != Some(&map) {
-                    self.scan_map = None;
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "Start a new scan after the guest or its memory map changes",
-                    ));
-                }
-                if replaces_scan && !transactional_scan {
-                    self.scan_generation += 1;
-                    self.scan_map = None;
-                }
-                Some(map)
-            }
-            _ => None,
-        };
+        let scan = prepare_scan(self, command).await?;
         let mut result = self
             .operation(
                 Method::Debug,
                 serde_json::to_value(command).map_err(io::Error::other)?,
             )
             .await?;
-        match command {
-            D::MovieRecord { .. } | D::MoviePlay { .. } => {
-                self.prepared_movie = Some(command.clone());
-            }
-            D::MovieStop => self.prepared_movie = None,
-            _ => {}
-        }
-        if matches!(
-            command,
-            lotus_protocol::debug::DebugCommand::SettingsSet { .. }
-                | lotus_protocol::debug::DebugCommand::InputState { .. }
-                | lotus_protocol::debug::DebugCommand::AssetMount { .. }
-                | lotus_protocol::debug::DebugCommand::SystemRegenerate { .. }
-        ) {
-            self.refresh_profile().await?;
-        }
-        result["profile_hash"] = self.profile_hash.clone().into();
-        self.breakpoint_configuration
-            .observe(self.worker.epoch(), command, &mut result);
-        if let Some(map) = scan_map {
-            if replaces_scan && transactional_scan {
-                self.scan_generation += 1;
-            }
-            self.scan_map = Some(map);
-            result["scan_generation"] = self.scan_generation.into();
-        }
+        finish_debug(self, command, &mut result, scan).await?;
         Ok(result)
     }
 
+    /// Refuse a command this session cannot run before it reaches the worker.
     pub(crate) fn check_scan_generation(&self, generation: u64) -> io::Result<()> {
         if self.scan_map.is_none() || generation != self.scan_generation {
             return Err(io::Error::new(

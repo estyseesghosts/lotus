@@ -8,6 +8,7 @@ use std::io;
 use super::actor_client;
 use super::debug_router::execution::check_lease;
 use super::lock;
+use super::settings_change::{affected_keys, Affected};
 use super::Actor;
 use super::Arc;
 use super::BTreeMap;
@@ -30,6 +31,31 @@ pub struct SettingsService {
     cards: crate::card_store::CardStore,
     prefer_vulkan: bool,
     allow_control: bool,
+}
+
+/// Saved-layer and runtime overlays for the effective and desired resolutions.
+fn prepare_settings(
+    effective: &mut crate::settings_store::Resolution,
+    saved: &crate::settings_store::Resolution,
+    primary: bool,
+    runtime: &BTreeMap<String, serde_json::Value>,
+) -> crate::settings_store::Resolution {
+    let mut desired = if primary {
+        saved.clone()
+    } else {
+        effective.clone()
+    };
+    // Input settings and debugger defaults resolve from the current saved layers on every
+    // revision.
+    for (key, entry) in &saved.settings {
+        if is_lotus_layered(key) {
+            effective.settings.insert(key.clone(), entry.clone());
+            desired.settings.insert(key.clone(), entry.clone());
+        }
+    }
+    effective.apply_runtime(runtime);
+    desired.apply_runtime(runtime);
+    desired
 }
 
 impl SettingsService {
@@ -191,9 +217,6 @@ impl SettingsService {
         saved: &crate::settings_store::Resolution,
         primary: bool,
     ) -> io::Result<(crate::settings_store::Resolution, serde_json::Value)> {
-        use crate::settings_store::Layer;
-        use lotus_settings::{Apply, Registry};
-
         let native = handle.native.lock().await;
         let session = lock(&handle.settings).clone();
         let mut effective = session.snapshot.ok_or_else(|| {
@@ -202,21 +225,32 @@ impl SettingsService {
                 "this session was restored from a checkpoint and runs with its settings",
             )
         })?;
-        let mut desired = if primary {
-            saved.clone()
-        } else {
-            effective.clone()
-        };
-        // Input settings and debugger defaults resolve from the current saved layers on every
-        // revision.
-        for (key, entry) in &saved.settings {
-            if is_lotus_layered(key) {
-                effective.settings.insert(key.clone(), entry.clone());
-                desired.settings.insert(key.clone(), entry.clone());
-            }
-        }
-        effective.apply_runtime(&session.runtime);
-        desired.apply_runtime(&session.runtime);
+        let desired = prepare_settings(&mut effective, saved, primary, &session.runtime);
+        let pending = self.reconcile(handle, &native, &mut effective, &desired, primary);
+        let pending_keys: Vec<_> = pending.keys().collect();
+        let runtime: Vec<_> = session.runtime.keys().collect();
+        Ok((
+            effective,
+            serde_json::json!({
+                "desired_settings": desired.settings,
+                "pending": pending_keys,
+                "pending_details": pending,
+                "runtime": runtime,
+            }),
+        ))
+    }
+
+    /// Drop entries the worker no longer reports and collect the pending changes.
+    fn reconcile(
+        &self,
+        handle: &SessionHandle,
+        native: &NativeSession,
+        effective: &mut crate::settings_store::Resolution,
+        desired: &crate::settings_store::Resolution,
+        primary: bool,
+    ) -> BTreeMap<String, serde_json::Value> {
+        use crate::settings_store::Layer;
+        use lotus_settings::{Apply, Registry};
         let available = native.state().is_active() && !handle.is_closed();
         let mut pending = BTreeMap::new();
         effective.settings.retain(|key, entry| {
@@ -228,7 +262,7 @@ impl SettingsService {
                 .flatten();
             if let Some(next) = desired.settings.get(key).filter(|_| primary) {
                 let class = Registry::builtin().get(key).map(|d| d.apply);
-                let next_value = self.next_setting_value(&native, key, next);
+                let next_value = self.next_setting_value(native, key, next);
                 let changed = !same_setting(key, &entry.value, &next.value)
                     || (entry.source == Layer::Default) != (next.source == Layer::Default)
                     || (class == Some(Apply::CfgSavedata) && entry.source == Layer::Default);
@@ -267,17 +301,7 @@ impl SettingsService {
                 false
             }
         });
-        let pending_keys: Vec<_> = pending.keys().collect();
-        let runtime: Vec<_> = session.runtime.keys().collect();
-        Ok((
-            effective,
-            serde_json::json!({
-                "desired_settings": desired.settings,
-                "pending": pending_keys,
-                "pending_details": pending,
-                "runtime": runtime,
-            }),
-        ))
+        pending
     }
 
     pub(super) fn next_setting_value<'a>(
@@ -391,7 +415,7 @@ impl SettingsService {
         sessions: &SessionRegistry,
     ) -> io::Result<Vec<SettingChange>> {
         use crate::settings_store::{check, Layer, Store};
-        use lotus_settings::{Registry, Scope};
+        use lotus_settings::Scope;
 
         let _edit_guard = self.settings_edits.lock().await;
         let card = match store {
@@ -451,28 +475,44 @@ impl SettingsService {
         let saved = self.settings.resolve(card)?;
         let affected = affected
             .into_iter()
-            .map(|(name, handle, before)| Ok((handle, before, self.settings.resolve(Some(&name))?)))
+            .map(|(name, handle, before)| {
+                Ok(Affected {
+                    handle,
+                    before,
+                    after: self.settings.resolve(Some(&name))?,
+                })
+            })
             .collect::<io::Result<Vec<_>>>()?;
-        let keys: Vec<&str> = match &edit {
-            Some((key, _)) => vec![key],
-            None => saved
-                .settings
-                .iter()
-                .filter(|(key, entry)| previous.settings.get(*key) != Some(*entry))
-                .map(|(key, _)| key.as_str())
-                .collect(),
-        };
+        let keys = affected_keys(&edit, &saved, &previous);
+        Ok(self.changes_for_keys(keys, &affected, card, actor).await)
+    }
+
+    /// Apply each saved key to every mounted session and describe the outcome.
+    async fn changes_for_keys(
+        &self,
+        keys: Vec<String>,
+        affected: &[Affected],
+        card: Option<&str>,
+        actor: Actor,
+    ) -> Vec<SettingChange> {
+        use crate::settings_store::Layer;
+        use lotus_settings::Registry;
         let mut changes = Vec::new();
         for key in keys {
-            let Some(descriptor) = Registry::builtin().get(key) else {
+            let Some(descriptor) = Registry::builtin().get(&key) else {
                 continue;
             };
             let mut matched = false;
-            for (handle, before, after) in &affected {
-                let Some(next) = after.settings.get(key) else {
+            for Affected {
+                handle,
+                before,
+                after,
+            } in affected
+            {
+                let Some(next) = after.settings.get(&key) else {
                     continue;
                 };
-                if before.settings.get(key) == Some(next)
+                if before.settings.get(&key) == Some(next)
                     && matches!(next.source, Layer::Card | Layer::Managed)
                     && card.is_none()
                 {
@@ -480,7 +520,7 @@ impl SettingsService {
                 }
                 matched = true;
                 let (status, reason) = match self
-                    .apply_saved_setting(handle, key, next, descriptor.apply, actor)
+                    .apply_saved_setting(handle, &key, next, descriptor.apply, actor)
                     .await
                 {
                     Ok(SettingStatus::Pending) => (
@@ -491,7 +531,7 @@ impl SettingsService {
                     Err(error) => (SettingStatus::Rejected, Some(error.to_string())),
                 };
                 changes.push(SettingChange {
-                    key: key.into(),
+                    key: key.clone(),
                     session: Some(handle.info().id),
                     status,
                     reason,
@@ -499,7 +539,7 @@ impl SettingsService {
             }
             if !matched {
                 changes.push(SettingChange {
-                    key: key.into(),
+                    key: key.clone(),
                     session: None,
                     status: if resolved_live(descriptor.apply) {
                         SettingStatus::Applied
@@ -511,7 +551,7 @@ impl SettingsService {
                 });
             }
         }
-        Ok(changes)
+        changes
     }
 
     pub(super) async fn apply_saved_setting(
@@ -762,31 +802,4 @@ fn same_setting(key: &str, left: &serde_json::Value, right: &serde_json::Value) 
             (Some(left), Some(right)) if left as f32 == right as f32);
     }
     false
-}
-
-/// Check `HostConfig.profile` against the settings registry (lotus#50): every key must be an
-/// Azahar worker setting that is not excluded, settable globally, with a valid value. The
-/// configured workers' branch is not known before they start, so a CITnLO-only key passes
-/// here and the AZAHAR worker refuses it at `settings_set`.
-pub fn validate_profile(
-    profile: &BTreeMap<String, lotus_protocol::debug::SettingValue>,
-) -> io::Result<()> {
-    use lotus_settings::{Branch, Owner, Registry, Scope};
-    let invalid = |message: String| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("profile: {message}"))
-    };
-    for (key, value) in profile {
-        let value = serde_json::to_value(value).map_err(io::Error::other)?;
-        let registry = Registry::builtin();
-        let checked = registry
-            .validate(key, &value, Scope::Global, Some(Branch::Integration))
-            .or_else(|_| registry.validate(key, &value, Scope::Global, Some(Branch::Experimental)))
-            .map_err(|error| invalid(error.to_string()))?;
-        if checked.owner != Owner::Azahar {
-            return Err(invalid(format!(
-                "{key} is a Lotus setting, not a worker setting"
-            )));
-        }
-    }
-    Ok(())
 }

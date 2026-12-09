@@ -41,6 +41,143 @@ pub(super) struct MatrixRequest<'a> {
 /// Stateless profile-comparison operations over a host's sessions.
 pub struct ProfileComparison;
 
+/// Every named backend must exist before any target starts.
+fn check_backends(deps: &MatrixDeps<'_>, profiles: &[MatrixProfile]) -> io::Result<()> {
+    for profile in profiles {
+        if profile
+            .backend
+            .as_ref()
+            .is_some_and(|name| !deps.config.workers.contains_key(name))
+        {
+            return Err(io::Error::other(
+                "matrix backend is not a configured worker handle",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Pairwise comparison of the first run of every profile.
+fn compare_rows(rows: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut comparisons = Vec::new();
+    for left in 0..rows.len() {
+        for right in left + 1..rows.len() {
+            let a = rows[left]["runs"][0]["checkpoints"]
+                .as_array()
+                .expect("owned snapshots");
+            let b = rows[right]["runs"][0]["checkpoints"]
+                .as_array()
+                .expect("owned snapshots");
+            let earliest = a
+                .iter()
+                .zip(b)
+                .find(|(a, b)| a["screens"] != b["screens"] || a["registers"] != b["registers"]);
+            let stable = rows[left]["repeatable_at_checkpoints"] == true
+                && rows[right]["repeatable_at_checkpoints"] == true;
+            comparisons.push(serde_json::json!({"left":rows[left]["name"],"right":rows[right]["name"],
+            "earliest_sampled_divergence":earliest.map(|(a,_)|a["frame"].clone()),
+            "repeatability_confirmed":stable,"verdict":"observation; requires an independent reference to identify a bug"}));
+        }
+    }
+    comparisons
+}
+
+/// Fixed context of a matrix profile's repeats.
+struct MatrixRun<'a, 'b, Create, Stop> {
+    deps: &'a MatrixDeps<'b>,
+    create: &'a Create,
+    stop: &'a Stop,
+    checkpoints: &'a [u16],
+    frames: u16,
+    deadline: Instant,
+}
+
+impl<Create, CreateFut, Stop, StopFut> MatrixRun<'_, '_, Create, Stop>
+where
+    Create: Fn(Option<PathBuf>) -> CreateFut,
+    CreateFut: std::future::Future<Output = io::Result<SessionInfo>> + Send,
+    Stop: Fn(String) -> StopFut,
+    StopFut: std::future::Future<Output = io::Result<()>> + Send,
+{
+    /// One repeat of one profile, with the target stopped afterwards.
+    async fn repeat(
+        &self,
+        profile: &MatrixProfile,
+        repeat: u8,
+        asset: &str,
+    ) -> io::Result<serde_json::Value> {
+        if Instant::now() >= self.deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "matrix host deadline",
+            ));
+        }
+        let worker = profile
+            .backend
+            .as_ref()
+            .and_then(|name| self.deps.config.workers.get(name))
+            .map(PathBuf::as_path);
+        let info = (self.create)(worker.map(PathBuf::from)).await?;
+        let run = self.one_run(&info, profile, repeat, asset).await;
+        let stopped = (self.stop)(info.id.clone()).await;
+        let value = run?;
+        stopped?;
+        Ok(value)
+    }
+
+    /// Run one session to `frames`, sampling every checkpoint.
+    async fn one_run(
+        &self,
+        info: &SessionInfo,
+        profile: &MatrixProfile,
+        repeat: u8,
+        asset: &str,
+    ) -> io::Result<serde_json::Value> {
+        let handle = self.deps.sessions.handle(&info.id)?;
+        let mut native = handle.native.lock().await;
+        native.apply_profile(&profile.settings).await?;
+        native.load(&self.deps.assets.resolve_asset(asset)?).await?;
+        let mut at = 0;
+        let mut snapshots = Vec::new();
+        for checkpoint in self.checkpoints {
+            let status = native.advance(checkpoint - at).await?;
+            at = *checkpoint;
+            if status["frames"] != *checkpoint {
+                return Err(io::Error::other(
+                    "matrix stopped before its aligned checkpoint",
+                ));
+            }
+            let screens = native
+                .capture()
+                .await?
+                .into_iter()
+                .map(|frame| {
+                    serde_json::json!({
+                        "screen":frame.lease.screen,"width":frame.lease.width,"height":frame.lease.height,
+                        "sha256":format!("{:x}",Sha256::digest(&frame.bgra))})
+                })
+                .collect::<Vec<_>>();
+            let registers = native.registers(0).await?;
+            snapshots.push(serde_json::json!({"frame":checkpoint,"screens":screens,"registers":registers["registers"]}));
+            if Instant::now() >= self.deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "matrix host deadline",
+                ));
+            }
+        }
+        if at < self.frames {
+            native.advance(self.frames - at).await?;
+        }
+        let status = native.status().await?;
+        Ok(
+            serde_json::json!({"repeat":repeat,"profile_hash":native.profile_hash(),
+            "identity":status["identity"],"renderer":status["identity"]["renderer"],
+            "checkpoints":snapshots,"final_status":status}),
+        )
+    }
+}
+
 impl ProfileComparison {
     pub(super) fn browse_storage(
         &self,
@@ -120,85 +257,27 @@ impl ProfileComparison {
         pause_if_running(&mut native).await?;
         drop(native);
         // Resolve every selector before starting any target.
-        for profile in profiles {
-            if profile
-                .backend
-                .as_ref()
-                .is_some_and(|name| !deps.config.workers.contains_key(name))
-            {
-                return Err(io::Error::other(
-                    "matrix backend is not a configured worker handle",
-                ));
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(180);
+        check_backends(deps, profiles)?;
+        let run = MatrixRun {
+            deps,
+            create,
+            stop,
+            checkpoints,
+            frames,
+            deadline: Instant::now() + Duration::from_secs(180),
+        };
         let mut rows = Vec::new();
         for profile in profiles {
-            let worker = profile
-                .backend
-                .as_ref()
-                .and_then(|name| deps.config.workers.get(name))
-                .map(PathBuf::as_path);
             let mut runs = Vec::new();
             for repeat in 0..repeats {
-                if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "matrix host deadline",
-                    ));
-                }
-                let info = create(worker.map(PathBuf::from)).await?;
-                let run=async {
-                    let handle=deps.sessions.handle(&info.id)?;
-                    let mut native=handle.native.lock().await;
-                    native.apply_profile(&profile.settings).await?;
-                    native.load(&deps.assets.resolve_asset(&asset)?).await?;
-                    let mut at=0;let mut snapshots=Vec::new();
-                    for checkpoint in checkpoints {
-                        let status=native.advance(checkpoint-at).await?; at = *checkpoint;
-                        if status["frames"]!=*checkpoint { return Err(io::Error::other("matrix stopped before its aligned checkpoint")); }
-                        let screens=native.capture().await?.into_iter().map(|frame|serde_json::json!({
-                            "screen":frame.lease.screen,"width":frame.lease.width,"height":frame.lease.height,
-                            "sha256":format!("{:x}",Sha256::digest(&frame.bgra))})).collect::<Vec<_>>();
-                        let registers=native.registers(0).await?;
-                        snapshots.push(serde_json::json!({"frame":checkpoint,"screens":screens,"registers":registers["registers"]}));
-                        if Instant::now()>=deadline { return Err(io::Error::new(io::ErrorKind::TimedOut,"matrix host deadline")); }
-                    }
-                    if at<frames {native.advance(frames-at).await?;}
-                    let status=native.status().await?;
-                    Ok::<_,io::Error>(serde_json::json!({"repeat":repeat,"profile_hash":native.profile_hash(),
-                        "identity":status["identity"],"renderer":status["identity"]["renderer"],
-                        "checkpoints":snapshots,"final_status":status}))
-                }.await;
-                let stopped = stop(info.id.clone()).await;
-                let value = run?;
-                stopped?;
-                runs.push(value);
+                runs.push(run.repeat(profile, repeat, &asset).await?);
             }
             let deterministic = runs
                 .windows(2)
                 .all(|pair| pair[0]["checkpoints"] == pair[1]["checkpoints"]);
             rows.push(serde_json::json!({"name":profile.name,"repeatable_at_checkpoints":if repeats>1 {Some(deterministic)}else{None},"runs":runs}));
         }
-        let mut comparisons = Vec::new();
-        for left in 0..rows.len() {
-            for right in left + 1..rows.len() {
-                let a = rows[left]["runs"][0]["checkpoints"]
-                    .as_array()
-                    .expect("owned snapshots");
-                let b = rows[right]["runs"][0]["checkpoints"]
-                    .as_array()
-                    .expect("owned snapshots");
-                let earliest = a.iter().zip(b).find(|(a, b)| {
-                    a["screens"] != b["screens"] || a["registers"] != b["registers"]
-                });
-                let stable = rows[left]["repeatable_at_checkpoints"] == true
-                    && rows[right]["repeatable_at_checkpoints"] == true;
-                comparisons.push(serde_json::json!({"left":rows[left]["name"],"right":rows[right]["name"],
-                "earliest_sampled_divergence":earliest.map(|(a,_)|a["frame"].clone()),
-                "repeatability_confirmed":stable,"verdict":"observation; requires an independent reference to identify a bug"}));
-            }
-        }
+        let comparisons = compare_rows(&rows);
         let build = deps.builds.content_record(&asset);
         let report = serde_json::json!({"build":build,"profiles":rows,"comparisons":comparisons,
             "alignment":"presented guest frames; CPU state and screen hashes compared separately from host time",

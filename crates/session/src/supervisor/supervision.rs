@@ -89,21 +89,7 @@ async fn poll(handle: &SessionHandle, due: Instant, started: Instant, wait: bool
         return Next::Inactive;
     }
     if !native.state().is_active() {
-        handle.release_tool_budgets();
-        handle.set_playing(false);
-        let mut telemetry = handle.telemetry();
-        telemetry.state = native.state();
-        if let Some(report) = native.failure() {
-            // A failure seen by a command rather than by this task.
-            if telemetry.failure.is_none() {
-                telemetry.last_error = report.summary();
-            }
-            telemetry.failure = Some(super::failure_value(report));
-        }
-        telemetry.fps = 0.0;
-        telemetry.speed = 0.0;
-        telemetry.memory_bytes = None;
-        return Next::Inactive;
+        return note_inactive(handle, &native);
     }
     let status = native.status().await;
     let elapsed = started.elapsed();
@@ -157,6 +143,25 @@ async fn poll(handle: &SessionHandle, due: Instant, started: Instant, wait: bool
         }
     }
     Next::Period
+}
+
+/// Record an inactive worker's final state and stop playing.
+fn note_inactive(handle: &SessionHandle, native: &crate::native_session::NativeSession) -> Next {
+    handle.release_tool_budgets();
+    handle.set_playing(false);
+    let mut telemetry = handle.telemetry();
+    telemetry.state = native.state();
+    if let Some(report) = native.failure() {
+        // A failure seen by a command rather than by this task.
+        if telemetry.failure.is_none() {
+            telemetry.last_error = report.summary();
+        }
+        telemetry.failure = Some(super::failure_value(report));
+    }
+    telemetry.fps = 0.0;
+    telemetry.speed = 0.0;
+    telemetry.memory_bytes = None;
+    Next::Inactive
 }
 
 /// Poll just after a running worker is expected to pause at its budget, so a fast
