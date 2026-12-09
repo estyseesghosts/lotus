@@ -12,19 +12,30 @@ use super::setting_error::SettingError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
+    /// Everyday host and window settings.
     General,
+    /// Where sessions and their data live.
     SessionsStorage,
+    /// Core emulation behavior.
     Emulation,
+    /// GPU, renderer and screens.
     GraphicsDisplay,
+    /// Audio output and device input.
     AudioDevices,
+    /// Keyboard, controller and touch input.
     Controls,
+    /// Debugger defaults and tracing.
     DebuggingTracing,
+    /// MCP server and automation.
     McpAutomation,
+    /// Rich Presence.
     Discord,
+    /// Worker and host internals.
     Advanced,
 }
 
 impl Group {
+    /// Every group in display order.
     pub const ALL: [Group; 10] = [
         Group::General,
         Group::SessionsStorage,
@@ -39,6 +50,7 @@ impl Group {
     ];
 
     #[must_use]
+    /// Name shown in the Settings window.
     pub fn label(self) -> &'static str {
         match self {
             Group::General => "General",
@@ -123,17 +135,22 @@ impl Apply {
 /// Where a setting may be set (resolution layers, lotus#51).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 pub struct Scopes {
+    /// Settable as a global default.
     pub global: bool,
+    /// Settable on a primary card.
     pub primary: bool,
+    /// Settable on a running secondary.
     pub secondary_runtime: bool,
 }
 
 impl Scopes {
+    /// Global defaults only.
     pub const GLOBAL: Scopes = Scopes {
         global: true,
         primary: false,
         secondary_runtime: false,
     };
+    /// Every scope.
     pub const ALL: Scopes = Scopes {
         global: true,
         primary: true,
@@ -145,6 +162,7 @@ impl Scopes {
         primary: true,
         secondary_runtime: false,
     };
+    /// No scope.
     pub const NONE: Scopes = Scopes {
         global: false,
         primary: false,
@@ -154,14 +172,19 @@ impl Scopes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+/// Resolution layer of a setting.
 pub enum Scope {
+    /// Saved global defaults.
     Global,
+    /// A primary card's saved overrides.
     Primary,
+    /// A running secondary's in-memory overrides.
     SecondaryRuntime,
 }
 
 impl Scopes {
     #[must_use]
+    /// Whether this scope set permits `scope`.
     pub fn allows(self, scope: Scope) -> bool {
         match scope {
             Scope::Global => self.global,
@@ -175,34 +198,48 @@ impl Scopes {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Kind {
+    /// On or off.
     Boolean,
+    /// An integer with optional bounds and choices.
     Integer {
+        /// Smallest allowed value.
         min: Option<i64>,
+        /// Largest allowed value.
         max: Option<i64>,
         /// Allowed values when the setting is an enum.
         choices: Option<Vec<i64>>,
+        /// Whether null is allowed.
         nullable: bool,
     },
+    /// A floating-point value with optional bounds.
     Float {
+        /// Smallest allowed value.
         min: Option<f64>,
+        /// Largest allowed value.
         max: Option<f64>,
     },
+    /// A text value.
     String {
+        /// Longest allowed string.
         max_len: usize,
         /// Allowed values when the setting is a named choice.
         choices: Option<Vec<String>>,
+        /// Whether null is allowed.
         nullable: bool,
         /// Exact length for fixed-size hex blobs (CFG blocks).
         exact_len: Option<usize>,
+        /// Whether the value is hexadecimal text.
         hex: bool,
     },
     /// Structured Azahar values (arrays, objects); validated by the worker.
     Json {
+        /// Largest encoded value.
         max_bytes: usize,
     },
     /// One input action's binding list (`lotus_input::layout::Binding`), or null to keep the
     /// preset's.
     Bindings {
+        /// Most bindings kept.
         max: usize,
     },
 }
@@ -233,13 +270,16 @@ impl Branch {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Availability {
+    /// Usable on every worker.
     Available,
     /// Present in one worker build only.
     BranchOnly {
+        /// The one build it exists in.
         branch: Branch,
     },
     /// Never offered as a control; `reason` says why, with a citation.
     Excluded {
+        /// Why it is excluded, with a citation.
         reason: String,
     },
 }
@@ -248,14 +288,19 @@ pub enum Availability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Presentation {
+    /// Shown in the main list.
     Standard,
+    /// Shown under Advanced.
     Expert,
+    /// Not offered; a reason exists.
     Excluded,
+    /// Filtered out of the window.
     Internal,
 }
 
 impl Presentation {
     #[must_use]
+    /// Whether the window shows a row for it.
     pub fn has_row(self) -> bool {
         matches!(self, Self::Standard | Self::Expert)
     }
@@ -265,26 +310,39 @@ impl Presentation {
 pub const SETTINGS_BOUNDS_KEY: &str = "lotus.desktop.settings_bounds";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+/// One registered setting: its key, who reads it and how it may be set.
 pub struct Descriptor {
+    /// Registry key.
     pub key: String,
+    /// Who reads the value.
     pub owner: Owner,
+    /// Settings group.
     pub group: Group,
+    /// Subgroup inside the group, for ordering.
     pub subgroup: &'static str,
+    /// Short name.
     pub label: String,
+    /// One-sentence explanation.
     pub description: String,
+    /// Value type and bounds.
     pub kind: Kind,
+    /// Value when nothing is saved.
     pub default: Value,
+    /// Where it may be set.
     pub scopes: Scopes,
     /// Apply class; Azahar settings carry one per branch (they agree for every key today).
     pub apply: Apply,
+    /// Whether it is usable.
     pub availability: Availability,
     /// Consumer citations (Azahar) or the Rust item that reads the value (Lotus).
     pub sources: Vec<String>,
+    /// Extra search words.
     pub keywords: Vec<&'static str>,
 }
 
 impl Descriptor {
     #[must_use]
+    /// How the Settings window covers this entry.
     pub fn presentation(&self) -> Presentation {
         if matches!(self.availability, Availability::Excluded { .. }) {
             Presentation::Excluded

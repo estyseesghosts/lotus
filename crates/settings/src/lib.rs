@@ -15,6 +15,7 @@
 //! One-shot actions (capture a GPU frame, start a trace, set a breakpoint, create a session)
 //! are tools, not settings, and are not registered.
 
+#![warn(missing_docs)]
 mod azahar;
 mod debug_settings;
 mod descriptor;

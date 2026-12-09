@@ -43,11 +43,13 @@ impl Registry {
     }
 
     #[must_use]
+    /// Every registered descriptor.
     pub fn descriptors(&self) -> &[Descriptor] {
         &self.descriptors
     }
 
     #[must_use]
+    /// One descriptor by key.
     pub fn get(&self, key: &str) -> Option<&Descriptor> {
         self.index.get(key).map(|&i| &self.descriptors[i])
     }

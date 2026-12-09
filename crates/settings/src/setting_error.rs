@@ -3,11 +3,32 @@
 use super::descriptor::Scope;
 
 #[derive(Debug, Clone, PartialEq)]
+/// Why a setting could not be read or changed.
 pub enum SettingError {
-    Unknown { key: String },
-    Invalid { key: String, reason: String },
-    Unavailable { reason: String },
-    Scope { key: String, scope: Scope },
+    /// No descriptor has this key.
+    Unknown {
+        /// The unknown key.
+        key: String,
+    },
+    /// The value failed the descriptor's type or bounds.
+    Invalid {
+        /// The setting key.
+        key: String,
+        /// What failed.
+        reason: String,
+    },
+    /// The setting is not usable on this worker.
+    Unavailable {
+        /// Why not.
+        reason: String,
+    },
+    /// The target scope is not allowed for this setting.
+    Scope {
+        /// The setting key.
+        key: String,
+        /// The refused scope.
+        scope: Scope,
+    },
 }
 
 impl std::fmt::Display for SettingError {
