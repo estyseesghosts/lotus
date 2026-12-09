@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::MutexGuard;
 use std::time::Instant;
 
-use crate::artifacts::ArtifactStore;
+use crate::artifacts::{ArtifactStore, NewArtifact};
 use crate::asset_catalog::AssetCatalog;
 use crate::build::Builds;
 use sha2::{Digest, Sha256};
@@ -79,7 +79,7 @@ impl AssetService {
         &self,
         sessions: &SessionRegistry,
         session: &str,
-        batch: Vec<crate::artifacts::NewArtifact>,
+        batch: Vec<NewArtifact>,
     ) -> io::Result<Vec<Artifact>> {
         if batch
             .iter()
@@ -331,6 +331,67 @@ impl AssetService {
     pub fn pin_artifact(&self, uri: &str, pinned: bool) -> io::Result<Artifact> {
         self.require_control()?;
         lock(&self.artifacts, "ArtifactStore.artifacts").pin(uri, pinned)
+    }
+
+    /// Publish files a debug command wrote below the session root (`gpu/`, `audio/`,
+    /// `movies/`, `content/`) as host artifacts, replacing `result.artifacts`.
+    pub(super) fn import_debug_artifacts(
+        &self,
+        sessions: &SessionRegistry,
+        id: &str,
+        root: &Path,
+        result: &mut serde_json::Value,
+    ) -> io::Result<()> {
+        let Some(files) = result["artifacts"].as_array() else {
+            return Ok(());
+        };
+        if files.len() > crate::artifacts::MAX_BATCH {
+            return Err(io::Error::other("artifact batch exceeds budget"));
+        }
+        let root = root.canonicalize()?;
+        let mut batch = Vec::new();
+        for file in files {
+            let relative = Path::new(
+                file["path"]
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("invalid artifact path"))?,
+            );
+            if relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                || !relative.components().next().is_some_and(|part| {
+                    ["gpu", "audio", "movies", "content"]
+                        .iter()
+                        .any(|allowed| part.as_os_str() == std::ffi::OsStr::new(allowed))
+                })
+            {
+                return Err(io::Error::other("artifact path outside capture folders"));
+            }
+            let path = root.join(relative).canonicalize()?;
+            if !path.starts_with(&root) {
+                return Err(io::Error::other("artifact escaped session root"));
+            }
+            if fs::metadata(&path)?.len() > crate::artifacts::MAX_ARTIFACT_BYTES {
+                return Err(io::Error::other("artifact byte quota reached"));
+            }
+            batch.push(NewArtifact {
+                bytes: fs::read(&path)?,
+                screen: file["format"].as_str().unwrap_or("capture").to_string(),
+                width: file["width"].as_u64().unwrap_or(0) as u32,
+                height: file["height"].as_u64().unwrap_or(0) as u32,
+                mime_type: match file["format"].as_str() {
+                    Some("json") => "application/json",
+                    Some("wav") => "audio/wav",
+                    Some("citrace") => "application/x-citrace",
+                    _ => "application/octet-stream",
+                }
+                .into(),
+                extension: "",
+            });
+        }
+        let published = self.publish(sessions, id, batch)?;
+        result["artifacts"] = serde_json::to_value(published).map_err(io::Error::other)?;
+        Ok(())
     }
 }
 

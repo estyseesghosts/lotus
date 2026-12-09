@@ -16,43 +16,71 @@ use super::super::pause_if_running;
 use super::super::session_handle::SessionHandle;
 use super::super::supervisor::observe;
 use super::super::Actor;
-use super::super::Supervisor;
+use super::super::AssetService;
+use super::super::DebugScope;
+use super::super::SessionRegistry;
+use super::super::SettingsService;
+use super::debug_route::DebugLifecycle;
+use crate::build::Builds;
+use crate::policy::Budgets;
 
 const INFO_POISONED: &str = "SessionHandle.info mutex poisoned: a thread panicked while holding it";
 
-pub(crate) async fn run_stop(
-    host: &Supervisor,
+/// The owner services execution commands read through.
+pub(crate) struct ExecutionDeps<'a> {
+    pub(crate) sessions: &'a SessionRegistry,
+    pub(crate) assets: &'a AssetService,
+    pub(crate) builds: &'a Builds,
+    pub(crate) settings: &'a SettingsService,
+    pub(crate) budgets: &'a Budgets,
+    pub(crate) lifecycle: &'a dyn DebugLifecycle,
+}
+
+/// One execution-route call: its services, the locked session, and the
+/// command's routing parameters.
+pub(crate) struct Execution<'a> {
+    pub(crate) deps: ExecutionDeps<'a>,
+    pub(crate) handle: &'a SessionHandle,
+    pub(crate) native: &'a mut crate::native_session::NativeSession,
+    pub(crate) command: &'a DebugCommand,
+    pub(crate) client: &'a str,
+    pub(crate) id: &'a str,
+}
+
+/// Stop handshake up to the point the worker must be stopped: returns the
+/// worker metadata the reply carries. The facade performs the stop.
+pub(crate) async fn stop(
     handle: &Arc<SessionHandle>,
     command: &DebugCommand,
-    scope: &super::super::DebugScope<'_>,
+    scope: &DebugScope<'_>,
     client: &str,
-    id: &str,
 ) -> io::Result<serde_json::Value> {
     if matches!(command, DebugCommand::Stop) {
-        let metadata = {
-            let native = handle.native.lock().await;
-            check_debug_target(scope.target, handle.info().created_unix_ms, native.epoch())?;
-            check_lease(handle, client)?;
-            scope.dispatch()?;
-            if !handle.close() {
-                return Err(io::Error::other("session is already stopping"));
-            }
-            crate::native_session::metadata(&native)
-        };
-        host.stop_claimed(id, Actor::Host, handle.clone()).await?;
-        return Ok(serde_json::json!({"state":"stopped","metadata":metadata}));
+        let native = handle.native.lock().await;
+        check_debug_target(scope.target, handle.info().created_unix_ms, native.epoch())?;
+        check_lease(handle, client)?;
+        scope.dispatch()?;
+        if !handle.close() {
+            return Err(io::Error::other("session is already stopping"));
+        }
+        return Ok(crate::native_session::metadata(&native));
     }
     Err(io::Error::other("unrouded stop command"))
 }
 
 pub(crate) async fn run(
-    call: super::Dispatch<'_>,
-    scope: &super::super::DebugScope<'_>,
+    call: Execution<'_>,
+    scope: &DebugScope<'_>,
     permit: Option<(crate::policy::ToolPermit<'_>, bool)>,
 ) -> io::Result<serde_json::Value> {
-    let (host, handle, command, client, id) =
-        (call.host, call.handle, call.command, call.client, call.id);
-    let native = call.native;
+    let Execution {
+        deps,
+        handle,
+        native,
+        command,
+        client,
+        id,
+    } = call;
     // The native mutex serializes lease transitions with execution mutations.
     let memory_check = match (scope.precondition, command) {
         (
@@ -99,11 +127,11 @@ pub(crate) async fn run(
         }
     }
     let epoch_before = native.epoch();
-    let result = execute_final(host, handle, native, command, id, permit, &memory_check).await;
+    let result = execute_final(&deps, handle, native, command, id, permit, &memory_check).await;
     if native.epoch() == epoch_before {
         return result;
     }
-    let rebind = rebind_source_breakpoints(host, handle, native).await;
+    let rebind = rebind_source_breakpoints(deps.assets, handle, native).await;
     let mut result = result?;
     if let (Some(rebind), Some(object)) = (rebind, result.as_object_mut()) {
         object.insert("source_breakpoints".into(), rebind);
@@ -115,7 +143,7 @@ async fn check_thread_precondition(
     handle: &SessionHandle,
     native: &mut crate::native_session::NativeSession,
     command: &DebugCommand,
-    scope: &super::super::DebugScope<'_>,
+    scope: &DebugScope<'_>,
     client: &str,
 ) -> io::Result<()> {
     if let DebugPrecondition::Thread { process, thread } = scope.precondition {
@@ -165,7 +193,7 @@ async fn check_thread_precondition(
 }
 
 async fn execute_final(
-    host: &Supervisor,
+    deps: &ExecutionDeps<'_>,
     handle: &SessionHandle,
     native: &mut crate::native_session::NativeSession,
     command: &DebugCommand,
@@ -173,23 +201,22 @@ async fn execute_final(
     permit: Option<(crate::policy::ToolPermit<'_>, bool)>,
     memory_check: &Option<(&[u8], &Vec<u8>, DebugCommand)>,
 ) -> io::Result<serde_json::Value> {
-    let result = match command {
+    match command {
         DebugCommand::Status => native.status().await,
         DebugCommand::Reset => {
             let result = native.reset().await?;
             observe(handle, native, &result);
-            host.budgets.clear_recordings(id);
-            host.settings_service.bump_revision();
+            deps.budgets.clear_recordings(id);
+            deps.settings.bump_revision();
             Ok(result)
         }
         DebugCommand::Load { asset } => {
-            let result = host
-                .load_with_gpu_admission(native, &host.resolve_asset(asset)?)
-                .await?;
+            let content = deps.assets.resolve_asset(asset)?;
+            let result = deps.lifecycle.load_content(native, &content).await?;
             observe(handle, native, &result);
-            host.budgets.clear_recordings(id);
+            deps.budgets.clear_recordings(id);
             lock(&handle.info, INFO_POISONED).asset = Some(asset.clone());
-            host.settings_service.bump_revision();
+            deps.settings.bump_revision();
             Ok(result)
         }
         DebugCommand::Continue => {
@@ -199,9 +226,8 @@ async fn execute_final(
         }
         DebugCommand::Pause => native.pause().await,
         DebugCommand::Advance { frames } => native.advance(*frames).await,
-        _ => execute_native(host, handle, native, command, id, permit, memory_check).await,
-    };
-    result
+        _ => execute_native(deps, handle, native, command, id, permit, memory_check).await,
+    }
 }
 
 async fn decorate_frames(
@@ -288,7 +314,7 @@ pub(crate) fn check_lease(handle: &SessionHandle, client: &str) -> io::Result<()
 /// verification, telemetry/permit bookkeeping, artifact import, and
 /// backtrace source decoration.
 async fn execute_native(
-    host: &Supervisor,
+    deps: &ExecutionDeps<'_>,
     handle: &SessionHandle,
     native: &mut crate::native_session::NativeSession,
     command: &DebugCommand,
@@ -332,14 +358,15 @@ async fn execute_native(
         command,
         DebugCommand::SettingsSet { .. } | DebugCommand::SystemRegenerate { .. }
     ) {
-        host.settings_service.bump_revision();
+        deps.settings.bump_revision();
     }
-    host.import_debug_artifacts(id, &handle.root, &mut result)?;
+    deps.assets
+        .import_debug_artifacts(deps.sessions, id, &handle.root, &mut result)?;
     if matches!(command, DebugCommand::CrashReport { .. }) {
         let build = lock(&handle.info, INFO_POISONED)
             .asset
             .as_deref()
-            .and_then(|asset| host.builds.content_record(asset));
+            .and_then(|asset| deps.builds.content_record(asset));
         if let Some(build) = build {
             result["build"] = serde_json::json!(build);
         }

@@ -111,8 +111,8 @@ fn build_scheduler(shared: &LoopShared, preview_sequence: Arc<AtomicU64>) -> Pre
 /// The first published snapshot: host limits and the committed workspace.
 fn initial_update(host: &Supervisor) -> Arc<Mutex<Update>> {
     Arc::new(Mutex::new(Update {
-        max_sessions: host.max_sessions(),
-        control: host.allows_control(),
+        max_sessions: host.config().max_sessions(),
+        control: host.config().allows_control(),
         workspace: host.workspace_authority().workspace().snapshot,
         ..Update::default()
     }))

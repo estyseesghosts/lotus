@@ -9,13 +9,22 @@ use lotus_protocol::debug::DebugCommand;
 
 use super::super::pause_if_running;
 use super::super::session_handle::SessionHandle;
-use super::super::Actor;
-use super::super::SessionKind;
-use super::super::Supervisor;
+use super::super::HostConfig;
+use super::super::SessionRegistry;
+use super::debug_route::DebugLifecycle;
+use super::debug_route::SecondaryRequest;
 use super::execution::check_lease;
 
+/// The owner services a fork reads through, plus the lifecycle it asks the
+/// facade for.
+pub(crate) struct ForkDeps<'a> {
+    pub(crate) sessions: &'a SessionRegistry,
+    pub(crate) config: &'a HostConfig,
+    pub(crate) lifecycle: &'a dyn DebugLifecycle,
+}
+
 pub(crate) async fn run(
-    host: &Supervisor,
+    deps: ForkDeps<'_>,
     handle: &SessionHandle,
     native: &mut crate::native_session::NativeSession,
     command: &DebugCommand,
@@ -28,7 +37,7 @@ pub(crate) async fn run(
             .info()
             .asset
             .ok_or_else(|| io::Error::other("fork requires approved loaded content"))?;
-        if host.session_registry.sessions().len() + usize::from(*count) > host.max_sessions() {
+        if deps.sessions.sessions().len() + usize::from(*count) > deps.config.max_sessions() {
             return Err(io::Error::other("fork exceeds host session limit"));
         }
         handle.set_playing(false);
@@ -50,10 +59,14 @@ pub(crate) async fn run(
         let mut created = Vec::new();
         let result=async {
             for _ in 0..*count {
-                let sibling=host.create_seeded(SessionKind::Secondary { parent:None },Some(&asset),Actor::Host,
-                    Some((&handle.root,&profile)),None).await?;
+                let sibling=deps.lifecycle.create_secondary(SecondaryRequest{
+                    asset: Some(asset.clone()),
+                    seed_root: Some(handle.root.clone()),
+                    seed_profile: Some(profile.clone()),
+                    ..SecondaryRequest::default()
+                }).await?;
                 created.push(sibling.clone());
-                let sibling_handle=host.session_registry.handle(&sibling.id)?;
+                let sibling_handle=deps.sessions.handle(&sibling.id)?;
                 let mut target=sibling_handle.native.lock().await;
                 target.debug(&DebugCommand::LoadState { name:checkpoint.into() }).await?;
                 for (name,value) in overrides {
@@ -65,7 +78,7 @@ pub(crate) async fn run(
         }.await;
         if result.is_err() {
             for sibling in created {
-                drop(host.stop(&sibling.id, Actor::Host).await);
+                drop(deps.lifecycle.stop(sibling.id).await);
             }
         }
         return result;

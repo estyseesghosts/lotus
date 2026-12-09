@@ -312,46 +312,24 @@ impl ProfileComparison {
     }
 }
 
-/// Run one matrix comparison over `host`'s sessions.
+/// Run one matrix comparison over the host's sessions.
 pub(super) async fn matrix_route(
-    host: &super::Supervisor,
-    id: &str,
-    profiles: &[MatrixProfile],
-    frames: u16,
-    checkpoints: &[u16],
-    repeats: u8,
-    client: &str,
+    deps: MatrixDeps<'_>,
+    lifecycle: &dyn super::debug_router::debug_route::DebugLifecycle,
+    request: MatrixRequest<'_>,
 ) -> io::Result<serde_json::Value> {
-    let deps = MatrixDeps {
-        sessions: &host.session_registry,
-        config: &host.config,
-        builds: &host.builds,
-        assets: &host.asset_service,
-    };
-    let request = MatrixRequest {
-        id,
-        profiles,
-        frames,
-        checkpoints,
-        repeats,
-        client,
-    };
-    host.profile_comparison()
+    ProfileComparison
         .matrix(
             &deps,
-            &|worker: Option<PathBuf>| {
-                async move {
-                    host.create_seeded(
-                        super::SessionKind::Secondary { parent: None },
-                        None,
-                        crate::telemetry::Actor::Host,
-                        None,
-                        worker.as_deref(),
-                    )
+            &|worker: Option<PathBuf>| async move {
+                lifecycle
+                    .create_secondary(super::debug_router::debug_route::SecondaryRequest {
+                        worker,
+                        ..Default::default()
+                    })
                     .await
-                }
             },
-            &|session: String| async move { host.stop(&session, crate::telemetry::Actor::Host).await },
+            &|session: String| async move { lifecycle.stop(session).await },
             &request,
         )
         .await
@@ -359,7 +337,6 @@ pub(super) async fn matrix_route(
 
 /// Browse one session's storage area and decorate the listing for return.
 pub(super) fn browse_route(
-    host: &super::Supervisor,
     handle: &SessionHandle,
     area: lotus_protocol::debug::StorageArea,
     path: &str,
@@ -367,9 +344,7 @@ pub(super) fn browse_route(
     limit: u32,
     native: &mut crate::native_session::NativeSession,
 ) -> io::Result<serde_json::Value> {
-    let mut result =
-        host.profile_comparison()
-            .browse_storage(&handle.root, area, path, offset, limit)?;
+    let mut result = ProfileComparison.browse_storage(&handle.root, area, path, offset, limit)?;
     crate::native_session::decorate(native, &mut result);
     Ok(result)
 }

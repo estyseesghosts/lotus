@@ -24,7 +24,7 @@ impl AudioFocusFollower {
     /// a second unless the selection moves on first. Stopped by abort
     /// from the shutdown sequence, as before.
     pub(super) async fn run(self, _shutdown: Arc<AtomicBool>) {
-        if !self.host.allows_control() {
+        if !self.host.config().allows_control() {
             return;
         }
         let mut selection = self.selected.clone();

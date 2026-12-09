@@ -4,10 +4,8 @@
 
 use crate::poison::lock;
 use std::collections::BTreeMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -26,24 +24,22 @@ use super::session_handle::SessionHandleInput;
 use super::settings_change::seeded_resolution;
 #[cfg(windows)]
 use super::BuildTool;
+use super::InputState;
 use super::OptionTarget;
 use super::PresentationFocus;
 use super::ProfileComparison;
 use super::RecordingService;
 #[cfg(windows)]
 use super::RegressionFixture;
-use super::Reservation;
 use super::RootOwnership;
 use super::ScratchEnd;
 use super::SettingsService;
 use super::SourceRoot;
 use super::WorkspaceAuthority;
 use super::CLOSE_DEADLINE;
-use super::MOUNT_WAIT;
 use super::QUIESCE_FRAMES;
 use super::RELEASE_DEADLINE;
 use super::{Actor, AssetService};
-use super::{InputState, NewArtifact};
 use super::{SessionInfo, SessionKind};
 use super::{SessionRegistry, SessionState};
 
@@ -54,8 +50,6 @@ pub struct Supervisor {
     pub(super) session_registry: SessionRegistry,
     pub(super) asset_service: AssetService,
     pub(super) builds: Arc<crate::build::Builds>,
-    /// Set by [`Supervisor::close`]; refuses new sessions.
-    pub(super) closing: AtomicBool,
     /// Loop cadence and latency reported by a windowed frontend; null when headless.
     pub(super) frontend_metrics: Mutex<serde_json::Value>,
     /// Serializes shader seed publication between concurrent clean stops.
@@ -142,7 +136,10 @@ async fn start_native(
         (None, Some(profile)) => profile,
         (None, None) => &host.config.profile,
     };
-    let gpu_refusal = host.gpu_memory().refusal();
+    let gpu_refusal = host
+        .session_registry
+        .gpu_memory(&host.config.policy)
+        .refusal();
     // An explicit Vulkan profile is refused under GPU pressure; Vulkan only preferred
     // starts on software before load, the restartable boundary prefer_vulkan already
     // falls back at (lotus#46).
@@ -253,37 +250,12 @@ impl Supervisor {
             session_registry: SessionRegistry::default(),
             builds,
             presentation_focus: PresentationFocus::default(),
-            closing: AtomicBool::new(false),
             frontend_metrics: Mutex::default(),
             shader_publish: tokio::sync::Mutex::default(),
             budgets: Arc::new(crate::policy::Budgets::new(policy)),
             workspace_authority: WorkspaceAuthority::default(),
             root_ownership: RootOwnership::new(ownership),
         })
-    }
-
-    /// Configured session limit.
-    #[must_use]
-    pub fn max_sessions(&self) -> usize {
-        self.config.max_sessions
-    }
-
-    /// Whether clients may control sessions.
-    #[must_use]
-    pub fn allows_control(&self) -> bool {
-        self.config.allow_control
-    }
-
-    /// Refuse with `PermissionDenied` unless control is allowed.
-    pub fn require_control(&self) -> io::Result<()> {
-        if self.config.allow_control {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "host has not enabled control for this client",
-            ))
-        }
     }
 
     /// The session registry: live handles, pending creations, card mounts.
@@ -336,7 +308,7 @@ impl Supervisor {
     /// Build an explicitly approved regression profile with tighter resource limits.
     #[cfg(windows)]
     pub async fn build_regression_fixture(&self, name: &str) -> io::Result<RegressionFixture> {
-        self.require_control()?;
+        self.config.require_control()?;
         let profile = self.config.build_profiles.get(name).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -400,17 +372,6 @@ impl Supervisor {
         self.asset_service.asset_index.start(Arc::downgrade(self));
     }
 
-    /// Full local failure report of a session's worker, including log tails. For the local
-    /// desktop user only; never exposed through MCP. Waits for the session lock.
-    pub async fn failure_report(&self, id: &str) -> io::Result<Option<String>> {
-        let handle = self.session_registry.handle(id)?;
-        let native = handle.native.lock().await;
-        native
-            .failure()
-            .map(|report| serde_json::to_string_pretty(report).map_err(io::Error::other))
-            .transpose()
-    }
-
     /// Spawn a worker for `kind`, optionally loading approved content paused.
     pub async fn create(
         &self,
@@ -432,11 +393,17 @@ impl Supervisor {
         )>,
         worker: Option<&Path>,
     ) -> io::Result<SessionInfo> {
-        self.require_control()?;
-        let content = asset.map(|handle| self.resolve_asset(handle)).transpose()?;
+        self.config.require_control()?;
+        let content = asset
+            .map(|handle| self.asset_service.resolve_asset(handle))
+            .transpose()?;
         let id = SessionUuid::generate().to_string();
-        self.host_memory().admit()?;
-        let reservation = self.reserve(&id, &kind)?;
+        self.session_registry
+            .host_memory(self.config.policy.memory_reserve_mib)
+            .admit()?;
+        let reservation = self
+            .session_registry
+            .reserve(&id, &kind, self.config.max_sessions)?;
         let root = match &kind {
             SessionKind::Primary { card } => self.cards.primary_root(card)?,
             SessionKind::Secondary { parent: None } => self.cards.create_scratch(&id, None)?,
@@ -531,8 +498,8 @@ impl Supervisor {
         asset: &str,
         actor: Actor,
     ) -> io::Result<(SessionInfo, u64)> {
-        self.require_control()?;
-        let content = self.resolve_asset(asset)?;
+        self.config.require_control()?;
+        let content = self.asset_service.resolve_asset(asset)?;
         let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
@@ -542,7 +509,8 @@ impl Supervisor {
         handle.cancel_input(true);
         let status = self.load_with_gpu_admission(&mut native, &content).await?;
         observe(&handle, &native, &status);
-        super::debug_dispatch::rebind_source_breakpoints(self, &handle, &mut native).await;
+        super::debug_dispatch::rebind_source_breakpoints(&self.asset_service, &handle, &mut native)
+            .await;
         self.budgets.clear_recordings(id);
         lock(&handle.info, "SessionHandle.info").asset = Some(asset.to_string());
         self.settings_service.bump_revision();
@@ -556,7 +524,11 @@ impl Supervisor {
         content: &Path,
     ) -> io::Result<serde_json::Value> {
         if native_api::needs_vulkan_admission_for_load(native) {
-            if let Some(refusal) = self.gpu_memory().refusal() {
+            if let Some(refusal) = self
+                .session_registry
+                .gpu_memory(&self.config.policy)
+                .refusal()
+            {
                 native_api::apply_vulkan_refusal(&mut *native, refusal).await?;
             }
         }
@@ -587,7 +559,7 @@ impl Supervisor {
         expected: OptionTarget,
         actor: Actor,
     ) -> io::Result<()> {
-        self.require_control()?;
+        self.config.require_control()?;
         let handle = self.session_registry.handle(id)?;
         if handle.info().asset.is_none() {
             return Err(io::Error::other("load content before running"));
@@ -605,7 +577,7 @@ impl Supervisor {
 
     /// Pause a session and return its status.
     pub async fn pause(&self, id: &str, actor: Actor) -> io::Result<serde_json::Value> {
-        self.require_control()?;
+        self.config.require_control()?;
         let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
@@ -621,7 +593,7 @@ impl Supervisor {
         frames: u16,
         actor: Actor,
     ) -> io::Result<serde_json::Value> {
-        self.require_control()?;
+        self.config.require_control()?;
         let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
@@ -633,7 +605,7 @@ impl Supervisor {
 
     /// Reset a session and return its status.
     pub async fn reset(&self, id: &str, actor: Actor) -> io::Result<serde_json::Value> {
-        self.require_control()?;
+        self.config.require_control()?;
         let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
@@ -656,7 +628,7 @@ impl Supervisor {
         owner: &str,
         actor: Actor,
     ) -> io::Result<serde_json::Value> {
-        self.require_control()?;
+        self.config.require_control()?;
         let handle = self.session_registry.handle(id)?;
         let mut native = handle.native.lock().await;
         check_lease(&handle, actor_client(actor))?;
@@ -680,7 +652,7 @@ impl Supervisor {
         owner: &str,
         actor: Actor,
     ) -> io::Result<()> {
-        self.require_control()?;
+        self.config.require_control()?;
         state.validate()?;
         let handle = self.session_registry.handle(id)?;
         if handle.is_closed() {
@@ -716,7 +688,7 @@ impl Supervisor {
     /// session then, its worker's job is terminated through the kill switch, which fails the
     /// exchange and releases the session. The result is then `TimedOut`.
     pub async fn stop(&self, id: &str, actor: Actor) -> io::Result<()> {
-        self.require_control()?;
+        self.config.require_control()?;
         self.stop_session(id, actor).await
     }
 
@@ -825,118 +797,24 @@ impl Supervisor {
         .remove(id);
     }
 
-    /// Host memory as admission sees it: the largest worker working set as the estimate.
-    #[must_use]
-    pub fn host_memory(&self) -> crate::policy::Memory {
-        let largest = self
-            .session_registry()
-            .summaries()
-            .iter()
-            .filter_map(|summary| summary.telemetry.memory_bytes)
-            .max();
-        crate::policy::Memory::measure(self.config.policy.memory_reserve_mib, largest)
-    }
-
-    /// Device-local GPU memory over running Vulkan sessions (lotus#46).
-    #[must_use]
-    pub fn gpu_memory(&self) -> crate::policy::GpuMemory {
-        let summaries = self.session_registry.summaries();
-        let policy = &self.config.policy;
-        let now = Instant::now();
-        crate::policy::GpuMemory::measure(
-            policy.gpu_admission,
-            policy.gpu_reserve_mib,
-            summaries
-                .iter()
-                .filter_map(|summary| summary.telemetry.gpu_memory_for_admission(now)),
-        )
-    }
-
     /// Workload policy, budget holders, snapshot queue and memory for `lotus_status`.
     #[must_use]
     pub fn policy_status(&self) -> serde_json::Value {
-        self.budgets.status(&self.host_memory(), &self.gpu_memory())
+        self.budgets.status(
+            &self
+                .session_registry
+                .host_memory(self.config.policy.memory_reserve_mib),
+            &self.session_registry.gpu_memory(&self.config.policy),
+        )
     }
 
     /// Failure injection and emergency termination, limited to this session's job.
     pub async fn abort(&self, id: &str, actor: Actor) -> io::Result<()> {
-        self.require_control()?;
+        self.config.require_control()?;
         let handle = self.session_registry.handle(id)?;
         handle.set_playing(false);
         handle.record(actor, "abort");
         handle.native.lock().await.abort().await;
-        Ok(())
-    }
-
-    pub(super) async fn focus_audio(
-        &self,
-        id: &str,
-        enabled: bool,
-    ) -> io::Result<serde_json::Value> {
-        self.presentation_focus
-            .focus_audio(id, enabled, &self.session_registry, &self.config)
-            .await
-    }
-
-    /// Publish files a debug command wrote below the session root (`gpu/`, `audio/`,
-    /// `movies/`, `content/`) as host artifacts, replacing `result.artifacts`.
-    pub(super) fn import_debug_artifacts(
-        &self,
-        id: &str,
-        root: &Path,
-        result: &mut serde_json::Value,
-    ) -> io::Result<()> {
-        let Some(files) = result["artifacts"].as_array() else {
-            return Ok(());
-        };
-        if files.len() > crate::artifacts::MAX_BATCH {
-            return Err(io::Error::other("artifact batch exceeds budget"));
-        }
-        let root = root.canonicalize()?;
-        let mut batch = Vec::new();
-        for file in files {
-            let relative = Path::new(
-                file["path"]
-                    .as_str()
-                    .ok_or_else(|| io::Error::other("invalid artifact path"))?,
-            );
-            if relative
-                .components()
-                .any(|part| !matches!(part, std::path::Component::Normal(_)))
-                || !relative.components().next().is_some_and(|part| {
-                    ["gpu", "audio", "movies", "content"]
-                        .iter()
-                        .any(|allowed| part.as_os_str() == std::ffi::OsStr::new(allowed))
-                })
-            {
-                return Err(io::Error::other("artifact path outside capture folders"));
-            }
-            let path = root.join(relative).canonicalize()?;
-            if !path.starts_with(&root) {
-                return Err(io::Error::other("artifact escaped session root"));
-            }
-            if fs::metadata(&path)?.len() > crate::artifacts::MAX_ARTIFACT_BYTES {
-                return Err(io::Error::other("artifact byte quota reached"));
-            }
-            batch.push(NewArtifact {
-                bytes: fs::read(&path)?,
-                screen: file["format"].as_str().unwrap_or("capture").to_string(),
-                width: file["width"].as_u64().unwrap_or(0) as u32,
-                height: file["height"].as_u64().unwrap_or(0) as u32,
-                mime_type: match file["format"].as_str() {
-                    Some("json") => "application/json",
-                    Some("wav") => "audio/wav",
-                    Some("citrace") => "application/x-citrace",
-                    _ => "application/octet-stream",
-                }
-                .into(),
-                extension: "",
-            });
-        }
-        let published = self
-            .asset_service
-            .publish(&self.session_registry, id, batch)?;
-        result["artifacts"] = serde_json::to_value(published).map_err(io::Error::other)?;
         Ok(())
     }
 
@@ -948,7 +826,7 @@ impl Supervisor {
     /// session's outcome; a stop still unfinished at the host deadline is abandoned and
     /// reported (its worker was already terminated).
     pub async fn close(self: &Arc<Self>) -> Vec<(String, io::Result<()>)> {
-        self.closing.store(true, Ordering::Release);
+        self.session_registry.begin_closing();
         self.builds.cancel_all();
         let mut stops = tokio::task::JoinSet::new();
         let mut waiting: std::collections::BTreeSet<String> =
@@ -1010,52 +888,6 @@ impl Supervisor {
         lock(&self.frontend_metrics, "Supervisor.frontend_metrics").clone()
     }
 
-    /// Whether [`Self::close`] has started.
-    #[must_use]
-    pub fn is_closing(&self) -> bool {
-        self.closing.load(Ordering::Acquire)
-    }
-
-    pub(super) fn reserve(&self, id: &str, kind: &SessionKind) -> io::Result<Reservation<'_>> {
-        self.session_registry
-            .reserve(id, kind, self.config.max_sessions, &self.closing)
-    }
-
-    pub(super) fn busy_error(card: &str) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::ResourceBusy,
-            format!("card '{card}' is still being mounted by its primary; retry"),
-        )
-    }
-
-    /// Wait for the mounting primary of `card` to commit (then copy through it) or
-    /// fail (then copy the card itself), bounded by the worker's 30 s spawn
-    /// exchange deadline.
-    pub(super) async fn await_primary(&self, card: &str) -> io::Result<Option<String>> {
-        let waiting = Instant::now();
-        loop {
-            let outcome = {
-                let mut registry =
-                    lock(&self.session_registry.registry, "SessionRegistry.registry");
-                match registry.mounted.get(card).cloned() {
-                    None => {
-                        *registry.cloning.entry(card.to_string()).or_default() += 1;
-                        Some(None)
-                    }
-                    Some(p) if registry.sessions.contains_key(&p) => Some(Some(p)),
-                    Some(_) => None,
-                }
-            };
-            if let Some(primary) = outcome {
-                return Ok(primary);
-            }
-            if waiting.elapsed() > MOUNT_WAIT {
-                return Err(Self::busy_error(card));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-
     /// Copy `card` into a new scratch root at one guest timeline point (#28).
     ///
     /// With a live primary on this host, its session is held for the whole copy: a running
@@ -1067,7 +899,7 @@ impl Supervisor {
     /// another LOTUS process is refused, since its writes cannot be coordinated.
     pub(super) async fn clone_card(&self, id: &str, card: &str) -> io::Result<PathBuf> {
         crate::card_store::validate_name(card)?;
-        let primary = self.await_primary(card).await?;
+        let primary = self.session_registry.await_primary(card).await?;
         let Some(primary) = primary else {
             let result = if self.cards.card_in_use(card)? {
                 Err(io::Error::new(
@@ -1093,7 +925,7 @@ impl Supervisor {
         let handle = self
             .session_registry
             .handle(&primary)
-            .map_err(|_| Self::busy_error(card))?;
+            .map_err(|_| SessionRegistry::busy_error(card))?;
         let mut native = handle.native.lock().await;
         let resume = handle.is_playing();
         let result = async {
@@ -1157,9 +989,5 @@ impl Supervisor {
         })
         .await
         .map_err(io::Error::other)?
-    }
-
-    pub(super) fn resolve_asset(&self, handle: &str) -> io::Result<PathBuf> {
-        self.asset_service.resolve_asset(handle)
     }
 }

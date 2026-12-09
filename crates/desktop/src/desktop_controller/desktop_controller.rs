@@ -154,7 +154,7 @@ impl DesktopController {
 
     /// Cloned ends for the window; the controller keeps owning the thread.
     #[must_use]
-    pub(crate) fn handle(&self) -> ControllerHandle {
+    pub fn handle(&self) -> ControllerHandle {
         ControllerHandle::from_controller(self)
     }
 

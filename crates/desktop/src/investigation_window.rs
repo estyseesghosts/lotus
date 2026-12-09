@@ -243,7 +243,7 @@ impl Render for InvestigationWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = crate::theme::palette(cx);
         let ready = !self.busy;
-        let editable = ready && self.host.allows_control();
+        let editable = ready && self.host.config().allows_control();
         let selected = self.selected.as_ref();
         let list = self.record_list(ready, selected, cx);
         let mut details = div()
@@ -388,7 +388,7 @@ impl InvestigationWindow {
         details: gpui::Stateful<gpui::Div>,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
-        let editable = !self.busy && self.host.allows_control();
+        let editable = !self.busy && self.host.config().allows_control();
         silvestris::chrome::WindowFrame::new("Investigations")
             .role(silvestris::window_role::WindowRole::Document)
             .child(

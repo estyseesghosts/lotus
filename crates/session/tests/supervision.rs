@@ -665,6 +665,7 @@ async fn a_crashed_worker_reports_its_logged_cause() {
     assert!(first.failure.unwrap()["renderer"] == true);
     let report = fixture
         .host
+        .session_registry()
         .failure_report(&ids[0])
         .await
         .expect("report")
@@ -908,7 +909,12 @@ async fn gpu_pressure_starts_preferred_vulkan_on_software_and_refuses_explicit()
     )
     .expect("healthy GPU");
     until("fresh headroom", || {
-        explicit.host.gpu_memory().headroom_mib == Some(6000)
+        explicit
+            .host
+            .session_registry()
+            .gpu_memory(&explicit.host.config().policy)
+            .headroom_mib
+            == Some(6000)
     })
     .await;
     ids.extend(explicit.running(1).await);
@@ -917,7 +923,14 @@ async fn gpu_pressure_starts_preferred_vulkan_on_software_and_refuses_explicit()
         gpu_memory(500, 900),
     )
     .expect("gpu");
-    until("gpu telemetry", || explicit.host.gpu_memory().pressure).await;
+    until("gpu telemetry", || {
+        explicit
+            .host
+            .session_registry()
+            .gpu_memory(&explicit.host.config().policy)
+            .pressure
+    })
+    .await;
     let error = explicit
         .host
         .create(
@@ -965,8 +978,22 @@ async fn stale_vulkan_headroom_blocks_explicit_launch_until_refresh() {
         telemetry(&fixture.host, &id).gpu_memory.is_some()
     })
     .await;
-    assert_eq!(fixture.host.gpu_memory().unknown_sessions, 1);
-    assert_eq!(fixture.host.gpu_memory().headroom_mib, None);
+    assert_eq!(
+        fixture
+            .host
+            .session_registry()
+            .gpu_memory(&fixture.host.config().policy)
+            .unknown_sessions,
+        1
+    );
+    assert_eq!(
+        fixture
+            .host
+            .session_registry()
+            .gpu_memory(&fixture.host.config().policy)
+            .headroom_mib,
+        None
+    );
     let create = || {
         fixture.host.create(
             SessionKind::Secondary { parent: None },
@@ -988,7 +1015,12 @@ async fn stale_vulkan_headroom_blocks_explicit_launch_until_refresh() {
     sample["sample_age_ms"] = 0.into();
     std::fs::write(path, sample.to_string()).unwrap();
     until("fresh headroom", || {
-        fixture.host.gpu_memory().headroom_mib == Some(6000)
+        fixture
+            .host
+            .session_registry()
+            .gpu_memory(&fixture.host.config().policy)
+            .headroom_mib
+            == Some(6000)
     })
     .await;
     load().await.expect("fresh headroom allows explicit Vulkan");
@@ -1007,7 +1039,11 @@ async fn a_worker_gpu_error_is_typed_and_isolated() {
     )
     .expect("GPU pressure");
     until("GPU pressure before failure", || {
-        fixture.host.gpu_memory().pressure
+        fixture
+            .host
+            .session_registry()
+            .gpu_memory(&fixture.host.config().policy)
+            .pressure
     })
     .await;
     let report = serde_json::json!({"cause": "gpu_out_of_memory", "vk_result": -2,
@@ -1029,7 +1065,11 @@ async fn a_worker_gpu_error_is_typed_and_isolated() {
     assert_eq!(failure["gpu"]["object"], "image");
     assert_eq!(failure["gpu"]["frame"], 40);
     assert!(
-        !fixture.host.gpu_memory().pressure,
+        !fixture
+            .host
+            .session_registry()
+            .gpu_memory(&fixture.host.config().policy)
+            .pressure,
         "a terminated worker's GPU snapshot cannot block admission"
     );
     assert!(failure["summary"]
@@ -1197,7 +1237,7 @@ async fn workspace_arranges_without_touching_workers() {
     let fixture = host("workspace", 2);
     let authority = fixture.host.workspace_authority();
     let registry = fixture.host.session_registry();
-    let control = fixture.host.allows_control();
+    let control = fixture.host.config().allows_control();
     let ids = fixture.running(2).await;
     let tile = Operation::Tile {
         first: ids[0].clone(),
@@ -1276,7 +1316,7 @@ async fn workspace_writes_from_mcp_need_control() {
         None,
         Actor::Mcp,
         fixture.host.session_registry(),
-        fixture.host.allows_control(),
+        fixture.host.config().allows_control(),
     );
     assert_eq!(
         refused.unwrap_err().kind(),
@@ -1295,7 +1335,7 @@ async fn a_test_recording_keeps_inputs_marks_and_interventions() {
     let service = fixture.host.recording_service();
     let access = RecordingAccess {
         sessions: fixture.host.session_registry(),
-        allow_control: fixture.host.allows_control(),
+        allow_control: fixture.host.config().allows_control(),
     };
     let deps = RecordingDeps::new(&fixture.host);
     let id = fixture.running(1).await.remove(0);

@@ -218,7 +218,7 @@ impl InvestigationView {
                 .collect()
         };
         Self {
-            writable: host.allows_control(),
+            writable: host.config().allows_control(),
             artifact_states: states(&record.details.artifacts),
             trace_states: states(&record.details.traces),
             record,

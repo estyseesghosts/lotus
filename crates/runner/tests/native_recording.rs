@@ -168,7 +168,7 @@ async fn drive_live_input(fx: &RecordingFixture, reads: &[MarkRead]) -> LiveReco
     let service = fx.host.recording_service();
     let access = lotus_session::supervisor::RecordingAccess {
         sessions: fx.host.session_registry(),
-        allow_control: fx.host.allows_control(),
+        allow_control: fx.host.config().allows_control(),
     };
     let mut rng = Lcg(95);
     // About 10 s of live input: buttons, touch and releases at irregular wall times.

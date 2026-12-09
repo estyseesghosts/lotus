@@ -1277,7 +1277,7 @@ fn keyboard_follows_the_focused_session_through_a_reorder() {
                 None,
                 Actor::Mcp,
                 host.session_registry(),
-                host.allows_control(),
+                host.config().allows_control(),
             )
             .expect("workspace")
     };

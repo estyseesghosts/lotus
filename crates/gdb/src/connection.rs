@@ -113,7 +113,7 @@ impl Connection {
             }
         }
         let released = release_debug_lease_at(
-            &self.lifetime.host,
+            self.lifetime.host.session_registry(),
             &self.lifetime.binding.session,
             self.lifetime.binding.created_unix_ms,
             &self.owner,
@@ -610,7 +610,11 @@ impl Connection {
     }
 
     async fn subscribe(&self) -> io::Result<tokio::sync::broadcast::Receiver<Value>> {
-        subscribe(&self.lifetime.host, &self.lifetime.binding.session).await
+        subscribe(
+            self.lifetime.host.session_registry(),
+            &self.lifetime.binding.session,
+        )
+        .await
     }
 
     async fn wait_for_stop(

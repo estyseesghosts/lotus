@@ -99,7 +99,7 @@ pub fn export(
 }
 
 fn require_control(host: &Supervisor) -> io::Result<()> {
-    if host.allows_control() {
+    if host.config().allows_control() {
         Ok(())
     } else {
         Err(io::Error::new(

@@ -143,7 +143,7 @@ impl Manager {
     ///
     /// If the registry mutex is poisoned: a thread panicked while holding it.
     pub async fn start(&self, target: Target, port: u16) -> io::Result<Status> {
-        self.host.require_control()?;
+        self.host.config().require_control()?;
         target.check(&self.host)?;
         let mut entry = {
             let mut registry = self
@@ -194,7 +194,7 @@ impl Manager {
 
     /// Stop the listener for a target.
     pub async fn stop(&self, target: &Target) -> io::Result<()> {
-        self.host.require_control()?;
+        self.host.config().require_control()?;
         target.check(&self.host)?;
         if let Some(slot) = self.slot(&target.session) {
             let mut entry = slot.try_lock_owned().map_err(|_| changing())?;

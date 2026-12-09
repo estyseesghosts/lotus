@@ -112,6 +112,30 @@ impl HostConfig {
             policy: crate::policy::Policy::default(),
         }
     }
+
+    /// Configured session limit.
+    #[must_use]
+    pub fn max_sessions(&self) -> usize {
+        self.max_sessions
+    }
+
+    /// Whether clients may control sessions.
+    #[must_use]
+    pub fn allows_control(&self) -> bool {
+        self.allow_control
+    }
+
+    /// Refuse with `PermissionDenied` unless control is allowed.
+    pub fn require_control(&self) -> io::Result<()> {
+        if self.allow_control {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "host has not enabled control for this client",
+            ))
+        }
+    }
 }
 
 /// Parse a `--asset-dir handle=path` command-line override.

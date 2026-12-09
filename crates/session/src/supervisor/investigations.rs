@@ -31,7 +31,7 @@ pub fn create_investigation(
     host: &Supervisor,
     details: InvestigationDetails,
 ) -> io::Result<Investigation> {
-    host.require_control()?;
+    host.config.require_control()?;
     host.investigations.create(details)
 }
 
@@ -42,7 +42,7 @@ pub fn update_investigation(
     expected_revision: u64,
     details: InvestigationDetails,
 ) -> io::Result<Investigation> {
-    host.require_control()?;
+    host.config.require_control()?;
     host.investigations.update(id, expected_revision, details)
 }
 
@@ -56,7 +56,7 @@ pub async fn restore_investigation_breakpoint(
     target: &SessionReference,
     actor: Actor,
 ) -> io::Result<serde_json::Value> {
-    host.require_control()?;
+    host.config.require_control()?;
     let host_clone = Arc::clone(host);
     let record = tokio::task::spawn_blocking(move || host_clone.investigations.get(&id))
         .await
@@ -75,7 +75,7 @@ pub async fn restore_investigation_breakpoint(
         handle.info().created_unix_ms,
         native.epoch(),
     )?;
-    if host.is_closing() || handle.is_closed() {
+    if host.session_registry.is_closing() || handle.is_closed() {
         return Err(io::Error::new(
             io::ErrorKind::NotConnected,
             "debug session is stopping",
@@ -104,7 +104,7 @@ pub async fn restore_investigation_breakpoint(
 /// Check a debugger target against the latest published worker state without
 /// waiting for its IPC lock. Scoped dispatch also checks the live epoch.
 pub fn debug_target_current(host: &Supervisor, id: &str, expected: (u64, u64)) -> bool {
-    !host.is_closing()
+    !host.session_registry.is_closing()
         && host.session_registry.handle(id).is_ok_and(|handle| {
             !handle.is_closed() && handle.info().created_unix_ms == expected.0 && {
                 let telemetry = handle.telemetry();

@@ -235,7 +235,7 @@ impl CommandExecutor {
             expected,
             actor,
             self.host.session_registry(),
-            self.host.allows_control(),
+            self.host.config().allows_control(),
         )
     }
 

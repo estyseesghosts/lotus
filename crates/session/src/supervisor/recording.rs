@@ -255,7 +255,7 @@ impl RecordingService {
             .load_with_gpu_admission(&mut native, &content)
             .await?;
         observe(&handle, &native, &status);
-        rebind_source_breakpoints(deps.host, &handle, &mut native).await;
+        rebind_source_breakpoints(deps.assets, &handle, &mut native).await;
         deps.budgets.clear_recordings(id);
         deps.settings.bump_revision();
         // Release everything at frame 0, as the runner does before its first frame. A

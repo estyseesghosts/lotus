@@ -194,7 +194,7 @@ pub(super) fn export_recording(
     replay_scenario: &Option<String>,
     replay_path: Option<&Path>,
 ) -> io::Result<Value> {
-    if host.allows_control() && replay_scenario.is_some() && replay_path.is_none() {
+    if host.config().allows_control() && replay_scenario.is_some() && replay_path.is_none() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "unknown scenario handle",
@@ -230,7 +230,7 @@ fn investigation_operation(
                 .collect::<Vec<_>>();
             Ok(serde_json::json!({
                 "investigations": investigations,
-                "writable": host.allows_control(),
+                "writable": host.config().allows_control(),
             }))
         }
         InvestigationOperation::Get { id } => {

@@ -1105,7 +1105,7 @@ fn an_mcp_single_view_is_not_reverted_by_the_selection() {
             Some(revision),
             Actor::Mcp,
             host.session_registry(),
-            host.allows_control(),
+            host.config().allows_control(),
         )
         .expect("single(B)");
     let start = ticks(&controller);

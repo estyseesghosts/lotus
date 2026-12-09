@@ -1,23 +1,25 @@
-//! Debugger dispatch: leases, cancellable commands, symbol binding, build
-//! relaunch and artifact import. Worker exchange order is unchanged; this is
-//! a mechanical owner split.
+//! Debugger dispatch: the entry points, shared admission, symbol binding and
+//! the facade side of the lifecycle operations routed debug commands use.
+//! Worker exchange order is unchanged; this is a mechanical owner split.
 
 use sha2::Digest;
 
 use std::fs;
 use std::io;
+use std::path::Path;
 
 use super::actor_client;
-use super::check_debug_target;
 use super::command_name;
 use super::debug_cancelled;
 use super::debug_requires_control;
-use super::debug_router::execution::check_lease;
+use super::debug_router::debug_route::DebugLifecycle;
+use super::debug_router::debug_route::LifecycleFuture;
+use super::debug_router::debug_route::SecondaryRequest;
 use super::debug_router::execution::release_debug_lease;
 use super::lock;
 use super::pause_if_running;
-use super::supervisor::observe;
 use super::Actor;
+use super::AssetService;
 use super::DebugCancellation;
 use super::DebugPhase;
 use super::DebugPrecondition;
@@ -25,11 +27,13 @@ use super::DebugScope;
 use super::NativeSession;
 use super::Ordering;
 use super::SessionHandle;
+use super::SessionInfo;
+use super::SessionKind;
+use super::SessionRegistry;
 use super::Supervisor;
+use crate::policy::Budgets;
 use crate::policy::SnapshotSlot;
 use sha2::Sha256;
-
-const INFO_POISONED: &str = "SessionHandle.info mutex poisoned: a thread panicked while holding it";
 
 /// Ask the worker to decorate the reply, except for build commands.
 async fn decorate(
@@ -111,10 +115,10 @@ pub async fn debug_at_cancellable(
 
 /// Worker notifications for debug replies.
 pub async fn subscribe(
-    supervisor: &Supervisor,
+    sessions: &SessionRegistry,
     id: &str,
 ) -> io::Result<tokio::sync::broadcast::Receiver<serde_json::Value>> {
-    let handle = supervisor.session_registry.handle(id)?;
+    let handle = sessions.handle(id)?;
     let subscribed = Ok(handle.native.lock().await.subscribe());
     subscribed
 }
@@ -154,12 +158,12 @@ pub async fn debug_as_at(
 /// Release only this connection's lease on the original session. This must
 /// work during teardown even when the original guest epoch has expired.
 pub async fn release_debug_lease_at(
-    supervisor: &Supervisor,
+    sessions: &SessionRegistry,
     id: &str,
     created_unix_ms: u64,
     client: &str,
 ) -> io::Result<()> {
-    let handle = supervisor.session_registry.handle(id)?;
+    let handle = sessions.handle(id)?;
     let _native = handle.native.lock().await;
     if handle.info().created_unix_ms != created_unix_ms {
         return Err(io::Error::new(
@@ -181,7 +185,7 @@ pub(super) async fn debug_as_checked(
     use lotus_protocol::debug::{DebugCommand, GpuCapture};
     command.validate().map_err(io::Error::other)?;
     if debug_requires_control(command) {
-        supervisor.require_control()?;
+        supervisor.config.require_control()?;
     }
     let handle = supervisor.session_registry.handle(id)?;
     // Saved debugger defaults fill fields the request omits (lotus#56), for every frontend.
@@ -233,7 +237,7 @@ pub(super) async fn debug_as_checked(
         },
         None => None,
     };
-    let slot = snapshot_slot(supervisor, &handle, command).await?;
+    let slot = snapshot_slot(&supervisor.budgets, &handle, command).await?;
     let mut result = debug_inner(supervisor, id, command, client, scope, permit).await?;
     drop(slot);
     decorate(&handle, command, &mut result).await;
@@ -242,7 +246,7 @@ pub(super) async fn debug_as_checked(
 
 /// Wait for a host-wide snapshot slot when the command needs one, recording the wait.
 async fn snapshot_slot<'a>(
-    supervisor: &'a Supervisor,
+    budgets: &'a Budgets,
     handle: &SessionHandle,
     command: &lotus_protocol::debug::DebugCommand,
 ) -> io::Result<Option<SnapshotSlot<'a>>> {
@@ -254,7 +258,7 @@ async fn snapshot_slot<'a>(
         | DebugCommand::CitraceReplay
         | DebugCommand::Fork { .. }
         | DebugCommand::Matrix { .. } => {
-            let slot = supervisor.budgets.snapshot(command_name(command)).await;
+            let slot = budgets.snapshot(command_name(command)).await;
             handle.telemetry().policy_note = match &slot {
                 Ok(slot) if !slot.waited.is_zero() => format!(
                     "{} waited {} ms for a snapshot slot",
@@ -285,56 +289,108 @@ pub(super) async fn debug_inner(
     match route {
         DebugRoute::HostPresentation => {
             super::debug_router::check_scoped_target(&handle, &scope, command).await?;
-            return super::debug_router::host_presentation::run(
-                supervisor, &handle, id, command, client,
-            )
-            .await;
+            let deps = super::debug_router::host_presentation::HostPresentationDeps {
+                focus: &supervisor.presentation_focus,
+                sessions: &supervisor.session_registry,
+                assets: &supervisor.asset_service,
+                config: &supervisor.config,
+                builds: &supervisor.builds,
+                lifecycle: supervisor,
+            };
+            return super::debug_router::host_presentation::run(deps, id, command, client).await;
         }
         DebugRoute::Build => {
             super::debug_router::debug_route::check_scoped_target(&handle, &scope, command).await?;
+            let deps = super::debug_router::build_operations::BuildDeps {
+                builds: &supervisor.builds,
+                config: &supervisor.config,
+                assets: &supervisor.asset_service,
+                settings: &supervisor.settings_service,
+                budgets: &supervisor.budgets,
+                lifecycle: supervisor,
+            };
             return super::debug_router::build_operations::run(
-                supervisor, &handle, id, command, client, &scope,
+                &deps, &handle, id, command, client, &scope,
             )
             .await;
         }
         _ => {}
     }
     if matches!(command, lotus_protocol::debug::DebugCommand::Stop) {
-        return super::debug_router::execution::run_stop(
-            supervisor, &handle, command, &scope, client, id,
-        )
-        .await;
+        let metadata =
+            super::debug_router::execution::stop(&handle, command, &scope, client).await?;
+        supervisor
+            .stop_claimed(id, Actor::Host, handle.clone())
+            .await?;
+        return Ok(serde_json::json!({"state":"stopped","metadata":metadata}));
     }
     let mut native = handle.native.lock().await;
     super::debug_router::check_preconditions(&handle, &native, &scope, command)?;
     scope.dispatch()?;
-    super::debug_router::dispatch(
-        super::debug_router::Dispatch {
-            host: supervisor,
-            handle: &handle,
-            native: &mut native,
-            command,
-            client,
-            id,
-        },
-        &scope,
-        permit,
-        route,
-    )
-    .await
+    let call = super::debug_router::Dispatch {
+        sessions: &supervisor.session_registry,
+        assets: &supervisor.asset_service,
+        builds: &supervisor.builds,
+        settings: &supervisor.settings_service,
+        budgets: &supervisor.budgets,
+        config: &supervisor.config,
+        lifecycle: supervisor,
+        handle: &handle,
+        native: &mut native,
+        command,
+        client,
+        id,
+    };
+    super::debug_router::dispatch(call, &scope, permit, route).await
+}
+
+/// The facade side of [`DebugLifecycle`]: the sequencing that spans several owners
+/// stays here, while each route sees only these three operations.
+impl DebugLifecycle for Supervisor {
+    fn create_secondary(
+        &self,
+        request: SecondaryRequest,
+    ) -> LifecycleFuture<'_, io::Result<SessionInfo>> {
+        Box::pin(async move {
+            let seed = request
+                .seed_root
+                .as_deref()
+                .zip(request.seed_profile.as_ref());
+            self.create_seeded(
+                SessionKind::Secondary { parent: None },
+                request.asset.as_deref(),
+                Actor::Host,
+                seed,
+                request.worker.as_deref(),
+            )
+            .await
+        })
+    }
+
+    fn stop(&self, id: String) -> LifecycleFuture<'_, io::Result<()>> {
+        Box::pin(async move { Supervisor::stop(self, &id, Actor::Host).await })
+    }
+
+    fn load_content<'a>(
+        &'a self,
+        native: &'a mut NativeSession,
+        content: &'a Path,
+    ) -> LifecycleFuture<'a, io::Result<serde_json::Value>> {
+        Box::pin(self.load_with_gpu_admission(native, content))
+    }
 }
 
 /// Bind ELF `asset` after verifying it against guest memory (lotus#76), then re-arm
 /// source breakpoints at its addresses (lotus#77). The file is read again on every
 /// call, so a rebuilt ELF is picked up. A failed verification keeps the old binding.
 pub(super) async fn bind_symbols(
-    supervisor: &Supervisor,
+    assets: &AssetService,
     handle: &SessionHandle,
     native: &mut NativeSession,
     asset: &str,
     check: &(dyn Fn() -> io::Result<()> + Sync),
 ) -> io::Result<serde_json::Value> {
-    let path = supervisor.resolve_asset(asset)?;
+    let path = assets.resolve_asset(asset)?;
     if fs::metadata(&path)?.len() > 128 << 20 {
         return Err(io::Error::other("ELF exceeds budget"));
     }
@@ -366,78 +422,12 @@ pub(super) async fn bind_symbols(
     Ok(result)
 }
 
-/// Load a successful build's 3DSX into this session like `load`, which replaces the
-/// content and keeps the session's storage, then bind the build's ELF. Source
-/// breakpoints re-bind to the new ELF (lotus#77); a CIA must be installed before boot
-/// (`install_cia`), which a running session cannot do, so CIA builds are refused.
-pub(super) async fn relaunch_build(
-    supervisor: &Supervisor,
-    id: &str,
-    handle: &SessionHandle,
-    job: u64,
-    client: &str,
-    scope: &DebugScope<'_>,
-) -> io::Result<serde_json::Value> {
-    supervisor.require_control()?;
-    let record = supervisor.builds.record(job)?;
-    if record.kind != "3dsx" {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!(
-                "build job {job} produced a .{} ({}); relaunch_build loads 3DSX content. \
-                     Install a CIA with install_cia in a new session before it boots",
-                record.kind, record.output.asset
-            ),
-        ));
-    }
-    let content = supervisor.resolve_asset(&record.output.asset)?;
-    let mut native = handle.native.lock().await;
-    check_debug_target(scope.target, handle.info().created_unix_ms, native.epoch())?;
-    check_lease(handle, client)?;
-    scope.dispatch()?;
-    handle.set_playing(false);
-    pause_if_running(&mut native).await?;
-    handle.cancel_input(true);
-    let status = supervisor
-        .load_with_gpu_admission(&mut native, &content)
-        .await?;
-    observe(handle, &native, &status);
-    lock(&handle.symbols, "SessionHandle.symbols")
-        .set_asset(record.elf.as_ref().map(|elf| elf.asset.clone()));
-    let breakpoints = rebind_source_breakpoints(supervisor, handle, &mut native).await;
-    supervisor.budgets.clear_recordings(id);
-    lock(&handle.info, INFO_POISONED).asset = Some(record.output.asset.clone());
-    supervisor.settings_service.bump_revision();
-    handle.record(Actor::Host, "relaunch_build");
-    let epoch = native.epoch();
-    let symbols = match (&record.elf, &breakpoints) {
-        (None, _) => serde_json::Value::Null,
-        (_, Some(rebound)) if rebound["image"].is_object() => {
-            serde_json::json!({"image": rebound["image"]})
-        }
-        (_, Some(rebound)) => serde_json::json!({"bind_failed": rebound["rebind_failed"]}),
-        (Some(elf), None) => {
-            match bind_symbols(supervisor, handle, &mut native, &elf.asset, &|| Ok(())).await {
-                Ok(image) => serde_json::json!({"image": image}),
-                Err(error) => serde_json::json!({"bind_failed": error.to_string()}),
-            }
-        }
-    };
-    Ok(serde_json::json!({
-        "relaunched": job,
-        "epoch": epoch,
-        "build": record,
-        "symbols": symbols,
-        "source_breakpoints": breakpoints,
-    }))
-}
-
 /// After a guest epoch change (load, reset, state load, replay, reverse execution):
 /// remove the old build's source-breakpoint addresses, then re-bind the last ELF asset
 /// and re-arm them, so they survive restarts and rebuilds without a stale address.
 /// Returns what happened, or `None` when there are no source breakpoints.
 pub(super) async fn rebind_source_breakpoints(
-    supervisor: &Supervisor,
+    assets: &AssetService,
     handle: &SessionHandle,
     native: &mut NativeSession,
 ) -> Option<serde_json::Value> {
@@ -454,7 +444,7 @@ pub(super) async fn rebind_source_breakpoints(
         .asset()?
         .to_string();
     Some(
-        match bind_symbols(supervisor, handle, native, &asset, &|| Ok(())).await {
+        match bind_symbols(assets, handle, native, &asset, &|| Ok(())).await {
             Ok(bound) => serde_json::json!({"rebound": asset, "image": bound}),
             Err(error) => {
                 let reason = format!("re-binding {asset} after the epoch change failed: {error}");

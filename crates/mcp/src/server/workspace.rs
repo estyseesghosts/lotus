@@ -37,13 +37,13 @@ pub(super) async fn lotus_status(server: &LotusServer) -> String {
             "protocol_version": lotus_protocol::protocol_id(),
             "frontend": server.frontend.name(),
             "frontend_pid": std::process::id(),
-            "control": host.is_some_and(Supervisor::allows_control),
+            "control": host.is_some_and(|host| host.config().allows_control()),
             "sessions": host.map(|host| host.session_registry().summaries()).unwrap_or_default(),
             "cards": host.and_then(|host| host.cards().ok()).unwrap_or_default(),
             "mounted_cards": host.map(|host| host.session_registry().mounted_cards()).unwrap_or_default(),
             "assets": host.map(|host| host.asset_service().assets()).unwrap_or_default(),
             "unavailable_asset_directories": host.map(|host| host.asset_service().unavailable_asset_directories()).unwrap_or_default(),
-            "max_sessions": host.map(Supervisor::max_sessions).unwrap_or(0),
+            "max_sessions": host.map(|host| host.config().max_sessions()).unwrap_or(0),
             "guest_refresh_hz": GUEST_REFRESH_HZ,
             "frontend_metrics": host.map(Supervisor::frontend_metrics).unwrap_or_default(),
             "artifacts": host.map(|host| host.asset_service().artifact_usage(host.session_registry())),
@@ -296,7 +296,7 @@ pub(super) async fn lotus_workspace(server: &LotusServer, args: WorkspaceArgs) -
             args.expected_revision,
             Actor::Mcp,
             host.session_registry(),
-            host.allows_control(),
+            host.config().allows_control(),
         )?;
         Ok(serde_json::json!({"committed": true, "workspace": snapshot}))
     }))

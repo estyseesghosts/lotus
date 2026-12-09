@@ -200,7 +200,7 @@ pub async fn record_test_operation(
     let registry = host.session_registry();
     let access = RecordingAccess {
         sessions: registry,
-        allow_control: host.allows_control(),
+        allow_control: host.config().allows_control(),
     };
     match operation {
         RecordTestOperation::Start => Ok(service
@@ -267,7 +267,7 @@ fn export_test_recording(
     session: &str,
     options: &lotus_runner::recording::ExportOptions,
 ) -> io::Result<Value> {
-    host.require_control()?;
+    host.config().require_control()?;
     let recording = host
         .recording_service()
         .record_test(host.session_registry(), session)?

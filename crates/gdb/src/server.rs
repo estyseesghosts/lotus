@@ -42,7 +42,7 @@ impl Server {
         target: Target,
         port: u16,
     ) -> io::Result<Self> {
-        host.require_control()?;
+        host.config().require_control()?;
         target.check(&host)?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         let address = listener.local_addr()?;

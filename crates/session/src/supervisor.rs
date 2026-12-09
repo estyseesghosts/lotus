@@ -17,7 +17,6 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::artifacts::NewArtifact;
 pub use crate::artifacts::{Artifact, ArtifactQuota};
 pub use crate::build_profile::{BuildProfile, BuildTool};
 pub(super) use crate::poison::lock;
@@ -57,7 +56,6 @@ pub use profile_comparison::ProfileComparison;
 pub use recording::RecordingAccess;
 pub use recording::RecordingDeps;
 pub use recording::RecordingService;
-use registry::Reservation;
 pub use registry::SessionRegistry;
 #[cfg(windows)]
 pub use regression_fixture::regression_workspace_bytes;
@@ -124,6 +122,7 @@ type OptionTarget = Option<(u64, u64)>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::artifacts::NewArtifact;
     use std::io;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
@@ -667,30 +666,39 @@ mod tests {
     #[test]
     fn reservations_enforce_limits_and_single_primary_mount() {
         let (base, host) = host("reserve", true);
+        let sessions = host.session_registry();
+        let limit = host.config().max_sessions();
         let primary = SessionKind::Primary { card: "dev".into() };
-        let held = host.reserve("a", &primary).expect("first mount");
+        let held = sessions.reserve("a", &primary, limit).expect("first mount");
         assert_eq!(
-            host.reserve("b", &primary).err().map(|error| error.kind()),
+            sessions
+                .reserve("b", &primary, limit)
+                .err()
+                .map(|error| error.kind()),
             Some(io::ErrorKind::ResourceBusy)
         );
         drop(held);
-        let _again = host.reserve("c", &primary).expect("released on failure");
+        let _again = sessions
+            .reserve("c", &primary, limit)
+            .expect("released on failure");
         let secondary = SessionKind::Secondary { parent: None };
-        let _s1 = host.reserve("d", &secondary).expect("slot 2");
-        let _s2 = host.reserve("e", &secondary).expect("slot 3");
-        let _s3 = host.reserve("f", &secondary).expect("slot 4");
+        let _s1 = sessions.reserve("d", &secondary, limit).expect("slot 2");
+        let _s2 = sessions.reserve("e", &secondary, limit).expect("slot 3");
+        let _s3 = sessions.reserve("f", &secondary, limit).expect("slot 4");
         assert_eq!(
-            host.reserve("g", &secondary)
+            sessions
+                .reserve("g", &secondary, limit)
                 .err()
                 .map(|error| error.kind()),
             Some(io::ErrorKind::QuotaExceeded)
         );
-        assert!(host
+        assert!(sessions
             .reserve(
                 "h",
                 &SessionKind::Secondary {
                     parent: Some("../x".into())
-                }
+                },
+                limit,
             )
             .is_err());
         crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");

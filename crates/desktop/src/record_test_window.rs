@@ -482,7 +482,7 @@ impl RecordTestWindow {
 
     /// Start, stop and discard.
     fn recording_buttons(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
-        let control = self.host.allows_control() && !self.busy;
+        let control = self.host.config().allows_control() && !self.busy;
         let active = self.is_active();
         let recorded = !self.summary.is_null();
         div()
@@ -514,7 +514,7 @@ impl RecordTestWindow {
 
     /// The checkpoint fields and their button.
     fn checkpoint_controls(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
-        let control = self.host.allows_control() && !self.busy;
+        let control = self.host.config().allows_control() && !self.busy;
         let active = self.is_active();
         div()
             .flex()
@@ -532,7 +532,7 @@ impl RecordTestWindow {
 
     /// Recorded marks with their omit toggles.
     fn marks_list(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
-        let control = self.host.allows_control() && !self.busy;
+        let control = self.host.config().allows_control() && !self.busy;
         let mut marks = div().flex().flex_col().gap_1();
         for (index, mark) in self.summary["marks"]
             .as_array()
@@ -579,7 +579,7 @@ impl RecordTestWindow {
 
     /// Export fields and their button.
     fn export_controls(&mut self, cx: &mut Context<'_, Self>) -> gpui::Div {
-        let control = self.host.allows_control() && !self.busy;
+        let control = self.host.config().allows_control() && !self.busy;
         let exportable = !self.summary.is_null()
             && self.summary["invalid"].as_str().is_none()
             && self.summary["stopped_at_frame"].as_u64().is_some();

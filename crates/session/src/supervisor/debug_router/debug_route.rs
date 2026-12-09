@@ -13,14 +13,27 @@
 //! 5. Scan generation: a scan precondition must still be current.
 //! 6. Dispatch: the request crosses its cancellation boundary.
 
+use std::collections::BTreeMap;
+use std::future::Future;
 use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
 use lotus_protocol::debug::DebugCommand;
+use lotus_protocol::debug::SettingValue;
 
 use super::super::debug_scope::DebugPrecondition;
 use super::super::session_handle::SessionHandle;
+use super::super::AssetService;
 use super::super::DebugScope;
+use super::super::HostConfig;
+use super::super::NativeSession;
 use super::super::OptionTarget;
+use super::super::SessionInfo;
+use super::super::SessionRegistry;
+use super::super::SettingsService;
+use crate::build::Builds;
+use crate::policy::Budgets;
 
 /// Which handler leaf owns a debug command. Routing is exhaustive by
 /// construction: a new [`DebugCommand`] variant fails to compile here
@@ -125,7 +138,7 @@ pub(crate) async fn check_scoped_target(
 /// in the caller, after the scan-generation check.
 pub(crate) fn check_preconditions(
     handle: &SessionHandle,
-    native: &crate::native_session::NativeSession,
+    native: &NativeSession,
     scope: &DebugScope<'_>,
     command: &DebugCommand,
 ) -> io::Result<()> {
@@ -159,12 +172,50 @@ pub(crate) fn check_preconditions(
     Ok(())
 }
 
-/// One routed debug call: the host, the session handle and its locked
-/// native state, and the command's routing parameters.
+/// A boxed future returned by [`DebugLifecycle`].
+pub(crate) type LifecycleFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A secondary session a debug route asks the facade to create: either plain,
+/// or seeded from a checkpoint root and guest profile.
+#[derive(Default)]
+pub(crate) struct SecondaryRequest {
+    pub(crate) asset: Option<String>,
+    pub(crate) worker: Option<PathBuf>,
+    pub(crate) seed_root: Option<PathBuf>,
+    pub(crate) seed_profile: Option<BTreeMap<String, SettingValue>>,
+}
+
+/// The session-lifecycle operations a debug route may request from the
+/// host facade. It is the narrow interface behind which `Supervisor`
+/// keeps the sequencing that spans several owners.
+pub(crate) trait DebugLifecycle: Send + Sync {
+    /// Create a secondary session (optionally checkpoint-seeded).
+    fn create_secondary(
+        &self,
+        request: SecondaryRequest,
+    ) -> LifecycleFuture<'_, io::Result<SessionInfo>>;
+    /// Stop a session this route created.
+    fn stop(&self, id: String) -> LifecycleFuture<'_, io::Result<()>>;
+    /// Replace a session's content under GPU admission.
+    fn load_content<'a>(
+        &'a self,
+        native: &'a mut NativeSession,
+        content: &'a Path,
+    ) -> LifecycleFuture<'a, io::Result<serde_json::Value>>;
+}
+
+/// One routed debug call: the narrow owner services, the session handle
+/// and its locked native state, and the command's routing parameters.
 pub(crate) struct Dispatch<'a> {
-    pub(crate) host: &'a super::super::Supervisor,
+    pub(crate) sessions: &'a SessionRegistry,
+    pub(crate) assets: &'a AssetService,
+    pub(crate) builds: &'a Builds,
+    pub(crate) settings: &'a SettingsService,
+    pub(crate) budgets: &'a Budgets,
+    pub(crate) config: &'a HostConfig,
+    pub(crate) lifecycle: &'a dyn DebugLifecycle,
     pub(crate) handle: &'a SessionHandle,
-    pub(crate) native: &'a mut crate::native_session::NativeSession,
+    pub(crate) native: &'a mut NativeSession,
     pub(crate) command: &'a DebugCommand,
     pub(crate) client: &'a str,
     pub(crate) id: &'a str,
@@ -180,7 +231,10 @@ pub(crate) async fn dispatch(
     match route {
         DebugRoute::Content => {
             super::content_operations::run(
-                call.host,
+                super::content_operations::ContentDeps {
+                    sessions: call.sessions,
+                    assets: call.assets,
+                },
                 call.handle,
                 call.native,
                 call.command,
@@ -192,7 +246,11 @@ pub(crate) async fn dispatch(
         DebugRoute::Lease => super::lease_operations::run(call.handle, call.command, call.client),
         DebugRoute::Fork => {
             super::fork_operation::run(
-                call.host,
+                super::fork_operation::ForkDeps {
+                    sessions: call.sessions,
+                    config: call.config,
+                    lifecycle: call.lifecycle,
+                },
                 call.handle,
                 call.native,
                 call.command,
@@ -203,7 +261,7 @@ pub(crate) async fn dispatch(
         }
         DebugRoute::Symbols => {
             super::symbol_operations::run(
-                call.host,
+                call.assets,
                 call.handle,
                 call.native,
                 call.command,
@@ -214,7 +272,7 @@ pub(crate) async fn dispatch(
         }
         DebugRoute::Source => {
             super::source_operations::run(
-                call.host,
+                &call.config.source_roots,
                 call.handle,
                 call.native,
                 call.command,
@@ -223,7 +281,28 @@ pub(crate) async fn dispatch(
             )
             .await
         }
-        DebugRoute::Execution => super::execution::run(call, scope, permit).await,
+        DebugRoute::Execution => {
+            super::execution::run(
+                super::execution::Execution {
+                    deps: super::execution::ExecutionDeps {
+                        sessions: call.sessions,
+                        assets: call.assets,
+                        builds: call.builds,
+                        settings: call.settings,
+                        budgets: call.budgets,
+                        lifecycle: call.lifecycle,
+                    },
+                    handle: call.handle,
+                    native: call.native,
+                    command: call.command,
+                    client: call.client,
+                    id: call.id,
+                },
+                scope,
+                permit,
+            )
+            .await
+        }
         DebugRoute::HostPresentation | DebugRoute::Build => unreachable!("routed above"),
     }
 }

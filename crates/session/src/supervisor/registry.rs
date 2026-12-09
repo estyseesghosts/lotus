@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::lock;
 use super::supervisor::observe;
@@ -10,6 +10,7 @@ use super::SessionHandle;
 use super::SessionKind;
 use super::SessionState;
 use super::SessionSummary;
+use super::MOUNT_WAIT;
 use crate::artifacts::{Artifact, NewArtifact};
 use crate::native_session::capture_scaled;
 use crate::native_session::preview_metrics;
@@ -25,6 +26,8 @@ pub(super) struct Registry {
     pub(super) mounted: BTreeMap<String, String>,
     /// Cards being copied while no primary holds them; a primary waits for the copy.
     pub(super) cloning: BTreeMap<String, usize>,
+    /// Set once the host starts closing; refuses new sessions.
+    pub(super) closing: bool,
 }
 
 /// Holds a session slot and card mount during a slow spawn; released on failure.
@@ -57,7 +60,8 @@ impl Drop for Reservation<'_> {
     }
 }
 
-/// Live session handles by id, pending creations, and card mounts.
+/// Live session handles by id, pending creations, card mounts, and the
+/// host's closing state that refuses new sessions.
 #[derive(Default)]
 pub struct SessionRegistry {
     pub(super) registry: Mutex<Registry>,
@@ -129,10 +133,9 @@ impl SessionRegistry {
         id: &str,
         kind: &SessionKind,
         max_sessions: usize,
-        closing: &AtomicBool,
     ) -> io::Result<Reservation<'_>> {
         let mut registry = lock(&self.registry, "SessionRegistry.sessions");
-        if closing.load(Ordering::Acquire) {
+        if registry.closing {
             return Err(io::Error::other("host is shutting down"));
         }
         if registry.sessions.len() + registry.pending >= max_sessions {
@@ -173,6 +176,86 @@ impl SessionRegistry {
             card,
             committed: false,
         })
+    }
+
+    /// Refuse new sessions from now on; the host is shutting down.
+    pub(super) fn begin_closing(&self) {
+        lock(&self.registry, "SessionRegistry.sessions").closing = true;
+    }
+
+    /// Whether the host has started closing.
+    #[must_use]
+    pub fn is_closing(&self) -> bool {
+        lock(&self.registry, "SessionRegistry.sessions").closing
+    }
+
+    pub(super) fn busy_error(card: &str) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::ResourceBusy,
+            format!("card '{card}' is still being mounted by its primary; retry"),
+        )
+    }
+
+    /// Wait for the mounting primary of `card` to commit (then copy through it) or
+    /// fail (then copy the card itself), bounded by the worker's 30 s spawn
+    /// exchange deadline.
+    pub(super) async fn await_primary(&self, card: &str) -> io::Result<Option<String>> {
+        let waiting = Instant::now();
+        loop {
+            let outcome = {
+                let mut registry = lock(&self.registry, "SessionRegistry.registry");
+                match registry.mounted.get(card).cloned() {
+                    None => {
+                        *registry.cloning.entry(card.to_string()).or_default() += 1;
+                        Some(None)
+                    }
+                    Some(p) if registry.sessions.contains_key(&p) => Some(Some(p)),
+                    Some(_) => None,
+                }
+            };
+            if let Some(primary) = outcome {
+                return Ok(primary);
+            }
+            if waiting.elapsed() > MOUNT_WAIT {
+                return Err(Self::busy_error(card));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Full local failure report of a session's worker, including log tails.
+    pub async fn failure_report(&self, id: &str) -> io::Result<Option<String>> {
+        let handle = self.handle(id)?;
+        let native = handle.native.lock().await;
+        native
+            .failure()
+            .map(|report| serde_json::to_string_pretty(report).map_err(io::Error::other))
+            .transpose()
+    }
+
+    /// Host memory as admission sees it: the largest worker working set as the estimate.
+    #[must_use]
+    pub fn host_memory(&self, memory_reserve_mib: u64) -> crate::policy::Memory {
+        let largest = self
+            .summaries()
+            .iter()
+            .filter_map(|summary| summary.telemetry.memory_bytes)
+            .max();
+        crate::policy::Memory::measure(memory_reserve_mib, largest)
+    }
+
+    /// Device-local GPU memory over running Vulkan sessions (lotus#46).
+    #[must_use]
+    pub fn gpu_memory(&self, policy: &crate::policy::Policy) -> crate::policy::GpuMemory {
+        let summaries = self.summaries();
+        let now = Instant::now();
+        crate::policy::GpuMemory::measure(
+            policy.gpu_admission,
+            policy.gpu_reserve_mib,
+            summaries
+                .iter()
+                .filter_map(|summary| summary.telemetry.gpu_memory_for_admission(now)),
+        )
     }
 }
 

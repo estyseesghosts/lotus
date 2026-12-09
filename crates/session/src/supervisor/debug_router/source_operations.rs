@@ -1,6 +1,7 @@
 //! Source debug commands: breakpoints, stepping, excerpts, and
 //! variable inspection.
 
+use std::collections::BTreeMap;
 use std::io;
 
 use lotus_protocol::debug::DebugCommand;
@@ -9,11 +10,11 @@ use super::super::pause_if_running;
 use super::super::session_handle::SessionHandle;
 use super::super::Actor;
 use super::super::DebugCancellation;
-use super::super::Supervisor;
+use super::super::SourceRoot;
 use super::execution::check_lease;
 
 pub(crate) async fn run(
-    host: &Supervisor,
+    source_roots: &BTreeMap<String, SourceRoot>,
     handle: &SessionHandle,
     native: &mut crate::native_session::NativeSession,
     command: &DebugCommand,
@@ -83,7 +84,7 @@ pub(crate) async fn run(
             return crate::source_debug::excerpt(
                 &handle.symbols,
                 native,
-                &host.config.source_roots,
+                source_roots,
                 file,
                 *line,
                 *context,
