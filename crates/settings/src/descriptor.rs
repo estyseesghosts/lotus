@@ -324,121 +324,161 @@ impl Descriptor {
 
     /// Check `value` against the type and bounds; returns it unchanged when valid.
     pub fn validate(&self, value: &Value) -> Result<(), SettingError> {
-        let invalid = |reason: String| SettingError::Invalid {
-            key: self.key.clone(),
-            reason,
-        };
-        match &self.kind {
-            Kind::Boolean => {
-                if !value.is_boolean() {
-                    return Err(invalid("expected true or false".into()));
-                }
-            }
+        let checked = match &self.kind {
+            Kind::Boolean => validate_boolean(value),
             Kind::Integer {
                 min,
                 max,
                 choices,
                 nullable,
-            } => {
-                if value.is_null() && *nullable {
-                    return Ok(());
-                }
-                let Some(number) = value.as_i64() else {
-                    return Err(invalid("expected an integer".into()));
-                };
-                if min.is_some_and(|min| number < min) || max.is_some_and(|max| number > max) {
-                    return Err(invalid(format!(
-                        "{number} outside {}..={}",
-                        min.map_or("".into(), |m| m.to_string()),
-                        max.map_or("".into(), |m| m.to_string())
-                    )));
-                }
-                if let Some(choices) = choices {
-                    if !choices.contains(&number) {
-                        return Err(invalid(format!("{number} is not one of {choices:?}")));
-                    }
-                }
-            }
-            Kind::Float { min, max } => {
-                let Some(number) = value.as_f64().filter(|n| n.is_finite()) else {
-                    return Err(invalid("expected a finite number".into()));
-                };
-                if min.is_some_and(|min| number < min) || max.is_some_and(|max| number > max) {
-                    return Err(invalid(format!("{number} out of range")));
-                }
-            }
+            } => validate_integer(value, *min, *max, choices.as_deref(), *nullable),
+            Kind::Float { min, max } => validate_float(value, *min, *max),
             Kind::String {
                 max_len,
                 choices,
                 nullable,
                 exact_len,
                 hex,
-            } => {
-                if value.is_null() && *nullable {
-                    return Ok(());
-                }
-                let Some(text) = value.as_str() else {
-                    return Err(invalid("expected a string".into()));
-                };
-                if text.len() > *max_len {
-                    return Err(invalid(format!("longer than {max_len} bytes")));
-                }
-                if exact_len.is_some_and(|len| text.len() != len) {
-                    return Err(invalid(format!(
-                        "expected exactly {} characters",
-                        exact_len.unwrap_or_default()
-                    )));
-                }
-                if *hex
-                    && !text
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                {
-                    return Err(invalid("expected lowercase hex".into()));
-                }
-                if let Some(choices) = choices {
-                    if !choices.iter().any(|c| c == text) {
-                        return Err(invalid(format!("{text} is not one of {choices:?}")));
-                    }
-                }
-            }
-            Kind::Json { max_bytes } => {
-                if value.to_string().len() > *max_bytes {
-                    return Err(invalid(format!("larger than {max_bytes} bytes")));
-                }
-            }
-            Kind::Bindings { max } => {
-                if value.is_null() {
-                    return Ok(());
-                }
-                let Some(list) = value.as_array() else {
-                    return Err(invalid("expected a list of bindings or null".into()));
-                };
-                if list.len() > *max {
-                    return Err(invalid(format!("more than {max} bindings")));
-                }
-                // Any action parses the same bindings; the key names the action.
-                let problems =
-                    lotus_input::layout::parse_list(lotus_input::layout::Action::A, value)
-                        .map_or_else(|p| vec![p], |(_, problems)| problems);
-                if let Some((key, reason)) = problems.iter().find_map(|p| match p {
-                    lotus_input::layout::Problem::ReservedKey { key, reason, .. } => {
-                        Some((key, reason))
-                    }
-                    _ => None,
-                }) {
-                    return Err(invalid(format!(
-                        "key '{key}' is reserved by the desktop ({reason})"
-                    )));
-                }
-                if !problems.is_empty() {
-                    return Err(invalid(format!(
-                        "{} binding(s) this build cannot read",
-                        problems.len()
-                    )));
-                }
-            }
-        }
-        Ok(())
+            } => validate_string(
+                value,
+                *max_len,
+                choices.as_deref(),
+                StringFlags {
+                    nullable: *nullable,
+                    exact_len: *exact_len,
+                    hex: *hex,
+                },
+            ),
+            Kind::Json { max_bytes } => validate_json(value, *max_bytes),
+            Kind::Bindings { max } => validate_bindings(value, *max),
+        };
+        checked.map_err(|reason| SettingError::Invalid {
+            key: self.key.clone(),
+            reason,
+        })
     }
+}
+
+fn validate_boolean(value: &Value) -> Result<(), String> {
+    if value.is_boolean() {
+        Ok(())
+    } else {
+        Err("expected true or false".into())
+    }
+}
+
+fn validate_integer(
+    value: &Value,
+    min: Option<i64>,
+    max: Option<i64>,
+    choices: Option<&[i64]>,
+    nullable: bool,
+) -> Result<(), String> {
+    if value.is_null() && nullable {
+        return Ok(());
+    }
+    let Some(number) = value.as_i64() else {
+        return Err("expected an integer".into());
+    };
+    if min.is_some_and(|min| number < min) || max.is_some_and(|max| number > max) {
+        return Err(format!(
+            "{number} outside {}..={}",
+            min.map_or("".into(), |m| m.to_string()),
+            max.map_or("".into(), |m| m.to_string())
+        ));
+    }
+    if let Some(choices) = choices {
+        if !choices.contains(&number) {
+            return Err(format!("{number} is not one of {choices:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_float(value: &Value, min: Option<f64>, max: Option<f64>) -> Result<(), String> {
+    let Some(number) = value.as_f64().filter(|n| n.is_finite()) else {
+        return Err("expected a finite number".into());
+    };
+    if min.is_some_and(|min| number < min) || max.is_some_and(|max| number > max) {
+        return Err(format!("{number} out of range"));
+    }
+    Ok(())
+}
+
+/// String restrictions beyond the maximum length.
+#[derive(Clone, Copy)]
+struct StringFlags {
+    nullable: bool,
+    exact_len: Option<usize>,
+    hex: bool,
+}
+
+fn validate_string(
+    value: &Value,
+    max_len: usize,
+    choices: Option<&[String]>,
+    flags: StringFlags,
+) -> Result<(), String> {
+    if value.is_null() && flags.nullable {
+        return Ok(());
+    }
+    let Some(text) = value.as_str() else {
+        return Err("expected a string".into());
+    };
+    if text.len() > max_len {
+        return Err(format!("longer than {max_len} bytes"));
+    }
+    if let Some(len) = flags.exact_len {
+        if text.len() != len {
+            return Err(format!("expected exactly {len} characters"));
+        }
+    }
+    if flags.hex
+        && !text
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err("expected lowercase hex".into());
+    }
+    if let Some(choices) = choices {
+        if !choices.iter().any(|c| c == text) {
+            return Err(format!("{text} is not one of {choices:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_json(value: &Value, max_bytes: usize) -> Result<(), String> {
+    if value.to_string().len() > max_bytes {
+        return Err(format!("larger than {max_bytes} bytes"));
+    }
+    Ok(())
+}
+
+fn validate_bindings(value: &Value, max: usize) -> Result<(), String> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let Some(list) = value.as_array() else {
+        return Err("expected a list of bindings or null".into());
+    };
+    if list.len() > max {
+        return Err(format!("more than {max} bindings"));
+    }
+    // Any action parses the same bindings; the key names the action.
+    let problems = lotus_input::layout::parse_list(lotus_input::layout::Action::A, value)
+        .map_or_else(|p| vec![p], |(_, problems)| problems);
+    if let Some((key, reason)) = problems.iter().find_map(|p| match p {
+        lotus_input::layout::Problem::ReservedKey { key, reason, .. } => Some((key, reason)),
+        _ => None,
+    }) {
+        return Err(format!("key '{key}' is reserved by the desktop ({reason})"));
+    }
+    if !problems.is_empty() {
+        return Err(format!(
+            "{} binding(s) this build cannot read",
+            problems.len()
+        ));
+    }
+    Ok(())
 }

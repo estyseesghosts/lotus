@@ -196,10 +196,34 @@ fn exclusion(name: &str, apply: Apply, sources: &[String]) -> Option<String> {
 
 /// Group and subgroup by intent. `None` leaves a setting unclassified, which the tests refuse.
 fn group(name: &str) -> Option<(Group, &'static str)> {
-    use Group::*;
     if name.starts_with("cfg.") {
-        return Some((Emulation, "Advanced CFG"));
+        return Some((Group::Emulation, "Advanced CFG"));
     }
+    if let Some(group) = exact_group(name) {
+        return Some(group);
+    }
+    if name.starts_with("custom_")
+        || name.starts_with("screen_top_")
+        || name.starts_with("screen_bottom_")
+    {
+        return Some((Group::GraphicsDisplay, "Screen Layout"));
+    }
+    None
+}
+
+/// Explicit entries, checked before the prefix rules. One function per settings group.
+fn exact_group(name: &str) -> Option<(Group, &'static str)> {
+    emulation_group(name)
+        .or_else(|| sessions_storage_group(name))
+        .or_else(|| graphics_group(name))
+        .or_else(|| audio_group(name))
+        .or_else(|| controls_group(name))
+        .or_else(|| debugging_group(name))
+        .or_else(|| advanced_group(name))
+}
+
+fn emulation_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
     Some(match name {
         "use_cpu_jit" | "use_fastinterp" | "cpu_clock_percentage" => (Emulation, "CPU"),
         "is_new_3ds"
@@ -220,10 +244,24 @@ fn group(name: &str) -> Option<(Group, &'static str)> {
         | "init_ticks_type"
         | "init_ticks_override" => (Emulation, "Clock"),
         "frame_limit" | "turbo_limit" => (Emulation, "Speed"),
+        _ => return None,
+    })
+}
+
+fn sessions_storage_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
+    Some(match name {
         "use_virtual_sd"
         | "compress_cia_installs"
         | "async_fs_operations"
         | "deterministic_async_operations" => (SessionsStorage, "Guest Storage"),
+        _ => return None,
+    })
+}
+
+fn graphics_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
+    Some(match name {
         "graphics_api"
         | "physical_device"
         | "use_gles"
@@ -275,12 +313,13 @@ fn group(name: &str) -> Option<(Group, &'static str)> {
         | "bg_blue"
         | "portrait_layout_option"
         | "custom_second_layer_opacity" => (GraphicsDisplay, "Screen Layout"),
-        name if name.starts_with("custom_")
-            || name.starts_with("screen_top_")
-            || name.starts_with("screen_bottom_") =>
-        {
-            (GraphicsDisplay, "Screen Layout")
-        }
+        _ => return None,
+    })
+}
+
+fn audio_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
+    Some(match name {
         "audio_emulation"
         | "enable_audio_stretching"
         | "enable_realtime_audio"
@@ -295,10 +334,24 @@ fn group(name: &str) -> Option<(Group, &'static str)> {
         "battery_state_source" | "battery_charging" | "battery_level" | "steps_per_hour" => {
             (AudioDevices, "Battery and Pedometer")
         }
+        _ => return None,
+    })
+}
+
+fn controls_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
+    Some(match name {
         "current_input_profile"
         | "current_input_profile_index"
         | "input_profiles"
         | "touch_from_button_maps" => (Controls, "Azahar Input Profiles"),
+        _ => return None,
+    })
+}
+
+fn debugging_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
+    Some(match name {
         "renderer_debug"
         | "pica_debugging"
         | "dump_command_buffers"
@@ -308,6 +361,13 @@ fn group(name: &str) -> Option<(Group, &'static str)> {
         | "log_regex_filter"
         | "use_gdbstub"
         | "gdbstub_port" => (DebuggingTracing, "Emulator Diagnostics"),
+        _ => return None,
+    })
+}
+
+fn advanced_group(name: &str) -> Option<(Group, &'static str)> {
+    use Group::*;
+    Some(match name {
         "output_format"
         | "format_options"
         | "video_encoder"

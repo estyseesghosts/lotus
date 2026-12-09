@@ -93,10 +93,6 @@
 "S03 crates/session/src/supervisor/supervisor.rs Supervisor::open" = 81
 "S03 crates/session/src/telemetry.rs Telemetry::observe" = 91
 "S03 crates/session/src/workspace.rs Workspace::apply" = 157
-"S03 crates/settings/src/azahar.rs group" = 124
-"S03 crates/settings/src/descriptor.rs Descriptor::validate" = 116
-"S03 crates/settings/src/lotus.rs descriptors" = 456
-"S03 crates/settings/src/lotus.rs input_descriptors" = 94
 "S04 crates/desktop/src/desktop_controller/update.rs Update.fields" = 22
 "S04 crates/desktop/src/settings_window/settings_window.rs SettingsWindow.methods" = 57
 "S04 crates/session/src/native_session/native_session.rs NativeSession.fields" = 23
@@ -490,9 +486,6 @@
 "clippy::too_many_lines crates/session/tests/settings_layers.rs" = 2
 "clippy::too_many_lines crates/session/tests/settings_registry.rs" = 1
 "clippy::too_many_lines crates/session/tests/supervision.rs" = 3
-"clippy::too_many_lines crates/settings/src/azahar.rs" = 2
-"clippy::too_many_lines crates/settings/src/descriptor.rs" = 2
-"clippy::too_many_lines crates/settings/src/lotus.rs" = 4
 "clippy::unwrap_used crates/cli/tests/native_source_identity.rs" = 11
 "clippy::unwrap_used crates/desktop/src/pica_texture.rs" = 4
 "clippy::unwrap_used crates/desktop/tests/native_inspector.rs" = 55

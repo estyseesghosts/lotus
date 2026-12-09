@@ -5,6 +5,7 @@
 
 use serde_json::{json, Value};
 
+use crate::{debug_settings, input_settings};
 use crate::{Apply, Availability, Descriptor, Group, Kind, Owner, Scopes, SETTINGS_BOUNDS_KEY};
 
 #[expect(
@@ -81,205 +82,31 @@ fn choice(choices: &[&str]) -> Kind {
     }
 }
 
-/// Bindings an action may hold; the editor offers a few per device, so this only bounds
-/// stored values.
-const MAX_BINDINGS: usize = 8;
-
-fn float(min: f64, max: f64) -> Kind {
-    Kind::Float {
-        min: Some(min),
-        max: Some(max),
-    }
-}
-
-/// `lotus.input.*` (lotus#63): layered at every scope like worker settings, read by
-/// `lotus_input::layout` through `lotus_session::settings_store`. Defaults are the builtin
-/// `default` preset with no overrides and Azahar's stick and trigger defaults.
-fn input_descriptors() -> Vec<Descriptor> {
-    use lotus_input::layout::Action;
-    let source = "lotus_input::layout";
-    let input = |key: String,
-                 subgroup: &'static str,
-                 label: String,
-                 description: &str,
-                 kind: Kind,
-                 default: Value,
-                 keywords: &[&'static str]| Descriptor {
-        key,
-        owner: Owner::Input,
-        group: Group::Controls,
-        subgroup,
-        label,
-        description: description.to_string(),
-        kind,
-        default,
-        scopes: Scopes::ALL,
-        apply: Apply::Routing,
-        availability: Availability::Available,
-        sources: vec![source.to_string()],
-        keywords: keywords.to_vec(),
-    };
-    let mut list = vec![input(
-        "lotus.input.preset".into(),
-        "Layout",
-        "Input preset".into(),
-        "Named layout the bindings start from: a builtin (default, xbox-labels) or a saved \
-         preset. A missing preset falls back to default.",
-        Kind::String {
-            max_len: 32,
-            choices: None,
-            nullable: true,
-            exact_len: None,
-            hex: false,
-        },
-        Value::Null,
-        &["preset", "layout", "mapping"],
-    )];
-    for action in Action::ALL {
-        let id = action.id();
-        list.push(input(
-            format!("lotus.input.bind.{id}"),
-            "Bindings",
-            format!("Bind {id}"),
-            "Replaces the preset's bindings for this 3DS input; an empty list unbinds it, \
-             null keeps the preset's.",
-            Kind::Bindings { max: MAX_BINDINGS },
-            Value::Null,
-            &["binding", "button", "key", "mapping"],
-        ));
-    }
-    for (stick, name) in [("circle_pad", "Circle Pad"), ("c_stick", "C-stick")] {
-        list.push(input(
-            format!("lotus.input.{stick}.deadzone"),
-            "Sticks",
-            format!("{name} dead zone"),
-            "Radial dead zone with Azahar's rescaling, on top of the controller driver's; \
-             Azahar's range is 0 to 0.99 and its default 0 (sdl_impl.cpp).",
-            float(0.0, 0.99),
-            json!(0.0),
-            &["deadzone", "stick", "drift"],
-        ));
-        list.push(input(
-            format!("lotus.input.{stick}.sensitivity"),
-            "Sticks",
-            format!("{name} sensitivity"),
-            "Scale after the dead zone, clamped to full deflection. At 2, half travel \
-             reaches full deflection.",
-            float(0.1, 2.0),
-            json!(1.0),
-            &["sensitivity", "stick"],
-        ));
-        list.push(input(
-            format!("lotus.input.{stick}.invert_y"),
-            "Sticks",
-            format!("Invert {name} Y"),
-            "Flip the vertical axis.",
-            Kind::Boolean,
-            json!(false),
-            &["invert", "stick"],
-        ));
-    }
-    list.push(input(
-        "lotus.input.threshold".into(),
-        "Sticks",
-        "Axis press threshold".into(),
-        "Travel at which an axis bound to a button presses it (triggers, stick-to-D-pad). \
-         Azahar uses 0.5 for ZL/ZR; its range is open (0, 1) (sdl_impl.cpp).",
-        float(0.01, 0.99),
-        json!(0.5),
-        &["trigger", "threshold", "axis"],
-    ));
+pub(crate) fn descriptors() -> Vec<Descriptor> {
+    let mut list = Vec::new();
+    list.extend(host_session_descriptors());
+    list.extend(host_content_descriptors());
+    list.extend(host_source_descriptors());
+    list.extend(host_renderer_descriptors());
+    list.extend(host_permission_descriptors());
+    list.extend(host_artifact_descriptors());
+    list.extend(host_rewind_policy_descriptors());
+    list.extend(host_snapshot_policy_descriptors());
+    list.extend(host_admission_policy_descriptors());
+    list.extend(desktop_layout_descriptors());
+    list.extend(desktop_split_descriptors());
+    list.extend(desktop_discord_descriptors());
+    list.extend(input_settings::descriptors());
+    list.extend(debug_settings::descriptors());
     list
 }
 
-/// `lotus.debug.*` (lotus#56): global and card defaults the supervisor fills into a
-/// `rewind_configure` or `gpu_configure` request that omits the field, for every frontend
-/// (`lotus_session::supervisor::Supervisor::debug_defaults`). Unset leaves the field out, so
-/// the worker keeps its own default. Bounds are `DebugCommand::validate`'s
-/// (`lotus-protocol/src/debug.rs`); worker defaults are cited from the field docs there.
-fn debug_descriptors() -> Vec<Descriptor> {
-    let source = "lotus_session::supervisor::Supervisor::debug_defaults";
-    let debug = |key: &str,
-                 subgroup: &'static str,
-                 label: &str,
-                 description: &str,
-                 kind: Kind,
-                 keywords: &[&'static str]| Descriptor {
-        key: key.to_string(),
-        owner: Owner::Debugger,
-        group: Group::DebuggingTracing,
-        subgroup,
-        label: label.to_string(),
-        description: description.to_string(),
-        kind,
-        default: Value::Null,
-        scopes: Scopes::SAVED,
-        apply: Apply::DebugRequest,
-        availability: Availability::Available,
-        sources: vec![source.to_string()],
-        keywords: keywords.to_vec(),
-    };
-    let optional = |min: i64, max: i64| Kind::Integer {
-        min: Some(min),
-        max: Some(max),
-        choices: None,
-        nullable: true,
-    };
-    vec![
-        debug(
-            "lotus.debug.rewind.interval_frames",
-            "Rewind Defaults",
-            "Checkpoint interval",
-            "Frames between rewind checkpoints when enabling rewind does not name one. Larger              values cut savestate cost; reverse steps then re-execute longer windows. Input              changes always force a checkpoint. Unset: the worker default, 1.",
-            optional(1, 60),
-            &["rewind", "checkpoint", "cadence", "interval"],
-        ),
-        debug(
-            "lotus.debug.rewind.compression_level",
-            "Rewind Defaults",
-            "Checkpoint compression level",
-            "zstd level of stored rewind checkpoints when the request does not name one. Every              level restores the same state; lower levels trade memory for checkpoint time.              Unset: the worker default, 3.",
-            optional(-7, 19),
-            &["rewind", "zstd", "compression", "memory"],
-        ),
-        debug(
-            "lotus.debug.rewind.compression_queue",
-            "Rewind Defaults",
-            "Background compression queue",
-            "Checkpoints compressed off the emulation thread at once when the request does not              name a count; 0 compresses on the emulation thread. Used only by workers that              report rewind_compression_queue (CITnLO). Unset: the worker default, 1.",
-            optional(0, 4),
-            &["rewind", "compression", "queue", "thread"],
-        ),
-        debug(
-            "lotus.debug.gpu.capture",
-            "GPU Capture Defaults",
-            "GPU capture level",
-            "Capture level when enabling GPU capture does not name one: counters, events,              draws or full. Used only by workers that report gpu_capture_levels (CITnLO).              Counters accepts no stop events, so a request with stop events keeps the worker              default. Unset: the worker default, full.",
-            Kind::String {
-                max_len: 8,
-                choices: Some(
-                    ["counters", "events", "draws", "full"]
-                        .iter()
-                        .map(|c| c.to_string())
-                        .collect(),
-                ),
-                nullable: true,
-                exact_len: None,
-                hex: false,
-            },
-            &["gpu", "pica", "capture", "trace"],
-        ),
-    ]
-}
-
-pub(crate) fn descriptors() -> Vec<Descriptor> {
-    use Apply::{HostStart, Immediate, SessionCreate};
-    use Group::*;
-    use Owner::{Desktop, Host};
+/// Host-wide session count and storage root.
+fn host_session_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::SessionsStorage;
+    use Owner::Host;
     let host = "lotus_session::supervisor::HostConfig";
-    let policy = "lotus_session::policy::Policy";
-    let quota = "lotus_session::artifacts::ArtifactQuota";
-    let prefs = "lotus_desktop::preferences::Preferences";
     vec![
         setting(
             "lotus.host.max_sessions",
@@ -307,6 +134,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             host,
             &["storage", "folder", "location", "saves", "artifacts", "cache"],
         ),
+    ]
+}
+
+/// Approved content files and directories clients may load by handle.
+fn host_content_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::McpAutomation;
+    use Owner::Host;
+    let host = "lotus_session::supervisor::HostConfig";
+    vec![
         setting(
             "lotus.host.assets",
             Host,
@@ -333,6 +170,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             host,
             &["assets", "directory", "folder", "approved"],
         ),
+    ]
+}
+
+/// Source roots source excerpts may read, with their build-time path prefixes.
+fn host_source_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::DebuggingTracing;
+    use Owner::Host;
+    let host = "lotus_session::supervisor::HostConfig";
+    vec![
         setting(
             "lotus.host.source_roots",
             Host,
@@ -346,6 +193,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             host,
             &["source", "dwarf", "symbols", "path"],
         ),
+    ]
+}
+
+/// Renderer choice and shader-cache seeding for new sessions.
+fn host_renderer_descriptors() -> Vec<Descriptor> {
+    use Apply::SessionCreate;
+    use Group::{GraphicsDisplay, SessionsStorage};
+    use Owner::Host;
+    let host = "lotus_session::supervisor::HostConfig";
+    vec![
         setting(
             "lotus.host.prefer_vulkan",
             Host,
@@ -374,20 +231,38 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             host,
             &["shader", "cache", "startup"],
         ),
-        setting(
-            "lotus.host.allow_control",
-            Host,
-            McpAutomation,
-            "Permissions",
-            "Allow control",
-            "Allow creating, running and changing sessions. Off makes the \
+    ]
+}
+
+/// Whether clients and the window may change sessions at all.
+fn host_permission_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::McpAutomation;
+    use Owner::Host;
+    let host = "lotus_session::supervisor::HostConfig";
+    vec![setting(
+        "lotus.host.allow_control",
+        Host,
+        McpAutomation,
+        "Permissions",
+        "Allow control",
+        "Allow creating, running and changing sessions. Off makes the \
              host read-only for MCP clients and the window.",
-            Kind::Boolean,
-            json!(false),
-            HostStart,
-            host,
-            &["read-only", "permissions"],
-        ),
+        Kind::Boolean,
+        json!(false),
+        HostStart,
+        host,
+        &["read-only", "permissions"],
+    )]
+}
+
+/// Capture quotas enforced by the artifact store.
+fn host_artifact_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::McpAutomation;
+    use Owner::Host;
+    let quota = "lotus_session::artifacts::ArtifactQuota";
+    vec![
         setting(
             "lotus.host.artifacts.max_count",
             Host,
@@ -428,6 +303,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             quota,
             &["captures", "eviction"],
         ),
+    ]
+}
+
+/// Resource policy for rewind and GPU capture.
+fn host_rewind_policy_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::SessionsStorage;
+    use Owner::Host;
+    let policy = "lotus_session::policy::Policy";
+    vec![
         setting(
             "lotus.host.policy.workload",
             Host,
@@ -483,6 +368,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             policy,
             &["gpu", "capture", "budget"],
         ),
+    ]
+}
+
+/// Resource policy for full-state snapshots.
+fn host_snapshot_policy_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::SessionsStorage;
+    use Owner::Host;
+    let policy = "lotus_session::policy::Policy";
+    vec![
         setting(
             "lotus.host.policy.snapshot_slots",
             Host,
@@ -523,6 +418,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             policy,
             &["timeout"],
         ),
+    ]
+}
+
+/// Resource policy for admitting a new session.
+fn host_admission_policy_descriptors() -> Vec<Descriptor> {
+    use Apply::HostStart;
+    use Group::SessionsStorage;
+    use Owner::Host;
+    let policy = "lotus_session::policy::Policy";
+    vec![
         setting(
             "lotus.host.policy.memory_reserve_mib",
             Host,
@@ -578,6 +483,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             policy,
             &["priority", "focus"],
         ),
+    ]
+}
+
+/// Sidebar and inspector geometry saved in desktop.json.
+fn desktop_layout_descriptors() -> Vec<Descriptor> {
+    use Apply::Immediate;
+    use Group::General;
+    use Owner::Desktop;
+    let prefs = "lotus_desktop::preferences::Preferences";
+    vec![
         setting(
             "lotus.desktop.sessions_open",
             Desktop,
@@ -636,6 +551,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             prefs,
             &["inspector"],
         ),
+    ]
+}
+
+/// Default split geometry and the Settings window bounds.
+fn desktop_split_descriptors() -> Vec<Descriptor> {
+    use Apply::Immediate;
+    use Group::General;
+    use Owner::Desktop;
+    let prefs = "lotus_desktop::preferences::Preferences";
+    vec![
         setting(
             "lotus.desktop.split_axis",
             Desktop,
@@ -679,6 +604,16 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             prefs,
             &["window"],
         ),
+    ]
+}
+
+/// Discord Rich Presence.
+fn desktop_discord_descriptors() -> Vec<Descriptor> {
+    use Apply::Immediate;
+    use Group::Discord;
+    use Owner::Desktop;
+    let prefs = "lotus_desktop::preferences::Preferences";
+    vec![
         setting(
             "lotus.desktop.discord_presence",
             Desktop,
@@ -725,8 +660,4 @@ pub(crate) fn descriptors() -> Vec<Descriptor> {
             &["discord"],
         ),
     ]
-    .into_iter()
-    .chain(input_descriptors())
-    .chain(debug_descriptors())
-    .collect()
 }

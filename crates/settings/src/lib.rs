@@ -16,8 +16,10 @@
 //! are tools, not settings, and are not registered.
 
 mod azahar;
+mod debug_settings;
 mod descriptor;
 mod drift;
+mod input_settings;
 mod lotus;
 mod registry;
 mod setting_error;
