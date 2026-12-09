@@ -17,6 +17,15 @@ use lotus_session::supervisor::{HostConfig, SessionKind, Supervisor};
 use lotus_session::telemetry::Actor;
 use lotus_session::test_recording::{MarkRead, MarkRegion};
 
+/// Remove a test directory, tolerating one another cleanup already removed.
+fn remove_dir_if_present(path: impl AsRef<Path>) {
+    match std::fs::remove_dir_all(path.as_ref()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove {}: {error}", path.as_ref().display()),
+    }
+}
+
 const WATCHED: [&str; 5] = ["stage", "failure", "updates", "transitions", "checksum"];
 
 fn symbol(elf: &Path, name: &str) -> u32 {
@@ -71,7 +80,7 @@ fn open_recording_host() -> RecordingFixture {
     let fixture = PathBuf::from(std::env::var_os("LOTUS_INPUT_FIXTURE").expect("homebrew fixture"));
     let elf = fixture.with_extension("elf");
     let base = std::env::temp_dir().join(format!("lotus-record-95-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    remove_dir_if_present(&base);
     std::fs::create_dir_all(&base).expect("base dir");
 
     let mut config = HostConfig::new(&worker, base.join("host"));
@@ -113,7 +122,7 @@ async fn create_recording_session(fx: &mut RecordingFixture) {
 }
 
 fn close_recording(fx: &RecordingFixture) {
-    let _ = std::fs::remove_dir_all(&fx.base);
+    remove_dir_if_present(&fx.base);
 }
 
 fn half_region(screen: &str, y: u32, width: u32) -> MarkRegion {

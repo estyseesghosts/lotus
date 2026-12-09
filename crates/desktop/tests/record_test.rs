@@ -133,7 +133,7 @@ fn open_record_fixture() -> RecordFixture {
 
 fn close_record_fixture(fx: &RecordFixture) {
     fx.runtime.block_on(fx.host.close());
-    let _ = std::fs::remove_dir_all(&fx.base);
+    common::remove_dir_if_present(&fx.base);
 }
 
 fn record_keyboard_a(fx: &RecordFixture) {

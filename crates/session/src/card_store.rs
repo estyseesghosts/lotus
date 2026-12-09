@@ -108,7 +108,9 @@ impl CardStore {
             fs::rename(&staging, &root)
         })();
         if let Err(error) = result {
-            let _ = fs::remove_dir_all(&staging);
+            if let Err(cleanup) = crate::cleanup::remove_dir_if_present(&staging) {
+                tracing::debug!(%cleanup, "could not remove a card staging directory");
+            }
             return Err(error);
         }
         Ok(root)
@@ -299,7 +301,7 @@ mod tests {
             .expect("discard");
         assert!(!scratch.exists());
         assert_eq!(store.list().expect("list"), vec!["dev".to_string()]);
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -319,7 +321,7 @@ mod tests {
         assert!(store
             .discard_scratch(&base.join("cards"), ScratchEnd::Clean)
             .is_err());
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -343,7 +345,7 @@ mod tests {
         drop(store);
         CardStore::open(&base).expect("reopen");
         assert!(!base.join("scratch/s2.partial").exists());
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -354,6 +356,6 @@ mod tests {
         drop(store);
         CardStore::open(&base).expect("reopen");
         assert!(!scratch.join("nand").exists());
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 }

@@ -58,12 +58,15 @@ pub(super) async fn listen(
         let detach = connection.serve().await.ok().flatten();
         let cleanup = connection.cleanup(detach.is_some()).await;
         leased.store(false, Ordering::Release);
-        if let Some(reply) = detach {
-            let _ = connection
-                .write(if cleanup.is_ok() { &reply } else { b"E01" })
-                .await;
-        }
-        cleanup?;
+        let written = match &detach {
+            Some(reply) => {
+                connection
+                    .write(if cleanup.is_ok() { reply } else { b"E01" })
+                    .await
+            }
+            None => Ok(()),
+        };
+        cleanup.and(written)?;
     }
 }
 

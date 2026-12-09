@@ -205,7 +205,7 @@ pub fn bundled_worker(package: &Path, backend: Backend) -> Option<PathBuf> {
 }
 
 fn data_root(launch: &Launch, package: &Path, locations: &Locations) -> io::Result<PathBuf> {
-    let _ = package;
+    let _package = package;
     if let Some(directory) = &launch.data_dir {
         return absolute(directory);
     }
@@ -471,12 +471,16 @@ fn write_initial(path: &Path, worker: &Path, storage_root: &Path) -> io::Result<
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", temporary.display())));
     drop(file);
     if let Err(error) = written {
-        let _ = fs::remove_file(&temporary);
+        if let Err(cleanup) = crate::cleanup::remove_file_if_present(&temporary) {
+            tracing::debug!(%cleanup, "could not remove a host configuration temporary file");
+        }
         return Err(error);
     }
     // `hard_link` fails when the target exists, so a concurrent first start keeps its file.
     let linked = fs::hard_link(&temporary, path);
-    let _ = fs::remove_file(&temporary);
+    if let Err(error) = crate::cleanup::remove_file_if_present(&temporary) {
+        tracing::debug!(%error, "could not remove a host configuration temporary file");
+    }
     match linked {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
@@ -555,7 +559,7 @@ mod tests {
             resolved.config.storage_root,
             path.parent().unwrap().join("sessions")
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[cfg(not(windows))]
@@ -587,7 +591,7 @@ mod tests {
             .config_path
             .unwrap()
             .starts_with(fixture.base.join("home/.local/lotus")));
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[cfg(windows)]
@@ -623,7 +627,7 @@ mod tests {
             .config_path
             .unwrap()
             .starts_with(package.join("data")));
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[test]
@@ -686,7 +690,7 @@ mod tests {
         assert_eq!(profile.output, PathBuf::from("out/app.3dsx"));
         crate::build_profile::validate("app", profile)
             .expect("resolved profile passes startup validation");
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[test]
@@ -725,7 +729,7 @@ mod tests {
         fs::write(&path, &text).unwrap();
         let resolved = resolve(request, &fixture.locations).expect("custom");
         assert_eq!(resolved.worker, custom);
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[test]
@@ -745,7 +749,7 @@ mod tests {
         assert_eq!(resolved.config.assets["homebrew"], rom);
         assert_eq!(resolved.config.asset_directories["built"], durable);
         assert!(!fs::read_to_string(&path).unwrap().contains("3dsx"));
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[test]
@@ -784,7 +788,7 @@ mod tests {
             0,
             "temporary files are gone"
         );
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     #[test]
@@ -797,7 +801,7 @@ mod tests {
         let error = resolve(Launch::default(), &fixture.locations).expect_err("desktop");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(error.to_string().contains("runtimes"), "{error}");
-        let _ = fs::remove_dir_all(fixture.base);
+        crate::cleanup::remove_dir_if_present(&fixture.base).expect("remove the test directory");
     }
 
     fn cleanup(base: &Path) {

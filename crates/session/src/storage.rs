@@ -73,24 +73,24 @@ mod tests {
     #[test]
     fn create_makes_all_directories() {
         let base = std::env::temp_dir().join(format!("lotus-storage-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
         let layout = StorageLayout::create(&base, SessionId(7)).unwrap();
         assert!(layout.nand().is_dir());
         assert!(layout.saves().is_dir());
         assert!(layout.logs().is_dir());
         assert!(layout.captures().is_dir());
         assert!(layout.snapshots().is_dir());
-        let _ = std::fs::remove_dir_all(&base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
     fn layout_is_per_session() {
         let base =
             std::env::temp_dir().join(format!("lotus-storage-test-2-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
         let a = StorageLayout::create(&base, SessionId(1)).unwrap();
         let b = StorageLayout::create(&base, SessionId(2)).unwrap();
         assert_ne!(a.root(), b.root());
-        let _ = std::fs::remove_dir_all(&base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 }

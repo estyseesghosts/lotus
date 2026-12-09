@@ -165,7 +165,7 @@ mod tests {
                 "{bad}"
             );
         }
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -199,7 +199,7 @@ mod tests {
             .asset_service()
             .unavailable_asset_directories()
             .is_empty());
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -234,7 +234,7 @@ mod tests {
             .approve_local_asset(&base.join("content/notes.txt"))
             .is_err());
         assert!(host.asset_service().resolve_asset(&first).is_ok());
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -291,7 +291,7 @@ mod tests {
             .contains(&"dir/builds/artifact.3dsx".to_string()));
         assert!(host.asset_service().revoke_asset(&file).unwrap());
         assert!(host.asset_service().resolve_asset(&file).is_err());
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -321,7 +321,7 @@ mod tests {
             .assets()
             .iter()
             .any(|handle| handle == "local/demo.3dsx"));
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -341,7 +341,7 @@ mod tests {
             .asset_service()
             .assets()
             .contains(&"builds/late.3dsx".to_string()));
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -391,8 +391,10 @@ mod tests {
         host.asset_service()
             .asset_index
             .set_scan_hook(Box::new(move || {
-                let _ = started_tx.send(());
-                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                started_tx.send(()).expect("scan hook started signal");
+                release_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("scan hook release signal");
             }));
         host.start_asset_refresh();
         // Wake the worker explicitly: racing its 2s idle recv against the
@@ -428,7 +430,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         drop(host);
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     /// E5: approval writes durably and returns without waiting for the
@@ -562,7 +564,7 @@ mod tests {
         );
         drop(first);
         let _reacquired = Supervisor::new(config).expect("released on drop");
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[tokio::test]
@@ -585,7 +587,7 @@ mod tests {
         let restarted = Supervisor::new(config).expect("release_root freed the root");
         drop(restarted);
         drop(host);
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -626,7 +628,7 @@ mod tests {
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert_eq!(missing.to_string(), "no session missing");
         assert_eq!(category(&missing), Some(FailureCategory::MissingSession));
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -655,7 +657,7 @@ mod tests {
         let refused = Supervisor::new(config).err().expect("alias refused");
         assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
         drop(first);
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -687,7 +689,7 @@ mod tests {
                 }
             )
             .is_err());
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[tokio::test]
@@ -702,7 +704,7 @@ mod tests {
             .asset_service()
             .read_artifact("lotus://artifact/../x")
             .is_err());
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]
@@ -755,7 +757,7 @@ mod tests {
             .expect("dir")
             .count();
         assert_eq!(files, listed.len(), "no orphaned or temporary files");
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]

@@ -188,7 +188,7 @@ fn all_three_views_share_one_selection_at_the_panel_minimum() {
 fn open_dialog_at_the_minimum_does_not_clip_the_toolbar_or_buttons() {
     let mut app = TestAppContext::single();
     install(&mut app);
-    let (owner_view, cx) = app.add_window_view(|_, cx| Owner {
+    let (_owner_view, cx) = app.add_window_view(|_, cx| Owner {
         body: cx.new(|_| Body),
     });
     let owner = cx.window_handle();
@@ -220,7 +220,6 @@ fn open_dialog_at_the_minimum_does_not_clip_the_toolbar_or_buttons() {
     );
     assert!(dialog_cx.debug_bounds("segment-icons").is_some());
     assert!(dialog_cx.debug_bounds("segment-columns").is_some());
-    let _ = owner_view;
 }
 
 #[test]

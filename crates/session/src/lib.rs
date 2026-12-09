@@ -13,6 +13,7 @@ mod build_profile;
 mod build_record;
 mod build_store;
 pub(crate) mod card_store;
+mod cleanup;
 mod debug_image;
 pub mod error;
 pub(crate) mod failure;

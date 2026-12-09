@@ -9,6 +9,15 @@ fn cli() -> Command {
     Command::new(env!("CARGO_BIN_EXE_ctr-cli"))
 }
 
+/// Remove a test directory, tolerating one another cleanup already removed.
+fn remove_dir_if_present(path: impl AsRef<std::path::Path>) {
+    match std::fs::remove_dir_all(path.as_ref()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove {}: {error}", path.as_ref().display()),
+    }
+}
+
 #[test]
 fn version_reports_the_protocol_version() {
     let output = cli().arg("version").output().expect("cannot run ctr-cli");
@@ -66,7 +75,7 @@ fn settings_schema_lists_registry_groups_by_scope() {
 #[test]
 fn settings_are_saved_through_the_host_configuration() {
     let dir = std::env::temp_dir().join(format!("lotus-cli-settings-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_dir_if_present(&dir);
     std::fs::create_dir_all(dir.join("store/cards/a")).unwrap();
     let config = dir.join("host.json");
     let write_config = |allow_control: bool| {
@@ -102,7 +111,7 @@ fn settings_are_saved_through_the_host_configuration() {
     assert!(!run(&["set", config_arg, "card:a", "volume", "loud"])
         .status
         .success());
-    let _ = std::fs::remove_dir_all(&dir);
+    remove_dir_if_present(&dir);
 }
 
 #[test]

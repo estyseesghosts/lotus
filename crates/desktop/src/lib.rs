@@ -4,6 +4,7 @@
 //! worker: it renders owned snapshots the controller publishes, and sends
 //! commands the same supervisor methods MCP uses.
 
+mod cleanup;
 mod command_glyph;
 #[doc(hidden)]
 pub mod debugger_coverage;

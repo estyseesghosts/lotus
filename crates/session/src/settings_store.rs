@@ -794,7 +794,7 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
         fs::create_dir_all(root.join("cards/a")).unwrap();
         fs::create_dir_all(root.join("cards/b")).unwrap();
         root
@@ -853,7 +853,7 @@ mod tests {
         assert_eq!(saved, json!({"version": 1, "values": {}}));
         let profile = restarted.resolve(Some("a")).unwrap().profile();
         assert_eq!(profile.len(), 1);
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -886,7 +886,7 @@ mod tests {
             value(&unmanaged.resolve(None).unwrap(), "graphics_api").0,
             json!(2)
         );
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -931,7 +931,7 @@ mod tests {
         store.reset(&Store::Global).unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["values"], json!({}));
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -962,7 +962,7 @@ mod tests {
             value(&store.resolve(Some("a")).unwrap(), "volume"),
             (json!(0.5), Layer::Global)
         );
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -985,7 +985,7 @@ mod tests {
         let resolution = restarted.resolve(None).unwrap();
         assert_eq!(value(&resolution, "volume").0, json!(0.5));
         assert_eq!(value(&resolution, "frame_limit").0, json!(200));
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -1023,7 +1023,7 @@ mod tests {
         let saved: Value =
             serde_json::from_slice(&fs::read(stores[0].path(&Store::Global)).unwrap()).unwrap();
         assert_eq!(saved["values"].as_object().unwrap().len(), keys.len());
-        let _ = fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     fn key(k: &str) -> Value {
@@ -1108,7 +1108,7 @@ mod tests {
     }
 
     fn close_preset_store(root: &Path) {
-        let _ = fs::remove_dir_all(root);
+        crate::cleanup::remove_dir_if_present(root).expect("remove the test directory");
     }
 
     fn save_preset(

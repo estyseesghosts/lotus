@@ -272,7 +272,9 @@ pub fn write_atomic(snapshot: &Snapshot) -> std::io::Result<()> {
     file.sync_all()?;
     drop(file);
     if let Err(error) = std::fs::rename(&temporary, path) {
-        let _ = std::fs::remove_file(&temporary);
+        if let Err(cleanup) = crate::cleanup::remove_if_present(&temporary) {
+            tracing::debug!(path = %temporary.display(), %cleanup, "could not remove the temporary preferences file");
+        }
         return Err(error);
     }
     // Persist the directory entry so a power loss cannot undo the rename.
@@ -595,7 +597,7 @@ mod tests {
     fn round_trips_and_never_overwrites_an_unreadable_file() {
         let dir = std::env::temp_dir().join(format!("lotus-prefs-{}", std::process::id()));
         let path = dir.join("desktop.json");
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::cleanup::remove_dir_if_present(&dir).expect("remove the test directory");
         let mut store = Store::load(Some(path.clone()));
         assert_eq!(store.values, Preferences::default());
         assert!(!store.values.discord_presence, "presence is opt-in");
@@ -615,7 +617,7 @@ mod tests {
         assert!(broken.path.is_none());
         save_for_test(&broken);
         assert_eq!(std::fs::read(&path).unwrap(), b"not json");
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::cleanup::remove_dir_if_present(&dir).expect("remove the test directory");
     }
 
     #[test]

@@ -161,6 +161,6 @@ mod tests {
                 .scale;
             assert_eq!(persisted, scale);
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 }

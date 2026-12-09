@@ -109,7 +109,9 @@ impl Drop for ControllerService {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            if let Err(panic) = thread.join() {
+                tracing::error!("lotus-input thread panicked: {panic:?}");
+            }
         }
     }
 }

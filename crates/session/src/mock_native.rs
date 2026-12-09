@@ -46,7 +46,7 @@ struct Guest {
 fn start_guest(root: &std::path::Path) -> Guest {
     let stop = Arc::new(AtomicBool::new(false));
     let sdmc = root.join("sdmc");
-    let _ = std::fs::create_dir_all(&sdmc);
+    std::fs::create_dir_all(&sdmc).expect("create the mock sdmc directory");
     let flag = stop.clone();
     let thread = std::thread::spawn(move || {
         let start = std::fs::read(sdmc.join("b.bin"))
@@ -56,8 +56,11 @@ fn start_guest(root: &std::path::Path) -> Guest {
         let mut counter = start;
         while !flag.load(Ordering::Acquire) {
             counter += 1;
-            let _ = std::fs::write(sdmc.join("a.bin"), counter.to_le_bytes());
-            let _ = std::fs::write(sdmc.join("b.bin"), counter.to_le_bytes());
+            for name in ["a.bin", "b.bin"] {
+                if let Err(error) = std::fs::write(sdmc.join(name), counter.to_le_bytes()) {
+                    eprintln!("lotus-mock-native: could not write {name}: {error}");
+                }
+            }
         }
     });
     Guest { stop, thread }
@@ -66,7 +69,9 @@ fn start_guest(root: &std::path::Path) -> Guest {
 fn stop_guest(guest: &mut Option<Guest>) {
     if let Some(guest) = guest.take() {
         guest.stop.store(true, Ordering::Release);
-        let _ = guest.thread.join();
+        if let Err(panic) = guest.thread.join() {
+            eprintln!("lotus-mock-native: guest thread panicked: {panic:?}");
+        }
     }
 }
 
@@ -374,7 +379,13 @@ fn main() -> io::Result<()> {
             let method = words.next();
             let name = serde_json::to_value(request.method).unwrap_or_default();
             if method.is_none_or(|method| name == method) {
-                let _ = std::fs::remove_file(&stall);
+                match std::fs::remove_file(&stall) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        eprintln!("lotus-mock-native: could not remove the stall file: {error}")
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(ms));
             }
         }

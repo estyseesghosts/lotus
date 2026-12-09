@@ -218,7 +218,9 @@ impl Link for DiscordIpcClient {
     }
 
     fn close(&mut self) {
-        let _ = DiscordIpc::close(self);
+        if let Err(error) = DiscordIpc::close(self) {
+            tracing::debug!(%error, "could not close the Discord IPC pipe");
+        }
     }
 }
 
@@ -304,10 +306,16 @@ impl Drop for Presence {
         if let Some(thread) = self.thread.take() {
             let (done, wait) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = thread.join();
-                let _ = done.send(());
+                if let Err(panic) = thread.join() {
+                    tracing::error!("the presence thread panicked: {panic:?}");
+                }
+                if done.send(()).is_err() {
+                    tracing::debug!("the presence shutdown waiter is gone");
+                }
             });
-            let _ = wait.recv_timeout(Duration::from_secs(2));
+            if wait.recv_timeout(Duration::from_secs(2)).is_err() {
+                tracing::debug!("the presence thread did not stop within 2 s");
+            }
         }
     }
 }
@@ -320,7 +328,9 @@ struct Connection {
 fn close(connection: Option<Connection>, clear: bool) {
     if let Some(mut connection) = connection {
         if clear {
-            let _ = connection.link.send(None);
+            if let Err(error) = connection.link.send(None) {
+                tracing::debug!(%error, "could not clear the Discord activity");
+            }
         }
         connection.link.close();
     }

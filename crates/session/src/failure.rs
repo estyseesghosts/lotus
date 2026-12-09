@@ -402,7 +402,7 @@ mod tests {
         let short = base.join("short.log");
         std::fs::write(&short, b"one\ntwo").expect("write");
         assert_eq!(tail(&short).expect("tail"), "one\ntwo");
-        let _ = std::fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(base).expect("remove the test directory");
     }
 
     #[test]

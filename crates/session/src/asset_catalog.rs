@@ -207,7 +207,9 @@ impl AssetCatalog {
             fs::rename(&temporary, &self.path)
         })();
         if result.is_err() {
-            let _ = fs::remove_file(&temporary);
+            if let Err(error) = crate::cleanup::remove_file_if_present(&temporary) {
+                tracing::debug!(%error, "could not remove an asset catalog temporary file");
+            }
         }
         result.map_err(label)
     }
@@ -279,7 +281,7 @@ mod tests {
             let canonical = file.canonicalize().unwrap();
             assert!(reopened.assets().values().any(|known| *known == canonical));
         }
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -296,7 +298,7 @@ mod tests {
         assert_eq!(reopened.approve_file(&file).unwrap(), handle);
         let again = AssetCatalog::open(&base).unwrap();
         assert!(again.assets().contains_key(&handle));
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -319,7 +321,7 @@ mod tests {
         let error = AssetCatalog::open(&base).expect_err("version refused");
         assert!(error.to_string().contains("version 99"), "{error}");
         assert_eq!(fs::read(&path).unwrap(), before);
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     fn cleanup(base: &Path) {

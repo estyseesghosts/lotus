@@ -256,6 +256,15 @@ fn wait_thread_suspended(fx: &KernelFixture, expected: bool) {
     });
 }
 
+/// Remove a test directory, tolerating one another cleanup already removed.
+fn remove_dir_if_present(path: impl AsRef<std::path::Path>) {
+    match std::fs::remove_dir_all(path.as_ref()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => panic!("remove {}: {error}", path.as_ref().display()),
+    }
+}
+
 #[test]
 #[ignore = "requires LOTUS_NATIVE_WORKER and LOTUS_DEBUG_FIXTURE"]
 fn thread_identity_matches_desktop_inspection() {
@@ -383,7 +392,7 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
     let runtime = thread_runtime();
     let mcp = fx.controller.mcp_server();
     resolve_thread_ids(&mut fx, &runtime, &mcp);
-    let _ = mcp_debug(
+    mcp_debug(
         &runtime,
         &mcp,
         &fx.target,
@@ -401,7 +410,7 @@ fn deadlocks_and_handles_match_mcp_after_mode_write() {
     )["addresses"][0]
         .as_u64()
         .expect("mode address") as u32;
-    let _ = mcp_debug(
+    mcp_debug(
         &runtime,
         &mcp,
         &fx.target,
@@ -598,7 +607,7 @@ fn drive_trace_events(
 ) -> u32 {
     completed(timeline_command(fx, events_configure()));
     completed(timeline_command(fx, DebugCommand::Trace { enabled: true }));
-    let _ = mcp_debug(
+    mcp_debug(
         runtime,
         mcp,
         &fx.target,
@@ -616,7 +625,7 @@ fn drive_trace_events(
     )["addresses"][0]
         .as_u64()
         .expect("mode address") as u32;
-    let _ = mcp_debug(
+    mcp_debug(
         runtime,
         mcp,
         &fx.target,
@@ -716,7 +725,7 @@ fn citrace_recording_exports_and_replays() {
         &fx,
         DebugCommand::Trace { enabled: false },
     ));
-    let _ = mcp_debug(
+    mcp_debug(
         &runtime,
         &mcp,
         &fx.target,
@@ -3524,7 +3533,7 @@ fn pointer_chain_follows_and_unmapped_base_is_refused() {
     )["addresses"][0]
         .as_u64()
         .expect("canary address") as u32;
-    let _ = cpu_mcp_debug(
+    cpu_mcp_debug(
         &fx,
         DebugCommand::WriteMemory {
             address: canary,
@@ -5137,7 +5146,7 @@ fn open_variables() -> VariablesFixture {
 
 fn close_variables(fx: VariablesFixture) {
     drop(fx.controller);
-    let _ = std::fs::remove_dir_all(&fx.root);
+    remove_dir_if_present(&fx.root);
 }
 
 fn create_variables_session(fx: &VariablesFixture, build: &str, known: &[String]) -> SessionTarget {

@@ -101,7 +101,7 @@ impl Endpoint {
     /// must hold the root (the controller asserts `owns_root` at its listen site).
     pub fn listen(&self) -> io::Result<UnixListener> {
         let path = self.socket_path()?;
-        let _ = fs::remove_file(&path);
+        crate::cleanup::remove_if_present(&path)?;
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         Ok(listener)
@@ -263,8 +263,8 @@ fn runtime_directory() -> io::Result<PathBuf> {
         return Ok(dir);
     }
     let fallback = std::env::temp_dir().join(format!("lotus-{}", shared_host::effective_uid()));
-    let _ = fs::create_dir_all(&fallback);
-    let _ = fs::set_permissions(&fallback, fs::Permissions::from_mode(0o700));
+    fs::create_dir_all(&fallback)?;
+    fs::set_permissions(&fallback, fs::Permissions::from_mode(0o700))?;
     match private_failure(&fallback) {
         None => Ok(fallback),
         Some(reason) => Err(io::Error::other(format!(

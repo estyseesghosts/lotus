@@ -72,7 +72,7 @@ fn open_responsive(count: usize) -> ResponsiveFixture {
 
 fn close_responsive(fx: ResponsiveFixture) {
     drop(fx.controller);
-    let _ = std::fs::remove_dir_all(fx.base);
+    common::remove_dir_if_present(fx.base);
 }
 
 fn send_command(fx: &ResponsiveFixture, command: Command) {
@@ -442,7 +442,7 @@ fn cancelling_a_debug_request_drains_issued_work_and_skips_queued_writes() {
         );
     }
     drop(controller);
-    let _ = std::fs::remove_dir_all(base);
+    common::remove_dir_if_present(base);
 }
 
 /// Reset keeps the session ID but starts a new guest epoch. A cached static
@@ -840,7 +840,7 @@ fn tiled_sessions_preview_independently_while_one_stalls() {
         assert!(update.sessions.iter().all(|s| s.telemetry.playing));
     }
     drop(controller);
-    let _ = std::fs::remove_dir_all(base);
+    common::remove_dir_if_present(base);
 }
 
 /// lotus#71: a tile's inspector targets that tile's session without selecting it, follows
@@ -1136,5 +1136,5 @@ fn an_mcp_single_view_is_not_reverted_by_the_selection() {
         update.workspace.layout.visible() == [a.as_str()]
     });
     drop(controller);
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove_dir_if_present(&base);
 }

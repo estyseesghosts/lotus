@@ -141,11 +141,10 @@ async fn arm(
 /// removal) are ignored.
 async fn disarm(native: &mut NativeSession, sites: &[Site]) {
     for site in sites {
-        let _ = native
-            .debug(&DebugCommand::BreakpointRemove {
-                id: site.breakpoint,
-            })
-            .await;
+        let id = site.breakpoint;
+        if let Err(error) = native.debug(&DebugCommand::BreakpointRemove { id }).await {
+            tracing::debug!(%error, "could not remove a stale source breakpoint");
+        }
     }
 }
 

@@ -578,8 +578,12 @@ fn write_batch_with(
             .collect()),
         Err(error) => {
             for (_, path, temporary) in &staged {
-                let _ = fs::remove_file(temporary);
-                let _ = fs::remove_file(path);
+                if let Err(cleanup) = crate::cleanup::remove_file_if_present(temporary) {
+                    tracing::debug!(%cleanup, "could not remove a staged artifact temporary file");
+                }
+                if let Err(cleanup) = crate::cleanup::remove_file_if_present(path) {
+                    tracing::debug!(%cleanup, "could not remove a staged artifact file");
+                }
             }
             Err(error)
         }
@@ -660,7 +664,7 @@ mod tests {
         }
         assert_eq!(fs::read(&kept_path).expect("pinned file"), kept_bytes);
         assert!(store.usage(&live).evicted > 0);
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -689,7 +693,7 @@ mod tests {
             .open_artifact("lotus://artifact/nope")
             .expect_err("unknown");
         assert_eq!(unknown.kind(), io::ErrorKind::PermissionDenied);
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -724,7 +728,7 @@ mod tests {
             publish(&mut store, "b", &[1], &live, now).is_err(),
             "b is at its floor"
         );
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -746,7 +750,7 @@ mod tests {
         }
         assert!(store.open_artifact(&made[0].uri).is_ok());
         assert!(store.open_artifact(&made[1].uri).is_ok());
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -776,7 +780,7 @@ mod tests {
         assert_eq!(files(&store), 0);
         assert!(store.list().is_empty());
         assert_eq!(store.usage(&live).count, 0, "reservation returned");
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     /// Catalog, tombstone and counter state visible to callers.
@@ -835,8 +839,8 @@ mod tests {
         assert_eq!(snapshot(&mut store2, &uris, &live), before);
         store2.abandon(&first);
         store2.abandon(&second);
-        let _ = fs::remove_dir_all(base);
-        let _ = fs::remove_dir_all(base2);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
+        crate::cleanup::remove_dir_if_present(&base2).expect("remove the second test directory");
     }
 
     #[test]
@@ -863,7 +867,7 @@ mod tests {
         store.defer_delete(reservation.evicted.clone());
         assert_eq!(store.take_undeleted(), reservation.evicted);
         assert!(store.take_undeleted().is_empty());
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 
     #[test]
@@ -875,6 +879,6 @@ mod tests {
             ArtifactStore::open(store.directory().to_path_buf(), ArtifactQuota::default(), 1)
                 .expect("reopen");
         assert_eq!(files(&reopened), 0);
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 }

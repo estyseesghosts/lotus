@@ -83,7 +83,7 @@ mod tests {
         fs::write(state_path(&root), bytes).expect("write dead");
         assert!(live_state(&root).is_none());
         clear_state(&root).expect("clear");
-        let _ = fs::remove_dir_all(root);
+        crate::cleanup::remove_dir_if_present(root).expect("remove the test directory");
     }
 
     #[cfg(target_os = "linux")]
@@ -99,7 +99,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!pid_alive(pid), "a zombie must not look like a live host");
-        let _ = child.wait();
+        child.wait().expect("reap the test host child");
     }
 
     #[test]
@@ -149,6 +149,6 @@ mod tests {
             ),
             Err(Blocked::Incompatible(message)) if message.contains("added")
         ));
-        let _ = fs::remove_dir_all(root);
+        crate::cleanup::remove_dir_if_present(root).expect("remove the test directory");
     }
 }

@@ -61,7 +61,9 @@ pub async fn decode(root: &Path, address: u32, bytes: &[u8], thumb: bool) -> io:
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
     let result = tokio::time::timeout(std::time::Duration::from_secs(3), command.output()).await;
-    let _ = std::fs::remove_file(path);
+    if let Err(error) = crate::cleanup::remove_file_if_present(&path) {
+        tracing::debug!(%error, "could not remove a disassembly temporary file");
+    }
     let output = result
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "LLVM decode deadline"))?
         .map_err(|error| {

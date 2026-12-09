@@ -10,7 +10,6 @@ use std::time::Duration;
 use gpui::div;
 use gpui::prelude::BorrowAppContext;
 use gpui::prelude::Context;
-use gpui::prelude::Context;
 use gpui::prelude::Element;
 use gpui::prelude::FluentBuilder;
 use gpui::prelude::InteractiveElement;
@@ -77,7 +76,9 @@ pub fn open(cx: &mut App, host: Arc<Supervisor>, runtime: tokio::runtime::Handle
 
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.try_global::<Opened>().map(|opened| opened.0) {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
 }
 
@@ -246,13 +247,14 @@ impl RecordTestWindow {
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await.map_err(io::Error::other).and_then(|r| r);
-            let _ = this.update(cx, |view, cx| {
+            this.update(cx, |view, cx| {
                 // A reply for a session the window no longer shows is dropped.
                 if view.session == session {
                     done(view, result, cx);
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -711,6 +713,6 @@ mod tests {
                 assert!(!view.busy);
             });
         }
-        let _ = std::fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 }

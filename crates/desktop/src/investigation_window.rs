@@ -1,9 +1,7 @@
 use gpui::div;
 use gpui::prelude::BorrowAppContext;
 use gpui::prelude::Context;
-use gpui::prelude::Context;
 use gpui::prelude::Element;
-use gpui::prelude::FluentBuilder;
 use gpui::prelude::InteractiveElement;
 use gpui::prelude::IntoElement;
 use gpui::prelude::ParentElement;
@@ -71,7 +69,9 @@ pub fn open(cx: &mut App, host: Arc<Supervisor>, target: Option<SessionReference
 
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.try_global::<Opened>().map(|opened| opened.0) {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
 }
 
@@ -134,14 +134,15 @@ impl InvestigationWindow {
         let task = cx.background_executor().spawn(async move { work(host) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |view, cx| {
+            this.update(cx, |view, cx| {
                 view.busy = false;
                 match result {
                     Ok(value) => apply(view, value, cx),
                     Err(error) => view.status = error.to_string(),
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
         cx.notify();

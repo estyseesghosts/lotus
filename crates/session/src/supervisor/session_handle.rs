@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use crate::native_session::NativeSession;
 use crate::telemetry::{Actor, Telemetry};
@@ -125,6 +126,19 @@ impl SessionHandle {
             tokio::spawn(super::supervision::supervise(self.clone())),
             tokio::spawn(super::supervision::deliver_input(self.clone())),
         ];
+    }
+    /// Wait up to one second for each session task; a stuck task is reported
+    /// and abandoned because it no longer owns the worker.
+    pub(super) async fn drain_tasks(&self) {
+        let tasks = std::mem::take(&mut *lock(&self.tasks, "SessionHandle.tasks"));
+        for task in tasks {
+            if tokio::time::timeout(Duration::from_secs(1), task)
+                .await
+                .is_err()
+            {
+                tracing::debug!("a session task did not finish within one second");
+            }
+        }
     }
     /// Mark the session closing; false if it already was.
     pub(super) fn close(&self) -> bool {

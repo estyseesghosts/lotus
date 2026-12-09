@@ -68,7 +68,9 @@ impl SettingsWindow {
             FormRow::new(
                 "Window controls",
                 silvestris::prefs::WindowControlsSetting::new(side, move |side| {
-                    let _ = side_sender.send(side);
+                    if side_sender.send(side).is_err() {
+                        tracing::debug!("window controls receiver is gone");
+                    }
                 }),
             )
             .layout(FormRowLayout::Compact)

@@ -948,7 +948,7 @@ mod tests {
             std::process::id(),
             std::thread::current().id()
         ));
-        let _ = std::fs::remove_file(&path);
+        crate::cleanup::remove_if_present(&path).expect("remove the test file");
         let (view, cx) = app.add_window_view(|window, cx| {
             let mut view = test_preview(window, cx);
             view.preferences = crate::desktop_preferences::install(Some(path.clone()), cx);
@@ -1005,7 +1005,7 @@ mod tests {
             "Ctrl+, opened a second Settings window"
         );
 
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     #[test]
@@ -1428,7 +1428,7 @@ mod tests {
                 view.preferences = crate::desktop_preferences::install(None, cx);
             })
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     #[test]

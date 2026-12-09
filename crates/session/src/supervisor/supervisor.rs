@@ -488,7 +488,9 @@ impl Supervisor {
             Ok(started) => started,
             Err(error) => {
                 if matches!(kind, SessionKind::Secondary { .. }) {
-                    let _ = self.cards.discard_scratch(&root, ScratchEnd::Abnormal);
+                    if let Err(discard) = self.cards.discard_scratch(&root, ScratchEnd::Abnormal) {
+                        tracing::debug!(%discard, "could not discard the scratch root of a failed session");
+                    }
                 }
                 return Err(error);
             }
@@ -817,10 +819,7 @@ impl Supervisor {
             }
         }
         // Both tasks observe `closed` at their next wake-up and never wait on another session.
-        let tasks = std::mem::take(&mut *lock(&handle.tasks, "SessionHandle.tasks"));
-        for task in tasks {
-            let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
-        }
+        handle.drain_tasks().await;
         self.unregister(id);
         if matches!(
             lock(&handle.info, "SessionHandle.info").kind,

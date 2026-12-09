@@ -433,7 +433,9 @@ impl NativeSession {
         let mut replacement = Self::spawn(&self.executable, &self.root).await?;
         replacement.renderer_fallback = Some(reason);
         if let Err(error) = replacement.apply_profile(&profile).await {
-            let _ = replacement.stop().await;
+            if let Err(stop) = replacement.stop().await {
+                tracing::debug!(%stop, "could not stop a rejected replacement worker");
+            }
             return Err(error);
         }
         *self
@@ -570,7 +572,9 @@ impl NativeSession {
     /// Explicit failure injection and emergency termination, limited to this job.
     pub async fn abort(&mut self) {
         self.worker.abort().await;
-        let _ = self.mark_closed("crashed");
+        if let Err(error) = self.mark_closed("crashed") {
+            tracing::debug!(%error, "could not record the crashed lifecycle");
+        }
     }
 
     fn mark_closed(&self, lifecycle: &str) -> io::Result<()> {
@@ -780,7 +784,9 @@ fn hash_open_file(file: &mut File) -> io::Result<String> {
 impl Drop for NativeSession {
     fn drop(&mut self) {
         if self.worker.state().is_active() {
-            let _ = self.mark_closed("crashed");
+            if let Err(error) = self.mark_closed("crashed") {
+                tracing::debug!(%error, "could not record the crashed lifecycle");
+            }
         }
     }
 }
@@ -836,6 +842,6 @@ mod tests {
             third,
             hash_open_file(&mut File::open(&path).expect("open")).expect("direct")
         );
-        let _ = fs::remove_file(path);
+        crate::cleanup::remove_file_if_present(&path).expect("remove the test executable");
     }
 }

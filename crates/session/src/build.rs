@@ -360,7 +360,11 @@ impl Builds {
             }
         }
         let store = self.store.clone();
-        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(store)).await;
+        match tokio::task::spawn_blocking(move || std::fs::remove_dir_all(store)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::debug!(%error, "could not remove the build store"),
+            Err(error) => tracing::debug!(%error, "the build store cleanup task failed"),
+        }
     }
 
     /// The stored file behind a `build:<profile>:<job>[:elf|:map]` handle.
@@ -626,7 +630,9 @@ impl Builds {
         };
         containment.end();
         if outcome.is_err() {
-            let _ = child.wait().await;
+            if let Err(error) = child.wait().await {
+                tracing::debug!(%error, "could not reap the build child");
+            }
         }
         drain_readers(readers).await;
         let status = match outcome {

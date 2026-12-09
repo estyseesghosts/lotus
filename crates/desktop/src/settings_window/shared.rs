@@ -503,7 +503,7 @@ impl SettingsWindow {
                 .collect();
             view = view.tabs(tabs, rows.tab).on_select(move |id, _, cx| {
                 let id = id.clone();
-                let _ = this.update(cx, |view, cx| {
+                this.update(cx, |view, cx| {
                     if let Some(s) = view
                         .subgroups(group)
                         .into_iter()
@@ -514,7 +514,8 @@ impl SettingsWindow {
                         view.prefs.pane_scroll = gpui::ScrollHandle::new();
                         cx.notify();
                     }
-                });
+                })
+                .ok();
             });
         }
         view.child(body).into_any_element()
@@ -759,7 +760,7 @@ mod tests {
             });
             let (_, cx) = app.add_window_view(|_, _| Matrix);
             cx.update(|window, cx| {
-                let _ = window.draw(cx);
+                window.draw(cx).clear(cx);
             });
         }
     }
@@ -844,7 +845,7 @@ mod tests {
         let draw = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
             cx.update(|window, cx| {
-                let _ = window.draw(cx);
+                window.draw(cx).clear(cx);
             });
         };
         cx.simulate_resize(gpui::size(px(668.), px(480.)));
@@ -1199,7 +1200,7 @@ mod tests {
         set_global(true);
         cx.update(|_, cx| settings.update(cx, |view, cx| view.refresh(cx)));
         wait_for(cx, "global", true);
-        let _ = std::fs::remove_dir_all(storage);
+        crate::cleanup::remove_dir_if_present(storage).expect("remove the test directory");
     }
     /// lotus#56: a card overrides a global debugger default through the mounted pop-up,
     /// including an explicit "Worker default" (null), and the saved card file holds it.
@@ -1306,7 +1307,7 @@ mod tests {
         assert!(saved["values"].get(key).is_some(), "{saved}");
         click(cx, &format!("reset-{key}"));
         wait_for(cx, "global", Value::from("events"));
-        let _ = std::fs::remove_dir_all(storage);
+        crate::cleanup::remove_dir_if_present(storage).expect("remove the test directory");
     }
 
     /// One storage root parsed as both frontends (G3 fixture): a mounted
@@ -1479,7 +1480,7 @@ mod tests {
             storage, headless, ..
         } = fx;
         drop(headless);
-        let _ = std::fs::remove_dir_all(storage);
+        crate::cleanup::remove_dir_if_present(storage).expect("remove the test directory");
     }
 
     fn limit_note(limit: &Value) -> String {

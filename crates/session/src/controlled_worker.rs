@@ -161,7 +161,9 @@ impl ControlledWorker {
         ) {
             Ok(job) => job,
             Err(error) => {
-                let _ = child.kill().await;
+                if let Err(kill) = child.kill().await {
+                    tracing::debug!(%kill, "could not kill a worker that failed to start");
+                }
                 return Err(error);
             }
         };
@@ -296,7 +298,9 @@ impl ControlledWorker {
         let pid = self.child.id();
         self.state = SessionState::Crashed;
         self.retire_group();
-        let _ = self.child.kill().await;
+        if let Err(error) = self.child.kill().await {
+            tracing::debug!(%error, "could not kill the worker process");
+        }
         let exit_code = self
             .child
             .wait()
@@ -333,7 +337,9 @@ impl ControlledWorker {
             log_tail,
         };
         if let Ok(json) = serde_json::to_vec_pretty(&report) {
-            let _ = fs::write(self.root.join("failure.json"), json);
+            if let Err(error) = fs::write(self.root.join("failure.json"), json) {
+                tracing::debug!(%error, "could not write the worker failure report");
+            }
         }
         let summary = report.summary();
         self.failure = Some(report);
@@ -343,8 +349,12 @@ impl ControlledWorker {
     async fn fail(&mut self) {
         self.state = SessionState::Crashed;
         self.retire_group();
-        let _ = self.child.kill().await;
-        let _ = self.child.wait().await;
+        if let Err(error) = self.child.kill().await {
+            tracing::debug!(%error, "could not kill the worker process");
+        }
+        if let Err(error) = self.child.wait().await {
+            tracing::debug!(%error, "could not reap the worker process");
+        }
         self.release_resources();
     }
 
@@ -472,7 +482,9 @@ impl ControlledWorker {
 impl Drop for ControlledWorker {
     fn drop(&mut self) {
         self.reader.abort();
-        let _ = self.child.start_kill();
+        if let Err(error) = self.child.start_kill() {
+            tracing::debug!(%error, "could not kill the worker process");
+        }
         self.release_resources();
     }
 }

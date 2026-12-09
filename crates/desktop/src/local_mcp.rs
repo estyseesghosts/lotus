@@ -348,7 +348,13 @@ fn logon_sid() -> io::Result<String> {
     unsafe {
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
         let _token = OwnedHandle::from_raw_handle(token.0);
-        let _ = GetTokenInformation(token, TokenLogonSid, None, 0, &mut bytes);
+        // The first call is expected to fail with ERROR_INSUFFICIENT_BUFFER and
+        // only reports the required size in `bytes`.
+        if GetTokenInformation(token, TokenLogonSid, None, 0, &mut bytes).is_ok() {
+            return Err(io::Error::other(
+                "GetTokenInformation returned a logon SID without a buffer",
+            ));
+        }
         let mut groups = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
         GetTokenInformation(
             token,

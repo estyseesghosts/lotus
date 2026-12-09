@@ -32,12 +32,16 @@ pub fn seed(seeds: &Path, worker_sha: &str, root: &Path) -> io::Result<&'static 
         return Ok("cold");
     }
     let staging = root.join("shaders.seeding");
-    let _ = fs::remove_dir_all(&staging);
+    if let Err(error) = crate::cleanup::remove_dir_if_present(&staging) {
+        tracing::debug!(%error, "could not clear a stale shader staging directory");
+    }
     let mut budget = MAX_SEED_BYTES;
     let copied =
         copy_files(&source, &staging, &mut budget).and_then(|()| fs::rename(&staging, &target));
     if let Err(error) = copied {
-        let _ = fs::remove_dir_all(&staging);
+        if let Err(cleanup) = crate::cleanup::remove_dir_if_present(&staging) {
+            tracing::debug!(%cleanup, "could not remove the shader staging directory");
+        }
         return Err(error);
     }
     Ok("seeded")
@@ -82,7 +86,9 @@ fn publish_tree(from: &Path, to: &Path) -> io::Result<()> {
             let published =
                 fs::copy(entry.path(), &temporary).and_then(|_| fs::rename(&temporary, &target));
             if let Err(error) = published {
-                let _ = fs::remove_file(&temporary);
+                if let Err(cleanup) = crate::cleanup::remove_file_if_present(&temporary) {
+                    tracing::debug!(%cleanup, "could not remove a shader temporary file");
+                }
                 return Err(error);
             }
         }
@@ -142,6 +148,6 @@ mod tests {
             seed(&seeds, &"b".repeat(64), &base.join("third")).expect("other"),
             "cold"
         );
-        let _ = fs::remove_dir_all(base);
+        crate::cleanup::remove_dir_if_present(&base).expect("remove the test directory");
     }
 }

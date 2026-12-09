@@ -440,7 +440,7 @@ fn ensure_visible(window: &gpui::Window) {
     // SAFETY: `hwnd` is the live top-level window GPUI just created on this thread.
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            let _was_visible = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
     }
 }

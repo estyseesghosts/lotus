@@ -94,7 +94,9 @@ impl HostLock {
 
 impl Drop for HostLock {
     fn drop(&mut self) {
-        let _ = self.file.unlock();
+        if let Err(error) = self.file.unlock() {
+            tracing::debug!(%error, "could not release the storage root lock");
+        }
     }
 }
 

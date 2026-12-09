@@ -556,6 +556,16 @@ impl ServerHandler for LotusServer {
 mod tests {
     use super::*;
     use crate::tool_arguments::{InvestigationOperation, KindArg};
+
+    /// Remove a test directory, tolerating one another cleanup already removed.
+    fn remove_dir_if_present(path: impl AsRef<std::path::Path>) {
+        match std::fs::remove_dir_all(path.as_ref()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => panic!("remove {}: {error}", path.as_ref().display()),
+        }
+    }
+
     #[test]
     fn mcp_schema_exposes_the_entire_shared_debug_command_union() {
         let schema = serde_json::to_value(schemars::schema_for!(DebugArgs)).expect("tool schema");
@@ -607,7 +617,7 @@ mod tests {
     async fn input_preset_tool_lists_copies_and_exports() {
         use crate::tool_arguments::{InputPresetArgs, InputPresetOperation};
         let root = std::env::temp_dir().join(format!("lotus-mcp-presets-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
         std::fs::create_dir_all(root.join("store")).unwrap();
         let worker = std::env::current_exe().unwrap();
         let args = |operation, name: Option<&str>, to: Option<&str>| InputPresetArgs {
@@ -693,7 +703,7 @@ mod tests {
                 .await,
         );
         assert!(error, "builtin presets are read-only");
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
     }
 
     /// lotus#51: settings reads and changes go through the supervisor's layered stores.
@@ -703,7 +713,7 @@ mod tests {
             SettingsArgs, SettingsChangeArgs, SettingsOperation, SettingsTargetArg,
         };
         let root = std::env::temp_dir().join(format!("lotus-mcp-set-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
         std::fs::create_dir_all(root.join("store/cards/a")).unwrap();
         let worker = std::env::current_exe().unwrap();
         let change = |operation, value: Option<Value>| SettingsChangeArgs {
@@ -766,7 +776,7 @@ mod tests {
         let shown: Value = serde_json::from_str(&message).unwrap();
         assert_eq!(shown["settings"]["volume"]["source"], "default");
         drop(server);
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
     }
 
     /// lotus#67: a headless host says it has no window workspace.
@@ -781,7 +791,7 @@ mod tests {
         assert_eq!(status["workspace"]["revision"], 0);
         assert_eq!(status["workspace"]["layout"]["mode"], "empty");
         drop(server);
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
     }
 
     /// lotus#72: `lotus_workspace` reads without a window, refuses changes on a
@@ -837,7 +847,7 @@ mod tests {
         assert_eq!(read["available"], true);
         assert_eq!(read["revision"], 0);
         drop(server);
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
     }
 
     #[tokio::test]
@@ -876,7 +886,7 @@ mod tests {
     #[tokio::test]
     async fn missing_session_errors_keep_their_text_and_add_a_category() {
         let root = std::env::temp_dir().join(format!("lotus-mcp-err-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
         let worker = std::env::current_exe().unwrap();
         let mut config = HostConfig::new(worker, root.join("store"));
         config.allow_control = true;
@@ -902,7 +912,7 @@ mod tests {
         let structured = result.structured_content.expect("category");
         assert_eq!(structured["category"], "missing_session");
         drop(server);
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
     }
 
     /// MCP and `ctr-cli scenario validate` both call `validate_execution` (lotus#94).
@@ -935,7 +945,7 @@ mod tests {
                 .await;
             assert_eq!(mcp.is_error == Some(true), cli.is_err(), "{handle}");
         }
-        let _ = std::fs::remove_dir_all(&root);
+        remove_dir_if_present(&root);
     }
 
     #[test]
@@ -1021,7 +1031,7 @@ mod tests {
             .await;
         assert_eq!(own.is_error, Some(true));
         drop((a, b, server));
-        let _ = std::fs::remove_dir_all(root);
+        remove_dir_if_present(root);
     }
 
     /// The registered surface is a wire contract: names, descriptions and

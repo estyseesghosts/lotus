@@ -57,7 +57,7 @@ impl SettingsWindow {
                     .min_width(170.0)
                     .on_choose(move |index, _, cx| {
                         if let Some(target) = targets.get(*index).cloned() {
-                            let _ = this.update(cx, |view, cx| view.set_target(target, cx));
+                            this.update(cx, |view, cx| view.set_target(target, cx)).ok();
                         }
                     }),
             )

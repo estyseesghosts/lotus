@@ -20,7 +20,9 @@ struct Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
+        if let Err(error) = std::fs::remove_dir_all(&self.base) {
+            eprintln!("could not remove {}: {error}", self.base.display());
+        }
     }
 }
 

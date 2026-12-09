@@ -51,7 +51,8 @@ impl SettingsWindow {
         self.binding_editor._interceptor =
             Some(cx.intercept_keystrokes(move |event, window, cx| {
                 if window.window_handle() == handle {
-                    let _ = this.update(cx, |view, cx| view.capture_key(&event.keystroke, cx));
+                    this.update(cx, |view, cx| view.capture_key(&event.keystroke, cx))
+                        .ok();
                 }
             }));
 
@@ -717,7 +718,7 @@ mod tests {
             ..
         } = fx;
         runtime.block_on(host.close());
-        let _ = std::fs::remove_dir_all(storage);
+        crate::cleanup::remove_dir_if_present(storage).expect("remove the test directory");
     }
 
     /// Switch the scope popup to the secondary session and wait for its

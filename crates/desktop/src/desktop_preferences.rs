@@ -203,7 +203,8 @@ impl DesktopPreferences {
         let weak = cx.weak_entity();
         queue.set_notify(move |cx: &AsyncApp, result: &std::io::Result<()>| {
             cx.update(|cx| {
-                let _ = weak.update(cx, |prefs, cx| prefs.write_finished(result, cx));
+                weak.update(cx, |prefs, cx| prefs.write_finished(result, cx))
+                    .ok();
             });
         });
         self.notified = true;
@@ -345,7 +346,7 @@ mod tests {
             assert!(!fresh.values.sessions_open);
             assert_eq!(fresh.values.inspector_width, 412.0);
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// The last drag value and the theme edit are both in the document when
@@ -372,7 +373,7 @@ mod tests {
             assert_eq!(fresh.values.sessions_width, 411.0);
             assert_eq!(fresh.ui.theme_id(), silvestris::ThemeId::GEIST_DARK);
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// A writer that records every committed document sees the newer value
@@ -426,7 +427,7 @@ mod tests {
                 .sessions_width,
             220.0
         );
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// A coalesced pair of edits leaves the newer value, never the older one.
@@ -447,7 +448,7 @@ mod tests {
             let fresh = crate::preferences::Store::load(Some(path.clone()));
             assert_eq!(fresh.values.sessions_width, 220.0);
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// A failing write leaves the previously written file intact and surfaces
@@ -491,7 +492,7 @@ mod tests {
             );
         });
         assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// Unreadable or malformed data keeps its exact bytes: mutations apply in
@@ -515,7 +516,7 @@ mod tests {
             );
         });
         assert_eq!(std::fs::read(&path).unwrap(), b"not json");
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// The finished file decodes in a separate process, not just from the
@@ -538,7 +539,7 @@ mod tests {
             .expect("fresh process reads the file");
         let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(document["sessions_width"], 333.0);
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     #[test]

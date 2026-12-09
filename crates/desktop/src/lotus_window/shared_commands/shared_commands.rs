@@ -39,8 +39,9 @@ impl SharedCommands {
                     .register(
                         descriptor,
                         move |_, window, cx| {
-                            let _ = owner
-                                .update(cx, |view, cx| invoke_global(view, command, window, cx));
+                            owner
+                                .update(cx, |view, cx| invoke_global(view, command, window, cx))
+                                .ok();
                         },
                         cx,
                     )

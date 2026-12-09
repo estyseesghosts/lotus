@@ -152,7 +152,7 @@ fn markdown(report: &Report<'_>) -> String {
             Some(Status::Incomplete) => "INCOMPLETE",
             None => "—",
         };
-        let _ = writeln!(
+        writeln!(
             text,
             "| {} | {} | {} | {} | {} |",
             index + 1,
@@ -160,22 +160,24 @@ fn markdown(report: &Report<'_>) -> String {
             status(case.baseline),
             status(case.candidate),
             case.observation
-        );
+        )
+        .expect("writing to a String cannot fail");
     }
     text.push('\n');
     for (index, case) in report.comparison.cases.iter().enumerate() {
         if let Some(failure) = &case.first_failure {
-            let _ = writeln!(
+            writeln!(
                 text,
                 "- Case {} {} assertion expected {} and observed {}.",
                 index + 1,
                 markdown_code(&failure.kind),
                 markdown_code(&failure.expected.to_string()),
                 markdown_code(&failure.actual.to_string())
-            );
+            )
+            .expect("writing to a String cannot fail");
         }
         if let Some(point) = &case.checkpoint {
-            let _ = writeln!(
+            writeln!(
                 text,
                 "- Case {} {} checkpoint at frame {} changed from {} to {}.",
                 index + 1,
@@ -183,26 +185,29 @@ fn markdown(report: &Report<'_>) -> String {
                 point.frame,
                 markdown_code(point.baseline_sha256.as_deref().unwrap_or("missing")),
                 markdown_code(point.candidate_sha256.as_deref().unwrap_or("missing"))
-            );
+            )
+            .expect("writing to a String cannot fail");
         }
     }
     text.push_str("\nSee `report.json` for the complete structured comparison.\n");
     for replay in &report.replays {
-        let _ = writeln!(text, "\n## Replay case {}\n", replay.case);
+        writeln!(text, "\n## Replay case {}\n", replay.case)
+            .expect("writing to a String cannot fail");
         for (name, recipe) in [
             ("baseline", &replay.baseline),
             ("candidate", &replay.candidate),
         ] {
             if let Some(recipe) = recipe {
-                let _ = writeln!(
+                writeln!(
                     text,
                     "Place your {name} fixture at `{}` with SHA-256 `{}` and use the corresponding worker listed above.\n\n```powershell\n.\\replay.ps1 -Cli '.\\ctr-cli.exe' -Worker '.\\ctr-worker.exe' -Output '.\\{name}-attempts' -Case {} -Side {name}\n```\n",
                     recipe.content, recipe.content_sha256, replay.case,
-                );
+                ).expect("writing to a String cannot fail");
             }
         }
         if let Some(reason) = replay.unavailable {
-            let _ = writeln!(text, "Replay unavailable ({reason}).\n");
+            writeln!(text, "Replay unavailable ({reason}).\n")
+                .expect("writing to a String cannot fail");
         }
     }
     text
@@ -291,14 +296,34 @@ pub fn export(root: &Path, baseline: &str, candidate: &str, output: &Path) -> io
 
     fs::create_dir(output)?;
     let mut created = Vec::new();
-    let result = write_files(output, files, &mut created);
-    if result.is_err() {
-        for path in created {
-            let _ = fs::remove_file(path);
-        }
-        let _ = fs::remove_dir(output);
+    if let Err(error) = write_files(output, files, &mut created) {
+        remove_export(output, &created);
+        return Err(error);
     }
-    result
+    Ok(())
+}
+
+/// Remove a failed export's files and directory, reporting what cannot be removed.
+fn remove_export(output: &Path, created: &[PathBuf]) {
+    for path in created {
+        if let Err(error) = remove_if_present(path) {
+            eprintln!("lotus-runner: could not remove {}: {error}", path.display());
+        }
+    }
+    if let Err(error) = fs::remove_dir(output) {
+        eprintln!(
+            "lotus-runner: could not remove {}: {error}",
+            output.display()
+        );
+    }
+}
+
+/// Remove a file, treating an already-absent one as success.
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 /// Write each export file, recording the paths created so a failure can clean up.

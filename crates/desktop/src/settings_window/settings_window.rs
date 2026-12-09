@@ -204,7 +204,9 @@ pub(crate) fn open(
     let opened = silvestris::chrome::open_window(options, cx, build);
     match opened {
         Ok(handle) => {
-            let _ = handle.update(cx, |view, window, cx| window.focus(&view.focus, cx));
+            handle
+                .update(cx, |view, window, cx| window.focus(&view.focus, cx))
+                .ok();
             cx.set_global(Opened(handle));
         }
         Err(error) => tracing::warn!(%error, "cannot open the Settings window"),
@@ -365,8 +367,7 @@ impl SettingsWindow {
         side: silvestris::core::presentation::WindowControlSide,
         cx: &mut Context<Self>,
     ) {
-        let _ = self
-            .preferences
+        self.preferences
             .update(cx, |prefs, cx| prefs.set_window_control_side(cx, side));
     }
 
@@ -424,9 +425,10 @@ impl SettingsWindow {
         });
         cx.spawn(async move |this, cx| {
             let (report, cards, presets, layout) = loading.await;
-            let _ = this.update(cx, |view, cx| {
+            this.update(cx, |view, cx| {
                 view.apply_report(generation, report, cards, presets, layout, cx);
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -494,8 +496,7 @@ impl SettingsWindow {
             self.error = None;
             if let Some(value) = value.or_else(|| Some(descriptor.default.clone())) {
                 let key = descriptor.key.clone();
-                let _ = self
-                    .preferences
+                self.preferences
                     .update(cx, |prefs, cx| prefs.set_value(cx, &key, value));
             }
             cx.notify();
@@ -552,7 +553,7 @@ impl SettingsWindow {
     ) {
         cx.spawn(async move |this, cx| {
             let result = saving.await;
-            let _ = this.update(cx, |view, cx| {
+            this.update(cx, |view, cx| {
                 if binding {
                     view.binding_editor
                         .pending
@@ -574,7 +575,8 @@ impl SettingsWindow {
                     };
                     view.refresh(cx);
                 }
-            });
+            })
+            .ok();
         })
         .detach();
     }
@@ -1046,7 +1048,7 @@ mod tests {
             );
             assert_eq!(store.read(cx).ui().scale, ScalePreferences::default());
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// A ScaleSection edit survives closing Settings and a fresh process: the
@@ -1089,7 +1091,7 @@ mod tests {
             assert_eq!(runtime.effective().ui_percent(), percent(130));
             assert_eq!(runtime.effective().font_percent(), percent(90));
         });
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// Typing into a Settings field without pressing Enter or leaving it leaves
@@ -1168,7 +1170,7 @@ mod tests {
                 .inspector_width,
             512.0
         );
-        let _ = std::fs::remove_file(path);
+        crate::cleanup::remove_if_present(path).expect("remove the test file");
     }
 
     /// A card scope edits that card's saved overrides; the application-wide

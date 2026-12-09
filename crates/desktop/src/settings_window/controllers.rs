@@ -268,7 +268,7 @@ mod tests {
             ..
         } = fx;
         runtime.block_on(host.close());
-        let _ = std::fs::remove_dir_all(storage);
+        crate::cleanup::remove_dir_if_present(storage).expect("remove the test directory");
     }
 
     fn choose_pad(cx: &mut VisualTestContext, selector: &'static str) {

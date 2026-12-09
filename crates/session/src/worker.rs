@@ -138,9 +138,13 @@ impl WorkerProcess {
     /// request.
     pub fn terminate(&mut self) {
         if self.is_running() {
-            let _ = self.child.kill();
+            if let Err(error) = self.child.kill() {
+                tracing::debug!(%error, "could not kill the worker process");
+            }
         }
-        let _ = self.child.wait();
+        if let Err(error) = self.child.wait() {
+            tracing::debug!(%error, "could not reap the worker process");
+        }
     }
 }
 

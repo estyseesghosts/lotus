@@ -81,7 +81,7 @@ mod tests {
     fn temp_root(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("lotus-session-test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        crate::cleanup::remove_dir_if_present(&dir).expect("remove the test directory");
         dir
     }
 
@@ -97,7 +97,7 @@ mod tests {
         assert_ne!(storage_a, storage_b);
         assert!(storage_a.is_dir());
         assert!(storage_b.is_dir());
-        let _ = std::fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -109,7 +109,7 @@ mod tests {
         let session = manager.shutdown(&id).unwrap();
         assert_eq!(session.state, SessionState::Stopped);
         assert!(manager.is_empty());
-        let _ = std::fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 
     #[test]
@@ -119,6 +119,6 @@ mod tests {
         let a = manager.create(SessionConfig::new(root.join("a"))).unwrap();
         let b = manager.create(SessionConfig::new(root.join("b"))).unwrap();
         assert_ne!(a, b);
-        let _ = std::fs::remove_dir_all(&root);
+        crate::cleanup::remove_dir_if_present(&root).expect("remove the test directory");
     }
 }

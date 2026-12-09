@@ -29,3 +29,12 @@ pub fn mock_worker() -> PathBuf {
     );
     path
 }
+
+/// Remove a test directory, tolerating one another cleanup already removed.
+pub(crate) fn remove_dir_if_present(path: impl AsRef<std::path::Path>) {
+    match std::fs::remove_dir_all(path.as_ref()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove {}: {error}", path.as_ref().display()),
+    }
+}

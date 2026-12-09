@@ -187,7 +187,7 @@ fn close_routing(mut fx: RoutingFixture) {
         thread.join().expect("router thread");
     }
     fx.runtime.block_on(fx.host.close());
-    let _ = std::fs::remove_dir_all(&fx.base);
+    common::remove_dir_if_present(&fx.base);
 }
 
 /// Two running sessions and two identical connected-but-unassigned pads.
@@ -1071,7 +1071,7 @@ fn runtime_layout_override_reaches_routing() {
     shutdown.store(true, std::sync::atomic::Ordering::Release);
     thread.join().expect("router thread");
     runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove_dir_if_present(&base);
 }
 
 /// lotus#111: a stopped session loses its pad within a bounded time even while another
@@ -1194,7 +1194,7 @@ fn a_stopped_session_is_forgotten_under_a_steady_event_stream() {
     feeder.join().expect("feeder");
     thread.join().expect("router thread");
     runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove_dir_if_present(&base);
 }
 
 /// lotus#110: a reorder `tile` carries keyboard focus with its session, end to end: the
@@ -1271,7 +1271,7 @@ fn keyboard_follows_the_focused_session_through_a_reorder() {
     );
 
     runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove_dir_if_present(&base);
 }
 
 /// A key held while keyboard focus moves must be released to the worker that
@@ -1327,5 +1327,5 @@ fn moving_keyboard_focus_releases_the_key_to_the_worker_that_received_it() {
     routing.keyboard_keys(Some(b), Default::default());
 
     runtime.block_on(host.close());
-    let _ = std::fs::remove_dir_all(&base);
+    common::remove_dir_if_present(&base);
 }

@@ -1,7 +1,6 @@
 use gpui::div;
 use gpui::prelude::BorrowAppContext;
 use gpui::prelude::Context;
-use gpui::prelude::Context;
 use gpui::prelude::Element;
 use gpui::prelude::FluentBuilder;
 use gpui::prelude::InteractiveElement;
@@ -77,7 +76,9 @@ pub fn open(cx: &mut App, root: PathBuf) {
 
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.try_global::<Opened>().map(|opened| opened.0) {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
     }
 }
 
@@ -107,14 +108,15 @@ impl RegressionWindow {
         let task = cx.background_executor().spawn(async move { work(root) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |view, cx| {
+            this.update(cx, |view, cx| {
                 view.busy = false;
                 match result {
                     Ok(value) => apply(view, value),
                     Err(error) => view.error = Some(error.to_string()),
                 }
                 cx.notify();
-            });
+            })
+            .ok();
         })
         .detach();
         cx.notify();

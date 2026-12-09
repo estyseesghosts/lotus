@@ -26,7 +26,7 @@ impl Synthetic {
 
 impl Script {
     pub fn connect(&self, handle: usize, info: DeviceInfo, state: InputSnapshot) {
-        let _ = self.events.send(RawEvent::Connected {
+        self.send(RawEvent::Connected {
             handle,
             info,
             state,
@@ -34,12 +34,12 @@ impl Script {
     }
 
     pub fn disconnect(&self, handle: usize) {
-        let _ = self.events.send(RawEvent::Disconnected { handle });
+        self.send(RawEvent::Disconnected { handle });
     }
 
     pub fn button(&self, handle: usize, button: Button, pressed: bool) {
         let time = SystemTime::now();
-        let _ = self.events.send(RawEvent::Button {
+        self.send(RawEvent::Button {
             handle,
             button,
             pressed,
@@ -49,12 +49,18 @@ impl Script {
 
     pub fn axis(&self, handle: usize, axis: Axis, value: f32) {
         let time = SystemTime::now();
-        let _ = self.events.send(RawEvent::Axis {
+        self.send(RawEvent::Axis {
             handle,
             axis,
             value,
             time,
         });
+    }
+
+    fn send(&self, event: RawEvent) {
+        if self.events.send(event).is_err() {
+            tracing::debug!("scripted input receiver is gone; dropping the event");
+        }
     }
 }
 
