@@ -2921,13 +2921,28 @@ mod tests {
         use silvestris::test_support::initialize;
         use silvestris::ThemeId;
         use silvestris::ThemePreference;
+        struct CountingReopen(std::rc::Rc<std::cell::Cell<usize>>);
+
+        impl silvestris::lifecycle::AppDelegate for CountingReopen {
+            fn reopen(&mut self, _cx: &mut App) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
         let (handle, detached) = ControllerHandle::detached();
         let mut app = TestAppContext::single();
-        app.update(|cx| initialize(ThemePreference::explicit(ThemeId::GEIST_DARK), cx));
+        let reopens = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = reopens.clone();
+        app.update(|cx| {
+            initialize(ThemePreference::explicit(ThemeId::GEIST_DARK), cx);
+            silvestris::lifecycle::install(
+                std::rc::Rc::new(std::cell::RefCell::new(CountingReopen(counter))),
+                cx,
+            );
+        });
         let (view, cx) = app.add_window_view(move |window, cx| {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
             view.controller = Some(handle.clone());
-            spawn_wake_loop(&handle, cx);
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));
@@ -2937,23 +2952,27 @@ mod tests {
             0,
             "no activation consumed yet"
         );
-        detached.publish(Update {
-            activation: 2,
-            control: true,
-            ..Update::default()
-        });
-        // The wake loop throttles to one poll per 16 ms; park until it runs.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            cx.run_until_parked();
-            if cx.update(|_, cx| view.read(cx).activation_seen) == 2 {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "poll consumed activation 2"
+        // Two separate activations reach the window twice: the
+        // counter advances and the lifecycle reopen runs once each.
+        for expected in 1..=2u64 {
+            detached.publish(Update {
+                activation: expected,
+                control: true,
+                ..Update::default()
+            });
+            // Drive the production poll directly; the wake path has its
+            // own test (`detached_publish_wakes_poll_and_drains_commands`).
+            cx.update(|_, cx| view.update(cx, |view, cx| view.poll(cx)));
+            assert_eq!(
+                cx.update(|_, cx| view.read(cx).activation_seen),
+                expected,
+                "poll consumed activation {expected}"
             );
-            std::thread::sleep(Duration::from_millis(10));
+            assert_eq!(
+                reopens.get(),
+                expected as usize,
+                "reopen ran once per activation"
+            );
         }
         // A stale (lower) counter never re-triggers.
         detached.publish(Update {
@@ -2961,12 +2980,13 @@ mod tests {
             control: true,
             ..Update::default()
         });
-        cx.run_until_parked();
+        cx.update(|_, cx| view.update(cx, |view, cx| view.poll(cx)));
         assert_eq!(
             cx.update(|_, cx| view.read(cx).activation_seen),
             2,
             "stale counter ignored"
         );
+        assert_eq!(reopens.get(), 2, "stale counter does not reopen");
     }
 
     /// F1 window-level ordering: publishing revision 5 then a stale
@@ -3000,7 +3020,6 @@ mod tests {
         let (view, cx) = app.add_window_view(move |window, cx| {
             let mut view = LotusWindow::new(None, McpMode::Off, window, cx);
             view.controller = Some(handle.clone());
-            spawn_wake_loop(&handle, cx);
             view
         });
         cx.simulate_resize(size(px(1000.), px(720.)));
@@ -3013,7 +3032,7 @@ mod tests {
             ]),
             ..Update::default()
         });
-        cx.run_until_parked();
+        cx.update(|_, cx| view.update(cx, |view, cx| view.poll(cx)));
         assert_eq!(
             cx.update(|_, cx| view.read(cx).workspace.read(cx).acknowledged().revision),
             5,
@@ -3028,20 +3047,25 @@ mod tests {
             ]),
             ..Update::default()
         });
-        // Heartbeat + wake polls run; the stale snapshot is refused.
-        for _ in 0..50 {
-            cx.run_until_parked();
-            if cx.update(|_, cx| view.read(cx).workspace.read(cx).acknowledged().revision) == 5 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let shown = cx.update(|_, cx| view.read(cx).workspace.read(cx).acknowledged().clone());
+        // The stale snapshot is refused on the next production poll.
+        cx.update(|_, cx| view.update(cx, |view, cx| view.poll(cx)));
+        let (shown, target) = cx.update(|_, cx| {
+            let workspace = view.read(cx).workspace.read(cx);
+            (
+                workspace.acknowledged().clone(),
+                workspace.keyboard_target(),
+            )
+        });
         assert_eq!(shown.revision, 5, "stale revision 4 refused");
         assert_eq!(
             shown.layout,
             single(5, "a").layout,
             "window still shows revision 5's layout"
+        );
+        assert_eq!(
+            target.as_deref(),
+            Some("a"),
+            "no input target moved backwards to revision 4's session"
         );
     }
 
