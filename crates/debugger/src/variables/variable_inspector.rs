@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::dwarf::{virtuals, Concrete, Virtual};
 use super::expression::{invalid, parse_expression};
 use super::location::{Cx, Reads};
+use super::materialize::{named, unwind, variable};
 use super::node::node;
 use crate::symbols::Symbols;
 
@@ -106,7 +107,7 @@ impl<'a> VariableInspector<'a> {
             entry_depth: 0,
             path: HashSet::new(),
         };
-        let end = cx.unwind(registers, thumb).await;
+        let end = unwind(&mut cx, registers, thumb).await;
         let listed = listed_frames(self.symbols, &cx.frames, request.hidden)?;
         let frames: Vec<Value> = listed
             .iter()
@@ -141,24 +142,24 @@ impl<'a> VariableInspector<'a> {
             Query::Frame => {
                 let mut variables = Vec::new();
                 for found in super::materialize::frame_variables(&self.symbols.debug, frame)? {
-                    let node = cx.variable(frame, &found, request.depth).await;
+                    let node = variable(&mut cx, frame, &found, request.depth).await;
                     variables.push(node);
                 }
                 reply["variables"] = variables.into();
             }
             Query::Name(name) => {
-                let value = cx.named(frame, name).await?;
+                let value = named(&mut cx, frame, name).await?;
                 reply["value"] = node(&mut cx, value, request.depth).await;
             }
             Query::Expression(_) => {
-                let value = cx
-                    .expression(
-                        frame,
-                        expression.as_ref().expect(
-                            "the Expression query arm runs only when parsing produced Some",
-                        ),
-                    )
-                    .await?;
+                let value = super::materialize::expression(
+                    &mut cx,
+                    frame,
+                    expression
+                        .as_ref()
+                        .expect("the Expression query arm runs only when parsing produced Some"),
+                )
+                .await?;
                 reply["value"] = node(&mut cx, value, request.depth).await;
             }
         }

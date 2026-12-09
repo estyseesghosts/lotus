@@ -2,7 +2,6 @@
 "D02 crates/session/Cargo.toml md-5" = 1
 "H03 docs/41-silvestris-migration-record.md 7085bc9a" = 1
 "H03 docs/silvestris-0.2.1/evidence/decomposition.md 7085bc9a" = 1
-"S01 crates/debugger/src/variables/materialize.rs Cx" = 1
 "S01 crates/desktop/src/settings_window/appearance.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/assets.rs SettingsWindow" = 1
 "S01 crates/desktop/src/settings_window/bindings.rs SettingsWindow" = 1
