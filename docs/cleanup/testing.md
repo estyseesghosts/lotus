@@ -78,8 +78,7 @@ a `Timeout` mutant hangs under test and counts as killed.
 
 Counts per target file (tested / caught / unviable / missed /
 timeout), from the latest run of each, and how each miss was closed.
-The four session files were re-run after the allowlist became
-per-mutant:
+Every target was re-run after the allowlist became per-mutant:
 
 | File | Counts | Closure |
 |---|---|---|
@@ -87,8 +86,8 @@ per-mutant:
 | `session/src/workspace.rs` | 93 / 86 / 5 / 2 / 0 | Both misses allowlisted (`Workspace::apply` Auto check, `Pending::set_axis` Auto guard); `Workspace::remove`'s guard also survives and is allowlisted. |
 | `session/src/host_resolve.rs` | 55 / 44 / 5 / 6 / 0 | 6 in `cfg(windows)` bodies allowlisted. |
 | `session/src/asset_catalog.rs` | 44 / 37 / 6 / 0 / 1 | No misses; the timeout (`unique` suffix `*=`) never terminates, killed by hang. |
-| `desktop/src/workspace_bridge.rs` | 86 / 71 / 12 / 3 / 0 | All 3 `translate` misses killed by new tests. |
-| `desktop/src/workspace_pane/console_policy.rs` | 50 / 44 / 3 / 3 / 0 | Misses are the three line-57 guard mutants, allowlisted under `pane_bounds`; the line-171 boundary mutant is allowlisted under `split_plan`. |
+| `desktop/src/workspace_bridge.rs` | 95 / 75 / 20 / 0 / 0 | First run left 6: gesture `finish` revision guard, `pending` and `interactions` getters, and `focused_session` (3). All killed by direct tests added in `1db79a7`; the re-run has no misses. |
+| `desktop/src/workspace_pane/console_policy.rs` | 50 / 43 / 3 / 4 / 0 | The four misses are the allowlisted ones: three guard mutants under `pane_bounds` and the common-scale boundary under `split_plan`. |
 | `desktop/src/lotus_window/targeting.rs` | 8 / 6 / 2 / 0 / 0 | Absent-focused-session test added before the run. |
 | `desktop/src/shared_host/request_policy.rs` | 24 / 17 / 7 / 0 / 0 | New unit tests added before the run. |
 
@@ -120,7 +119,6 @@ mutant in the same function is still reported. The gate reads the mutant
   `expand_env` and `data_root_impl` (Phase K); the non-Windows bodies are
   test-killed.
 
-The remaining files were last run before the allowlist became per-mutant;
-the counts above are their recorded first runs. Re-running
-`cargo xtask mutants` refreshes them, and any newly exposed survivor must
-get a test or its own reasoned entry.
+Every target above was last run with the per-mutant allowlist in place.
+Re-running `cargo xtask mutants` refreshes the counts; any newly exposed
+survivor must get a test or its own reasoned entry.

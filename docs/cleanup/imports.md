@@ -14,7 +14,7 @@ or a value import is not listed).
 
 ## qualified-types
 
-After the I2 sweep the report lists 154 entries. They are kept: each names a
+After the I2 sweep the report lists 155 entries. They are kept: each names a
 type by its full path inside one function or field list, and importing it at
 the top of the file would either shadow a same-named type already imported
 there (for example `Operation`, `DebugCommand`, `Receiver`) or add an import
@@ -25,20 +25,19 @@ which type is meant.
 
 ## imported-functions
 
-After the I2 sweep the report lists 411 entries. They are kept under GSG
+After the I2 sweep the report lists 463 entries. They are kept under GSG
 `qualify-calls-to-top-level-functions-with-a-module-name`'s exception for
 small single-purpose modules: the module exists to export those functions and
 its name already says what they do. The groups are:
 
 | Module | Entries | Why it stays |
 |---|---|---|
-| `gpui` | 82 | framework constructors (`div`, `px`, `size`); qualifying them adds noise to every element tree |
-| `super` / `super::super` | 85 | leaf modules of the same crate whose whole surface is the re-exported items |
-| `crate::lotus_window` and its leaves | 47 | the window's own vocabulary, re-exported once by the module root |
-| `lotus_session::supervisor` | 15 | the public supervisor facade |
-| `super::operation`, `super::update`, `super::debug` | 23 | one-purpose controller leaves |
+| `gpui` | 84 | framework constructors (`div`, `px`, `size`); qualifying them adds noise to every element tree |
+| `super` and deeper `super::…` | 205 | leaf modules of the same crate whose whole surface is the re-exported items |
+| `crate::lotus_window` and its leaves | 66 | the window's own vocabulary, re-exported once by the module root |
+| `lotus_session::supervisor` | 20 | the public supervisor facade |
 | `crate::poison` | 5 | the single lock helper |
-| other leaves | remainder | each is a one-purpose module; the report line names it |
+| other leaves | 83 | each is a one-purpose module; the report line names it |
 
 A new import of a free function from a module that holds several unrelated
 items should be qualified instead; the report is how that is reviewed.

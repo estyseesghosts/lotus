@@ -40,14 +40,14 @@ this host (rustc 1.100.0, no rustup — see `docs/cleanup/testing.md`);
 | 25 | G1 | `sidebar_artwork_child_follows_the_resolved_slot` (wrapper bounds == slot at 100%/150%, 22px hit target unchanged). |
 | 26 | G1, G2 | `set_focused_screens_sends_set_screen_layout_through_detached_controller`; `detached_publish_wakes_poll_and_drains_commands`. |
 | 27 | G3 | Scenario tests per G3 commit bodies: tiled ×11, breakpoints ×14, settings parity ×5, shell ×10, toolbar ×4, palette ×4 + guest-tools helpers, navigation ×9, bindings ×5, controls ×4, view-menu ×5, record ×4, presets ×6, layers ×9, routing ×12 + soak journey, responsive ×12, native-controller ×7, MCP parity ×5, recording ×3, gdb-azahar ×5, timeline ×4, snapshots ×6, kernel ×6, shared-debugger ×10, saved-defaults ×3, source-identity ×5, devkitPro ×5, variables ×7, cpu-steps ×7, peripheral ×14, session-controls ×9, source-steps ×12, gpu-saved phase helpers. Test-tier S03 baseline is empty. |
-| 28 | H0–H5 | Pending Phase H; verification is the H target table via `cargo xtask structure --report` plus per-owner characterization tests (H procedure step 3). |
-| 29 | H6 | Pending Phase H (same verification). |
-| 30 | H7 | Pending Phase H (same verification; MCP tools/list digest must stay unchanged). |
-| 31 | H8 | Pending Phase H (same verification). |
-| 32 | H9 | Pending Phase H (same verification; `cargo test -p lotus-debugger`). |
-| 33 | H5–H10 | Pending Phase H (S02 baseline empty is the H10 measure). |
-| 34 | H1–H11 | Pending Phase H (production S03 baseline empty or exceptions.toml entries with GSG reasons). |
-| 35 | H1, H10 | Pending Phase H (inspector helpers move with H1; module renamed in H10). |
+| 28 | H0–H5 | `cargo xtask structure --report`: `LotusWindow` is 16 fields, 23 methods, one impl file, 795 production lines; S17 has no `LotusWindow` finding. The window is decomposed into `shell_frame`, `shell_view`, `poll_reducer`, `root_actions`, `pane_targets` and `window_setup`. `cargo test -p lotus-desktop --lib`: 353 passed. |
+| 29 | H6 | `Loops` is gone: `BackgroundLoops` (S04: 4 fields) hands each loop its own struct, and `cargo xtask structure --rule S03` is empty, so every loop `run` is under 60 lines. |
+| 30 | H7 | `Supervisor` is 13 fields and 40 methods (S04 report) behind the facade; S02 is empty. Debug routes take their narrow owners, and `inactive_session_refuses_before_the_feature_check` pins the precondition order. MCP parity tests stay green in the G3 suite. |
+| 31 | H8 | `SettingsWindow` is 16 fields and owns its panes; S17 has no `SettingsWindow` finding. The one S05 exception (1194 lines) carries its reason in `xtask/exceptions.toml`. Settings parity tests are in the G3 suite. |
+| 32 | H9 | `variables/` is seven leaves (`dwarf`, `expression`, `location`, `materialize`, `node`, `scope_scan`, `variable_inspector`); `pub(crate)` is down to two items in `dwarf.rs`, and `impl Symbols` exists only in `symbols.rs`. `cargo test -p lotus-debugger` verifies the split. |
+| 33 | H5–H10 | S02 empty (`cargo xtask structure --rule S02` prints nothing): every non-leaf module is mod lines and re-exports over its leaves. |
+| 34 | H1–H11 | S03 empty (`cargo xtask structure --rule S03` prints nothing) and no S03 entries remain in `xtask/exceptions.toml`. |
+| 35 | H1, H10 | `shared_commands/scope.rs` is deleted (`da2404a`): `SessionCommand` id resolution moved to `descriptors.rs` beside the type, the remainder was renamed `intents.rs` after what it holds, and the inspector helpers live with `InspectorPane` (H1 `19bdac3`). |
 | 36 | I1 | S12 empty (`cargo xtask structure --rule S12`); the poison helper panics with the owner and field name (`crates/session/src/poison.rs`), and `crates/session/src/supervisor.rs` poisons a mutex on a spawned thread and asserts the panic message. |
 | 37 | I2 | S06/S07/S08 empty; no `DebugCommand as D`. The advisory reports are `--report qualified-types` and `--report imported-functions`; counts and the kept exceptions are in `docs/cleanup/imports.md`. |
 | 38 | I3 | S11 empty, including the `.ok()` half (only weak-handle `update`/`read_with` discards are accepted); the replacement table and every repaired site are in `docs/cleanup/let-underscore.md`. |
