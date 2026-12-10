@@ -5816,8 +5816,227 @@ fn thumb_frame_unwinds_to_arm_caller_and_cpu_lists_vars() {
     }
     close_variables(fx);
 }
+
+/// DevkitPro-build fixture (G3, Windows-only): controller with two
+/// secondary sessions A and B and the four build profiles registered.
+#[cfg(windows)]
+struct BuildFixture {
+    root: PathBuf,
+    controller: DesktopController,
+    runtime: tokio::runtime::Runtime,
+    mcp: lotus_mcp::LotusServer,
+    a: SessionTarget,
+    b: SessionTarget,
+}
+
+#[cfg(windows)]
+fn create_build_session(controller: &DesktopController, known: &[String]) -> SessionTarget {
+    controller
+        .commands
+        .send(Command::Create {
+            kind: SessionKind::Secondary { parent: None },
+            asset: None,
+        })
+        .expect("create session");
+    wait(controller, |update| {
+        !known.contains(&update.selected)
+            && update.sessions.iter().any(|s| s.info.id == update.selected)
+    });
+    selected_target(controller)
+}
+
+#[cfg(windows)]
+fn open_build_host() -> BuildFixture {
+    use lotus_session::supervisor::{BuildProfile, BuildTool};
+
+    let worker = PathBuf::from(std::env::var_os("LOTUS_NATIVE_WORKER").expect("native worker"));
+    let root = std::env::temp_dir().join(format!("lotus-build-{}", SessionUuid::generate()));
+    let make = PathBuf::from("C:/devkitPro/msys2/usr/bin/make.exe");
+    let mut config = HostConfig::new(worker, root.join("host"));
+    config.allow_control = true;
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/build");
+    for (name, directory, target, step) in [
+        ("a", "a", "all", 1),
+        ("b", "b", "all", 3),
+        ("broken", "a", "fail", 1),
+        ("slow", "a", "slow", 1),
+    ] {
+        let project = root.join(directory);
+        std::fs::create_dir_all(project.join("source")).expect("project source dir");
+        std::fs::copy(fixture.join("Makefile"), project.join("Makefile")).expect("copy Makefile");
+        std::fs::copy(fixture.join("source/main.c"), project.join("source/main.c"))
+            .expect("copy main.c");
+        std::fs::copy(fixture.join("source/step.h"), project.join("source/step.h"))
+            .expect("copy step.h");
+        if step != 1 {
+            std::fs::write(
+                project.join("source/step.h"),
+                format!("#define STEP_VALUE {step}\n"),
+            )
+            .expect("write step.h");
+        }
+        config.build_profiles.insert(
+            name.into(),
+            BuildProfile {
+                root: project,
+                tool: BuildTool::Make {
+                    program: make.clone(),
+                    targets: vec![target.into()],
+                    jobs: None,
+                },
+                output: "fixture.3dsx".into(),
+                elf: Some("fixture.elf".into()),
+                map: Some("fixture.map".into()),
+                sources: Some("source".into()),
+                env: BTreeMap::from([
+                    ("DEVKITPRO".into(), "/c/devkitPro".into()),
+                    (
+                        "PATH".into(),
+                        "/usr/bin:/c/devkitPro/devkitARM/bin:/c/devkitPro/tools/bin".into(),
+                    ),
+                ]),
+                timeout_secs: 40,
+            },
+        );
+    }
+    let controller = DesktopController::start(config, McpMode::Off).expect("controller");
+    let a = create_build_session(&controller, &[]);
+    let known = vec![a.id.clone()];
+    let b = create_build_session(&controller, &known);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let mcp = controller.mcp_server();
+    BuildFixture {
+        root,
+        controller,
+        runtime,
+        mcp,
+        a,
+        b,
+    }
+}
+
+#[cfg(windows)]
+fn close_build_host(fx: BuildFixture) {
+    drop(fx.controller);
+    std::fs::remove_dir_all(&fx.root).expect("remove build root");
+}
+
+#[cfg(windows)]
+fn build_debug(fx: &BuildFixture, session: &SessionTarget, command: DebugCommand) -> Value {
+    tool_json(
+        fx.runtime
+            .block_on(fx.mcp.lotus_debug(Parameters(DebugArgs {
+                session: session.id.clone(),
+                command,
+            }))),
+    )
+}
+
+#[cfg(windows)]
+fn start_build(fx: &BuildFixture, session: &SessionTarget, profile: &str) -> u64 {
+    build_debug(
+        fx,
+        session,
+        DebugCommand::Build {
+            profile: profile.into(),
+        },
+    )["job"]
+        .as_u64()
+        .expect("build job id")
+}
+
+#[cfg(windows)]
+fn build_status(fx: &BuildFixture, job: u64) -> Value {
+    build_debug(
+        fx,
+        &fx.a,
+        DebugCommand::BuildStatus {
+            job: Some(job),
+            log_from: 0,
+        },
+    )
+}
+
+#[cfg(windows)]
+fn wait_build_done(fx: &BuildFixture, job: u64, expected: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let value = build_status(fx, job);
+        if value["state"] != "running" {
+            assert_eq!(value["state"], expected, "{value:#}");
+            break value;
+        }
+        assert!(Instant::now() < deadline, "{value:#}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn build_both(fx: &BuildFixture) -> (u64, u64, Value, Value) {
+    let first = start_build(fx, &fx.a, "a");
+    let second = start_build(fx, &fx.b, "b");
+    let first_build = wait_build_done(fx, first, "succeeded");
+    let second_build = wait_build_done(fx, second, "succeeded");
+    (first, second, first_build, second_build)
+}
+
+#[cfg(windows)]
+fn relaunch_build(fx: &BuildFixture, session: &SessionTarget, job: u64) -> Value {
+    build_debug(fx, session, DebugCommand::RelaunchBuild { job })
+}
+
+#[cfg(windows)]
+fn symbolize_image(fx: &BuildFixture, session: &SessionTarget) -> Value {
+    build_debug(
+        fx,
+        session,
+        DebugCommand::Symbolize {
+            addresses: vec![0x100000],
+        },
+    )
+}
+
+#[cfg(windows)]
+fn main_address(root: &std::path::Path) -> u32 {
+    let nm = std::process::Command::new("C:/devkitPro/devkitARM/bin/arm-none-eabi-nm.exe")
+        .arg(root.join("a/fixture.elf"))
+        .output()
+        .expect("arm nm runs");
+    assert!(nm.status.success(), "arm nm succeeded");
+    let symbols = String::from_utf8(nm.stdout).expect("nm output");
+    let (address, _) = symbols
+        .lines()
+        .find_map(|line| line.split_once(" T main"))
+        .expect("main symbol");
+    u32::from_str_radix(address, 16).expect("main address parses")
+}
+
+#[cfg(windows)]
+fn set_main_breakpoint(fx: &BuildFixture) -> Value {
+    let address = main_address(&fx.root);
+    let location = build_debug(
+        fx,
+        &fx.a,
+        DebugCommand::Symbolize {
+            addresses: vec![address],
+        },
+    );
+    let file = location["locations"][0]["file"]
+        .as_str()
+        .expect("location file")
+        .to_owned();
+    build_debug(
+        fx,
+        &fx.a,
+        DebugCommand::SourceBreakpointSet { file, line: 8 },
+    )
+}
+
 #[test]
-#[cfg(all(windows, feature = "windows-acceptance"))]
+#[cfg(windows)]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn parallel_builds_succeed_and_desktop_status_matches_mcp() {
     let fx = open_build_host();
@@ -5840,7 +6059,7 @@ fn parallel_builds_succeed_and_desktop_status_matches_mcp() {
 }
 
 #[test]
-#[cfg(all(windows, feature = "windows-acceptance"))]
+#[cfg(windows)]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn relaunch_binds_symbols_per_build_with_distinct_outputs() {
     let fx = open_build_host();
@@ -5874,7 +6093,7 @@ fn relaunch_binds_symbols_per_build_with_distinct_outputs() {
 }
 
 #[test]
-#[cfg(all(windows, feature = "windows-acceptance"))]
+#[cfg(windows)]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn source_breakpoint_sets_in_launched_build() {
     let fx = open_build_host();
@@ -5891,7 +6110,7 @@ fn source_breakpoint_sets_in_launched_build() {
 }
 
 #[test]
-#[cfg(all(windows, feature = "windows-acceptance"))]
+#[cfg(windows)]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn broken_build_fails_and_slow_build_cancels_without_touching_image() {
     let fx = open_build_host();
@@ -5926,7 +6145,7 @@ fn broken_build_fails_and_slow_build_cancels_without_touching_image() {
 }
 
 #[test]
-#[cfg(all(windows, feature = "windows-acceptance"))]
+#[cfg(windows)]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn rebuilt_build_relaunches_and_rebinds_source_breakpoint() {
     let fx = open_build_host();

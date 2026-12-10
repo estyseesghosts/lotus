@@ -69,9 +69,6 @@ silvestris-ui = []
 # Exposes the detached test controller (`ControllerHandle::detached`) outside
 # `cfg(test)` for downstream test harnesses. Empty: no production behaviour.
 test-support = []
-# The devkitPro Windows acceptance tests in tests/native_inspector.rs. They need
-# a Windows host with C:/devkitPro, so the cross-check compiles without them.
-windows-acceptance = []
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
