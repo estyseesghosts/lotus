@@ -121,8 +121,9 @@ pub(super) fn render_root(
         .flex()
         .size_full()
         .overflow_hidden()
-        // The workspace under the window chrome is the content surface.
-        .bg(theme.content)
+        // No background here: this root wraps the whole WindowFrame, and on
+        // Linux the frame reserves a transparent client-decoration band for
+        // its drawn shadow. An opaque fill at this level paints that band.
         .text_color(theme.text)
         .font_family(theme.font)
         .text_size(px(theme.ui_size))
@@ -479,12 +480,16 @@ pub(super) fn render_workspace(
         .map(|summary| render_telemetry_details(&summary, cx));
     let begin = workspace.clone();
     let finish = workspace.clone();
+    let theme = theme::palette(cx);
     div()
         .relative()
         .flex()
         .flex_col()
         .flex_none()
         .w(px(plan.main.max(0.0)))
+        // The workspace under the window chrome is the content surface.
+        // It lives inside the frame, not on the window root.
+        .bg(theme.content)
         .min_w_0()
         .h_full()
         .children(error_banner)
