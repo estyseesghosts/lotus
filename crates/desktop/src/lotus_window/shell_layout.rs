@@ -6,6 +6,7 @@
 use silvestris::core::layout::{self as shared, InspectorPreference, ShellPlan, SidebarPreference};
 
 use crate::layout::{Drag, Pane, PaneState, Plan};
+use crate::workspace_pane::WorkspacePane;
 
 /// The shared shell geometry this window measures with.
 pub(super) const SHELL_GEOMETRY: shared::ShellGeometry = shared::ShellGeometry {
@@ -184,6 +185,42 @@ impl ShellLayout {
         ShellChange::Live(drag.pane, state)
     }
 
+    /// Advance the active drag (divider or floating inspector) to pointer
+    /// `x`; a divider move returns the pane state to apply.
+    pub(super) fn drag_to_pointer(
+        &mut self,
+        inputs: &ShellInputs,
+        overlay_left: bool,
+        x: f32,
+        viewport_width: f32,
+        baseline: impl Fn(f32) -> f32,
+    ) -> Option<(Pane, PaneState)> {
+        if self.overlay_drag {
+            let plan = self.plan(inputs);
+            self.drag_overlay(x, viewport_width, overlay_left, &plan);
+            return None;
+        }
+        if !self.dragging() {
+            return None;
+        }
+        let plan = self.plan(inputs);
+        match self.drag_to(x, viewport_width, &plan, baseline) {
+            ShellChange::Live(pane, state) => Some((pane, state)),
+            _ => None,
+        }
+    }
+
+    /// Whether the floating inspector covers the left side of its tile: the
+    /// first tile of a left/right split when the split is horizontal.
+    pub(super) fn overlay_left(&self, workspace: &WorkspacePane) -> bool {
+        match &workspace.acknowledged().layout {
+            lotus_session::workspace::Layout::Split { first, .. } => {
+                self.is_inspecting(first) && workspace.held_vertical() == Some(false)
+            }
+            _ => false,
+        }
+    }
+
     /// End any drag. A divider drag that moved returns the baseline
     /// state to persist; the overlay drag is never saved.
     pub(super) fn end_drag(&mut self) -> ShellChange {
@@ -235,6 +272,28 @@ impl ShellLayout {
     /// Closes the floating inspector; returns whether it was open.
     pub(super) fn close_inspect_tile(&mut self) -> bool {
         self.inspect_tile.take().is_some()
+    }
+
+    /// Drop the floating inspector target when the controller cleared it
+    /// and the requested tile is no longer drawn in a split. Returns
+    /// whether a target was dropped.
+    pub(super) fn clear_hidden_inspect_tile(
+        &mut self,
+        inspect_tile: Option<&str>,
+        layout: &lotus_session::workspace::Layout,
+    ) -> bool {
+        if inspect_tile.is_some() || self.inspect_tile.is_none() {
+            return false;
+        }
+        let requested = self.inspect_tile.as_deref();
+        let shown = layout.visible();
+        if matches!(layout, lotus_session::workspace::Layout::Split { .. })
+            && requested.is_some_and(|tile| shown.contains(&tile))
+        {
+            return false;
+        }
+        self.inspect_tile = None;
+        true
     }
 
     /// Decide a reveal: in a split the focused tile's floating

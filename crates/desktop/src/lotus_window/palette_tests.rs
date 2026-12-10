@@ -19,6 +19,29 @@ pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
+    fn show_panel(view: &mut LotusWindow, panel: Panel, cx: &mut gpui::Context<'_, LotusWindow>) {
+        view.pane_targets().show_panel(panel, cx);
+    }
+
+    fn invoke_global(
+        view: &mut LotusWindow,
+        command: shared_commands::GlobalCommand,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<'_, LotusWindow>,
+    ) {
+        view.invoke_global(command, window, cx);
+    }
+
+    fn inspection_target(view: &LotusWindow, cx: &gpui::App) -> Option<SessionTarget> {
+        shared_commands::inspection_target(
+            &view.shell,
+            view.workspace.read(cx),
+            &view.host,
+            view.navigation.read(cx),
+            &view.selection,
+        )
+    }
+
     fn palette_prepare(
         entity: &Entity<LotusWindow>,
         cx: &mut gpui::VisualTestContext,
@@ -119,7 +142,7 @@ pub(crate) mod tests {
     ) {
         cx.update(|_window, cx| {
             entity.update(cx, |view, cx| {
-                shared_commands::show_panel(view, Panel::Commands, cx);
+                show_panel(view, Panel::Commands, cx);
                 let input = crate::lotus_window::panel_input_of(view, cx);
                 let assets = view.host.assets.clone();
                 view.inspector
@@ -274,7 +297,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
-                shared_commands::invoke_global(
+                invoke_global(
                     view,
                     shared_commands::GlobalCommand::DebuggerCommands,
                     window,
@@ -285,8 +308,7 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let old_target =
-            cx.update(|_, cx| shared_commands::inspection_target(view.read(cx), cx).unwrap());
+        let old_target = cx.update(|_, cx| inspection_target(view.read(cx), cx).unwrap());
         (view, cx, old_target)
     }
 
@@ -564,7 +586,7 @@ pub(crate) mod tests {
                     .update(cx, |panel, cx| {
                         panel.set_input_with_assets(input, assets, cx)
                     });
-                let current = shared_commands::inspection_target(view, cx).unwrap();
+                let current = inspection_target(view, cx).unwrap();
                 assert!(current != old_target, "the epoch moved");
                 assert!(
                     view.inspector

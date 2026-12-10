@@ -702,8 +702,8 @@ mod tests {
             } else {
                 None
             };
-            let layout_before =
-                cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
+            let layout_before = cx
+                .update(|_, cx| shared_commands::focused_screens(view.read(cx).workspace.read(cx)));
 
             open_overflow_at(cx, &format!("{theme:?} at 720px"));
             let submenu_index = hidden
@@ -730,8 +730,9 @@ mod tests {
                 ),
                 None => {
                     ack_screens(&view, &detached_slot, cx);
-                    let after =
-                        cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
+                    let after = cx.update(|_, cx| {
+                        shared_commands::focused_screens(view.read(cx).workspace.read(cx))
+                    });
                     assert_eq!(
                         after,
                         layout_before.other(),
@@ -801,7 +802,8 @@ mod tests {
             cx.simulate_resize(size(px(720.), px(560.)));
             draw(cx);
             let width = shrink_until_screens_hidden(theme, cx);
-            let before = cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
+            let before = cx
+                .update(|_, cx| shared_commands::focused_screens(view.read(cx).workspace.read(cx)));
             open_overflow_at(cx, &format!("{theme:?} at {width}px"));
             let hidden = hidden_groups(cx);
             let submenu_index = hidden
@@ -821,7 +823,8 @@ mod tests {
             cx.simulate_click(entry.center(), gpui::Modifiers::default());
             draw(cx);
             ack_screens(&view, &detached_slot, cx);
-            let after = cx.update(|_, cx| shared_commands::focused_screens(view.read(cx), cx));
+            let after = cx
+                .update(|_, cx| shared_commands::focused_screens(view.read(cx).workspace.read(cx)));
             assert_eq!(
                 after,
                 before.other(),

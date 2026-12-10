@@ -9,38 +9,36 @@ use gpui::{
 };
 
 use super::SessionCommand;
+use crate::desktop_controller::Command;
+use crate::desktop_controller::ControllerHandle;
+use crate::desktop_preferences::DesktopPreferences;
+use crate::inspection::Panel;
 use crate::inspection::SessionTarget;
+use crate::layout::{Pane, PaneState};
+use crate::lotus_window::host_view::HostView;
+use crate::lotus_window::selection::Selection;
+use crate::lotus_window::shell_layout::ShellLayout;
 use crate::lotus_window::small_button_helper;
-use crate::lotus_window::{LotusWindow, Tone};
+use crate::lotus_window::status_model::StatusModel;
+use crate::lotus_window::{ScreenLayout, Tone};
+use crate::navigation_pane::NavigationPane;
+use crate::workspace_pane::WorkspacePane;
 use silvestris::alert::{Alert, AlertButton, AlertRole};
 use silvestris::controls::ConfirmationFocus;
 use silvestris::modal::{ModalResult, ModalScope, ModalSession};
 
 use crate::session_tree;
 use crate::theme;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use lotus_protocol::debug::DebugCommand;
+use lotus_session::supervisor::SessionKind;
 use lotus_session::supervisor::SessionSummary;
 use lotus_session::workspace::{self, Layout};
 
-use crate::desktop_controller::Command;
-use crate::inspection::Panel;
-use crate::layout::{Pane, PaneState};
-use crate::lotus_window::ScreenLayout;
-use lotus_session::supervisor::SessionKind;
-
-pub(crate) fn card_is_mounted(view: &LotusWindow, name: &str) -> bool {
-    view.host
-        .sessions
-        .iter()
-        .any(|summary| matches!(&summary.info.kind, SessionKind::Primary { card } if card == name))
-}
-
 /// A failed `desktop.json` write that the user has not dismissed.
-pub(crate) fn preferences_error(view: &LotusWindow, cx: &App) -> Option<SharedString> {
-    let prefs = view.preferences.read(cx);
+pub(crate) fn preferences_error(preferences: &DesktopPreferences) -> Option<SharedString> {
+    let prefs = preferences;
     prefs.error_visible().then(|| {
         SharedString::from(format!(
             "Could not save desktop.json: {}",
@@ -51,7 +49,8 @@ pub(crate) fn preferences_error(view: &LotusWindow, cx: &App) -> Option<SharedSt
 
 pub(crate) fn render_preferences_error(
     message: SharedString,
-    cx: &mut Context<'_, LotusWindow>,
+    preferences: gpui::Entity<DesktopPreferences>,
+    cx: &mut App,
 ) -> AnyElement {
     let theme = theme::palette(cx);
     div()
@@ -73,11 +72,10 @@ pub(crate) fn render_preferences_error(
         )
         .child(
             small_button_helper("preferences-save-dismiss", "Dismiss", Tone::Plain, true).on_click(
-                cx.listener(|view, _, _, cx| {
-                    view.preferences
-                        .update(cx, |prefs, cx| prefs.dismiss_error(cx));
-                    cx.notify();
-                }),
+                move |_, _, cx: &mut App| {
+                    preferences.update(cx, |prefs, cx| prefs.dismiss_error(cx));
+                    cx.notify(preferences.entity_id());
+                },
             ),
         )
         .into_any_element()
@@ -114,8 +112,8 @@ impl PreferenceSnapshot {
     }
 }
 
-pub(crate) fn pane_state(view: &LotusWindow, pane: Pane, cx: &App) -> PaneState {
-    let values = view.preferences.read(cx).values();
+pub(crate) fn pane_state(preferences: &DesktopPreferences, pane: Pane) -> PaneState {
+    let values = preferences.values();
     match pane {
         Pane::Sessions => PaneState {
             open: values.sessions_open,
@@ -128,203 +126,34 @@ pub(crate) fn pane_state(view: &LotusWindow, pane: Pane, cx: &App) -> PaneState 
     }
 }
 
-pub(crate) fn set_pane(
-    view: &mut LotusWindow,
-    pane: Pane,
-    state: PaneState,
-    cx: &mut Context<'_, LotusWindow>,
+/// Send a controller command; a busy queue becomes a status error.
+pub(crate) fn send(
+    controller: Option<&ControllerHandle>,
+    status: &mut StatusModel,
+    command: Command,
 ) {
-    if pane == Pane::Inspector {
-        if state.open {
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-        }
-        if !state.open && view.shell.close_inspect_tile() {
-            view.send(Command::Inspect(None));
-        }
-    }
-    let was_open = pane_state(view, pane, cx).open;
-    view.preferences.update(cx, |prefs, cx| {
-        prefs.mutate(cx, |store| {
-            let values = &mut store.values;
-            match pane {
-                Pane::Sessions => {
-                    values.sessions_open = state.open;
-                    values.sessions_width = state.width;
-                }
-                Pane::Inspector => {
-                    values.inspector_open = state.open;
-                    values.inspector_width = state.width;
-                }
-            }
-        });
-    });
-    if pane == Pane::Inspector {
-        if let Some(controller) = &view.controller {
-            controller.inspector.store(state.open, Ordering::Release);
-        }
-    }
-    if state.open && !was_open {
-        view.shell.recent = pane;
-    }
-    if pane == Pane::Inspector {
-        view.preferences_snapshot =
-            PreferenceSnapshot::from_values(view.preferences.read(cx).values());
-    }
-}
-
-/// Show a pane expanded. A pane drawn as its rail only for lack of space
-/// becomes the most recent one, so the other pane yields instead.
-pub(crate) fn open_pane(view: &mut LotusWindow, pane: Pane, cx: &mut Context<'_, LotusWindow>) {
-    let state = PaneState {
-        open: true,
-        ..pane_state(view, pane, cx)
+    let Some(controller) = controller else {
+        return;
     };
-    set_pane(view, pane, state, cx);
-    view.shell.recent = pane;
-}
-
-pub(crate) fn close_pane(view: &mut LotusWindow, pane: Pane, cx: &mut Context<'_, LotusWindow>) {
-    let state = PaneState {
-        open: false,
-        ..pane_state(view, pane, cx)
-    };
-    set_pane(view, pane, state, cx);
-}
-
-/// Toggle the saved preference in Silvestris, including when space hides a pane.
-pub(crate) fn toggle_pane(
-    view: &mut LotusWindow,
-    pane: Pane,
-    _window: &Window,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let shown = pane_state(view, pane, cx).open;
-    if shown {
-        close_pane(view, pane, cx);
-    } else {
-        open_pane(view, pane, cx);
+    if let Err(error) = controller.commands.try_send(command) {
+        status.report_error(format!("Controls busy: {error}"));
     }
 }
 
-pub(crate) fn split(view: &LotusWindow, cx: &App) -> bool {
-    matches!(
-        view.workspace.read(cx).acknowledged().layout,
-        Layout::Split { .. }
-    )
-}
-
-/// Open (or, if already open for it, close) the floating inspector of a tile's
-/// session. Never selects it, so audio focus and the gauges' selection stay put.
-pub(crate) fn toggle_tile_inspector(
-    view: &mut LotusWindow,
-    session: &str,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let inspector_open = view.preferences.read(cx).values().inspector_open;
-    let next = view.shell.toggle_tile_inspector(session, inspector_open);
-    view.send(Command::Inspect(next.clone()));
-    set_pane(
-        view,
-        Pane::Inspector,
-        PaneState {
-            open: next.is_some(),
-            ..pane_state(view, Pane::Inspector, cx)
-        },
-        cx,
-    );
-}
-
-/// Open the inspector pane for a view the pane has chosen (H4 moves
-/// the split/overlay decision to ShellLayout).
-pub(crate) fn reveal_inspector(
-    view: &mut LotusWindow,
-    _panel: Panel,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let focused = view.workspace.read(cx).keyboard_target();
-    let inspector_open = view.preferences.read(cx).values().inspector_open;
-    // In a split the focused tile's floating inspector; the docked
-    // pane state stays as saved.
-    let reveal = view
-        .shell
-        .reveal_inspector(&super::super::shell_layout::RevealInputs {
-            in_split: split(view, cx),
-            focused_tile: focused.as_deref(),
-            inspector_open,
-        });
-    match reveal {
-        super::super::shell_layout::Reveal::FloatingToggle(session) => {
-            toggle_tile_inspector(view, &session, cx);
-            open_pane(view, Pane::Inspector, cx);
-        }
-        super::super::shell_layout::Reveal::OpenPane => open_pane(view, Pane::Inspector, cx),
-        super::super::shell_layout::Reveal::Nothing => {}
-    }
-}
-
-/// Select an inspector view and make sure the panel shows it.
-pub(crate) fn show_panel(view: &mut LotusWindow, panel: Panel, cx: &mut Context<'_, LotusWindow>) {
-    let pane = view.inspector.clone();
-    pane.update(cx, |pane, cx| pane.choose_and_persist(panel, cx));
-    reveal_inspector(view, panel, cx);
-}
-
-/// Apply one workspace-pane intent.
-pub(crate) fn apply_workspace_intent(
-    view: &mut LotusWindow,
-    intent: &crate::workspace_pane::WorkspaceIntent,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    use crate::workspace_pane::WorkspaceIntent;
-    match intent {
-        WorkspaceIntent::Controller(command) => view.send(command.clone()),
-        WorkspaceIntent::VisibleSessions(sessions) => {
-            if let Some(controller) = &view.controller {
-                controller.set_visible_sessions(sessions.clone());
-            }
-        }
-        WorkspaceIntent::ToggleTileInspector(session) => toggle_tile_inspector(view, session, cx),
-        WorkspaceIntent::ReportError(message) => {
-            view.status.report_error(message.clone());
-            cx.notify();
-        }
-        WorkspaceIntent::FocusedConsoleChanged(focused) => {
-            if view.workspace.read(cx).keyboard_target().as_deref() == focused.as_deref() {
-                cx.notify();
-            }
-        }
-    }
-}
-
-/// Apply one inspector-panel intent. Each variant maps onto the window
-/// behaviour the panel used to call directly.
+/// Apply the inspector-panel intents that touch only the inspector and the
+/// controller: command forwarding, inspection selection and panel jumps.
 pub(crate) fn apply_inspector_intent(
-    view: &mut LotusWindow,
+    inspector: &mut crate::inspector::InspectorPane,
+    controller: Option<&ControllerHandle>,
+    status: &mut StatusModel,
     intent: &crate::inspector::InspectorIntent,
-    cx: &mut Context<'_, LotusWindow>,
+    cx: &mut Context<'_, crate::inspector::InspectorPane>,
 ) {
     use crate::inspector::InspectorIntent;
     match intent {
-        InspectorIntent::Debug {
-            target,
-            panel,
-            command,
-        }
-        | InspectorIntent::DebugConfirm {
-            target,
-            panel,
-            command,
-        } => {
-            // The old dispatch path: destructive commands confirm first.
-            let (target, panel, command) = (target.clone(), *panel, command.clone());
-            super::super::shared_navigation::defer_on_window(view, cx, move |view, window, cx| {
-                super::dispatch_inspector_command(view, &target, panel, command, window, cx)
-            });
-        }
-        InspectorIntent::Controller(command) => view.send(command.clone()),
+        InspectorIntent::Controller(command) => send(controller, status, command.clone()),
         InspectorIntent::SelectInspection(selection) => {
-            if let Some(controller) = &view.controller {
+            if let Some(controller) = controller {
                 controller.select_inspection(selection.clone());
             }
             cx.notify();
@@ -333,22 +162,8 @@ pub(crate) fn apply_inspector_intent(
             // Handled inside the pane; forwarded intents never reach here.
             cx.notify();
         }
-        InspectorIntent::ShowPanel(panel) => show_panel(view, *panel, cx),
-        InspectorIntent::OpenUtilities(point) => {
-            let point = *point;
-            super::super::shared_navigation::defer_on_window(view, cx, move |view, window, cx| {
-                super::open_inspector_utilities_at(view, point, window, cx)
-            });
-        }
-        InspectorIntent::OpenTrace => {
-            // `open_trace` needs `&mut Window`; the intent closure has
-            // none, so the window is reached through the stored handle.
-            super::super::shared_navigation::defer_on_window(view, cx, |view, window, cx| {
-                view.open_trace(window, cx)
-            });
-        }
         InspectorIntent::SetWatchpoint { target, address } => {
-            let panel = view.inspector.read(cx).breakpoints_panel();
+            let panel = inspector.breakpoints_panel();
             let location = crate::inspector::BreakpointLocation {
                 address: *address,
                 length: 1,
@@ -357,125 +172,64 @@ pub(crate) fn apply_inspector_intent(
             panel.update(cx, |panel, cx| panel.jump_to(target, location, cx));
         }
         InspectorIntent::JumpToMemory { target: _, address } => {
-            let panel = view.inspector.read(cx).memory_panel();
+            let panel = inspector.memory_panel();
             panel.update(cx, |panel, cx| panel.jump_to(Some(*address), cx));
         }
+        _ => {}
     }
 }
 
-pub(crate) fn debug_command(
-    view: &mut LotusWindow,
-    target: &Option<SessionTarget>,
-    panel: Panel,
-    command: DebugCommand,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let Some(target) = target.as_ref().filter(|target| {
-        target.resolve(&view.host.sessions).is_some()
-            && inspection_target(view, cx).as_ref() == Some(*target)
-    }) else {
-        return;
-    };
-    if let (Panel::Gpu, DebugCommand::GpuDraw { draw }) = (panel, &command) {
-        let target = target.clone();
-        let draw = *draw;
-        view.inspector.update(cx, |pane, _| {
-            pane.inspector_state_mut()
-                .panel_mut(&target, panel)
-                .selected_draw = Some(draw);
-        });
-    }
-    let target = target.clone();
-    if panel == Panel::Result {
-        let pane = view.inspector.clone();
-        pane.update(cx, |pane, cx| pane.choose(Panel::Result, cx));
-    }
-    view.send(Command::DebugAt {
-        target,
-        panel,
-        command,
-    });
+pub(crate) fn selected_summary<'a>(
+    navigation: &NavigationPane,
+    sessions: &'a [SessionSummary],
+) -> Option<&'a SessionSummary> {
+    let selected = navigation.selected();
+    sessions.iter().find(|summary| summary.info.id == selected)
 }
 
-pub(crate) fn run_clipboard_command(
-    view: &mut LotusWindow,
-    target: &Option<SessionTarget>,
-    window: &mut Window,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-        return;
-    };
-    if text.len() > 65536 {
-        view.status.report_error("Command exceeds 64 KiB".into());
-        return;
-    }
-    match serde_json::from_str::<DebugCommand>(&text) {
-        Ok(command) => match command.validate() {
-            Ok(()) => {
-                if let Some(target) = target {
-                    super::dispatch_inspector_command(
-                        view,
-                        target,
-                        Panel::Result,
-                        command,
-                        window,
-                        cx,
-                    );
-                }
-            }
-
-            Err(error) => view.status.report_error(error.into()),
-        },
-        Err(error) => view.status.report_error(error.to_string()),
-    }
-}
-
-pub(crate) fn selected_summary<'a>(view: &'a LotusWindow, cx: &App) -> Option<&'a SessionSummary> {
-    let selected = view.navigation.read(cx).selected().to_string();
-    view.host
-        .sessions
-        .iter()
-        .find(|summary| summary.info.id == selected)
-}
-
-/// What the single renderer shows: the focused tile, or the selection before the
-/// first committed workspace arrives.
 /// The focused console's summary, cloned from the root session list.
-pub(crate) fn focused_summary(view: &LotusWindow, cx: &App) -> Option<SessionSummary> {
-    let target = view.workspace.read(cx).focused_target()?;
-    view.host
-        .sessions
-        .iter()
-        .find(|s| s.info.id == target.id)
-        .cloned()
+pub(crate) fn focused_summary(
+    workspace: &WorkspacePane,
+    sessions: &[SessionSummary],
+) -> Option<SessionSummary> {
+    let target = workspace.focused_target()?;
+    sessions.iter().find(|s| s.info.id == target.id).cloned()
 }
 
-pub(crate) fn presented_summary<'a>(view: &'a LotusWindow, cx: &App) -> Option<&'a SessionSummary> {
-    view.workspace
-        .read(cx)
+pub(crate) fn presented_summary<'a>(
+    workspace: &WorkspacePane,
+    navigation: &NavigationPane,
+    sessions: &'a [SessionSummary],
+) -> Option<&'a SessionSummary> {
+    workspace
         .focused_target()
         .as_ref()
-        .and_then(|target| view.host.sessions.iter().find(|s| s.info.id == target.id))
-        .or_else(|| selected_summary(view, cx))
+        .and_then(|target| sessions.iter().find(|s| s.info.id == target.id))
+        .or_else(|| selected_summary(navigation, sessions))
 }
 
-pub(crate) fn inspection_target(view: &LotusWindow, cx: &App) -> Option<SessionTarget> {
-    if super::super::shared_shell::shared_inspector_target(view, cx).as_deref()
-        != Some(view.selection.inspected())
+pub(in crate::lotus_window) fn inspection_target(
+    shell: &ShellLayout,
+    workspace: &WorkspacePane,
+    host: &HostView,
+    navigation: &NavigationPane,
+    selection: &Selection,
+) -> Option<SessionTarget> {
+    if super::super::shared_shell::shared_inspector_target(shell, workspace, host, navigation)
+        .as_deref()
+        != Some(selection.inspected())
     {
         return None;
     }
-    view.host
-        .sessions
+    host.sessions
         .iter()
-        .find(|s| s.info.id == view.selection.inspected())
+        .find(|s| s.info.id == selection.inspected())
         .map(SessionTarget::from_summary)
 }
 
 /// The Screens control reflects the focused console's committed layout.
-pub(crate) fn focused_screens(view: &LotusWindow, cx: &App) -> ScreenLayout {
-    match crate::workspace_pane::focused_screens(view.workspace.read(cx)) {
+pub(crate) fn focused_screens(workspace: &WorkspacePane) -> ScreenLayout {
+    match crate::workspace_pane::focused_screens(workspace) {
         Some(workspace::ScreenLayout::SideBySide) => ScreenLayout::SideBySide,
         _ => ScreenLayout::Stacked,
     }
@@ -483,64 +237,78 @@ pub(crate) fn focused_screens(view: &LotusWindow, cx: &App) -> ScreenLayout {
 
 /// Commit a screen arrangement for the focused viewport.
 pub(crate) fn set_focused_screens(
-    view: &mut LotusWindow,
+    workspace: &mut gpui::Entity<WorkspacePane>,
     screens: ScreenLayout,
-    cx: &mut Context<'_, LotusWindow>,
+    cx: &mut App,
 ) {
     let screens = match screens {
         ScreenLayout::Stacked => workspace::ScreenLayout::Stacked,
         ScreenLayout::SideBySide => workspace::ScreenLayout::SideBySide,
     };
-    view.workspace.update(cx, |pane, cx| {
+    workspace.update(cx, |pane, cx| {
         crate::workspace_pane::set_focused_screens(pane, screens, cx)
     });
 }
 
+pub(crate) fn split(workspace: &WorkspacePane) -> bool {
+    matches!(workspace.acknowledged().layout, Layout::Split { .. })
+}
+
 /// Assign, unassign or replace from the controller list; refusals go to the error bar.
 pub(crate) fn assign_controller(
-    view: &mut LotusWindow,
+    controller: Option<&ControllerHandle>,
+    status: &mut StatusModel,
     device: lotus_input::DeviceId,
     session: &Option<String>,
     mode: lotus_input::router::AssignMode,
 ) {
-    let Some(controller) = &view.controller else {
+    let Some(controller) = controller else {
         return;
     };
     if let Err(error) = controller.input().assign(device, session.as_deref(), mode) {
-        view.status.report_error(format!("Controller: {error}"));
+        status.report_error(format!("Controller: {error}"));
     }
 }
 
-pub(crate) fn input_routing(view: &LotusWindow) -> Option<Arc<crate::input_routing::InputRouting>> {
-    view.controller
-        .as_ref()
-        .map(|controller| controller.input().clone())
+pub(crate) fn input_routing(
+    controller: Option<&ControllerHandle>,
+) -> Option<Arc<crate::input_routing::InputRouting>> {
+    controller.map(|controller| controller.input().clone())
 }
 
 /// Open (or focus) the one Settings window on `target` (lotus#53).
 pub(crate) fn open_settings(
-    view: &mut LotusWindow,
+    controller: Option<&ControllerHandle>,
+    control: bool,
+    mcp_line: &'static str,
     target: crate::settings_window::Target,
-    cx: &mut Context<'_, LotusWindow>,
+    cx: &mut App,
 ) {
-    let host = view.controller.as_ref().map(|c| c.host().clone());
-    let control = view.host.control;
+    let host = controller.map(|c| c.host().clone());
     let inputs = crate::settings_window::RootInputs::new(
-        input_routing(view),
+        input_routing(controller),
         crate::settings_window::RootStatus::new(
-            crate::settings_window::McpStatusText::new(view.mcp_line()),
-            view.controller
-                .as_ref()
-                .map(|c| c.presence.status())
-                .unwrap_or_default(),
+            crate::settings_window::McpStatusText::new(mcp_line),
+            controller.map(|c| c.presence.status()).unwrap_or_default(),
         ),
     );
     cx.defer(move |cx| crate::settings_window::open(cx, host, control, inputs, target));
 }
 
+/// Parse and validate a clipboard debug command, mapping every failure
+/// to the text the error bar shows.
+pub(crate) fn parse_debug_json(text: &str) -> Result<DebugCommand, String> {
+    if text.len() > 65536 {
+        return Err("Command exceeds 64 KiB".into());
+    }
+    let command = serde_json::from_str::<DebugCommand>(text).map_err(|error| error.to_string())?;
+    command.validate().map_err(|error| error.to_string())?;
+    Ok(command)
+}
+
 /// A session or debug action deferred behind a confirmation sheet.
 #[derive(Clone)]
-pub(super) enum ConfirmationAction {
+pub(crate) enum ConfirmationAction {
     Session(SessionCommand),
     Debug {
         panel: Panel,
@@ -550,17 +318,68 @@ pub(super) enum ConfirmationAction {
     },
 }
 
+/// Confirmation label/warning for destructive debug commands; `None`
+/// dispatches immediately through `debug_command`.
+pub(crate) fn debug_confirmation_text(
+    command: &DebugCommand,
+    panel: Panel,
+) -> Option<(&'static str, &'static str)> {
+    Some(match command {
+        DebugCommand::SaveState { .. } if panel == Panel::States => {
+            ("Save state", "A checkpoint with this name will be replaced.")
+        }
+        DebugCommand::LoadState { .. } if panel == Panel::States => {
+            ("Restore state", "The saved checkpoint will replace the guest's current state.")
+        }
+        DebugCommand::CitraceStart => (
+            "Record CiTrace",
+            "The recording uses the reserved CiTrace checkpoint and replaces the previous trace when finished.",
+        ),
+        DebugCommand::CitraceReplay => (
+            "Replay CiTrace",
+            "Replay restores the paired checkpoint and replaces the current guest state.",
+        ),
+        DebugCommand::InstallCia { .. } => (
+            "Install CIA",
+            "The approved title will be installed into this guest's storage.",
+        ),
+        DebugCommand::SystemRegenerate { .. } => (
+            "Regenerate system data",
+            "This rewrites persistent guest system identifiers.",
+        ),
+        DebugCommand::ContentTransform { .. } => (
+            "Transform content",
+            "This creates an artifact from the approved content and may consume disk space.",
+        ),
+        DebugCommand::BootHomeMenu { .. } => (
+            "Boot HOME Menu",
+            "The current guest will be replaced by the HOME Menu.",
+        ),
+        DebugCommand::CheatRemove { .. } => ("Remove cheat", "The selected cheat will be removed from the guest's cheat list."),
+        _ => return None,
+    })
+}
+
+/// Present a confirmation sheet for a session or debug action. `on_result`
+/// runs with the cancelled flag once the sheet closes.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per owner the sheet reads; bundling them is the banned context struct"
+)]
 pub(crate) fn open_confirmation(
-    view: &mut LotusWindow,
+    sessions: &[SessionSummary],
+    control: bool,
+    workspace: &mut gpui::Entity<WorkspacePane>,
     command: &ConfirmationAction,
     target: &SessionTarget,
     window: &mut Window,
-    cx: &mut Context<'_, LotusWindow>,
+    on_result: impl Fn(bool, &mut App) + 'static,
+    cx: &mut App,
 ) {
-    let Some(summary) = target.resolve(&view.host.sessions) else {
+    let Some(summary) = target.resolve(sessions) else {
         return;
     };
-    if !view.host.control {
+    if !control {
         return;
     }
     let name = session_tree::session_label(&summary.info);
@@ -573,11 +392,7 @@ pub(crate) fn open_confirmation(
     else {
         return;
     };
-    view.workspace
-        .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-    let owner = cx.weak_entity();
-    let captured = target.clone();
-    let command = command.clone();
+    workspace.update(cx, |pane, _| crate::workspace_pane::release_input(pane));
     let focus = ConfirmationFocus::new(cx);
     let handles = focus.handles();
     let session = cx.new(|_| {
@@ -601,9 +416,7 @@ pub(crate) fn open_confirmation(
             if !silvestris::sheet::dismiss(result_session.clone(), outcome, window, cx) {
                 silvestris::modal::finish(result_session.clone(), outcome, window, cx);
             }
-            drop(owner.update(cx, |view, cx| {
-                dispatch_confirmed(view, &command, &captured, result.cancelled, cx);
-            }));
+            on_result(result.cancelled, cx);
         });
     let alert_entity = cx.new(|_| alert);
     let sheet = silvestris::sheet::Sheet::new(
@@ -621,6 +434,7 @@ pub(crate) fn open_confirmation(
         },
     );
 }
+
 /// Title, message and action label for a confirmation (D5).
 struct Confirmation {
     title: String,
@@ -660,37 +474,4 @@ fn confirmation_text(
         message,
         action,
     })
-}
-/// Dispatch an accepted confirmation after re-resolving its target
-/// against current sessions (a replaced epoch refuses the action).
-fn dispatch_confirmed(
-    view: &mut LotusWindow,
-    command: &ConfirmationAction,
-    target: &SessionTarget,
-    cancelled: bool,
-    cx: &mut Context<'_, LotusWindow>,
-) {
-    if cancelled || !view.host.control {
-        return;
-    }
-    if target.resolve(&view.host.sessions).is_none() {
-        return;
-    }
-    match command {
-        ConfirmationAction::Session(SessionCommand::Stop) => {
-            view.send(Command::Stop(target.id.clone()));
-        }
-        ConfirmationAction::Session(SessionCommand::Reset) => {
-            view.send(Command::Reset(target.id.clone()));
-        }
-        ConfirmationAction::Debug {
-            panel,
-            command: debug,
-            ..
-        } => {
-            debug_command(view, &Some(target.clone()), *panel, (**debug).clone(), cx);
-        }
-        _ => {}
-    }
-    cx.notify();
 }

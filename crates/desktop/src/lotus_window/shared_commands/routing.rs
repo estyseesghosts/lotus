@@ -13,7 +13,7 @@ use crate::workspace_pane::Zoom;
 
 /// What invoking a command should do, decided without touching state.
 #[must_use]
-pub(super) enum RootAction {
+pub(crate) enum RootAction {
     /// Nothing (unresolvable target); the caller does not even release input.
     None,
     /// Toggle a pane's saved open state.
@@ -66,7 +66,7 @@ pub(super) enum RootAction {
 /// Map a global command to its root action. Static: no variant depends
 /// on current state (state-dependent commands name the operation and
 /// resolve it when the root applies the action).
-pub(super) fn route_global(command: GlobalCommand) -> RootAction {
+pub(crate) fn route_global(command: GlobalCommand) -> RootAction {
     match command {
         GlobalCommand::Sidebar => RootAction::TogglePane(Pane::Sessions),
         GlobalCommand::Inspector => RootAction::TogglePane(Pane::Inspector),
@@ -105,7 +105,7 @@ pub(super) fn route_global(command: GlobalCommand) -> RootAction {
 
 /// Map a session command for `target` against the current session list.
 /// An unresolvable target routes to `None`, mirroring the old guards.
-pub(super) fn route_session(
+pub(crate) fn route_session(
     command: SessionCommand,
     target: Option<&SessionTarget>,
     sessions: &[SessionSummary],

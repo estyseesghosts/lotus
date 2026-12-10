@@ -9,12 +9,12 @@
 //! The window only renders snapshots and sends commands; see
 //! [`crate::desktop_controller`].
 
-use gpui::{div, px, AnyElement, Context, SharedString, Window};
+use gpui::{div, px, AnyElement, SharedString, Window};
 use lotus_session::supervisor::SessionSummary;
 
 use crate::gauges;
 use crate::icons::Icon;
-use crate::layout::{Pane, PaneState, Plan};
+use crate::layout::{Pane, Plan};
 use crate::session_tree;
 use crate::theme;
 #[cfg(test)]
@@ -27,15 +27,21 @@ mod breakpoint_tests;
 #[cfg(test)]
 mod file_panel_acceptance;
 mod host_view;
+pub(crate) use host_view::HostView;
 mod lotus_window;
 mod open_content;
 #[cfg(test)]
 mod palette_tests;
+mod pane_targets;
+mod poll_reducer;
 pub(crate) mod preview;
+mod root_actions;
 mod selection;
 mod shared_helpers;
+mod shell_frame;
 mod shell_layout;
 mod status_model;
+mod window_setup;
 #[cfg(test)]
 pub(crate) use preview::{
     control_of, debug_request_of, error_text, focus_console, focus_single_workspace,
@@ -49,6 +55,7 @@ pub(crate) mod shared_commands;
 mod shared_navigation;
 mod shared_shell;
 mod shared_toolbar;
+mod shell_view;
 
 #[cfg(test)]
 pub(crate) use lotus_window::spawn_wake_loop;

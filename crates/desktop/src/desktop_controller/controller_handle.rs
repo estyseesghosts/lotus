@@ -66,6 +66,62 @@ impl ControllerHandle {
         self.inspection_selection.send_replace(selection);
     }
 
+    /// Wake the window on every publication, throttled to one poll per
+    /// display interval, with a heartbeat so device assignments and focus
+    /// diagnostics stay live. `poll` returns whether the window still exists.
+    pub(crate) fn spawn_wake_loop<T: 'static>(
+        &self,
+        cx: &mut gpui::Context<'_, T>,
+        poll: impl Fn(&mut gpui::AsyncApp) -> bool + 'static,
+    ) {
+        let mut updates = self.window_updates.clone();
+        cx.spawn(async move |_this, cx| {
+            let mut last_poll = None::<std::time::Instant>;
+            loop {
+                tokio::select! {
+                    change = updates.changed() => if change.is_err() { break; },
+                    () = cx.background_executor().timer(std::time::Duration::from_millis(150)) => {}
+                }
+                // Multiple tiles and status updates can arrive in the same
+                // display interval; one poll consumes the newest of each.
+                if let Some(remaining) = last_poll
+                    .and_then(|at| std::time::Duration::from_millis(16).checked_sub(at.elapsed()))
+                {
+                    cx.background_executor().timer(remaining).await;
+                }
+                updates.borrow_and_update();
+                last_poll = Some(std::time::Instant::now());
+                if !poll(cx) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Apply the window's preferences to the controller, its presence and
+    /// the supervisor's workspace defaults.
+    pub(crate) fn apply_preferences(
+        &self,
+        values: &crate::preferences::Preferences,
+        inspector_panel: &str,
+        window_visible: bool,
+    ) {
+        self.set_preview_visible(window_visible);
+        let panel = crate::inspection::Panel::from_id(inspector_panel)
+            .unwrap_or(crate::inspection::Panel::Cpu);
+        self.select_inspection(crate::inspection::InspectionSelection::first_page(panel));
+        self.inspector
+            .store(values.inspector_open, Ordering::Release);
+        self.presence.configure(values);
+        self.host().workspace_authority().enable_workspace(
+            lotus_session::workspace::SplitDefaults {
+                axis: values.split_axis,
+                ratio: values.split_ratio,
+            },
+        );
+    }
+
     /// Ask the controller thread to run its shutdown sequence (E2) and
     /// return the report receiver. Only the first call gets the real
     /// receiver; later calls resolve immediately with an empty report.

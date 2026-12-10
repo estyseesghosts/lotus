@@ -14,23 +14,20 @@ mod shared_commands;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::lotus_window) use command_inputs::gather as command_inputs;
+pub(in crate::lotus_window) use command_inputs::CommandInputs;
 pub(crate) use descriptors::{command_menus, GlobalCommand, SessionCommand};
-#[cfg(test)]
-pub(crate) use dispatch::command_inputs;
-pub(crate) use dispatch::{
-    clear_popup_commands, dispatch_inspector_command, invoke_global, invoke_session,
-    open_inspector_utilities_at, open_new_session_menu, open_popup_at, popup_action,
-    sync_shared_commands,
-};
-#[cfg(test)]
-pub(crate) use intents::toggle_tile_inspector;
+pub(crate) use dispatch::{global_action, request_quit, session_action, split_operation};
+pub(in crate::lotus_window) use intents::inspection_target;
 pub(crate) use intents::{
-    apply_inspector_intent, apply_workspace_intent, assign_controller, card_is_mounted,
-    debug_command, focused_screens, focused_summary, inspection_target, open_settings, pane_state,
-    presented_summary, reveal_inspector, run_clipboard_command, selected_summary,
-    set_focused_screens, set_pane, show_panel, split, toggle_pane, PreferenceSnapshot,
+    apply_inspector_intent, assign_controller, debug_confirmation_text, focused_screens,
+    focused_summary, open_confirmation, open_settings, pane_state, parse_debug_json,
+    presented_summary, selected_summary, send, set_focused_screens, split, ConfirmationAction,
+    PreferenceSnapshot,
 };
 pub(super) use intents::{preferences_error, render_preferences_error};
+pub(crate) use routing::RootAction;
+pub(in crate::lotus_window) use shared_commands::CommandInvoker;
 pub(super) use shared_commands::SharedCommands;
 
 /// Key context of the main window's command scope. Silvestris adds its own

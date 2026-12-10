@@ -5817,7 +5817,7 @@ fn thumb_frame_unwinds_to_arm_caller_and_cpu_lists_vars() {
     close_variables(fx);
 }
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-acceptance"))]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn parallel_builds_succeed_and_desktop_status_matches_mcp() {
     let fx = open_build_host();
@@ -5840,7 +5840,7 @@ fn parallel_builds_succeed_and_desktop_status_matches_mcp() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-acceptance"))]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn relaunch_binds_symbols_per_build_with_distinct_outputs() {
     let fx = open_build_host();
@@ -5874,7 +5874,7 @@ fn relaunch_binds_symbols_per_build_with_distinct_outputs() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-acceptance"))]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn source_breakpoint_sets_in_launched_build() {
     let fx = open_build_host();
@@ -5891,7 +5891,7 @@ fn source_breakpoint_sets_in_launched_build() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-acceptance"))]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn broken_build_fails_and_slow_build_cancels_without_touching_image() {
     let fx = open_build_host();
@@ -5926,7 +5926,7 @@ fn broken_build_fails_and_slow_build_cancels_without_touching_image() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(all(windows, feature = "windows-acceptance"))]
 #[ignore = "requires LOTUS_NATIVE_WORKER and a devkitPro installation at C:/devkitPro"]
 fn rebuilt_build_relaunches_and_rebinds_source_breakpoint() {
     let fx = open_build_host();

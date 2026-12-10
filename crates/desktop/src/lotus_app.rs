@@ -55,6 +55,30 @@ impl LotusApp {
     }
 }
 
+/// Close the windows owned by the main window and flush its preferences.
+/// Returns whether the main window may close.
+pub(crate) fn close_main_window(
+    window: &mut gpui::Window,
+    mcp: crate::desktop_controller::McpMode,
+    preferences: &gpui::WeakEntity<crate::desktop_preferences::DesktopPreferences>,
+    cx: &mut App,
+) -> bool {
+    silvestris::modal::cancel_owned(window.window_handle(), cx);
+    preferences.update(cx, |prefs, cx| prefs.flush_now(cx)).ok();
+    crate::settings_window::close(cx);
+    #[cfg(windows)]
+    crate::investigation_window::close(cx);
+    #[cfg(windows)]
+    crate::regression_window::close(cx);
+    #[cfg(windows)]
+    crate::record_test_window::close(cx);
+    if mcp == crate::desktop_controller::McpMode::Shared {
+        window.minimize_window();
+        return false;
+    }
+    true
+}
+
 impl AppDelegate for LotusApp {
     fn should_terminate(&mut self, cx: &mut App) -> Terminate {
         let task = self.shutdown.borrow_mut().begin(cx);

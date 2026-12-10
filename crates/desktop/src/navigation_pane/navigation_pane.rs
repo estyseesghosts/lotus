@@ -140,12 +140,42 @@ impl NavigationPane {
         self.input = input;
     }
 
+    /// Store the pushed input and rebuild the rows in one step.
+    pub(crate) fn sync_sources(&mut self, input: NavigationInput, cx: &mut Context<'_, Self>) {
+        self.input = input;
+        self.sync(cx);
+    }
+
+    /// Follow the poll's selected session; returns whether it moved.
+    pub(crate) fn sync_selection(&mut self, selected: &str) -> bool {
+        if self.selected == selected {
+            return false;
+        }
+        self.selected = selected.to_string();
+        true
+    }
+
+    /// Refresh the row accessories when the controller assignment list
+    /// changed. Returns whether it did.
+    pub(crate) fn refresh_controllers(
+        &mut self,
+        controllers: &Controllers,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        if *controllers == self.input.controllers {
+            return false;
+        }
+        self.source_list.update(cx, |_, cx| cx.notify());
+        true
+    }
+
     /// The session the sidebar highlights.
     pub(crate) fn selected(&self) -> &str {
         &self.selected
     }
 
-    /// Set the highlighted session (poll-driven selection).
+    /// Set the highlighted session (tests seed selection directly).
+    #[cfg(test)]
     pub(crate) fn set_selected(&mut self, id: String) {
         self.selected = id;
     }

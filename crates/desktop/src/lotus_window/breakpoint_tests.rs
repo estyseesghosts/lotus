@@ -20,6 +20,30 @@ mod tests {
     use std::time::Duration;
     use std::time::Instant;
 
+    fn show_panel(view: &mut LotusWindow, panel: Panel, cx: &mut gpui::Context<'_, LotusWindow>) {
+        view.pane_targets().show_panel(panel, cx);
+    }
+
+    fn debug_command(
+        view: &mut LotusWindow,
+        target: &Option<SessionTarget>,
+        panel: Panel,
+        command: DebugCommand,
+        cx: &mut gpui::Context<'_, LotusWindow>,
+    ) {
+        view.debug_command(target.as_ref(), panel, command, cx);
+    }
+
+    fn inspection_target(view: &LotusWindow, cx: &App) -> Option<SessionTarget> {
+        shared_commands::inspection_target(
+            &view.shell,
+            view.workspace.read(cx),
+            &view.host,
+            view.navigation.read(cx),
+            &view.selection,
+        )
+    }
+
     /// The native-worker controller for one scenario, kept for the process
     /// lifetime: these ignored tests own no shutdown path, and joining an
     /// unordered controller on drop would trip its debug assertion.
@@ -47,7 +71,7 @@ mod tests {
             cx,
         );
         view.preferences = crate::desktop_preferences::install(None, cx);
-        shared_commands::show_panel(&mut view, Panel::Cpu, cx);
+        show_panel(&mut view, Panel::Cpu, cx);
         view.send(Command::Create {
             kind: SessionKind::Secondary { parent: None },
             asset: Some("fixture".into()),
@@ -149,7 +173,7 @@ mod tests {
             });
         });
         bp_wait(&entity, cx, "paused disassembly", &|view, cx| {
-            shared_commands::inspection_target(view, cx).is_some_and(|target| {
+            inspection_target(view, cx).is_some_and(|target| {
                 target.resolve(&view.host.sessions).is_some_and(|summary| {
                     !summary.telemetry.playing
                         && inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
@@ -178,10 +202,7 @@ mod tests {
                         .flatten()
                 })
                 .unwrap();
-            (
-                shared_commands::inspection_target(view, cx).unwrap(),
-                address,
-            )
+            (inspection_target(view, cx).unwrap(), address)
         });
         (
             BreakpointFixture {
@@ -219,9 +240,8 @@ mod tests {
 
     fn open_breakpoint_manager(fx: &BreakpointFixture, cx: &mut gpui::VisualTestContext) {
         cx.update(|_, cx| {
-            fx.entity.update(cx, |view, cx| {
-                shared_commands::show_panel(view, Panel::Cpu, cx)
-            })
+            fx.entity
+                .update(cx, |view, cx| show_panel(view, Panel::Cpu, cx))
         });
         bp_wait(&fx.entity, cx, "return to CPU", &|view, cx| {
             inspection_of(view, cx)
@@ -362,12 +382,11 @@ mod tests {
             cx,
             "reset expires the open form",
             &|view, cx| {
-                shared_commands::inspection_target(view, cx)
-                    .is_some_and(|current| current != old_target)
+                inspection_target(view, cx).is_some_and(|current| current != old_target)
                     && breakpoint_panel_cleared(view, cx, &old_target)
             },
         );
-        cx.update(|_, cx| shared_commands::inspection_target(fx.entity.read(cx), cx).unwrap())
+        cx.update(|_, cx| inspection_target(fx.entity.read(cx), cx).unwrap())
     }
 
     #[test]
@@ -576,7 +595,7 @@ mod tests {
         configure_condition(&fx, cx);
         cx.update(|_, cx| {
             fx.entity.update(cx, |view, cx| {
-                shared_commands::debug_command(
+                debug_command(
                     view,
                     &Some(fx.target.clone()),
                     Panel::Breakpoints,
@@ -679,10 +698,7 @@ mod tests {
             (Panel::Timeline, "subscriptions"),
             (Panel::Threads, "processes"),
         ] {
-            cx.update(|_, cx| {
-                fx.entity
-                    .update(cx, |view, cx| shared_commands::show_panel(view, panel, cx))
-            });
+            cx.update(|_, cx| fx.entity.update(cx, |view, cx| show_panel(view, panel, cx)));
             bp_wait(&fx.entity, cx, "desktop debugger panel", &|view, cx| {
                 inspection_of(view, cx).as_ref().is_some_and(|snapshot| {
                     snapshot.panel == panel

@@ -129,7 +129,10 @@ def main():
         # Clean quit releases the root in-process (the mcp shutdown calls
         # release_root after close, E2): a further host acquires the same
         # root and serves. The desktop ordering behind this (clear state,
-        # then release) is covered by the Rust controller shutdown test.
+        # then release) is covered by the Rust controller shutdown test
+        # `a_waiting_successor_publishes_after_the_root_is_released` in
+        # crates/desktop/src/shutdown.rs: this harness cannot make a windowed
+        # host quit cleanly (no X11 input here), so it does not repeat it.
         again = Client(server, config, output / "fourth.jsonl",
                        stderr_path=output / "fourth.stderr")
         try:

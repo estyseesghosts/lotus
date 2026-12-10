@@ -287,9 +287,37 @@ impl InspectorPane {
         self.tab
     }
 
-    /// Mutable access to the retained panel states (draw selection).
+    /// Mutable access to the retained panel states (tests drive draw selection).
+    #[cfg(test)]
     pub(crate) fn inspector_state_mut(&mut self) -> &mut InspectorState {
         &mut self.inspector_state
+    }
+
+    /// Validate a debug command against the presented target and prepare it:
+    /// returns the controller command, or `None` when the target moved.
+    pub(crate) fn prepare_debug(
+        &mut self,
+        target: Option<&SessionTarget>,
+        panel: Panel,
+        command: DebugCommand,
+        sessions: &[lotus_session::supervisor::SessionSummary],
+        inspection_target: Option<&SessionTarget>,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<crate::desktop_controller::Command> {
+        let target = target.filter(|target| {
+            target.resolve(sessions).is_some() && inspection_target == Some(*target)
+        })?;
+        if let (Panel::Gpu, DebugCommand::GpuDraw { draw }) = (panel, &command) {
+            self.inspector_state.panel_mut(target, panel).selected_draw = Some(*draw);
+        }
+        if panel == Panel::Result {
+            self.choose(Panel::Result, cx);
+        }
+        Some(crate::desktop_controller::Command::DebugAt {
+            target: target.clone(),
+            panel,
+            command,
+        })
     }
 
     /// The retained debug history.

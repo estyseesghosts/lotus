@@ -571,6 +571,22 @@ impl WorkspacePane {
             .focused_summary(&self.input.sessions)
             .map(SessionTarget::from_summary)
     }
+
+    /// Focus the focused console's tile, cancelling any active drag first.
+    pub(crate) fn focus_console(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if cx.stop_active_drag(window) {
+            cx.notify();
+        }
+        let Some(id) = self.focused_id() else {
+            return;
+        };
+        let view_id = super::gestures::allocate_view_id(self, &id);
+        let console = self.console_entity(view_id);
+        if let Some(console) = console {
+            let handle = console.read(cx).focus.clone();
+            window.focus(&handle, cx);
+        }
+    }
 }
 
 #[cfg(test)]

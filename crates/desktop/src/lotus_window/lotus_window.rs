@@ -4,194 +4,72 @@
 //! - `workspace_pane`: mounted tiled workspace, consoles and guest input.
 //! - `navigation_pane`: the session source list, its row model and actions.
 //! - `inspector::InspectorPane`: inspector tabs and its ten panels.
-//! - `shared_commands`: one command model (descriptors, scope, dispatch)
-//!   behind the toolbar, menus, chords, palette and overflow.
+//! - `shared_commands`: one command model behind every command surface.
 //! - `shell_layout`: the measured shell plan and divider/overlay drags.
 //! - `status_model`: error banner state and the bottom status bar.
 //! - `host_view`: the immutable per-poll host snapshot children read.
 //! - `open_content`: the Open Content and trace-open file panels.
 //! - `selection`: the inspector target the controller published.
 //!
-//! The root creates the children, subscribes to their intents, applies
-//! each `Update` to them (`apply_update`), measures the shell once per
-//! draw through `ShellLayout`, and owns the window's preferences entity
-//! access, command gate and transport sends. It decides nothing about
-//! a child's state: children receive pushed inputs and answer intents.
+//! The root creates the children, subscribes to their intents, applies each
+//! `Update` to them, measures the shell per draw and owns preferences access,
+//! the command gate and transport sends. Children answer intents.
 
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
 
-use gpui::div;
-use gpui::prelude::FluentBuilder;
-use gpui::px;
-use gpui::AnyElement;
 use gpui::App;
-use gpui::AppContext;
 use gpui::ClickEvent;
 use gpui::Context;
 use gpui::FocusHandle;
-use gpui::InteractiveElement;
 use gpui::IntoElement;
-use gpui::MouseButton;
-use gpui::MouseMoveEvent;
-use gpui::MouseUpEvent;
-use gpui::ParentElement;
 use gpui::Render;
-#[cfg(test)]
-use gpui::SharedString;
-use gpui::Styled;
 use gpui::Window;
-#[cfg(test)]
-use lotus_session::supervisor::SessionKind;
-#[cfg(test)]
-use lotus_session::supervisor::SessionSummary;
-use lotus_session::workspace;
-use lotus_session::workspace::Layout;
-#[cfg(test)]
-use serde_json::Value;
-use silvestris::command::CommandRegistry;
-use silvestris::core::command::CommandDescriptor;
-use silvestris::core::command::MenuModel;
-use silvestris::menu::PopupMenu;
 
 use crate::desktop_controller::Command;
 use crate::desktop_controller::ControllerHandle;
-#[cfg(test)]
-use crate::desktop_controller::McpLink;
 use crate::desktop_controller::McpMode;
 use crate::desktop_controller::OpenTarget;
 use crate::desktop_preferences::DesktopPreferences;
-use crate::icons::Icon;
-use crate::inspection::InspectionSelection;
-#[cfg(test)]
-use crate::inspection::InspectionSnapshot;
 use crate::inspection::Panel;
-#[cfg(test)]
 use crate::inspection::SessionTarget;
 use crate::layout::Pane;
-use crate::layout::PaneState;
-use crate::theme;
+use lotus_protocol::debug::DebugCommand;
 
 use super::host_view;
-use super::icon_button;
 use super::open_content;
+use super::poll_reducer;
 use super::selection;
 use super::shared_commands;
-use super::shared_commands::invoke_global;
-use super::shared_commands::invoke_session;
 use super::shared_commands::GlobalCommand;
 use super::shared_commands::SessionCommand;
 use super::shared_helpers::open_target_is_current;
-#[cfg(test)]
-use super::shared_helpers::GAUGE_COLUMN;
-#[cfg(test)]
-use super::shared_helpers::GAUGE_GAP;
-#[cfg(test)]
-use super::shared_helpers::GAUGE_ROW;
-#[cfg(test)]
-use super::shared_helpers::SCREEN_GAP;
-#[cfg(test)]
-use super::shared_helpers::TILE_GAP;
-#[cfg(test)]
-use super::shared_helpers::TILE_HEADER;
 use super::shared_navigation;
-use super::shared_shell;
+use super::shell_frame;
+use super::shell_frame::ShellRoot;
 use super::shell_layout;
 use super::status_model;
+use super::window_setup;
 
 /// The main GPUI window over one host.
 pub struct LotusWindow {
     pub(super) shared_commands: shared_commands::SharedCommands,
-    /// Every child subscription, held for the window's lifetime.
     pub(super) _subscriptions: Vec<gpui::Subscription>,
-    /// The inspector pane and its ten panels; the window answers its intents.
     pub(super) inspector: gpui::Entity<crate::inspector::InspectorPane>,
-    /// The sidebar navigation pane: source list, rows and selection.
     pub(super) navigation: gpui::Entity<crate::navigation_pane::NavigationPane>,
-    /// The tiled workspace pane: bridge, consoles, tiles and guest input.
     pub(super) workspace: gpui::Entity<crate::workspace_pane::WorkspacePane>,
     pub(super) controller: Option<ControllerHandle>,
-    /// Last activation counter consumed from `Update` (E3).
     pub(super) activation_seen: u64,
-    /// Latest poll's host snapshot, shared read-only with child inputs.
     pub(super) host: Arc<host_view::HostView>,
-    /// Inspector target as published by the controller.
     pub(super) selection: selection::Selection,
-    /// Measured plan, divider/overlay drags and the floating tile
-    /// inspector target.
     pub(super) shell: shell_layout::ShellLayout,
-    /// Error banner, MCP link and bottom-bar state.
     pub(super) status: status_model::StatusModel,
     pub(super) focus: FocusHandle,
-    /// Handle to this window, so a child intent that needs a `&mut Window`
-    /// (the trace picker) reaches it without a `WeakEntity<LotusWindow>`.
+    /// Handle to this window for child intents that need a `&mut Window`.
     pub(super) window_handle: gpui::AnyWindowHandle,
-    /// The application's one `desktop.json` owner. Every window reads and
-    /// mutates this entity instead of holding a private store clone.
+    /// The application's one `desktop.json` owner; every window mutates it.
     pub(super) preferences: gpui::Entity<DesktopPreferences>,
-    /// Open Content and trace-open panel provider and state.
     pub(super) open_content: open_content::OpenContent,
-    /// Inspector and Discord values last reacted to.
     pub(super) preferences_snapshot: shared_commands::PreferenceSnapshot,
-}
-
-/// Focus, close and visibility/activation hooks for a new main window.
-/// Returns the focus handle the window tracks.
-fn install_window_hooks(
-    window: &mut Window,
-    mcp: McpMode,
-    cx: &mut Context<'_, LotusWindow>,
-) -> FocusHandle {
-    let focus = cx.focus_handle();
-    window.focus(&focus, cx);
-    // The Settings window belongs to this one; it never outlives it (lotus#53).
-    let close_owner = cx.weak_entity();
-    window.on_window_should_close(cx, move |window, cx| {
-        silvestris::modal::cancel_owned(window.window_handle(), cx);
-        if let Ok(preferences) = close_owner.read_with(cx, |view, _| view.preferences.clone()) {
-            drop(preferences.update(cx, |prefs, cx| prefs.flush_now(cx)));
-        }
-        crate::settings_window::close(cx);
-        #[cfg(windows)]
-        crate::investigation_window::close(cx);
-        #[cfg(windows)]
-        crate::regression_window::close(cx);
-        #[cfg(windows)]
-        crate::record_test_window::close(cx);
-        if mcp == McpMode::Shared {
-            window.minimize_window();
-            return false;
-        }
-        true
-    });
-    cx.observe_window_activation(window, |view, window, cx| {
-        if let Some(controller) = &view.controller {
-            controller.ui.activation(window.is_window_active());
-        }
-        if !window.is_window_active() {
-            view.workspace
-                .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-            shared_shell::end_shell_drag(view, cx);
-        }
-    })
-    .detach();
-    cx.observe_window_visibility(window, |view, visibility, _, cx| {
-        if let Some(controller) = &view.controller {
-            controller.set_preview_visible(visibility.is_visible());
-        }
-        if visibility.is_visible() {
-            view.workspace.update(cx, |pane, cx| {
-                crate::workspace_pane::publish_visible_sessions(pane, cx)
-            });
-            view.poll(cx);
-            cx.notify();
-        }
-    })
-    .detach();
-    focus
 }
 
 /// What `create_children` built for the root struct.
@@ -227,21 +105,7 @@ fn create_children(
     let trace_panel_state = preferences.read(cx).values().trace_panel.clone();
     let inspector_panel = preferences.read(cx).ui().inspector_panel.clone();
     if let Some(controller) = &controller {
-        controller.set_preview_visible(window.is_visible());
-        controller.select_inspection(InspectionSelection::first_page(
-            Panel::from_id(&inspector_panel).unwrap_or(Panel::Cpu),
-        ));
-        controller
-            .inspector
-            .store(values.inspector_open, Ordering::Release);
-        controller.presence.configure(&values);
-        controller
-            .host()
-            .workspace_authority()
-            .enable_workspace(workspace::SplitDefaults {
-                axis: values.split_axis,
-                ratio: values.split_ratio,
-            });
+        controller.apply_preferences(&values, &inspector_panel, window.is_visible());
     }
     let shared_commands = make_shared_commands(window, cx, mcp == McpMode::Shared);
     CreatedChildren {
@@ -256,83 +120,10 @@ fn create_children(
     }
 }
 
-/// What `subscribe_children` created for the root struct.
-struct Subscriptions {
-    scale_observation: Option<gpui::Subscription>,
-    inspector_entity: gpui::Entity<crate::inspector::InspectorPane>,
-    inspector_events: gpui::Subscription,
-    inspector_reveal: gpui::Subscription,
-    navigation_entity: gpui::Entity<crate::navigation_pane::NavigationPane>,
-    navigation_events: gpui::Subscription,
-    workspace_entity: gpui::Entity<crate::workspace_pane::WorkspacePane>,
-    workspace_events: Option<gpui::Subscription>,
-}
-
-/// Create the child entities and subscribe to their intents.
-fn subscribe_children(
-    preferences: &gpui::Entity<DesktopPreferences>,
-    inspector_panel: &str,
-    shared_commands: &shared_commands::SharedCommands,
-    window: &mut Window,
-    cx: &mut Context<'_, LotusWindow>,
-) -> Subscriptions {
-    let (navigation_entity, navigation_events) = shared_navigation::make_navigation(cx);
-    // A scale edit from any window reaches this window's copy of the
-    // entity; when a View command or chord changed the framework value,
-    // record it. The handle is kept so two windows do not observe each
-    // other's adoptions without bound.
-    let scale_observation = Some(cx.observe(&shared_commands.registry, |view, _, cx| {
-        shared_shell::adopt_runtime_scale(view, cx)
-    }));
-    let shared_navigation::InspectorWiring {
-        entity: inspector_entity,
-        events: inspector_events,
-        reveal: inspector_reveal,
-    } = shared_navigation::make_inspector(preferences, inspector_panel, window, cx);
-    let workspace_entity = cx.new(|_| crate::workspace_pane::WorkspacePane::new());
-    let workspace_events = Some(cx.subscribe(&workspace_entity, |view, _, intent, cx| {
-        shared_commands::apply_workspace_intent(view, intent, cx);
-    }));
-    Subscriptions {
-        scale_observation,
-        inspector_entity,
-        inspector_events,
-        inspector_reveal,
-        navigation_entity,
-        navigation_events,
-        workspace_entity,
-        workspace_events,
-    }
-}
-
-/// Spawn the poll wake loop for a controller handle: poll on every
-/// publication, throttled to one poll per display interval, with a
-/// heartbeat so device assignments and focus diagnostics stay live.
+/// Spawn the poll wake loop for a controller handle.
 pub(crate) fn spawn_wake_loop(handle: &ControllerHandle, cx: &mut Context<'_, LotusWindow>) {
-    let mut updates = handle.window_updates.clone();
-    cx.spawn(async move |this, cx| {
-        let mut last_poll = None::<std::time::Instant>;
-        loop {
-            tokio::select! {
-                change = updates.changed() => if change.is_err() { break; },
-                () = cx.background_executor().timer(Duration::from_millis(150)) => {}
-            }
-            // Multiple tiles and status updates can arrive in the same display
-            // interval. One poll consumes the newest of each, including updates
-            // that arrive during the wait.
-            if let Some(remaining) =
-                last_poll.and_then(|at| Duration::from_millis(16).checked_sub(at.elapsed()))
-            {
-                cx.background_executor().timer(remaining).await;
-            }
-            updates.borrow_and_update();
-            last_poll = Some(std::time::Instant::now());
-            if this.update(cx, LotusWindow::poll).is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
+    let this = cx.weak_entity();
+    handle.spawn_wake_loop(cx, move |cx| this.update(cx, LotusWindow::poll).is_ok());
 }
 
 /// Create the window's shared command registry, popup menu and the
@@ -342,76 +133,32 @@ fn make_shared_commands(
     cx: &mut Context<'_, LotusWindow>,
     shared_host: bool,
 ) -> shared_commands::SharedCommands {
-    let registry = cx.new(|_| CommandRegistry::default());
-    for command in GlobalCommand::ALL {
-        let owner = cx.weak_entity();
-        registry.update(cx, |registry, cx| {
-            let mut descriptor =
-                CommandDescriptor::action(command.id(), command.id()).enabled(false);
-            if let Some(shortcut) = command.shortcut() {
-                descriptor = descriptor.shortcut(shortcut);
-            }
-            registry
-                .register(
-                    descriptor,
-                    move |_, window, cx| {
-                        owner
-                            .update(cx, |view, cx| invoke_global(view, command, window, cx))
-                            .ok();
-                    },
-                    cx,
-                )
-                .expect("each global UI command is registered once")
-        });
-    }
-    for command in [SessionCommand::Run, SessionCommand::Step] {
-        let owner = cx.weak_entity();
-        let label = match command {
-            SessionCommand::Run => "Run",
-            _ => "Step",
-        };
-        registry.update(cx, |registry, cx| {
-            registry
-                .register(
-                    CommandDescriptor::action(command.focused_id().as_str(), label)
-                        .enabled(false)
-                        .shortcut(match command {
-                            SessionCommand::Run => "space",
-                            _ => ".",
-                        }),
-                    move |_, window, cx| {
-                        drop(owner.update(cx, |view, cx| {
-                            if let Some(target) = view.workspace.read(cx).focused_target() {
-                                invoke_session(view, command, Some(&target), window, cx);
-                            }
-                        }));
-                    },
-                    cx,
-                )
-                .expect("unique focused session command")
-        });
-    }
-    // This registry is the application registry: WindowFrame resolves
-    // InvokeCommand through it, the mounted CommandScope owns the context,
-    // and View edits the same descriptors as the keyboard chords.
-    silvestris::command::set_application_registry(registry.clone(), cx);
-    silvestris::scale_commands::install(&registry, cx);
-    crate::keymap::install(&registry, cx, shared_host)
-        .expect("the keymap registry accepts its default bindings");
-    let menu = cx.new(|cx| {
-        PopupMenu::new(
-            MenuModel {
-                label: "Actions".into(),
-                entries: Vec::new(),
-            },
-            registry.clone(),
-            window,
-            cx,
-        )
-    });
+    let invoker = cx.weak_entity();
+    let shared = shared_commands::SharedCommands::install(window, cx, shared_host, &invoker);
     // Menu state invalidation must repaint its mounted deferred overlay.
-    cx.observe(&menu, |_, _, cx| cx.notify()).detach();
-    shared_commands::SharedCommands::new(registry, menu)
+    cx.observe(&shared.menu, |_, _, cx| cx.notify()).detach();
+    shared
+}
+
+impl shared_commands::CommandInvoker for gpui::WeakEntity<LotusWindow> {
+    fn invoke_global(&self, command: GlobalCommand, window: &mut Window, cx: &mut App) {
+        drop(self.update(cx, |view, cx| view.invoke_global(command, window, cx)));
+    }
+
+    fn invoke_session(
+        &self,
+        command: SessionCommand,
+        target: Option<&SessionTarget>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        drop(self.update(cx, |view, cx| {
+            let target = target
+                .cloned()
+                .or_else(|| view.workspace.read(cx).focused_target());
+            view.invoke_session(command, target.as_ref(), window, cx);
+        }));
+    }
 }
 
 /// Preferences written from any window (Settings edits included) apply their
@@ -421,37 +168,15 @@ fn observe_preferences(
     preferences: &gpui::Entity<DesktopPreferences>,
 ) {
     cx.observe(preferences, |view, _, cx| {
-        let current =
-            shared_commands::PreferenceSnapshot::from_values(view.preferences.read(cx).values());
-        let previous = view.preferences_snapshot.clone();
-        if current.inspector_open != previous.inspector_open
-            || current.inspector_width != previous.inspector_width
-        {
-            let state = PaneState {
-                open: current.inspector_open,
-                width: current.inspector_width,
-            };
-            if state.open {
-                view.workspace
-                    .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
-            }
-            if !state.open && view.shell.close_inspect_tile() {
-                view.send(Command::Inspect(None));
-            }
-            if let Some(controller) = &view.controller {
-                controller.inspector.store(state.open, Ordering::Release);
-            }
-            if state.open && !previous.inspector_open {
-                view.shell.recent = Pane::Inspector;
-            }
-        }
-        if current.discord != previous.discord {
-            if let Some(controller) = &view.controller {
-                let values = view.preferences.read(cx).values().clone();
-                controller.presence.configure(&values);
-            }
-        }
-        view.preferences_snapshot = current;
+        shared_navigation::apply_preference_effects(
+            &view.preferences,
+            &mut view.preferences_snapshot,
+            &mut view.shell,
+            &mut view.workspace,
+            view.controller.as_ref(),
+            &mut view.status,
+            cx,
+        );
         cx.notify();
     })
     .detach();
@@ -477,13 +202,21 @@ impl LotusWindow {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
-        let focus = install_window_hooks(window, mcp, cx);
         let children = create_children(controller, startup_error, mcp, window, cx);
-        let subscriptions = subscribe_children(
+
+        let subscriptions = window_setup::subscribe_children(
             &children.preferences,
             &children.inspector_panel,
             &children.shared_commands,
             window,
+            cx,
+        );
+        let focus = window_setup::install_window_hooks(
+            window,
+            mcp,
+            &children.preferences,
+            children.controller.as_ref(),
+            &subscriptions.workspace_entity,
             cx,
         );
         let view = Self {
@@ -528,18 +261,6 @@ impl LotusWindow {
 
     // ---- panes ----------------------------------------------------------------
 
-    /// The floating inspector covers the side of its own tile: left for the first tile of
-    /// a left/right split, right otherwise.
-    pub(super) fn overlay_left(&self, cx: &App) -> bool {
-        match &self.workspace.read(cx).acknowledged().layout {
-            Layout::Split { first, .. } => {
-                self.shell.is_inspecting(first)
-                    && self.workspace.read(cx).held_vertical() == Some(false)
-            }
-            _ => false,
-        }
-    }
-
     /// Whether the controller (and thus the supervisor) started, not just the window.
     #[must_use]
     pub fn controller_started(&self) -> bool {
@@ -577,74 +298,338 @@ impl LotusWindow {
         }
     }
 
-    /// One published `Update`, applied: host snapshot rebuilt, status
-    /// applied, child inputs pushed, activation and preference saves
-    /// handled, in that order. Returns whether anything visible changed.
-    /// The wake loop has no `Window`, so the reducer takes the locked
-    /// update and the preview-visibility fact instead of `window`.
+    /// One published `Update`, applied to its owners. Returns whether
+    /// anything visible changed. The wake loop has no `Window`, so it takes
+    /// the locked update and the preview-visibility fact instead.
     pub(super) fn apply_update(
         &mut self,
         update: &mut crate::desktop_controller::Update,
         preview_visible: bool,
         cx: &mut Context<'_, Self>,
     ) -> bool {
-        let controllers = self.controller.as_ref().map(|c| c.input().controllers());
-        let mut changed = match &controllers {
-            Some(controllers) => shared_navigation::refresh_controllers(self, controllers, cx),
-            None => false,
+        poll_reducer::PollTargets {
+            host: &mut self.host,
+            status: &mut self.status,
+            workspace: &mut self.workspace,
+            navigation: &mut self.navigation,
+            inspector: &mut self.inspector,
+            shell: &mut self.shell,
+            selection: &mut self.selection,
+            preferences: &self.preferences,
+            controller: self.controller.as_ref(),
+            activation_seen: &mut self.activation_seen,
+        }
+        .apply(update, preview_visible, cx)
+    }
+
+    // ---- intents --------------------------------------------------------------
+
+    /// Apply one navigation-pane intent; window-bound requests defer.
+    fn apply_navigation_intent(
+        &mut self,
+        intent: &crate::navigation_pane::NavigationIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let deferred = shared_navigation::apply_navigation_intent(
+            &mut self.workspace,
+            self.controller.as_ref(),
+            &self.host,
+            &mut self.status,
+            intent,
+            cx,
+        );
+        let Some(deferred) = deferred else {
+            return;
         };
-        let (step_changed, navigation_changed) = shared_navigation::poll_changed(self, update, cx);
-        changed |= step_changed;
-        let facts =
-            shared_navigation::apply_host_facts(self, update, controllers, preview_visible, cx);
-        changed |= facts
-            .flags
-            .contains(shared_navigation::HostFactFlags::TILE_CLEARED);
-        if facts
-            .flags
-            .contains(shared_navigation::HostFactFlags::ACTIVATE_REQUESTED)
-        {
-            silvestris::lifecycle::reopen(cx);
-        }
-        if facts
-            .flags
-            .contains(shared_navigation::HostFactFlags::SAVE_PREFERENCES)
-        {
-            shared_navigation::save_split_preferences(self, cx);
-        }
-        shared_navigation::sync_navigation_selection(
-            self,
-            &update.selected,
-            navigation_changed,
+        shared_navigation::defer_navigation(
+            self.window_handle,
             cx,
+            deferred,
+            |view, command, target, window, cx| {
+                view.invoke_session(command, Some(&target), window, cx);
+            },
+            |view, id, actions, position, window, cx| {
+                shared_navigation::open_source_row_menu(
+                    &mut view.shared_commands,
+                    &view.navigation,
+                    &id,
+                    &actions,
+                    position,
+                    window,
+                    cx,
+                );
+            },
         );
-        changed |= shared_navigation::push_inspector_snapshot(
-            self,
-            update.registers.clone(),
-            update.debug_requests.clone(),
-            update.inspection.clone(),
-            update.gdb_status.clone(),
-            update.gdb_feedback.clone(),
-            cx,
-        );
-        shared_navigation::push_workspace_input(self, cx);
-        changed |= shared_navigation::apply_workspace_snapshot(
-            self,
-            &update.workspace,
-            &update.workspace_rejection,
-            cx,
-        );
-        changed |= self
-            .workspace
-            .update(cx, |pane, cx| pane.apply_previews(facts.previews, cx));
-        if !self.workspace.read(cx).is_stale() {
-            self.workspace
-                .update(cx, |pane, cx| pane.refresh_auto_axis(cx));
+    }
+
+    /// Apply one workspace-pane intent.
+    fn apply_workspace_intent(
+        &mut self,
+        intent: &crate::workspace_pane::WorkspaceIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.root_actions().apply_workspace_intent(intent, cx) {
+            cx.notify();
         }
-        self.workspace.update(cx, |pane, cx| {
-            crate::workspace_pane::publish_render_observations(pane, cx)
+    }
+
+    /// Apply one inspector-panel intent.
+    fn apply_inspector_intent(
+        &mut self,
+        intent: &crate::inspector::InspectorIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        use crate::inspector::InspectorIntent;
+        match intent {
+            InspectorIntent::Debug {
+                target,
+                panel,
+                command,
+            } => {
+                let (target, panel, command) = (target.clone(), *panel, command.clone());
+                shared_navigation::defer_on_window(
+                    self.window_handle,
+                    cx,
+                    move |view, window, cx| {
+                        view.dispatch_inspector_command(&target, panel, command, window, cx);
+                    },
+                );
+            }
+            InspectorIntent::DebugConfirm {
+                target,
+                panel,
+                command,
+            } => {
+                let (target, panel, command) = (target.clone(), *panel, command.clone());
+                shared_navigation::defer_on_window(
+                    self.window_handle,
+                    cx,
+                    move |view, _window, cx| {
+                        view.debug_command(Some(&target), panel, command, cx);
+                    },
+                );
+            }
+            InspectorIntent::OpenUtilities(point) => self.open_utilities(*point, cx),
+            InspectorIntent::OpenTrace => {
+                // `open_trace` needs `&mut Window`; the intent closure has
+                // none, so the window is reached through the stored handle.
+                shared_navigation::defer_on_window(self.window_handle, cx, |view, window, cx| {
+                    view.open_trace(window, cx)
+                });
+            }
+            InspectorIntent::ShowPanel(panel) => self.pane_targets().show_panel(*panel, cx),
+            other => self.root_actions().apply_inspector_panel_intent(other, cx),
+        }
+    }
+
+    /// Open the inspector utilities menu at `point`.
+    fn open_utilities(&mut self, point: gpui::Point<gpui::Pixels>, cx: &mut Context<'_, Self>) {
+        shared_navigation::defer_on_window(self.window_handle, cx, move |view, window, cx| {
+            let target = shared_commands::inspection_target(
+                &view.shell,
+                view.workspace.read(cx),
+                &view.host,
+                view.navigation.read(cx),
+                &view.selection,
+            );
+            let owner = cx.weak_entity();
+            let run_clipboard = move |target, window: &mut Window, cx: &mut App| {
+                drop(owner.update(cx, |view, cx| {
+                    view.run_clipboard_command(target, window, cx);
+                }));
+            };
+            view.shared_commands.open_inspector_utilities_at(
+                view.host.control,
+                target,
+                run_clipboard,
+                point,
+                window,
+                cx,
+            );
         });
-        changed
+    }
+
+    /// Gate, route and apply one global command.
+    pub(super) fn invoke_global(
+        &mut self,
+        command: GlobalCommand,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let inputs = self.command_inputs(cx);
+        let Some(action) = shared_commands::global_action(command, &inputs) else {
+            return;
+        };
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+        match &action {
+            shared_commands::RootAction::OpenContent => {
+                let target =
+                    shared_commands::focused_summary(self.workspace.read(cx), &self.host.sessions)
+                        .filter(|summary| summary.telemetry.state.is_active())
+                        .map(|summary| OpenTarget::existing(SessionTarget::from_summary(&summary)))
+                        .unwrap_or_default();
+                self.open_file(window, target, cx);
+            }
+            shared_commands::RootAction::OpenTrace => self.open_trace(window, cx),
+            _ => self.root_actions().apply_global(&action, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Gate, route and apply one session command.
+    fn invoke_session(
+        &mut self,
+        command: SessionCommand,
+        target: Option<&SessionTarget>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let inputs = self.command_inputs(cx);
+        let Some(action) =
+            shared_commands::session_action(command, &inputs, target, &self.host.sessions)
+        else {
+            return;
+        };
+        self.workspace
+            .update(cx, |pane, _| crate::workspace_pane::release_input(pane));
+        let load_owner = cx.weak_entity();
+        let on_load = move |target: SessionTarget, asset: String, cx: &mut App| {
+            drop(load_owner.update(cx, |view, cx| {
+                if view.host.control && target.resolve(&view.host.sessions).is_some() {
+                    view.send(Command::Load { target, asset });
+                }
+                cx.notify();
+            }));
+        };
+        let confirmed_owner = cx.weak_entity();
+        let on_confirmed = move |action: &shared_commands::ConfirmationAction,
+                                 target: &SessionTarget,
+                                 cancelled: bool,
+                                 cx: &mut App| {
+            let (action, target) = (action.clone(), target.clone());
+            drop(confirmed_owner.update(cx, move |view, cx| {
+                view.root_actions()
+                    .dispatch_confirmed(&action, &target, cancelled, cx);
+            }));
+        };
+        self.root_actions()
+            .apply_session(action, window, cx, on_load, on_confirmed);
+        cx.notify();
+    }
+
+    /// Republish the command model and re-register scoped session commands.
+    fn sync_shared_commands(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let target = self.workspace.read(cx).focused_target();
+        let inputs = self.command_inputs(cx);
+        let owner = cx.weak_entity();
+        let invoke =
+            move |command, target: Option<&SessionTarget>, window: &mut Window, cx: &mut App| {
+                drop(owner.update(cx, |view, cx| {
+                    view.invoke_session(command, target, window, cx)
+                }));
+            };
+        self.shared_commands
+            .sync(&inputs, target.as_ref(), invoke, window, cx);
+    }
+
+    /// Descriptor facts gathered from the current owners.
+    fn command_inputs(&self, cx: &App) -> shared_commands::CommandInputs {
+        shared_commands::command_inputs(
+            &self.host,
+            self.preferences.read(cx),
+            self.workspace.read(cx),
+            self.navigation.read(cx),
+            &self.shell,
+            &self.selection,
+            self.inspector.read(cx),
+            self.controller.as_ref(),
+        )
+    }
+
+    /// Dispatch a debug command, confirming destructive ones first.
+    pub(super) fn dispatch_inspector_command(
+        &mut self,
+        target: &SessionTarget,
+        panel: Panel,
+        command: DebugCommand,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let owner = cx.weak_entity();
+        let on_result = move |action: shared_commands::ConfirmationAction,
+                              target: SessionTarget,
+                              cancelled: bool,
+                              cx: &mut App| {
+            drop(owner.update(cx, move |view, cx| {
+                view.root_actions()
+                    .dispatch_confirmed(&action, &target, cancelled, cx);
+            }));
+        };
+        self.root_actions()
+            .dispatch_inspector_command(target, panel, command, window, cx, on_result);
+    }
+
+    /// Run the clipboard's debug command against `target`.
+    pub(super) fn run_clipboard_command(
+        &mut self,
+        target: Option<SessionTarget>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        match shared_commands::parse_debug_json(&text) {
+            Ok(command) => {
+                if let Some(target) = target {
+                    self.dispatch_inspector_command(&target, Panel::Result, command, window, cx);
+                }
+            }
+            Err(error) => self.status.report_error(error),
+        }
+    }
+
+    /// Prepare and send a debug command for `target`.
+    pub(super) fn debug_command(
+        &mut self,
+        target: Option<&SessionTarget>,
+        panel: Panel,
+        command: DebugCommand,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.root_actions()
+            .debug_command(target, panel, command, cx);
+    }
+
+    /// The owners one command action touches, borrowed together.
+    pub(super) fn root_actions(&mut self) -> crate::lotus_window::root_actions::RootActions<'_> {
+        crate::lotus_window::root_actions::RootActions {
+            shared_commands: &mut self.shared_commands,
+            workspace: &mut self.workspace,
+            inspector: &mut self.inspector,
+            navigation: &self.navigation,
+            host: &self.host,
+            shell: &mut self.shell,
+            selection: &self.selection,
+            preferences: &self.preferences,
+            controller: self.controller.as_ref(),
+            status: &mut self.status,
+            snapshot: &mut self.preferences_snapshot,
+        }
+    }
+
+    /// The owners one pane operation mutates, borrowed together.
+    pub(super) fn pane_targets(&mut self) -> crate::lotus_window::pane_targets::PaneTargets<'_> {
+        crate::lotus_window::pane_targets::PaneTargets {
+            preferences: &self.preferences,
+            workspace: &mut self.workspace,
+            inspector: &mut self.inspector,
+            shell: &mut self.shell,
+            controller: self.controller.as_ref(),
+            status: &mut self.status,
+            snapshot: &mut self.preferences_snapshot,
+        }
     }
 
     pub(super) fn send(&mut self, command: Command) {
@@ -697,13 +682,6 @@ impl LotusWindow {
         );
     }
 
-    // ---- sidebar -------------------------------------------------------------
-
-    /// MCP state for Settings → MCP & Automation: transport and how to enable it.
-    pub(crate) fn mcp_line(&self) -> &'static str {
-        self.status.mcp_line()
-    }
-
     // ---- main ----------------------------------------------------------------
 
     pub(super) fn open_trace(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -726,74 +704,126 @@ impl LotusWindow {
             },
         );
     }
+}
 
-    pub(super) fn render_error(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
-        let message = self.status.visible_error()?;
-        let dismiss = icon_button("dismiss-error", Icon::Close, "Dismiss").on_click(cx.listener(
-            |view, _: &ClickEvent, _, cx| {
-                view.status.dismiss_error();
-                cx.notify();
-            },
-        ));
-        Some(
-            silvestris::controls::notice::error_banner(message.to_string(), dismiss, cx)
-                .into_any_element(),
-        )
+// ---- shell frame -------------------------------------------------------------
+
+impl ShellRoot for LotusWindow {
+    fn frame(&mut self) -> shell_frame::ShellFrame<'_> {
+        shell_frame::ShellFrame {
+            shared_commands: &mut self.shared_commands,
+            workspace: &mut self.workspace,
+            navigation: &mut self.navigation,
+            host: &self.host,
+            selection: &self.selection,
+            shell: &mut self.shell,
+            preferences: &self.preferences,
+            inspector: &mut self.inspector,
+            status: &mut self.status,
+            snapshot: &mut self.preferences_snapshot,
+            controller: self.controller.as_ref(),
+            focus: self.focus.clone(),
+        }
+    }
+
+    fn send_command(&mut self, command: Command) {
+        self.send(command);
+    }
+
+    fn assign_controller(
+        &mut self,
+        device: lotus_input::DeviceId,
+        session: &Option<String>,
+        mode: lotus_input::router::AssignMode,
+    ) {
+        self.pane_targets().assign_controller(device, session, mode);
+    }
+
+    fn open_new_session_menu(
+        &mut self,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let owner = cx.weak_entity();
+        let create = move |kind, asset, cx: &mut App| {
+            drop(owner.update(cx, |view, _| view.send(Command::Create { kind, asset })));
+        };
+        self.shared_commands
+            .open_new_session_menu(&self.host, create, event, window, cx);
+    }
+
+    fn begin_inspector_divider(&mut self, cx: &mut App) {
+        self.pane_targets().begin_inspector_divider(cx);
+    }
+
+    fn shell_drag_move(&mut self, x: f32, window: &Window, cx: &mut Context<'_, Self>) {
+        let mut frame = self.frame();
+        shell_frame::shell_drag_move(&mut frame, x, window, cx);
+    }
+
+    fn end_shell_drag(&mut self, cx: &mut Context<'_, Self>) {
+        let mut frame = self.frame();
+        shell_frame::end_shell_drag(&mut frame, cx);
+    }
+
+    fn sync_commands(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.sync_shared_commands(window, cx);
+    }
+
+    fn toggle_details(&mut self, cx: &mut Context<'_, Self>) {
+        self.status.gauges_expanded = !self.status.gauges_expanded;
+        cx.notify();
+    }
+
+    fn dismiss_error(&mut self, cx: &mut Context<'_, Self>) {
+        self.status.dismiss_error();
+        cx.notify();
     }
 }
 
-impl LotusWindow {}
+impl window_setup::SetupRoot for LotusWindow {
+    fn poll(&mut self, cx: &mut Context<'_, Self>) {
+        self.poll(cx);
+    }
+
+    fn end_shell_drag(&mut self, cx: &mut Context<'_, Self>) {
+        let mut frame = self.frame();
+        shell_frame::end_shell_drag(&mut frame, cx);
+    }
+
+    fn apply_inspector_intent(
+        &mut self,
+        intent: &crate::inspector::InspectorIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.apply_inspector_intent(intent, cx);
+    }
+
+    fn reveal_inspector(&mut self, cx: &mut App) {
+        self.pane_targets().reveal_inspector(cx);
+    }
+
+    fn apply_navigation_intent(
+        &mut self,
+        intent: &crate::navigation_pane::NavigationIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.apply_navigation_intent(intent, cx);
+    }
+
+    fn apply_workspace_intent(
+        &mut self,
+        intent: &crate::workspace_pane::WorkspaceIntent,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.apply_workspace_intent(intent, cx);
+    }
+}
+
 impl Render for LotusWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = theme::palette(cx);
-        shared_shell::stage_workspace(self, window, cx);
-        shared_commands::sync_shared_commands(self, window, cx);
-        let content = shared_shell::render_shared_window(self, window, cx);
-        let menu_overlay = Some(gpui::deferred(self.shared_commands.menu.clone()).with_priority(1));
-        let root = div()
-            .id("lotus")
-            .relative()
-            .flex()
-            .size_full()
-            .overflow_hidden()
-            // The workspace under the window chrome is the content surface.
-            .bg(theme.content)
-            .text_color(theme.text)
-            .font_family(theme.font)
-            .text_size(px(theme.ui_size))
-            .track_focus(&self.focus)
-            .when(self.shell.dragging(), |root| root.cursor_col_resize())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _, window, cx| window.focus(&view.focus, cx)),
-            )
-            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
-                shared_shell::shell_drag_move(view, event.position.x.into(), window, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    shared_shell::end_shell_drag(view, cx);
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|view, _: &MouseUpEvent, _, cx| {
-                    shared_shell::end_shell_drag(view, cx);
-                }),
-            )
-            .child(content)
-            // Silvestris menus.md: mount once as a priority-1 deferred overlay.
-            .children(menu_overlay);
-        // Silvestris commands.md: registry shortcuts dispatch at this responder
-        // boundary, ahead of the root's key_down (and so guest input).
-        silvestris::command::CommandScope::new(
-            "lotus-commands",
-            shared_commands::COMMAND_CONTEXT,
-            self.shared_commands.registry.clone(),
-        )
-        .child(root)
-        .into_any_element()
+        shell_frame::render_window(self, window, cx)
     }
 }
 
@@ -814,15 +844,31 @@ mod tests {
     use super::super::ScreenLayout;
     use super::super::TileView;
     use super::*;
+    use crate::desktop_controller::McpLink;
     use crate::inspection;
+    use crate::inspection::InspectionSnapshot;
+    use crate::lotus_window::shared_helpers::GAUGE_COLUMN;
+    use crate::lotus_window::shared_helpers::GAUGE_GAP;
+    use crate::lotus_window::shared_helpers::GAUGE_ROW;
+    use crate::lotus_window::shared_helpers::SCREEN_GAP;
+    use crate::lotus_window::shared_helpers::TILE_GAP;
+    use crate::lotus_window::shared_helpers::TILE_HEADER;
     use crate::ui_metrics::PreviewIdentity;
     use crate::workspace_pane::SplitPlan;
+    use gpui::px;
+    use gpui::SharedString;
+    use lotus_session::supervisor::SessionKind;
+    use lotus_session::supervisor::SessionSummary;
+    use lotus_session::workspace;
     use lotus_session::workspace::Axis;
     use lotus_session::workspace::Layout;
     use lotus_session::workspace::Operation;
     use lotus_session::workspace::Snapshot;
     use lotus_session::workspace::Viewport;
     use lotus_session::SessionState;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+    use std::time::Duration;
 
     // The geometry tests assert the baseline contract; the scale-aware
     // variants are exercised through `Metrics::resolve` and the mounted tests.
@@ -1075,7 +1121,7 @@ mod tests {
             view.navigation
                 .update(cx, |pane, _| pane.set_selected(target.id.clone()));
             view.selection.publish_inspected(&target.id);
-            shared_commands::show_panel(&mut view, Panel::Gpu, cx);
+            view.pane_targets().show_panel(Panel::Gpu, cx);
             let pane = view.inspector.clone();
             pane.update(cx, |pane, cx| {
                 pane.set_inspection(
@@ -1103,7 +1149,14 @@ mod tests {
         cx.simulate_click(first.center(), gpui::Modifiers::default());
         cx.update(|_, cx| {
             let view = entity.read(cx);
-            let target = shared_commands::inspection_target(view, cx).unwrap();
+            let target = shared_commands::inspection_target(
+                &view.shell,
+                view.workspace.read(cx),
+                &view.host,
+                view.navigation.read(cx),
+                &view.selection,
+            )
+            .unwrap();
             assert_eq!(
                 view.inspector
                     .read(cx)
@@ -1562,12 +1615,23 @@ mod tests {
                 (
                     view.workspace.read(cx).focused_id(),
                     view.workspace.read(cx).keyboard_target(),
-                    shared_commands::presented_summary(view, cx)
-                        .map(|summary| summary.info.id.clone()),
+                    shared_commands::presented_summary(
+                        view.workspace.read(cx),
+                        view.navigation.read(cx),
+                        &view.host.sessions,
+                    )
+                    .map(|summary| summary.info.id.clone()),
                     view.navigation.read(cx).selected().to_string(),
-                    shared_commands::inspection_target(view, cx).map(|target| target.id),
+                    shared_commands::inspection_target(
+                        &view.shell,
+                        view.workspace.read(cx),
+                        &view.host,
+                        view.navigation.read(cx),
+                        &view.selection,
+                    )
+                    .map(|target| target.id),
                     view.workspace.read(cx).displayed(),
-                    shared_commands::focused_screens(view, cx),
+                    shared_commands::focused_screens(view.workspace.read(cx)),
                 )
             });
         assert_eq!(focused.as_deref(), Some("b"), "focused tile is B");
@@ -1739,7 +1803,8 @@ mod tests {
             cx,
             "B side by side",
             &|view: &LotusWindow, cx: &App| {
-                shared_commands::focused_screens(view, cx) == ScreenLayout::SideBySide
+                shared_commands::focused_screens(view.workspace.read(cx))
+                    == ScreenLayout::SideBySide
             },
         );
         cx.update(|_, cx| view.update(cx, |view, _| view.send(Command::Select(a.clone()))));
@@ -1811,7 +1876,12 @@ mod tests {
                     .descriptors()
                     .get(&GlobalCommand::Screens(ScreenLayout::SideBySide).id().into())
                     .is_some_and(|d| d.checked);
-                let presented = shared_commands::presented_summary(view, cx).expect("presented B");
+                let presented = shared_commands::presented_summary(
+                    view.workspace.read(cx),
+                    view.navigation.read(cx),
+                    &view.host.sessions,
+                )
+                .expect("presented B");
                 (
                     view.workspace.read(cx).focused_id(),
                     view.workspace.read(cx).keyboard_target(),
@@ -2986,7 +3056,7 @@ mod tests {
                     "startup error is shown in the error banner slot"
                 );
                 assert!(
-                    view.render_error(cx).is_some(),
+                    view.status.visible_error().is_some(),
                     "startup error banner renders"
                 );
                 // A resolvable, loaded session with control on: only the
@@ -2995,7 +3065,16 @@ mod tests {
                 set_host_sessions(view, vec![entry.clone()]);
                 set_host_control(view, true);
                 let target = SessionTarget::from_summary(&entry);
-                let inputs = shared_commands::command_inputs(view, cx);
+                let inputs = shared_commands::command_inputs(
+                    &view.host,
+                    view.preferences.read(cx),
+                    view.workspace.read(cx),
+                    view.navigation.read(cx),
+                    &view.shell,
+                    &view.selection,
+                    view.inspector.read(cx),
+                    view.controller.as_ref(),
+                );
                 for command in GlobalCommand::ALL {
                     assert!(
                         !command.descriptor(&inputs).enabled,
@@ -3291,7 +3370,11 @@ mod tests {
         assert_eq!(focused, Viewport::First, "seeded workspace focuses First");
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                shared_commands::set_focused_screens(view, ScreenLayout::SideBySide, cx);
+                shared_commands::set_focused_screens(
+                    &mut view.workspace,
+                    ScreenLayout::SideBySide,
+                    cx,
+                );
             })
         });
         let commands = detached.commands();

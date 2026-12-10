@@ -114,32 +114,4 @@ exceptions = [
         reason = "Supervisor is the host facade: session launch, registry ownership and lifecycle sequencing. The separable parts (debug dispatch, settings, recording, builds) already live in leaves; what remains is the shared state machine.",
         gsg = "code-organization",
     },
-    {
-        rule = "S17",
-        file = "crates/desktop/src/lotus_window/shared_commands/dispatch.rs",
-        item = "LotusWindow",
-        reason = "Dispatch matches the window's root actions and mutates its shared command state.",
-        gsg = "apply-api-design-rules-in-context",
-    },
-    {
-        rule = "S17",
-        file = "crates/desktop/src/lotus_window/shared_commands/intents.rs",
-        item = "LotusWindow",
-        reason = "Intents translate key actions into window mutations; they are the window's command layer.",
-        gsg = "apply-api-design-rules-in-context",
-    },
-    {
-        rule = "S17",
-        file = "crates/desktop/src/lotus_window/shared_navigation.rs",
-        item = "LotusWindow",
-        reason = "Navigation moves focus and selection across the window's panes and must name the window it navigates.",
-        gsg = "apply-api-design-rules-in-context",
-    },
-    {
-        rule = "S17",
-        file = "crates/desktop/src/lotus_window/shared_shell.rs",
-        item = "LotusWindow",
-        reason = "The shell composes the window's chrome and panes in its render path.",
-        gsg = "apply-api-design-rules-in-context",
-    },
 ]
