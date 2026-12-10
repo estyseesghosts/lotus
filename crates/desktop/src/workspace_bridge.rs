@@ -777,6 +777,10 @@ mod tests {
             )
             .expect("the ratio fits");
         propose(&mut bridge, &local, None);
+        assert!(
+            bridge.pending().is_some(),
+            "the queued proposal is visible to the caller"
+        );
         assert_eq!(
             bridge.propose(&local, &BTreeMap::new(), None),
             Err(Refusal::Outstanding)
@@ -803,6 +807,51 @@ mod tests {
             Err(Refusal::Stale)
         );
         assert_eq!(bridge.interactions_mut().finish(1), Err(Refusal::Stale));
+    }
+
+    #[test]
+    fn a_gesture_finishes_only_at_its_own_revision() {
+        let mut bridge = WorkspaceBridge::default();
+        let gesture = bridge
+            .interactions_mut()
+            .begin(GestureKind::Divider, 5)
+            .expect("no gesture is active");
+        assert_eq!(
+            bridge.interactions().active(),
+            Some(&gesture),
+            "the sidecar exposes the in-flight gesture"
+        );
+        assert_eq!(
+            bridge.interactions_mut().finish(6),
+            Err(Refusal::Stale),
+            "a release tagged with another revision is stale"
+        );
+        bridge
+            .interactions_mut()
+            .begin(GestureKind::Divider, 7)
+            .expect("the refusal consumed the gesture");
+        assert_eq!(
+            bridge.interactions_mut().finish(7),
+            Ok(Gesture {
+                revision: 7,
+                kind: GestureKind::Divider,
+            }),
+            "a release at the gesture's own revision commits"
+        );
+    }
+
+    #[test]
+    fn a_second_focused_widget_round_trips_to_no_operation() {
+        let mut bridge = WorkspaceBridge::default();
+        let mut snapshot = split_snapshot("a", "b", 0.5, 1);
+        snapshot.focused_viewport = Viewport::Second;
+        acknowledge(&mut bridge, snapshot);
+        let local = bridge.controller().expect("the snapshot projects");
+        assert_eq!(
+            translate(bridge.acknowledged(), &local, &bridge.ids, &BTreeMap::new()),
+            None,
+            "the widget's focused session is the acknowledged second viewport"
+        );
     }
 
     /// F2: a Second-focused snapshot projects focus onto the second
