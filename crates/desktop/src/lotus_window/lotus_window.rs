@@ -1234,6 +1234,33 @@ mod tests {
         );
     }
 
+    /// A click on a console tile keeps GPUI focus on that tile: the window
+    /// root must not take it back later in the same mouse-down dispatch.
+    #[test]
+    fn clicking_a_console_tile_keeps_its_focus() {
+        use gpui::Focusable as _;
+        let (view, cx) = open_rendered_presentation();
+        let tile = cx
+            .debug_bounds("tile-0")
+            .expect("first console tile")
+            .center();
+        cx.simulate_click(tile, gpui::Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let (focused, console) = cx.update(|window, cx| {
+            let view = view.read(cx);
+            let id =
+                crate::workspace_pane::view_id(view.workspace.read(cx), "a").expect("A view id");
+            let console = view
+                .workspace
+                .read(cx)
+                .console_entity(id)
+                .expect("A console");
+            (window.focused(cx), console.read(cx).focus_handle(cx))
+        });
+        assert_eq!(focused, Some(console), "the clicked tile holds focus");
+    }
+
     #[test]
     fn fit_uses_the_tighter_axis_and_has_no_positive_floor() {
         let stacked = fit_scale(ScreenLayout::Stacked, 800.0, 480.0 + SCREEN_GAP);

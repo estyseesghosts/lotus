@@ -152,7 +152,12 @@ pub(super) fn render_window<T: ShellRoot>(
     let focus = frame.focus.clone();
     let listeners = crate::lotus_window::shared_shell::RootListeners {
         on_mouse_down: Box::new(cx.listener(move |_, _, window, cx| {
-            window.focus(&focus, cx);
+            // A focusable descendant (console tile, button, input) already
+            // claimed focus for this press; taking it back would break the
+            // tile's focus-in gesture.
+            if !window.default_prevented() {
+                window.focus(&focus, cx);
+            }
         })),
         on_mouse_move: Box::new(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
             view.shell_drag_move(event.position.x.into(), window, cx);

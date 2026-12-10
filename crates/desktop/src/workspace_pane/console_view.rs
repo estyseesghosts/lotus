@@ -18,6 +18,7 @@ use silvestris::tiling::TileDrag;
 use super::console::{
     ConsoleData, ConsoleEmpty, ConsoleFlags, ConsoleViews, ConsoleZoom, PaintObservation,
 };
+use crate::desktop_controller::Command;
 use crate::icons::Icon;
 use crate::lotus_window::{icon_button, Metrics, ScreenLayout, Tone};
 use crate::screen_geometry::TouchTransform;
@@ -40,9 +41,15 @@ fn focus_and_release(
 ) {
     window.focus(&view.focus, cx);
     let session = view.session.clone();
+    // An already focused tile has no focus change left to acknowledge, so
+    // select it here; a new focus is selected when the workspace commits it.
+    let already_focused = view.data.flags.contains(ConsoleFlags::FOCUSED);
     if let Some(parent) = view.parent.upgrade() {
-        parent.update(cx, |view, _| {
-            super::guest_input::release_other_guest_keys(view, &session)
+        parent.update(cx, |view, cx| {
+            super::guest_input::release_other_guest_keys(view, &session);
+            if already_focused {
+                view.send(Command::Select(session.clone()), cx);
+            }
         });
     }
 }

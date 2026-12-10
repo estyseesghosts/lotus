@@ -1003,6 +1003,11 @@ fn untile_closes_tile_inspector_and_restores_a_inspection() {
     wait(&fx.controller, "the swapped split", |update| {
         update.workspace.layout.visible() == [b.as_str(), a.as_str()]
     });
+    send_command(&fx, Command::Select(b.clone()));
+    wait(&fx.controller, "B selected in the split", |update| {
+        update.selected == b && update.workspace.focused_session() == Some(b.as_str())
+    });
+    // Selection may move split focus, so read the revision after it settles.
     let current_revision = fx
         .controller
         .latest
@@ -1010,10 +1015,6 @@ fn untile_closes_tile_inspector_and_restores_a_inspection() {
         .expect("snapshot")
         .workspace
         .revision;
-    send_command(&fx, Command::Select(b.clone()));
-    wait(&fx.controller, "B selected in the split", |update| {
-        update.selected == b
-    });
     send_command(
         &fx,
         Command::WorkspaceAt(
@@ -1141,4 +1142,91 @@ fn an_mcp_single_view_is_not_reverted_by_the_selection() {
     });
     drop(controller);
     common::remove_dir_if_present(&base);
+}
+
+/// Selecting the other tile of a split moves presentation focus to it, so the
+/// toolbar and keyboard commands describe the selected session.
+#[test]
+fn selecting_a_split_tile_focuses_it() {
+    use lotus_session::workspace::{Layout, Operation, Viewport};
+    let fx = open_responsive(2);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(
+        &fx,
+        Command::Workspace(Operation::Tile {
+            first: a.clone(),
+            second: b.clone(),
+            axis: None,
+            ratio: None,
+            screens: None,
+        }),
+    );
+    wait(&fx.controller, "a split of A and B", |update| {
+        matches!(update.workspace.layout, Layout::Split { .. })
+    });
+    let (focused, other) = {
+        let update = fx.controller.latest.lock().expect("snapshot");
+        match update.workspace.focused_viewport {
+            Viewport::First => (a.clone(), b.clone()),
+            Viewport::Second => (b.clone(), a.clone()),
+        }
+    };
+    send_command(&fx, Command::Pause(focused.clone()));
+    wait(&fx.controller, "the focused tile paused", |update| {
+        update
+            .sessions
+            .iter()
+            .any(|s| s.info.id == focused && !s.telemetry.playing)
+    });
+    send_command(&fx, Command::Select(other.clone()));
+    wait(&fx.controller, "the selected tile focused", |update| {
+        update.selected == other && update.workspace.focused_session() == Some(other.as_str())
+    });
+    close_responsive(fx);
+}
+
+/// A tile click reaches the controller as a `FocusViewport` proposal; the
+/// committed focus also moves the row selection to that session.
+#[test]
+fn a_focus_viewport_proposal_selects_the_focused_tile() {
+    use lotus_session::workspace::{Layout, Operation, Viewport};
+    let fx = open_responsive(2);
+    let (a, b) = (fx.ids[0].clone(), fx.ids[1].clone());
+    send_command(
+        &fx,
+        Command::Workspace(Operation::Tile {
+            first: a.clone(),
+            second: b.clone(),
+            axis: None,
+            ratio: None,
+            screens: None,
+        }),
+    );
+    wait(&fx.controller, "a split of A and B", |update| {
+        matches!(update.workspace.layout, Layout::Split { .. })
+    });
+    send_command(&fx, Command::Select(a.clone()));
+    wait(&fx.controller, "A selected and focused", |update| {
+        update.selected == a && update.workspace.focused_session() == Some(a.as_str())
+    });
+    let revision = fx
+        .controller
+        .latest
+        .lock()
+        .expect("snapshot")
+        .workspace
+        .revision;
+    send_command(
+        &fx,
+        Command::WorkspaceAt(
+            Operation::FocusViewport {
+                viewport: Viewport::Second,
+            },
+            revision,
+        ),
+    );
+    wait(&fx.controller, "B focused and selected", move |update| {
+        update.workspace.focused_viewport == Viewport::Second && update.selected == b
+    });
+    close_responsive(fx);
 }

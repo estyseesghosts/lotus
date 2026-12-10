@@ -86,7 +86,7 @@ impl CommandExecutor {
             Layout::Single { session, .. } => session == selected,
             Layout::Empty => selected.is_empty(),
         };
-        let snapshot = if !reveal || shown {
+        let mut snapshot = if !reveal || shown {
             status.snapshot
         } else {
             let single = Operation::Single {
@@ -98,12 +98,48 @@ impl CommandExecutor {
                     status.snapshot
                 })
         };
+        if reveal {
+            snapshot = self.focus_selected_tile(selected, snapshot);
+        }
         let mut update = lock(&self.published, PUBLISHED_POISONED);
         let changed = update.workspace != snapshot;
         if changed {
             update.workspace = snapshot;
         }
         changed
+    }
+
+    /// Focus the split tile showing `selected`; a split is never collapsed
+    /// by selection. Retried next tick when the revision moved meanwhile.
+    fn focus_selected_tile(
+        &self,
+        selected: &str,
+        snapshot: lotus_session::workspace::Snapshot,
+    ) -> lotus_session::workspace::Snapshot {
+        use lotus_session::workspace::{Layout, Operation, Viewport};
+        if !matches!(snapshot.layout, Layout::Split { .. }) {
+            return snapshot;
+        }
+        let viewport = [Viewport::First, Viewport::Second]
+            .into_iter()
+            .find(|viewport| snapshot.layout.session_at(*viewport) == Some(selected));
+        let Some(viewport) = viewport else {
+            return snapshot;
+        };
+        if viewport == snapshot.focused_viewport {
+            return snapshot;
+        }
+        match self.commit(
+            &Operation::FocusViewport { viewport },
+            Some(snapshot.revision),
+            Actor::Desktop,
+        ) {
+            Ok(committed) => committed,
+            Err(_) => {
+                self.reveal.store(true, Ordering::Release);
+                snapshot
+            }
+        }
     }
 
     /// Returns false once the window side has gone away.
@@ -427,11 +463,25 @@ impl CommandExecutor {
             }
         };
         let mut update = lock(&self.published, PUBLISHED_POISONED);
-        if let lotus_session::workspace::Layout::Single { session, .. } = &snapshot.layout {
+        match &snapshot.layout {
             // A desktop drop returning to single view also selects the remaining
             // tile, but only after the revision check succeeds.
-            update.selected.clone_from(session);
-            self.reveal.store(false, Ordering::Release);
+            lotus_session::workspace::Layout::Single { session, .. } => {
+                update.selected.clone_from(session);
+                self.reveal.store(false, Ordering::Release);
+            }
+            // A click or keyboard traversal focused a tile: the row selection
+            // follows it so inspector, gauges and toolbar name the same session.
+            _ if matches!(
+                operation,
+                lotus_session::workspace::Operation::FocusViewport { .. }
+            ) =>
+            {
+                if let Some(focused) = snapshot.focused_session() {
+                    update.selected = focused.to_string();
+                }
+            }
+            _ => {}
         }
         update.workspace = snapshot;
         Ok(())
